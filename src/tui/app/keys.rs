@@ -325,9 +325,20 @@ impl App {
     }
 
     fn key_flow(&mut self, code: KeyCode) {
-        if code == KeyCode::Esc || self.view.keymap.is_quit(code) {
+        let quit = self.view.keymap.is_quit(code);
+        let Some(flow) = &self.view.flow else {
+            return;
+        };
+        if code == KeyCode::Esc || quit {
             self.view.flow = None;
             self.view.info(status_text!("flow closed"));
+            return;
+        }
+        match code {
+            KeyCode::Up | KeyCode::Char('k') | KeyCode::PageUp => scroll_by(&flow.scroll, -3),
+            KeyCode::Down | KeyCode::Char('j') | KeyCode::PageDown => scroll_by(&flow.scroll, 3),
+            KeyCode::Home => flow.scroll.set(0),
+            _ => {}
         }
     }
 

@@ -352,20 +352,22 @@ fn render_flow(sprint: &Sprint, report: &flow::FlowReport) -> String {
         out.push_str(
             "| Machine | Done | Development | Review & rework | Merge & queue | Total |\n",
         );
-        out.push_str("|---|---:|---:|---:|---:|---:|\n");
+        out.push_str("|---|---:|---|---|---|---|\n");
         for machine in &report.machines {
             let summary = &machine.summary;
             out.push_str(&format!(
                 "| {} | {} | {} | {} | {} | {} |\n",
                 show_machine(&machine.machine, &machine.machine_alias),
                 summary.completed,
-                format_flow_minutes(summary.development.average_minutes),
-                format_flow_minutes(summary.review.average_minutes),
-                format_flow_minutes(summary.merge.average_minutes),
-                format_flow_minutes(summary.total.average_minutes),
+                flow_stats_cell(&summary.development),
+                flow_stats_cell(&summary.review),
+                flow_stats_cell(&summary.merge),
+                flow_stats_cell(&summary.total),
             ));
         }
-        out.push_str("\nAverages per machine; `-` when no item had the stage.\n");
+        out.push_str(
+            "\nEach stage cell is median / average / longest with the longest item; `-` when no item had the stage.\n",
+        );
     }
 
     let capacity = &report.merge_capacity;
@@ -404,6 +406,15 @@ fn format_flow_minutes(minutes: Option<i64>) -> String {
         Some(minutes) => flow::duration(minutes, Wording::ENGLISH),
         None => "-".to_string(),
     }
+}
+
+fn flow_stats_cell(stats: &flow::FlowStageStats) -> String {
+    format!(
+        "{} / {} / {}",
+        format_flow_minutes(stats.median_minutes),
+        format_flow_minutes(stats.average_minutes),
+        longest_cell(stats),
+    )
 }
 
 fn longest_cell(stats: &flow::FlowStageStats) -> String {

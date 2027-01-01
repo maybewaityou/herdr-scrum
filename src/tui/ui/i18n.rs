@@ -1308,6 +1308,7 @@ translations! {
         "By machine" => "按机器",
         "No completed items." => "没有完成的工作项。",
         "Merge capacity" => "合并能力",
+        "Machine: {} · Done: {}" => "机器：{} · 完成：{}",
         "Average gap ({} gap(s)): {}" => "平均间隔（{} 段）：{}",
         "Merges per hour: {}" => "每小时可合并：{}",
         "Average items in progress: {}" => "同时在进行的平均项数：{}",

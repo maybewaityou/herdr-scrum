@@ -11,12 +11,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - `report flow [--sprint NAME] [--json]` breaks a sprint's Done items into development, review
   and rework, merge and queue, and total, and lists the rework count, machine (shown by alias;
   both name and alias in JSON) and points. It summarizes the median, average and longest of
-  each stage, compares machines with their completed item count, and measures merge capacity
-  when another item waits in the Merge Queue: average gap, merges per hour and average items In
-  Progress meanwhile. A stage an item did not go through is `-` and stays out of the averages;
-  cancelled items are not listed. The board's `Q` opens the same summary in a chart window in
-  the style and place of the burndown and cumulative flow windows. Waits for approval in Review
-  count as review, as in the stage times.
+  each stage, compares machines with their completed item count and each stage's median,
+  average and longest, and measures merge capacity when another item waits in the Merge Queue:
+  average gap, merges per hour and average items In Progress meanwhile, weighted by their actual
+  overlap in seconds. Only completed Finalizer rounds that merged a branch count as merges;
+  cancelled merges or branchless cleanup have no merge stage. A stage an item did not go through
+  is `-` and stays out of the averages; cancelled items are not listed. The board's `Q` opens
+  the same summary in a scrollable chart window in the style and place of the burndown and
+  cumulative flow windows. Waits for approval in Review count as review, as in the stage times.
 - `herdr-scrum push` pushes what is merged into the Base Branch. It asks the remote where its branch
   is, lists the commits, the items and where they go, asks once, and pushes exactly the commit that
   it has shown; what is merged meanwhile stays for the next time. `--dry-run` only shows it, `--yes`

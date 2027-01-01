@@ -10,8 +10,8 @@ use serde::Serialize;
 use super::{live_connection, saved_progress};
 use crate::config::Config;
 use crate::domain::{
-    BlockedBy, Board, EventKind, GoalOutcome, Item, ItemEvent, Message, Sprint, SprintState,
-    Status, WaitsInHistory, Wording,
+    BlockedBy, Board, EventKind, FinalizeState, GoalOutcome, Item, ItemEvent, Message, Sprint,
+    SprintState, Status, WaitsInHistory, Wording,
 };
 use crate::store::{CycleTime, ItemFilter, SprintCloseSummary, SprintFilter, Store, StoreError};
 
@@ -274,15 +274,15 @@ pub struct StageTime {
     pub longest: Option<(String, i64)>,
 }
 
-/// The time `items` spent in each stage between `from` and `until`. A stage
+/// The time `items` spent in each stage between `from` and `until`, in seconds. A stage
 /// without any item is included, with nothing in it. An item whose agent is Waiting
 /// for Approval in Review has not left that stage.
-pub fn stage_times<'a>(
+fn stage_spent<'a>(
     items: impl IntoIterator<Item = &'a Item>,
     events: &HashMap<i64, Vec<ItemEvent>>,
     from: Timestamp,
     until: Timestamp,
-) -> Vec<StageTime> {
+) -> Vec<(StageTime, i64)> {
     let mut stages: Vec<(StageTime, i64)> = [
         Status::Ready,
         Status::InProgress,
@@ -333,6 +333,18 @@ pub fn stage_times<'a>(
         }
     }
     stages
+}
+
+/// The time `items` spent in each stage between `from` and `until`, in whole minutes.
+/// A stage without any item is included, with nothing in it. An item whose agent is
+/// Waiting for Approval in Review has not left that stage.
+pub fn stage_times<'a>(
+    items: impl IntoIterator<Item = &'a Item>,
+    events: &HashMap<i64, Vec<ItemEvent>>,
+    from: Timestamp,
+    until: Timestamp,
+) -> Vec<StageTime> {
+    stage_spent(items, events, from, until)
         .into_iter()
         .map(|(stage, seconds)| StageTime {
             minutes: seconds / 60,
@@ -557,8 +569,26 @@ pub fn build_flow_report(
             include_archived: true,
         },
     )?;
+    let mut merged_rounds = HashMap::new();
+    for item in items.iter().filter(|item| item.status == Status::Done) {
+        let rounds = store.finalizes_for_item(item.id)?;
+        if let Some(round) = rounds
+            .iter()
+            .rev()
+            .find(|round| round.state == FinalizeState::Completed)
+        {
+            let merged = round.merge_commit.is_some()
+                || (round.head_ref.is_some() && round.base_ref.is_some());
+            merged_rounds.insert(item.id, merged);
+        }
+    }
     Ok(flow_report_of(
-        &items, &events, &cycles, &all_items, aliases,
+        &items,
+        &events,
+        &cycles,
+        &all_items,
+        aliases,
+        &merged_rounds,
     ))
 }
 
@@ -568,6 +598,7 @@ fn flow_report_of(
     cycles: &HashMap<i64, CycleTime>,
     all_items: &[Item],
     aliases: &BTreeMap<String, String>,
+    merged_rounds: &HashMap<i64, bool>,
 ) -> FlowReport {
     let mut entries = Vec::new();
     for item in items.iter().filter(|item| item.status == Status::Done) {
@@ -610,15 +641,16 @@ fn flow_report_of(
             (Some(from), Some(to)) => Some(minutes_between(from, to)),
             _ => None,
         };
-        let finalize = history
-            .iter()
-            .any(|event| is_merge_event(event.event_kind()));
-        let first_finalize = history.iter().find_map(|event| {
-            is_merge_event(event.event_kind())
-                .then(|| event_time(event))
-                .flatten()
+        let merged = merged_in_history(item, history, merged_rounds);
+        let last_request = history.iter().rev().find_map(|event| {
+            matches!(
+                event.event_kind(),
+                Some(EventKind::FinalizeQueued | EventKind::FinalizeRequested)
+            )
+            .then(|| event_time(event))
+            .flatten()
         });
-        let merge_minutes = match (finalize, approval_at.or(first_finalize), finished) {
+        let merge_minutes = match (merged, approval_at.or(last_request), finished) {
             (true, Some(from), Some(to)) => Some(minutes_between(from, to)),
             _ => None,
         };
@@ -658,7 +690,7 @@ fn flow_report_of(
             finished,
             done_key,
             waits: merge_waits(history),
-            merge_step: finalize,
+            merge_step: merged,
         });
     }
     entries.sort_by(|a, b| {
@@ -721,24 +753,24 @@ fn flow_report_of(
     let average_gap_minutes = (gaps > 0).then(|| round2(gap_seconds as f64 / gaps as f64 / 60.0));
     let merges_per_hour =
         (gaps > 0 && gap_seconds > 0).then(|| round2(gaps as f64 * 3600.0 / gap_seconds as f64));
-    let mut in_progress_minutes = 0i64;
-    let mut window_minutes = 0i64;
+    let mut in_progress_seconds = 0i64;
+    let mut window_seconds = 0i64;
     for (from, until) in &windows {
-        let span = minutes_between(*from, *until);
-        if span == 0 {
+        let seconds = (*until - *from).as_secs().max(0);
+        if seconds == 0 {
             continue;
         }
-        let stages = stage_times(all_items.iter(), events, *from, *until);
-        if let Some(stage) = stages
+        let stages = stage_spent(all_items.iter(), events, *from, *until);
+        if let Some((_, spent)) = stages
             .iter()
-            .find(|stage| stage.status == Status::InProgress)
+            .find(|(stage, _)| stage.status == Status::InProgress)
         {
-            in_progress_minutes += stage.minutes;
+            in_progress_seconds += spent;
         }
-        window_minutes += span;
+        window_seconds += seconds;
     }
     let average_in_progress =
-        (window_minutes > 0).then(|| round2(in_progress_minutes as f64 / window_minutes as f64));
+        (window_seconds > 0).then(|| round2(in_progress_seconds as f64 / window_seconds as f64));
 
     FlowReport {
         items: flow_items,
@@ -754,11 +786,33 @@ fn flow_report_of(
     }
 }
 
-fn is_merge_event(kind: Option<EventKind>) -> bool {
-    matches!(
-        kind,
-        Some(EventKind::FinalizeQueued | EventKind::FinalizeRequested | EventKind::Finalized)
-    )
+/// Whether the item's work actually reached its Base Branch.
+///
+/// Only a `finalized` event that moved the item to Done can end a merge, and not a
+/// `finalize_queued` that was cancelled before, nor a `moved` to Done after one. A Finalizer
+/// also runs without a branch, in shared and per-item mode, to clean up: it writes `finalized`
+/// but merges nothing. Its round, or the item, then has no branch.
+fn merged_in_history(
+    item: &Item,
+    history: &[ItemEvent],
+    merged_rounds: &HashMap<i64, bool>,
+) -> bool {
+    let finalized = history
+        .iter()
+        .rev()
+        .find(|event| event.to_status == Some(Status::Done))
+        .is_some_and(|event| event.is(EventKind::Finalized));
+    if !finalized {
+        return false;
+    }
+    if let Some(merged) = merged_rounds.get(&item.id) {
+        return *merged;
+    }
+    item.base_branch.is_some()
+        || item.branch.is_some()
+        || history
+            .iter()
+            .any(|event| event.is(EventKind::FinalizeQueued))
 }
 
 // ---------------------------------------------------------------------------
@@ -1301,6 +1355,11 @@ mod tests {
         .expect("item")
     }
 
+    fn branched(mut item: Item) -> Item {
+        item.base_branch = Some("main".to_string());
+        item
+    }
+
     fn cycle(start: &str, finish: &str) -> CycleTime {
         CycleTime {
             started_at: start.parse().expect("start"),
@@ -1311,8 +1370,8 @@ mod tests {
     #[test]
     fn flow_report_counts_stages_reworks_and_machines() {
         let items = vec![
-            titled_item(1, "S-1", Status::Done, Some("mini"), Some(3)),
-            titled_item(2, "S-2", Status::Done, Some("air"), Some(2)),
+            branched(titled_item(1, "S-1", Status::Done, Some("mini"), Some(3))),
+            branched(titled_item(2, "S-2", Status::Done, Some("air"), Some(2))),
             titled_item(3, "S-3", Status::Done, None, Some(1)),
             titled_item(4, "S-4", Status::Cancelled, Some("mini"), Some(5)),
         ];
@@ -1496,7 +1555,7 @@ mod tests {
             (3, cycle("2026-12-01T10:00:00Z", "2026-12-01T11:40:00Z")),
         ]);
         let aliases = BTreeMap::from([("mini".to_string(), "M6 主机".to_string())]);
-        let report = flow_report_of(&items, &events, &cycles, &items, &aliases);
+        let report = flow_report_of(&items, &events, &cycles, &items, &aliases, &HashMap::new());
 
         let keys: Vec<&str> = report.items.iter().map(|item| item.key.as_str()).collect();
         assert_eq!(keys, ["S-1", "S-3", "S-2"]);
@@ -1573,9 +1632,9 @@ mod tests {
     #[test]
     fn flow_report_measures_merges_while_another_item_waits() {
         let items = vec![
-            titled_item(1, "S-1", Status::Done, None, Some(3)),
-            titled_item(2, "S-2", Status::Done, None, Some(3)),
-            titled_item(3, "S-3", Status::Done, None, Some(3)),
+            branched(titled_item(1, "S-1", Status::Done, None, Some(3))),
+            branched(titled_item(2, "S-2", Status::Done, None, Some(3))),
+            branched(titled_item(3, "S-3", Status::Done, None, Some(3))),
         ];
         let mut working = titled_item(4, "S-4", Status::InProgress, None, Some(2));
         working.sprint_id = None;
@@ -1802,7 +1861,14 @@ mod tests {
             (2, cycle("2026-12-01T09:00:00Z", "2026-12-01T10:20:00Z")),
             (3, cycle("2026-12-01T09:05:00Z", "2026-12-01T11:00:00Z")),
         ]);
-        let report = flow_report_of(&items, &events, &cycles, &all_items, &BTreeMap::new());
+        let report = flow_report_of(
+            &items,
+            &events,
+            &cycles,
+            &all_items,
+            &BTreeMap::new(),
+            &HashMap::new(),
+        );
         assert_eq!(
             report.merge_capacity,
             MergeCapacity {
@@ -1832,7 +1898,14 @@ mod tests {
                 None,
             )],
         )]);
-        let report = flow_report_of(&items, &events, &HashMap::new(), &items, &BTreeMap::new());
+        let report = flow_report_of(
+            &items,
+            &events,
+            &HashMap::new(),
+            &items,
+            &BTreeMap::new(),
+            &HashMap::new(),
+        );
         assert!(report.items.is_empty());
         assert_eq!(report.summary.completed, 0);
         for stats in [
@@ -1950,7 +2023,14 @@ mod tests {
             (1, cycle("2026-12-01T09:00:00Z", "2026-12-01T10:00:00Z")),
             (3, cycle("2026-12-01T09:00:00Z", "2026-12-01T10:00:00Z")),
         ]);
-        let report = flow_report_of(&items, &events, &cycles, &items, &BTreeMap::new());
+        let report = flow_report_of(
+            &items,
+            &events,
+            &cycles,
+            &items,
+            &BTreeMap::new(),
+            &HashMap::new(),
+        );
         let item = |key: &str| {
             report
                 .items
@@ -1973,5 +2053,500 @@ mod tests {
         assert_eq!(without_merge.review_minutes, Some(15));
         assert_eq!(without_merge.merge_minutes, None);
         assert_eq!(without_merge.total_minutes, Some(60));
+    }
+    fn merge_events(done: &str, queued: Option<&str>, requested: Option<&str>) -> Vec<ItemEvent> {
+        let mut events = vec![
+            event(
+                1,
+                "2026-12-01T09:00:00Z",
+                "moved",
+                Some(Status::Ready),
+                Some(Status::InProgress),
+                None,
+            ),
+            event(
+                2,
+                "2026-12-01T09:10:00Z",
+                "moved",
+                Some(Status::InProgress),
+                Some(Status::Review),
+                None,
+            ),
+            event(
+                3,
+                "2026-12-01T09:10:00Z",
+                "completion_reported",
+                None,
+                None,
+                None,
+            ),
+            event(
+                4,
+                "2026-12-01T09:20:00Z",
+                "review_approved",
+                None,
+                None,
+                None,
+            ),
+        ];
+        if let Some(queued) = queued {
+            events.push(event(
+                5,
+                queued,
+                "finalize_queued",
+                Some(Status::Review),
+                Some(Status::Review),
+                Some("1 ahead"),
+            ));
+        }
+        if let Some(requested) = requested {
+            events.push(event(6, requested, "finalize_requested", None, None, None));
+        }
+        events.push(event(
+            7,
+            done,
+            "finalized",
+            Some(Status::Review),
+            Some(Status::Done),
+            None,
+        ));
+        events
+    }
+
+    /// The average concurrency uses seconds, so sub-minute gaps keep their weight.
+    #[test]
+    fn flow_report_weights_gaps_in_seconds() {
+        for (gap, expected_rate) in [(90i64, 40.0), (45, 80.0)] {
+            let start: Timestamp = "2026-12-01T09:00:00Z".parse().unwrap();
+            let first_done: Timestamp = "2026-12-01T10:00:00Z".parse().unwrap();
+            let second_done = first_done + SignedDuration::from_secs(gap);
+            let stamp = |at: Timestamp| at.strftime("%Y-%m-%dT%H:%M:%SZ").to_string();
+            let items = vec![
+                branched(titled_item(1, "S-1", Status::Done, None, Some(3))),
+                branched(titled_item(2, "S-2", Status::Done, None, Some(3))),
+                titled_item(3, "S-3", Status::InProgress, None, Some(2)),
+                titled_item(4, "S-4", Status::InProgress, None, Some(2)),
+            ];
+            let events = HashMap::from([
+                (
+                    1,
+                    merge_events(&stamp(first_done), None, Some("2026-12-01T09:25:00Z")),
+                ),
+                (
+                    2,
+                    merge_events(
+                        &stamp(second_done),
+                        Some("2026-12-01T09:50:00Z"),
+                        Some("2026-12-01T10:00:05Z"),
+                    ),
+                ),
+                (
+                    3,
+                    vec![event(
+                        31,
+                        "2026-12-01T09:30:00Z",
+                        "moved",
+                        Some(Status::Ready),
+                        Some(Status::InProgress),
+                        None,
+                    )],
+                ),
+                (
+                    4,
+                    vec![event(
+                        41,
+                        "2026-12-01T09:30:00Z",
+                        "moved",
+                        Some(Status::Ready),
+                        Some(Status::InProgress),
+                        None,
+                    )],
+                ),
+            ]);
+            let cycles = HashMap::from([
+                (
+                    1,
+                    CycleTime {
+                        started_at: start,
+                        finished_at: first_done,
+                    },
+                ),
+                (
+                    2,
+                    CycleTime {
+                        started_at: start,
+                        finished_at: second_done,
+                    },
+                ),
+            ]);
+            let report = flow_report_of(
+                &items[..2],
+                &events,
+                &cycles,
+                &items,
+                &BTreeMap::new(),
+                &HashMap::new(),
+            );
+            let capacity = &report.merge_capacity;
+            assert_eq!(capacity.merges, 2, "{gap}");
+            assert_eq!(capacity.gaps, 1, "{gap}");
+            assert_eq!(
+                capacity.average_gap_minutes,
+                Some(round2(gap as f64 / 60.0)),
+                "{gap}"
+            );
+            assert_eq!(capacity.merges_per_hour, Some(expected_rate), "{gap}");
+            assert_eq!(capacity.average_in_progress, Some(2.0), "{gap}");
+        }
+    }
+
+    /// Gaps of different lengths are weighted by their own duration and overlap.
+    #[test]
+    fn flow_report_weights_overlapping_time() {
+        let items = vec![
+            branched(titled_item(1, "S-1", Status::Done, None, Some(3))),
+            branched(titled_item(2, "S-2", Status::Done, None, Some(3))),
+            branched(titled_item(3, "S-3", Status::Done, None, Some(3))),
+            titled_item(4, "S-4", Status::InProgress, None, Some(2)),
+            titled_item(5, "S-5", Status::InProgress, None, Some(2)),
+            titled_item(6, "S-6", Status::InProgress, None, Some(2)),
+            titled_item(7, "S-7", Status::InProgress, None, Some(2)),
+        ];
+        let events = HashMap::from([
+            (
+                1,
+                merge_events("2026-12-01T10:00:00Z", None, Some("2026-12-01T09:25:00Z")),
+            ),
+            (
+                2,
+                merge_events(
+                    "2026-12-01T10:00:30Z",
+                    Some("2026-12-01T09:50:00Z"),
+                    Some("2026-12-01T10:00:05Z"),
+                ),
+            ),
+            (
+                3,
+                merge_events(
+                    "2026-12-01T10:02:00Z",
+                    Some("2026-12-01T10:00:10Z"),
+                    Some("2026-12-01T10:00:35Z"),
+                ),
+            ),
+            (
+                4,
+                vec![event(
+                    41,
+                    "2026-12-01T09:50:00Z",
+                    "moved",
+                    Some(Status::Ready),
+                    Some(Status::InProgress),
+                    None,
+                )],
+            ),
+            (
+                5,
+                vec![event(
+                    51,
+                    "2026-12-01T09:50:00Z",
+                    "moved",
+                    Some(Status::Ready),
+                    Some(Status::InProgress),
+                    None,
+                )],
+            ),
+            (
+                6,
+                vec![event(
+                    61,
+                    "2026-12-01T10:00:30Z",
+                    "moved",
+                    Some(Status::Ready),
+                    Some(Status::InProgress),
+                    None,
+                )],
+            ),
+            (
+                7,
+                vec![event(
+                    71,
+                    "2026-12-01T10:00:30Z",
+                    "moved",
+                    Some(Status::Ready),
+                    Some(Status::InProgress),
+                    None,
+                )],
+            ),
+        ]);
+        let started = "2026-12-01T09:00:00Z".parse().unwrap();
+        let cycles = HashMap::from([
+            (
+                1,
+                CycleTime {
+                    started_at: started,
+                    finished_at: "2026-12-01T10:00:00Z".parse().unwrap(),
+                },
+            ),
+            (
+                2,
+                CycleTime {
+                    started_at: started,
+                    finished_at: "2026-12-01T10:00:30Z".parse().unwrap(),
+                },
+            ),
+            (
+                3,
+                CycleTime {
+                    started_at: started,
+                    finished_at: "2026-12-01T10:02:00Z".parse().unwrap(),
+                },
+            ),
+        ]);
+        let report = flow_report_of(
+            &items[..3],
+            &events,
+            &cycles,
+            &items,
+            &BTreeMap::new(),
+            &HashMap::new(),
+        );
+        let capacity = &report.merge_capacity;
+        assert_eq!(capacity.gaps, 2);
+        assert_eq!(capacity.average_gap_minutes, Some(1.0));
+        assert_eq!(capacity.merges_per_hour, Some(60.0));
+        // 30 s with 2 items, then 90 s with 4 items: (60 + 360) / 120 = 3.5.
+        assert_eq!(capacity.average_in_progress, Some(3.5));
+    }
+
+    #[test]
+    fn flow_report_excludes_cancelled_and_branchless_finalizes() {
+        let items = vec![
+            branched(titled_item(1, "S-1", Status::Done, None, Some(3))),
+            branched(titled_item(2, "S-2", Status::Done, None, Some(3))),
+            titled_item(3, "S-3", Status::Done, None, Some(2)),
+        ];
+        let events = HashMap::from([
+            (
+                1,
+                merge_events("2026-12-01T10:00:00Z", None, Some("2026-12-01T09:25:00Z")),
+            ),
+            (
+                2,
+                vec![
+                    event(
+                        11,
+                        "2026-12-01T09:00:00Z",
+                        "moved",
+                        Some(Status::Ready),
+                        Some(Status::InProgress),
+                        None,
+                    ),
+                    event(
+                        12,
+                        "2026-12-01T09:10:00Z",
+                        "moved",
+                        Some(Status::InProgress),
+                        Some(Status::Review),
+                        None,
+                    ),
+                    event(
+                        13,
+                        "2026-12-01T09:10:00Z",
+                        "completion_reported",
+                        None,
+                        None,
+                        None,
+                    ),
+                    event(
+                        14,
+                        "2026-12-01T09:20:00Z",
+                        "review_approved",
+                        None,
+                        None,
+                        None,
+                    ),
+                    event(
+                        15,
+                        "2026-12-01T09:50:00Z",
+                        "finalize_queued",
+                        Some(Status::Review),
+                        Some(Status::Review),
+                        Some("1 ahead"),
+                    ),
+                    event(
+                        16,
+                        "2026-12-01T09:55:00Z",
+                        "finalize_cancelled",
+                        Some(Status::Review),
+                        Some(Status::Review),
+                        Some("reported again"),
+                    ),
+                    event(
+                        17,
+                        "2026-12-01T10:20:00Z",
+                        "moved",
+                        Some(Status::Review),
+                        Some(Status::Done),
+                        None,
+                    ),
+                ],
+            ),
+            (
+                3,
+                vec![
+                    event(
+                        21,
+                        "2026-12-01T09:00:00Z",
+                        "moved",
+                        Some(Status::Ready),
+                        Some(Status::InProgress),
+                        None,
+                    ),
+                    event(
+                        22,
+                        "2026-12-01T09:10:00Z",
+                        "moved",
+                        Some(Status::InProgress),
+                        Some(Status::Review),
+                        None,
+                    ),
+                    event(
+                        23,
+                        "2026-12-01T09:10:00Z",
+                        "completion_reported",
+                        None,
+                        None,
+                        None,
+                    ),
+                    event(
+                        24,
+                        "2026-12-01T09:20:00Z",
+                        "review_approved",
+                        None,
+                        None,
+                        None,
+                    ),
+                    event(
+                        25,
+                        "2026-12-01T09:55:00Z",
+                        "finalize_requested",
+                        None,
+                        None,
+                        None,
+                    ),
+                    event(
+                        26,
+                        "2026-12-01T10:10:00Z",
+                        "finalized",
+                        Some(Status::Review),
+                        Some(Status::Done),
+                        None,
+                    ),
+                ],
+            ),
+        ]);
+        let started = "2026-12-01T09:00:00Z".parse().unwrap();
+        let cycles = HashMap::from([
+            (
+                1,
+                CycleTime {
+                    started_at: started,
+                    finished_at: "2026-12-01T10:00:00Z".parse().unwrap(),
+                },
+            ),
+            (
+                2,
+                CycleTime {
+                    started_at: started,
+                    finished_at: "2026-12-01T10:20:00Z".parse().unwrap(),
+                },
+            ),
+            (
+                3,
+                CycleTime {
+                    started_at: started,
+                    finished_at: "2026-12-01T10:10:00Z".parse().unwrap(),
+                },
+            ),
+        ]);
+        let report = flow_report_of(
+            &items,
+            &events,
+            &cycles,
+            &items,
+            &BTreeMap::new(),
+            &HashMap::new(),
+        );
+        let item = |key: &str| {
+            report
+                .items
+                .iter()
+                .find(|item| item.key == key)
+                .unwrap_or_else(|| panic!("{key}"))
+        };
+        assert_eq!(item("S-1").merge_minutes, Some(40));
+        assert_eq!(item("S-2").merge_minutes, None);
+        assert_eq!(item("S-3").merge_minutes, None);
+        assert_eq!(report.summary.merge.count, 1);
+        assert_eq!(report.summary.merge.longest_key.as_deref(), Some("S-1"));
+        assert_eq!(
+            report.merge_capacity,
+            MergeCapacity {
+                merges: 1,
+                gaps: 0,
+                average_gap_minutes: None,
+                merges_per_hour: None,
+                average_in_progress: None,
+            }
+        );
+    }
+
+    #[test]
+    fn flow_report_uses_the_recorded_finalize_round() {
+        let items = vec![
+            branched(titled_item(1, "S-1", Status::Done, None, Some(3))),
+            titled_item(2, "S-2", Status::Done, None, Some(3)),
+        ];
+        let events = HashMap::from([
+            (
+                1,
+                merge_events("2026-12-01T10:00:00Z", None, Some("2026-12-01T09:50:00Z")),
+            ),
+            (
+                2,
+                merge_events("2026-12-01T10:10:00Z", None, Some("2026-12-01T09:55:00Z")),
+            ),
+        ]);
+        let cycles = HashMap::from([
+            (
+                1,
+                CycleTime {
+                    started_at: "2026-12-01T09:00:00Z".parse().unwrap(),
+                    finished_at: "2026-12-01T10:00:00Z".parse().unwrap(),
+                },
+            ),
+            (
+                2,
+                CycleTime {
+                    started_at: "2026-12-01T09:00:00Z".parse().unwrap(),
+                    finished_at: "2026-12-01T10:10:00Z".parse().unwrap(),
+                },
+            ),
+        ]);
+        let merged = HashMap::from([(1, false), (2, true)]);
+        let report = flow_report_of(&items, &events, &cycles, &items, &BTreeMap::new(), &merged);
+        let item = |key: &str| {
+            report
+                .items
+                .iter()
+                .find(|item| item.key == key)
+                .unwrap_or_else(|| panic!("{key}"))
+        };
+        assert_eq!(item("S-1").merge_minutes, None, "the round merged nothing");
+        assert_eq!(item("S-2").merge_minutes, Some(50));
+        assert_eq!(report.summary.merge.count, 1);
+        assert_eq!(report.summary.merge.longest_key.as_deref(), Some("S-2"));
+        assert_eq!(report.merge_capacity.merges, 1);
+        assert_eq!(report.merge_capacity.gaps, 0);
     }
 }

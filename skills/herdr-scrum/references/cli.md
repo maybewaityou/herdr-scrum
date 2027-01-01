@@ -1347,10 +1347,12 @@ and summaries follow the rules of `report flow` in `docs/reports.md`.
 `merge_capacity` measures consecutive merges of the sprint's items for which the later item was
 already waiting in the Merge Queue when the earlier one completed: `gaps` such pairs,
 `average_gap_minutes`, `merges_per_hour` (gaps per hour of those gaps) and
-`average_in_progress`, the average number of items In Progress during those gaps. The values
-are `null` when there is no such pair (`gaps` is `0`); `merges` is the number of completed items
-that went through the merge step. `report flow` also accepts `--out FILE`; without `--json` it
-prints Markdown.
+`average_in_progress`, the average number of items In Progress during those gaps, weighted by
+their actual overlap in seconds. The values are `null` when there is no such pair (`gaps` is
+`0`); `merges` is the number of completed items whose Finalizer actually merged a branch. An
+item whose merge was cancelled and was then moved to Done, or whose Finalizer only cleaned up
+without a branch, has no merge stage and does not count as a merge. `report flow` also accepts
+`--out FILE`; without `--json` it prints Markdown.
 
 ### `standup --json` shape
 

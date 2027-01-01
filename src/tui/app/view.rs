@@ -287,6 +287,7 @@ pub struct CfdView {
 pub struct FlowView {
     pub sprint: Sprint,
     pub report: FlowReport,
+    pub scroll: Cell<u16>,
 }
 
 /// Grouping dimension for the swimlane overlay.

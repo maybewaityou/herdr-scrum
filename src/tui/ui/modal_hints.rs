@@ -77,7 +77,8 @@ pub(super) fn modal_hints(view: &BoardView, modal: Modal, scrolls: bool) -> (Vec
             (keys, CLOSE)
         }
         Modal::Help => (vec![SCROLL], (close_help.as_str(), "Close")),
-        Modal::Burndown | Modal::Cfd | Modal::Flow => (Vec::new(), close_q),
+        Modal::Burndown | Modal::Cfd => (Vec::new(), close_q),
+        Modal::Flow => (vec![SCROLL], close_q),
         Modal::Swimlane => (vec![("g", "Change grouping")], close_q),
         Modal::SprintReview => sprint_review_keys(view, &quit_esc, &no_esc),
         Modal::Retro => retro_keys(view, &quit_esc, &no_esc),
@@ -493,6 +494,7 @@ pub(super) mod tests {
                         machines: Vec::new(),
                         merge_capacity: Default::default(),
                     },
+                    scroll: Default::default(),
                 });
                 "q/Esc Close"
             }

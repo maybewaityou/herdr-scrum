@@ -319,7 +319,7 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal, area: Rect) -> 
         }
         Modal::Flow => {
             if let Some(flow) = &view.flow {
-                draw_flow(frame, flow, area);
+                return draw_flow(frame, flow, area);
             }
         }
         Modal::Swimlane => {

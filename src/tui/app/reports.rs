@@ -108,7 +108,11 @@ impl App {
             &self.view.machine_aliases,
         ) {
             Ok(report) => {
-                self.view.flow = Some(FlowView { sprint, report });
+                self.view.flow = Some(FlowView {
+                    sprint,
+                    report,
+                    scroll: Default::default(),
+                });
             }
             Err(error) => self.view.error(status_text!("flow: {}", error)),
         }

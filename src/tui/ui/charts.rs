@@ -12,7 +12,7 @@ use ratatui::widgets::{Block, BorderType, Borders, Fill, Paragraph};
 use super::i18n::{WORDING, fill, tr};
 use super::theme::{muted_border, muted_text, status_color, text};
 use super::wrap::wrapped;
-use super::{centered_rect, clear_popup, fit_count, fit_line, padded};
+use super::{centered_rect, clear_popup, fit_count, fit_line, keep_in_range, max_scroll, padded};
 use crate::domain::{CfdPoint, Item, SprintSnapshot, SprintState, Status};
 use crate::service::flow::{self, FlowStageStats};
 use crate::tui::app::{BoardView, BurndownView, CfdView, FlowView, SwimlaneGroup, SwimlaneView};
@@ -683,7 +683,7 @@ fn band_heights(tops: &Bands<u32>, max: u32, rows: u16) -> Bands<u16> {
     heights
 }
 
-pub(super) fn draw_flow(frame: &mut Frame, flow_view: &FlowView, area: Rect) {
+pub(super) fn draw_flow(frame: &mut Frame, flow_view: &FlowView, area: Rect) -> bool {
     let popup = centered_rect(90, 80, area);
     clear_popup(frame, popup);
     let block = Block::default()
@@ -693,7 +693,7 @@ pub(super) fn draw_flow(frame: &mut Frame, flow_view: &FlowView, area: Rect) {
     let inner = block.inner(popup);
     frame.render_widget(block, popup);
     if inner.height < 4 {
-        return;
+        return false;
     }
     let [header, body] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(inner);
     frame.render_widget(
@@ -707,49 +707,46 @@ pub(super) fn draw_flow(frame: &mut Frame, flow_view: &FlowView, area: Rect) {
     );
 
     let report = &flow_view.report;
+    let widths = [17, 14, 14, 20];
     let mut lines: Vec<Line<'static>> = Vec::new();
-    lines.push(flow_row(
-        &[
-            tr("Stage").to_string(),
-            tr("Median").to_string(),
-            tr("Average").to_string(),
-            tr("Longest").to_string(),
-        ],
-        &[20, 12, 12, 22],
-    ));
-    for (label, stats) in [
-        ("Development", &report.summary.development),
-        ("Review & rework", &report.summary.review),
-        ("Merge & queue", &report.summary.merge),
-        ("Total", &report.summary.total),
-    ] {
-        lines.push(flow_row(
+    let stage_header = || {
+        flow_row(
             &[
-                tr(label).to_string(),
-                flow_minutes(stats.median_minutes),
-                flow_minutes(stats.average_minutes),
-                flow_longest(stats),
+                tr("Stage").to_string(),
+                tr("Median").to_string(),
+                tr("Average").to_string(),
+                tr("Longest").to_string(),
             ],
-            &[20, 12, 12, 22],
-        ));
-    }
+            &widths,
+        )
+    };
+    let stage_rows = |stats: &crate::service::flow::FlowSummary| {
+        [
+            ("Development", &stats.development),
+            ("Review & rework", &stats.review),
+            ("Merge & queue", &stats.merge),
+            ("Total", &stats.total),
+        ]
+        .map(|(label, stats)| {
+            flow_row(
+                &[
+                    tr(label).to_string(),
+                    flow_minutes(stats.median_minutes),
+                    flow_minutes(stats.average_minutes),
+                    flow_longest(stats),
+                ],
+                &widths,
+            )
+        })
+    };
+    lines.push(stage_header());
+    lines.extend(stage_rows(&report.summary));
 
     lines.push(Line::from(""));
     lines.push(Line::from(tr("By machine")));
     if report.machines.is_empty() {
         lines.push(Line::from(tr("No completed items.")));
     } else {
-        lines.push(flow_row(
-            &[
-                tr("Machine").to_string(),
-                tr("Done").to_string(),
-                tr("Dev").to_string(),
-                tr("Review").to_string(),
-                tr("Merge").to_string(),
-                tr("Total").to_string(),
-            ],
-            &[14, 5, 11, 11, 11, 11],
-        ));
         for machine in &report.machines {
             let summary = &machine.summary;
             let name = machine
@@ -757,17 +754,13 @@ pub(super) fn draw_flow(frame: &mut Frame, flow_view: &FlowView, area: Rect) {
                 .clone()
                 .or_else(|| machine.machine.clone())
                 .unwrap_or_else(|| "-".to_string());
-            lines.push(flow_row(
-                &[
-                    name,
-                    summary.completed.to_string(),
-                    flow_minutes(summary.development.average_minutes),
-                    flow_minutes(summary.review.average_minutes),
-                    flow_minutes(summary.merge.average_minutes),
-                    flow_minutes(summary.total.average_minutes),
-                ],
-                &[14, 5, 11, 11, 11, 11],
-            ));
+            let heading = fill(
+                "Machine: {} · Done: {}",
+                &[name, summary.completed.to_string()],
+            );
+            lines.push(fit_line(Line::from(heading), usize::from(body.width)));
+            lines.push(stage_header());
+            lines.extend(stage_rows(summary));
         }
     }
 
@@ -798,7 +791,11 @@ pub(super) fn draw_flow(frame: &mut Frame, flow_view: &FlowView, area: Rect) {
             .map(|count| format!("{count:.1}"))
             .unwrap_or_else(|| "-".to_string())],
     )));
-    frame.render_widget(Paragraph::new(lines), body);
+
+    let max_scroll = max_scroll(&lines, body.height);
+    let offset = keep_in_range(&flow_view.scroll, max_scroll);
+    frame.render_widget(Paragraph::new(lines).scroll((offset, 0)), body);
+    max_scroll > 0
 }
 
 fn flow_minutes(minutes: Option<i64>) -> String {
@@ -822,7 +819,7 @@ fn flow_row(cells: &[String], widths: &[usize]) -> Line<'static> {
     let row = cells
         .iter()
         .zip(widths)
-        .map(|(cell, width)| padded(cell, *width))
+        .map(|(cell, width)| fit_width(cell, *width))
         .collect::<Vec<_>>()
         .join(" ");
     Line::from(row)
@@ -1712,15 +1709,23 @@ mod tests {
             machine_alias: Some("M6 主机".to_string()),
             points: Some(3),
         };
+        let machine_summary = FlowSummary {
+            completed: 2,
+            development: flow_stats(2, Some(45), "S-2"),
+            review: flow_stats(1, Some(25), "S-2"),
+            merge: flow_stats(1, Some(35), "S-2"),
+            total: flow_stats(2, Some(75), "S-2"),
+        };
         FlowView {
             sprint: burndown_sprint(),
+            scroll: Default::default(),
             report: FlowReport {
                 items: vec![item],
-                summary: summary.clone(),
+                summary,
                 machines: vec![FlowMachine {
                     machine: Some("mini".to_string()),
                     machine_alias: Some("M6 主机".to_string()),
-                    summary,
+                    summary: machine_summary,
                 }],
                 merge_capacity: MergeCapacity {
                     merges: 2,
@@ -1736,24 +1741,59 @@ mod tests {
     #[test]
     fn renders_flow_summary_by_machine_and_capacity() {
         let flow = flow_sample();
-        for (width, height) in [(80, 24), (120, 40)] {
-            let cells = screen_cells(width, height, |frame| draw_flow(frame, &flow, frame.area()));
-            let text: String = cells
-                .iter()
-                .map(|row| row.concat())
-                .collect::<Vec<_>>()
-                .join("\n");
-            assert!(text.contains("Flow · sprint-1"), "{text}");
-            assert!(text.contains("Stage"), "{text}");
-            assert!(text.contains("Development"), "{text}");
-            assert!(text.contains("1h 0m"), "{text}");
-            assert!(text.contains("M6 主机"), "{text}");
-            assert!(text.contains("Average gap (1 gap(s)): 30m"), "{text}");
-            assert!(text.contains("Merges per hour: 2.0"), "{text}");
-            assert!(text.contains("Average items in progress: 1.5"), "{text}");
-        }
+        let big = screen_cells(120, 40, |frame| {
+            draw_flow(frame, &flow, frame.area());
+        });
+        let text: String = big
+            .iter()
+            .map(|row| row.concat())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(text.contains("Flow · sprint-1"), "{text}");
+        assert!(text.contains("Stage"), "{text}");
+        assert!(text.contains("Development"), "{text}");
+        assert!(text.contains("1h 0m"), "{text}");
+        assert!(text.contains("Machine: M6 主机 · Done: 2"), "{text}");
+        assert!(text.contains("45m"), "{text}");
+        assert!(text.contains("35m (S-2)"), "{text}");
+        assert!(text.contains("Average gap (1 gap(s)): 30m"), "{text}");
+        assert!(text.contains("Merges per hour: 2.0"), "{text}");
+        assert!(text.contains("Average items in progress: 1.5"), "{text}");
+
+        // In a small window the summary and the machine stats are at the top, and the
+        // merge capacity is reached by scrolling.
+        let small = flow_sample();
+        let top = screen_cells(80, 24, |frame| {
+            assert!(draw_flow(frame, &small, frame.area()));
+        });
+        let top: String = top
+            .iter()
+            .map(|row| row.concat())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(top.contains("Development"), "{top}");
+        assert!(top.contains("Machine: M6 主机 · Done: 2"), "{top}");
+        assert!(top.contains("45m"), "{top}");
+        small.scroll.set(u16::MAX);
+        let bottom = screen_cells(80, 24, |frame| {
+            draw_flow(frame, &small, frame.area());
+        });
+        let bottom: String = bottom
+            .iter()
+            .map(|row| row.concat())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(bottom.contains("Average gap (1 gap(s)): 30m"), "{bottom}");
+        assert!(bottom.contains("Merges per hour: 2.0"), "{bottom}");
+        assert!(
+            bottom.contains("Average items in progress: 1.5"),
+            "{bottom}"
+        );
+
         for (width, height) in [(20, 8), (40, 12), (60, 20)] {
-            screen_cells(width, height, |frame| draw_flow(frame, &flow, frame.area()));
+            screen_cells(width, height, |frame| {
+                draw_flow(frame, &flow, frame.area());
+            });
         }
     }
 
@@ -1761,6 +1801,7 @@ mod tests {
     fn renders_an_empty_flow_report() {
         let flow = FlowView {
             sprint: burndown_sprint(),
+            scroll: Default::default(),
             report: FlowReport {
                 items: Vec::new(),
                 summary: FlowSummary::default(),
@@ -1768,7 +1809,9 @@ mod tests {
                 merge_capacity: MergeCapacity::default(),
             },
         };
-        let cells = screen_cells(80, 24, |frame| draw_flow(frame, &flow, frame.area()));
+        let cells = screen_cells(80, 24, |frame| {
+            draw_flow(frame, &flow, frame.area());
+        });
         let text: String = cells
             .iter()
             .map(|row| row.concat())
