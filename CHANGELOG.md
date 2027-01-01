@@ -86,6 +86,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- When an agent is Waiting for Approval, the details, the history and the status line name the
+  keys bound in `[keys]` for `focus` and `start`, `rework`, `review` or `done`, and name an
+  action without a key as `no key`; notes stored before still show the keys of today. The
+  command line, tab transcripts and notifications have no keys and name the commands, such as
+  `item focus S-1` and `item review start S-1`, instead of the default keys.
 - When Herdr had been told to create worktrees in another directory and the worktree of an
   item whose path the board had recorded was removed, `item check` and accepting gave `herdr
   worktree create`, which created it at the new directory, and the next refusal only then moved

@@ -592,9 +592,9 @@ pub(super) fn print_notices(notices: &[Notice], label: Option<&str>, json: bool)
     let prefix = prefix(label);
     for notice in notices {
         if json {
-            eprintln!("{prefix}{notice}");
+            eprintln!("{prefix}{}", notice.command_text());
         } else {
-            println!("{prefix}{notice}");
+            println!("{prefix}{}", notice.command_text());
         }
     }
 }

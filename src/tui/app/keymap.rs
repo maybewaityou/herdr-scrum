@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use crate::config::Config;
-use crate::domain::Message;
+use crate::domain::{Assignment, Message};
 use crate::tui::ui::fill;
 
 /// Configurable single-character board actions.
@@ -60,6 +60,17 @@ pub enum KeyAction {
 }
 
 impl KeyAction {
+    /// The action that starts an agent again that waits before it takes the work of
+    /// `assignment`.
+    pub fn for_assignment(assignment: Assignment) -> Self {
+        match assignment {
+            Assignment::Start => Self::Start,
+            Assignment::Rework => Self::Rework,
+            Assignment::Review => Self::Review,
+            Assignment::Finalize => Self::Done,
+        }
+    }
+
     /// Whether the board of another Machine has this too: it changes nothing but what is on
     /// the screen here, or the settings of this computer.
     pub fn only_shows(self) -> bool {
@@ -494,6 +505,24 @@ impl Keymap {
     pub fn label(&self, action: KeyAction) -> String {
         let key = self.key(action);
         key.unwrap_or_else(|| fill("`{}` (no key)", &[Self::name(action)]))
+    }
+
+    /// How a sentence names a key: in backticks when the action has one, and as
+    /// [`Self::label`] names the action when it has none.
+    pub fn named(&self, action: KeyAction) -> String {
+        match self.key(action) {
+            Some(key) => format!("`{key}`"),
+            None => self.label(action),
+        }
+    }
+
+    /// The keys that a waiting sentence names: the one that answers the agent and the one
+    /// that starts it again, as [`Self::named`] names them.
+    pub fn waiting_keys(&self, assignment: Assignment) -> (String, String) {
+        (
+            self.named(KeyAction::Focus),
+            self.named(KeyAction::for_assignment(assignment)),
+        )
     }
 
     fn set(&mut self, action: KeyAction, character: char) {

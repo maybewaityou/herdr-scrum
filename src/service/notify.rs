@@ -86,7 +86,10 @@ fn try_announce(
         if !store.claim_announcement(event.id)? {
             continue;
         }
-        let body = format!("{} needs you: {reason}", event.key);
+        let body = crate::domain::Waiting::commands_in(
+            &format!("{} needs you: {reason}", event.key),
+            &event.key,
+        );
         if let Err(error) = notify(&config.notifications, &title, &body) {
             warnings.push(own_warnings::notification_failed(&error));
             if undelivered == Undelivered::LeaveToSync {
@@ -108,7 +111,10 @@ fn try_announce(
         let reason = waiting
             .wait
             .reason_with(|name| config.display_name(name).to_string());
-        let body = format!("{} needs you: {}", waiting.key, reason);
+        let body = crate::domain::Waiting::commands_in(
+            &format!("{} needs you: {}", waiting.key, reason),
+            &waiting.key,
+        );
         if let Err(error) = notify(&config.notifications, &title, &body) {
             warnings.push(own_warnings::notification_failed(&error));
             if undelivered == Undelivered::LeaveToSync {
