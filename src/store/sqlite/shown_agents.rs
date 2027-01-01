@@ -16,7 +16,7 @@
 //!
 //! The Main Machine itself never reads them: it asks its Herdr.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use jiff::Timestamp;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -277,13 +277,28 @@ impl Store {
     /// Have the next copy of a board say how many runs of checks are before each acceptance
     /// that waits in the Check Queue, if it has changed long enough ago. Those that no longer
     /// wait are forgotten at once.
+    ///
+    /// The Check Queue holds the acceptances of all boards. Only those of this board are
+    /// written, and rows that an earlier version wrote for a board that is not shared any more
+    /// are cleared. A row of another board that is shared still belongs to it.
     pub fn show_acceptances(
         &mut self,
         board_id: i64,
         ahead: &[(i64, u32)],
         now: Timestamp,
     ) -> Result<(), StoreError> {
-        let desired: HashMap<i64, u32> = ahead.iter().copied().collect();
+        let on_board: HashSet<i64> = {
+            let mut stmt = self
+                .conn
+                .prepare_cached("SELECT id FROM item WHERE board_id = ?1")?;
+            let rows = stmt.query_map([board_id], |row| row.get(0))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        let desired: HashMap<i64, u32> = ahead
+            .iter()
+            .copied()
+            .filter(|(item_id, _)| on_board.contains(item_id))
+            .collect();
         let existing: HashMap<i64, (u32, String)> = {
             let mut stmt = self.conn.prepare_cached(
                 "SELECT a.item_id, a.ahead, a.at FROM shown_acceptance a
@@ -294,6 +309,16 @@ impl Store {
             })?;
             rows.collect::<rusqlite::Result<_>>()?
         };
+        let stale: HashSet<i64> = {
+            let mut stmt = self.conn.prepare_cached(
+                "SELECT a.item_id FROM shown_acceptance a
+                 JOIN item i ON i.id = a.item_id
+                 WHERE i.board_id <> ?1
+                   AND i.board_id NOT IN (SELECT board_id FROM shared_board)",
+            )?;
+            let rows = stmt.query_map([board_id], |row| row.get(0))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
         let mut changes = Vec::new();
         for (&item_id, &ahead) in &desired {
             match existing.get(&item_id) {
@@ -302,7 +327,7 @@ impl Store {
                 _ => changes.push((item_id, Some(ahead))),
             }
         }
-        for &item_id in existing.keys() {
+        for &item_id in existing.keys().chain(stale.iter()) {
             if !desired.contains_key(&item_id) {
                 changes.push((item_id, None));
             }
@@ -518,6 +543,73 @@ mod tests {
         assert_eq!(shown(&mut store, &board, 70), says("blocked"));
         // Nobody knows how long ago that was after the clock was set back.
         assert_eq!(told(&mut store, &board, Some("done"), -500), says("done"));
+    }
+
+    #[test]
+    fn acceptances_are_shown_only_for_the_board_they_are_about() {
+        let mut store = store();
+        let board = board(&mut store);
+        let other = store
+            .get_or_create_board("other", "Other", None)
+            .expect("a board");
+        let mine = store
+            .create_item(board.id, &new_item("mine", None), None)
+            .expect("an item");
+        let theirs = store
+            .create_item(other.id, &new_item("theirs", None), None)
+            .expect("an item");
+        let rows = |store: &Store| -> Vec<(i64, u32, String)> {
+            let mut stmt = store
+                .conn
+                .prepare("SELECT item_id, ahead, at FROM shown_acceptance ORDER BY item_id")
+                .expect("prepare");
+            let rows = stmt
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+                .expect("query");
+            rows.collect::<rusqlite::Result<_>>().expect("rows")
+        };
+
+        // An earlier version wrote the acceptances of every board while it showed this one.
+        store
+            .conn
+            .execute(
+                "INSERT INTO shown_acceptance (item_id, ahead, at) VALUES (?1, 1, ?2)",
+                params![theirs.id, at(0).to_string()],
+            )
+            .expect("a stale row");
+        store
+            .show_acceptances(board.id, &[(mine.id, 2), (theirs.id, 1)], at(10))
+            .expect("show");
+        assert_eq!(rows(&store), [(mine.id, 2, at(10).to_string())]);
+        assert_eq!(
+            store
+                .shown_acceptances(board.id)
+                .expect("shown")
+                .get(&theirs.id),
+            None
+        );
+
+        // Another board that is shared keeps its own row and is not written here.
+        store.share_board(other.id, "b_other").expect("share");
+        let other_row = (theirs.id, 3, at(20).to_string());
+        store
+            .conn
+            .execute(
+                "INSERT INTO shown_acceptance (item_id, ahead, at) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(item_id) DO UPDATE SET ahead = excluded.ahead, at = excluded.at",
+                params![other_row.0, other_row.1, other_row.2],
+            )
+            .expect("a row of the other board");
+        let before = store.own_writes();
+        store
+            .show_acceptances(board.id, &[(mine.id, 2), (theirs.id, 4)], at(30))
+            .expect("show");
+        assert_eq!(rows(&store), [(mine.id, 2, at(10).to_string()), other_row]);
+        assert_eq!(
+            store.own_writes(),
+            before,
+            "nothing of the other board changed"
+        );
     }
 
     /// There is another copy in any case, which would say that the agent of a blocked item works.
