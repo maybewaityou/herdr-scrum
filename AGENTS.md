@@ -75,6 +75,8 @@ Leave a command out if there is no module to name. Do not run all unit tests, th
 | TUI text | the Chinese translation in `src/tui/ui/i18n.rs` |
 | Agent briefs | both the English and the Chinese version |
 
+`CHANGELOG.md` is merged with `merge=union` (`.gitattributes`), so after a merge, look at the old entries you changed and check that none of them now appears twice.
+
 Each fact has one home among the pages for users. Change it there, and link to it from other pages instead of repeating it. Every page exists twice, as `NAME.md` in English and `NAME.zh-CN.md` in Chinese, with the same structure; change both.
 
 | When the change is about | Update |
