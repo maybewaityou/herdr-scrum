@@ -9,7 +9,7 @@ use super::sessions::has_ended;
 use super::start::{item_label, worktree_branch};
 use super::workspaces::{OPENING_LIMIT, hold_workspaces, repository_workspace};
 use crate::config::session_name;
-use crate::domain::dispatch::Dispatch;
+use crate::domain::dispatch::{Dispatch, ReceivedStep};
 use crate::domain::{
     AgentRole, Board, FinalizeState, Item, ItemFinalize, ItemReview, JoinedBoard, Message, Status,
 };
@@ -209,6 +209,10 @@ pub(super) struct Seat {
     workspace: Option<String>,
     /// The socket of the Herdr session they are in, if that is another one.
     pub(super) elsewhere: Option<String>,
+    /// The Main Machine has dispatched the item to this computer, and nobody has begun to start
+    /// its agent. Whoever is still there has worked on it before, or has waited for the human, and
+    /// will be closed.
+    pub(super) is_before_start: bool,
 }
 
 impl Seat {
@@ -226,6 +230,7 @@ impl Seat {
                 tab: finalize.tab_id,
                 workspace: finalize.workspace_id,
                 elsewhere: store.other_session_of_finalize(finalize.id)?,
+                is_before_start: false,
             });
         }
         let review = store.current_review(item.id)?;
@@ -236,16 +241,31 @@ impl Seat {
                 tab: review.reviewer_tab,
                 workspace: review.reviewer_workspace,
                 elsewhere: store.other_session_of_review(review.id)?,
+                is_before_start: false,
             });
         }
         if let Some(dispatch) = store.open_dispatch(item.id)? {
             return Err(away(item, dispatch).into());
+        }
+        let received = store.received_dispatch(item.id)?;
+        if received.is_some_and(|received| received.step == ReceivedStep::Waiting) {
+            // A link is from before: the new agent gets its own together with the next step.
+            let turn = store.queued_start(item)?;
+            let has_begun = turn.is_some_and(|turn| turn.is_starting());
+            return Ok(Self {
+                agent: None,
+                tab: None,
+                workspace: None,
+                elsewhere: None,
+                is_before_start: !has_begun || item.linked_to().is_some(),
+            });
         }
         Ok(Self {
             agent: item.agent_name.clone().or_else(|| item.pane_id.clone()),
             tab: item.tab_id.clone(),
             workspace: item.workspace_id.clone(),
             elsewhere: store.other_session_of_item(item.id)?,
+            is_before_start: false,
         })
     }
 
@@ -363,6 +383,7 @@ fn focus_on_copy(
         tab: item.tab_id.clone(),
         workspace: item.workspace_id.clone(),
         elsewhere: None,
+        is_before_start: false,
     };
     if !seat.is_empty() {
         return Err(Nowhere::AtMachine {
@@ -383,6 +404,10 @@ fn focus_here(
     item: &Item,
     mut seat: Seat,
 ) -> Result<Focused, FocusError> {
+    if seat.is_before_start {
+        let key = item.key.clone();
+        return Err(Nowhere::NotStarted { key }.into());
+    }
     // Nothing goes on before that one has an answer.
     let waiting = waiting_agent(herdr, board, item).and_then(|agent| agent.name);
     let mut ended = None;
@@ -529,7 +554,7 @@ mod tests {
     use std::path::PathBuf;
 
     use crate::config::TEST_HERDR_BIN;
-    use crate::domain::dispatch::{NewDispatch, StartPayload};
+    use crate::domain::dispatch::{DispatchEnd, NewDispatch, StartPayload};
     use crate::domain::{Incoming, ItemKind, Machine, NewItem};
     use crate::service::joined_boards::main_machine_link;
     use crate::store::{NewFinalize, NewJoin, NewReview};
@@ -742,13 +767,16 @@ mod tests {
                         .join("|")
                 }
             };
+            let agents_file = dir.path().join("agents.json");
+            fs::write(&agents_file, r#"{"result":{"agents":[]}}"#).expect("write agents");
+            let agents_path = agents_file.display();
             let log_path = log.display();
             let worktrees_path = worktrees_file.display();
             let script = format!(
                 r#"#!/bin/sh
 echo "$*" >> '{log_path}'
 case "$1 $2" in
-  "agent list") echo '{{"result":{{"agents":[]}}}}' ;;
+  "agent list") cat '{agents_path}' ;;
   "agent focus")
     case "$3" in
       {agents}) echo '{{"result":{{}}}}' ;;
@@ -779,6 +807,22 @@ esac
             TEST_HERDR_BIN.set(path.to_string_lossy().into_owned());
             let herdr = Herdr::new();
             (Self { _dir: dir, log }, herdr)
+        }
+
+        /// An agent with this name waits for the human before it takes its brief for `item`.
+        fn has_waiting(&self, name: &str, board: &Board, item: &str) {
+            let agents = serde_json::json!({ "result": { "agents": [{
+                "name": name, "pane_id": "w3:p1", "agent_status": "blocked",
+                "tokens": { "scrum_waiting": format!("{}/{item}", board.slug) },
+            }] } });
+            fs::write(self._dir.path().join("agents.json"), agents.to_string()).expect("write");
+        }
+
+        /// What was to get the focus.
+        fn focused(&self) -> Vec<String> {
+            let mut calls = self.calls();
+            calls.retain(|call| call.contains("focus"));
+            calls
         }
 
         fn calls(&self) -> Vec<String> {
@@ -1059,5 +1103,77 @@ esac
             "{:?}",
             fake.calls()
         );
+    }
+
+    /// The item was dispatched to this computer once more, and the agent from before is still at
+    /// work. It is closed as soon as the start gets to that, so nobody may be taken to it. The new
+    /// one can be shown as soon as it waits for the human, which is before it has a link.
+    #[test]
+    fn what_an_earlier_dispatch_has_left_is_not_the_agent_of_the_new_one() {
+        let mut pair = Pair::new();
+        let key = ready_item(&mut pair.mac, pair.mac_board.id, "again");
+        let first = dispatch(&mut pair.mac, pair.mac_board.id, &key, "mini");
+        receive(&mut pair.mini, &pair.joined, &first, &key);
+        let own = pair.joined.board_id;
+        pair.mini
+            .start_item_link(own, &key, "w2", "w2:p1", Some("w2:t1"), "earlier")
+            .expect("link here");
+        pair.mac
+            .in_one_transaction(|handling| {
+                handling.end_dispatch(&first.id, &DispatchEnd::Withdrawn)
+            })
+            .expect("end");
+        let second = dispatch(&mut pair.mac, pair.mac_board.id, &key, "mini");
+        receive(&mut pair.mini, &pair.joined, &second, &key);
+
+        let own_board = pair.mini.board_by_id(own).expect("look up");
+        let own_board = own_board.expect("the own board");
+        let item = |mini: &Store| {
+            let item = mini.get_item(own, &key).expect("look up");
+            item.expect("the item")
+        };
+        let received = pair.mini.received_dispatch(item(&pair.mini).id);
+        let received = received.expect("look up").expect("the second one");
+        assert_eq!(
+            (&received.id, received.step),
+            (&second.id, ReceivedStep::Waiting)
+        );
+        assert_eq!(item(&pair.mini).agent_name.as_deref(), Some("earlier"));
+
+        let branch = start_of(&key).branch;
+        let worktrees = format!(
+            r#"{{"result":{{"type":"worktree_list","worktrees":[
+                {{"path":"/tmp/wt","branch":"{branch}","open_workspace_id":"w2",
+                  "is_linked_worktree":true,"is_prunable":false}}]}}}}"#
+        );
+        let here = (&["earlier", "new"][..], &["w2:t1"][..], &["w2"][..]);
+        let (fake, herdr) = FakeHerdr::new(here.0, here.1, here.2, &worktrees);
+        let (mut copy, board) = pair.copy();
+        let on_its_way = Nowhere::OnItsWay {
+            key: key.clone(),
+            machine: "mini".to_string(),
+        };
+        let mut focus =
+            |pair: &mut Pair| focus_item(&mut copy, &herdr, &board, &key, Some(pair.here()));
+        let refused = nowhere(focus(&mut pair).expect_err("a link from before"));
+        assert_eq!(refused, on_its_way);
+        // One that has waited for the human since the first time is from before as well.
+        fake.has_waiting("earlier", &own_board, &key);
+        for is_linked in [true, false] {
+            if !is_linked {
+                pair.mini.unlink_item(own, &key).expect("unlink");
+            }
+            let refused = nowhere(focus(&mut pair).expect_err("nobody has begun to start it"));
+            assert_eq!(refused, on_its_way, "{is_linked}");
+        }
+        assert_eq!(fake.focused(), [""; 0]);
+
+        let turn = pair.mini.queued_start(&item(&pair.mini)).expect("look up");
+        let turn = turn.expect("it is in the queue").id;
+        assert!(pair.mini.claim_start(own, turn, None, 0).expect("claim"));
+        fake.has_waiting("new", &own_board, &key);
+        let focused = focus(&mut pair).expect("focus");
+        assert_eq!(focused.place, Place::Agent("new".to_string()));
+        assert_eq!(fake.focused(), ["agent focus new"]);
     }
 }

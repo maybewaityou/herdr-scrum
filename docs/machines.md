@@ -569,6 +569,12 @@ you have changed in the meantime is not touched. If a file cannot be put back ei
 says that it is not a change of yours, and gives the command that puts it aside with `git stash`.
 It also works when one of the files is already deleted in the index, and with spaces in their names.
 
+**If the disk has too little room,** no file in the checkout changes. The new files are tried out in
+`.git/objects` first, and those copies stay until the end, so for a while the files need room twice.
+The reason says which disk it is and how much the files still need there. It is tried again every
+minute, and the branch follows once there is room. This only matters for very large files, such as
+those of Git LFS.
+
 <a id="interrupted"></a>**If the process is killed while it writes the files,** or the computer goes
 off, the next attempt puts back what was written and then follows as usual. You need not do
 anything. Until then, Git may refuse to commit in that checkout, because `index.lock` exists.
@@ -576,6 +582,11 @@ anything. Until then, Git may refuse to commit in that checkout, because `index.
 - Files that you have changed after the interruption stay as they are. The reason names them,
   because they can also hold parts of the new version. Commit, stash or undo the changes, and the
   branch follows.
+- Files that you have deleted or emptied after it stay like that as well. Git itself removes a file
+  before it writes the new one, so a file that is missing or empty is put back only if that
+  certainly happened before the interruption. If it cannot be told, for example because something
+  else in the same directory has changed since then, the reason names the file, and
+  `git checkout -- <file>` brings it back.
 - If you have gone to another commit in the meantime, no old file is written there. The reason
   names what is left of the new version, except for files that you have changed since then: those
   stay as your uncommitted changes.
@@ -592,16 +603,22 @@ anything. Until then, Git may refuse to commit in that checkout, because `index.
 
 **If Git gets stuck** while the branch is locked for this, it is given up after 10 seconds.
 `hub follow` and `hub status` say so, and it is tried again a minute later. Git is then told to
-end. A Git that still holds a lock for the update gets up to 60 more seconds to remove its
-locks, because a busy computer may not get to that at once, and is killed only after that. If it
-has to be killed then, the locks it left are removed when Git confirmed that this update holds
-them: the lock on the branch, `HEAD.lock` of the checkout when it is on that branch, and in a
-repository whose references use reftable `reftable/tables.list.lock`, also in the Git directory
-of a linked worktree. Locks of another process stay. Should a lock of this update remain anyway,
-for example because Git was killed before it answered `prepare`, it can be removed once no Git
-is running: `HEAD.lock` in the Git directory of the checkout, the lock file of the branch under
-`refs/heads/`, or `reftable/tables.list.lock` in the common Git directory and in that of a
-linked worktree. The files are put back only if the branch is still where it was. If it has got
+end. If there are locks that it may hold, it gets up to 60 more seconds to remove them, because a
+busy computer may not get to that at once, and is killed only after that. If it has to be killed
+then, the locks it left are removed when Git confirmed that this update holds them: the lock on the
+branch, `HEAD.lock` of the checkout when it is on that branch, and in a repository whose references
+use reftable `reftable/tables.list.lock`, also in the Git directory of a linked worktree.
+
+**You need not remove any of these locks yourself,** also if Git was killed before it confirmed them
+or the computer went off at that moment. Which files Git is about to lock is in `scrum-follow-locks`
+in the common Git directory before it does so. The next attempt waits 10 seconds for what is left of
+them and then removes it. Locks of another process stay: those from before or from later, and a lock
+on the branch that is for another commit.
+
+**If Git fails to move the branch** after the files were written, they are put back only if the
+branch is still where it was. Git locks it again for that, so that nobody can move it in the
+meantime. This waits for 2 more seconds at most, and then the files are put back all the same. If
+the branch has got
 the new commits after all, the new files stay, also if you have already committed something on
 top of them. If the branch is anywhere else, they stay as well, and the reason says where it is
 and which commit the files are from.
@@ -831,8 +848,9 @@ name](#items-without-a-machine) with that.
   ```
 
 - The agent uses the same commands as always. `item show`, `item check`, `item block`, `item
-  unblock` and `item move KEY review` work on the item as that computer has it, as long as they
-  come from the pane of the agent or its worktree. Everybody else there sees the copy.
+  unblock`, `item steps` and `item move KEY review` work on the item as that computer has it, as
+  long as they come from the pane of the agent or its worktree. Everybody else there sees the copy,
+  and can only change the item on the main machine.
 
 ### Earlier work on another machine
 
@@ -875,7 +893,8 @@ once](facilitator-and-notifications.md#notifications) why, if
   starts hours later;
 - `mini` cannot start the agent: the Herdr session is not open, the setup has failed, with the end
   of its output, or the start was interrupted, for example because the computer was switched off.
-  An agent that was only half started is closed there;
+  An agent that was only half started is closed there. Nothing starts either while an earlier agent
+  of the item is in another Herdr session there that does not answer: close its pane yourself then;
 - the herdr-scrum at `mini` is too old for what it was sent. Update it there;
 - the hub refuses it, or the commits cannot be sent;
 - the hub has lost the commits before `mini` got them, which it only keeps for a limited time.
@@ -885,7 +904,7 @@ seen to the cause, or start it on another machine with `--on`. Only if the clone
 out to lack commits that the work builds on, they are sent once more without you.
 
 If you start an item there again, the new start counts. An earlier agent of the item is closed
-there. The next one goes on with [what the main machine has of the
+there, also in another Herdr session. The next one goes on with [what the main machine has of the
 item](#earlier-work-on-another-machine), or, if that has nothing, with what is in the worktree there.
 
 ### Unfinished work is saved here
@@ -1143,7 +1162,9 @@ stopped, or another `hub clean-up` is still cleaning up after one of these items
 refused, and say which item it is and why. The connection, the board and all items stay as they
 are then, but the agents that could be stopped have ended. Run the command again once Herdr
 answers or the cleanup has finished. If Herdr answers but cannot close the pane of the agent,
-close it yourself first. For `boards leave`, only the items of that board count.
+close it yourself first. For `boards leave`, only the items of that board count. Both commands
+first wait up to ten seconds for messages that are just arriving, and say so if that takes longer:
+run them again then.
 
 If the main machine or the hub is gone for good, nobody can take the items back. Then run
 `herdr-scrum hub disconnect --force` on the other machine: it stops the agents of these items and

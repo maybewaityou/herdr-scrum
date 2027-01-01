@@ -3,7 +3,6 @@
 
 use jiff::Timestamp;
 use rusqlite::{OptionalExtension, Row, Transaction, params};
-use serde_json::json;
 
 use super::dispatches::open_dispatch;
 use super::error::StoreError;
@@ -15,8 +14,8 @@ use super::turns::NEWS_FOR;
 use super::{Store, now_rfc3339, rfc3339};
 use crate::domain::dispatch::{Dispatch, ReceivedDispatch};
 use crate::domain::{
-    EventKind, Item, MESSAGE_FORMAT, NOT_DELIVERED, NewMessage, NotDeliveredPayload, PROMPT,
-    PromptPayload, Undeliverable,
+    EventKind, EventPayload, Item, MESSAGE_FORMAT, NOT_DELIVERED, NewMessage, NotDeliveredPayload,
+    PROMPT, PromptNotDeliveredPayload, PromptPayload, PromptedPayload, Undeliverable,
 };
 
 /// What the human has written on the Main Machine for an agent of this computer.
@@ -133,7 +132,6 @@ impl Handling<'_> {
         };
         let id = send_in_tx(tx, &message)?;
         // All of the text: the human gets it back if the agent does not get it.
-        let payload = json!({ "message": id, "machine": dispatch.machine, "text": text });
         tx.execute(
             "INSERT INTO item_event (item_id, at, kind, note, payload_json)
              VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -142,7 +140,12 @@ impl Handling<'_> {
                 now_rfc3339(),
                 EventKind::Prompted.as_str(),
                 preview,
-                payload.to_string(),
+                EventPayload::Prompted(PromptedPayload {
+                    message: id,
+                    machine: dispatch.machine.clone(),
+                    text: text.to_string(),
+                })
+                .to_json_for(EventKind::Prompted),
             ],
         )?;
         Ok(())
@@ -186,7 +189,10 @@ impl Handling<'_> {
                 now_rfc3339(),
                 EventKind::PromptNotDelivered.as_str(),
                 note,
-                json!({ "message": id }).to_string(),
+                EventPayload::PromptNotDelivered(PromptNotDeliveredPayload {
+                    message: id.to_string(),
+                })
+                .to_json_for(EventKind::PromptNotDelivered),
             ],
         )?;
         Ok(Some(note))
@@ -353,7 +359,7 @@ impl Store {
 mod tests {
     use super::*;
 
-    use serde_json::Value;
+    use serde_json::{Value, json};
 
     use crate::domain::dispatch::{DispatchEnd, ReceivedStep, StopReason};
     use crate::domain::{Board, Status};

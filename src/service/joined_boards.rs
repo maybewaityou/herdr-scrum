@@ -581,7 +581,9 @@ pub fn leave(
     joined: &JoinedBoard,
     config: &Config,
 ) -> anyhow::Result<Vec<Cleaned>> {
+    let refused = format!("board {} cannot be left yet", joined.slug);
     let (credentials, link) = connection(store)?;
+    let _no_step = hub::hold_steps(store, &refused)?;
     let hub = hub::hub(&credentials);
     if hub::is_revoked(Some(&link)) {
         end_all(store)?;
@@ -590,7 +592,6 @@ pub fn leave(
         // the board cannot be left either.
         let _ = end_unshared(store, &hub, &link.machine_id);
     }
-    let refused = format!("board {} cannot be left yet", joined.slug);
     guard_nothing_here(store, &refused, Some(joined))?;
     let cleaned = guard_agents_stopped(store, config, &refused, Some(joined))?;
     match hub.leave_board(&joined.hub_id) {

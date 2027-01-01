@@ -154,6 +154,9 @@ fn read_backup(path: &str) -> anyhow::Result<String> {
 mod tests {
     use super::*;
 
+    use std::collections::BTreeSet;
+    use std::path::Path;
+
     use crate::domain::{
         AgentStatus, Automation, Board, ItemKind, NewItem, Status, replaced_since_start,
     };
@@ -208,6 +211,45 @@ mod tests {
         "progress_message",
         // Nobody is notified of what is long past: it counts as announced when it happened.
         "item_event.announced_at",
+        // The rest of what `item_event.payload_json` keeps, besides the scope of a sprint, the
+        // kind of a Rework and the text an edit has replaced: the results of checks, the links
+        // to Herdr and the agent kinds, and what came from or went to other Machines. The
+        // history still has the events themselves.
+        "item_event.payload_json.rework_requested.commit",
+        "item_event.payload_json.auto_rework_requested.commit",
+        "item_event.payload_json.dod_checked.[].text",
+        "item_event.payload_json.dod_checked.[].command",
+        "item_event.payload_json.dod_checked.[].passed",
+        "item_event.payload_json.dod_checked.[].exit_code",
+        "item_event.payload_json.dod_checked.[].output",
+        "item_event.payload_json.dod_checked.[].commit",
+        "item_event.payload_json.dod_checked.[].machine",
+        "item_event.payload_json.created.herdr_socket",
+        "item_event.payload_json.created.agent_kind",
+        "item_event.payload_json.started.herdr_socket",
+        "item_event.payload_json.started.agent_kind",
+        "item_event.payload_json.linked.herdr_socket",
+        "item_event.payload_json.linked.agent_kind",
+        "item_event.payload_json.review_requested.agent_kind",
+        "item_event.payload_json.agent_sync.agent_status",
+        "item_event.payload_json.agent_sync.machine",
+        "item_event.payload_json.agent_waiting.agent_status",
+        "item_event.payload_json.agent_waiting.role",
+        "item_event.payload_json.agent_waiting.from",
+        "item_event.payload_json.agent_waiting.to",
+        "item_event.payload_json.agent_waiting.machine",
+        "item_event.payload_json.agent_wait_over.agent_status",
+        "item_event.payload_json.agent_wait_over.role",
+        "item_event.payload_json.agent_wait_over.from",
+        "item_event.payload_json.agent_wait_over.to",
+        "item_event.payload_json.agent_wait_over.machine",
+        "item_event.payload_json.completion_reported.message",
+        "item_event.payload_json.completion_reported.settled",
+        "item_event.payload_json.prompted.message",
+        "item_event.payload_json.prompted.machine",
+        "item_event.payload_json.prompted.text",
+        "item_event.payload_json.prompt_not_delivered.message",
+        "item_event.payload_json.blocked.machine",
         // Nothing reads since when one item waits for another, and Git knows the branches.
         "item_dependency.created_at",
         "item_dependency.unmerged_branch",
@@ -343,12 +385,39 @@ mod tests {
         let backup = build_backup(&store, &board).expect("backup");
         let restored = restore(&mut store, &backup, "restored");
 
-        let before = columns_of_board(&store, &board);
+        let mut before = columns_of_board(&store, &board);
         let mut after = columns_of_board(&store, &restored);
+        let events = before["item_event.kind"].values.len();
+        let mut payload_fields: Vec<String> = before
+            .keys()
+            .chain(after.keys())
+            .filter(|name| name.starts_with("item_event.payload_json."))
+            .cloned()
+            .collect();
+        payload_fields.extend(
+            LEFT_OUT
+                .iter()
+                .filter(|name| name.starts_with("item_event.payload_json."))
+                .map(|name| (*name).to_string()),
+        );
+        payload_fields.sort();
+        payload_fields.dedup();
+        for name in payload_fields {
+            let missing = || StoredColumn {
+                default: "NULL".to_string(),
+                values: vec!["NULL".to_string(); events],
+            };
+            before.entry(name.clone()).or_insert_with(missing);
+            after.entry(name).or_insert_with(missing);
+        }
         let mut left_out = HashSet::new();
         for (name, StoredColumn { default, values }) in before {
             let table = name.split('.').next().expect("a table");
-            let after = after.remove(&name).expect("the same schema").values;
+            let after = match after.remove(&name) {
+                Some(column) => column.values,
+                // A table or column that is not in the restored schema at all.
+                None => Vec::new(),
+            };
             if LEFT_OUT.contains(&table) {
                 left_out.insert(table.to_string());
                 assert!(!values.is_empty(), "no row in {table}");
@@ -379,6 +448,103 @@ mod tests {
             .filter(|it| !left_out.contains(**it))
             .collect();
         assert!(gone.is_empty(), "not in the schema any more: {gone:?}");
+    }
+
+    /// A file's production code, without its `#[cfg(test)] mod` at the end.
+    fn production_source(path: &Path) -> String {
+        let source = std::fs::read_to_string(path).expect("source");
+        match source.find("#[cfg(test)]\nmod ") {
+            Some(at) => source[..at].to_string(),
+            None => source,
+        }
+    }
+
+    /// A new kind of content in `item_event.payload_json` has to be built with
+    /// `EventPayload::to_json_for`, whose types give the backup test samples for every event
+    /// kind and field. Store SQL that writes `payload_json` any other way fails here.
+    #[test]
+    fn every_event_payload_is_built_with_event_payload() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let store = root.join("src/store/sqlite");
+        let mapped: BTreeSet<String> = crate::domain::event_payload::all_event_kinds()
+            .into_iter()
+            .map(|kind| format!("{kind:?}"))
+            .collect();
+        let mut checked = 0;
+        for entry in std::fs::read_dir(&store).expect("store modules") {
+            let path = entry.expect("entry").path();
+            let name = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or_default();
+            if !name.ends_with(".rs") || matches!(name, "test_support.rs" | "restore.rs") {
+                continue;
+            }
+            let source = production_source(&path);
+            for start in [
+                "INSERT INTO item_event",
+                "INSERT OR REPLACE INTO item_event",
+                "UPDATE item_event",
+            ] {
+                for (at, _) in source.match_indices(start) {
+                    let end = source[at..].find(';').map_or(source.len(), |end| at + end);
+                    let statement = &source[at..end];
+                    if !statement.contains("payload_json") {
+                        continue;
+                    }
+                    if statement.contains("SET at = ")
+                        || statement.contains("SET payload_json = NULL")
+                    {
+                        continue;
+                    }
+                    let writes = statement.starts_with("UPDATE item_event")
+                        && statement.contains("SET payload_json")
+                        || statement.starts_with("INSERT")
+                            && statement[..statement.find("VALUES").unwrap_or(statement.len())]
+                                .contains("payload_json");
+                    if !writes {
+                        continue;
+                    }
+                    assert!(
+                        statement.contains("EventPayload::") && statement.contains(".to_json_for("),
+                        "{name}: an event payload is written without EventPayload::to_json_for: \
+                         {statement}"
+                    );
+                    for raw in [
+                        "json_object(",
+                        "json_set(",
+                        "serde_json::to_string",
+                        "json!(",
+                        ".insert(\"",
+                        ".payload()",
+                    ] {
+                        assert!(
+                            !statement.contains(raw),
+                            "{name}: an event payload is built with `{raw}` instead of \
+                             EventPayload: {statement}"
+                        );
+                    }
+                    let marker = "EventKind::";
+                    for (at, _) in statement.match_indices(marker) {
+                        let rest = &statement[at + marker.len()..];
+                        let variant: String = rest
+                            .chars()
+                            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                            .collect();
+                        assert!(
+                            mapped.contains(&variant),
+                            "{name}: {variant} has no content in `event_payloads!`, so the \
+                             backup test would not see its fields: {statement}"
+                        );
+                    }
+                    checked += 1;
+                }
+            }
+        }
+        assert!(
+            checked >= 12,
+            "only {checked} event payload writes were checked"
+        );
     }
 
     #[test]

@@ -7,13 +7,13 @@ use rusqlite::params;
 use super::boards::creation_time;
 use super::error::StoreError;
 use super::relations::ItemDependency;
-use super::sprint_close::scope_payload;
 use super::started_here::forget_old_name;
 use super::{Store, now_rfc3339};
 use crate::domain::{
-    AgentRole, BlockedBy, Board, Difficulty, EditDetail, EventKind, FollowUp, FollowUpState,
-    GoalOutcome, Item, ItemEvent, ProductGoal, ProductGoalState, Sprint, SprintSnapshot,
-    SprintState, Status, WaitsInHistory, is_valid_board_slug, is_valid_item_key,
+    AgentRole, BlockedBy, Board, Difficulty, EditPayload, EventKind, EventPayload, FollowUp,
+    FollowUpState, GoalOutcome, Item, ItemEvent, ProductGoal, ProductGoalState, ReworkPayload,
+    ScopePayload, Sprint, SprintSnapshot, SprintState, Status, WaitsInHistory, is_valid_board_slug,
+    is_valid_item_key,
 };
 use crate::store::migrations::BY_HUMAN_BEFORE_V29;
 
@@ -325,15 +325,33 @@ impl Store {
             let item_id = item_ids[&item.key];
             if let Some(events) = payload.events.get(&item.key) {
                 for event in events {
-                    let rework = event
+                    let payload = if let Some(detail) = event
                         .rework
                         .as_ref()
                         .filter(|detail| detail.kind.is_some() || detail.agent_kind.is_some())
-                        .map(serde_json::to_string)
-                        .transpose()?;
-                    let payload = rework
-                        .or_else(|| event.edit.as_ref().map(EditDetail::payload))
-                        .or_else(|| sprint_of(event).map(scope_payload));
+                    {
+                        let kind = event.event_kind().unwrap_or(EventKind::ReworkRequested);
+                        Some(
+                            EventPayload::Rework(ReworkPayload {
+                                kind: detail.kind,
+                                agent_kind: detail.agent_kind.clone(),
+                                commit: None,
+                            })
+                            .to_json_for(kind),
+                        )
+                    } else if let Some(edit) = event.edit.as_ref() {
+                        Some(
+                            EventPayload::Edit(EditPayload {
+                                before: edit.before.clone(),
+                            })
+                            .to_json_for(EventKind::Edited),
+                        )
+                    } else {
+                        sprint_of(event).map(|sprint_id| {
+                            let kind = event.event_kind().unwrap_or(EventKind::AddedToSprint);
+                            EventPayload::Scope(ScopePayload { sprint_id }).to_json_for(kind)
+                        })
+                    };
                     tx.execute(
                         "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note,
                                                  payload_json, announced_at, by_human)

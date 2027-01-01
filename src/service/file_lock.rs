@@ -60,6 +60,17 @@ impl FileLock {
         self.0.as_raw_fd()
     }
 
+    /// Give the file the date of now, by the clock that also dates the changes of other files.
+    pub(super) fn touch(&self) -> io::Result<()> {
+        use rustix::fs::{Timespec, Timestamps, UTIME_NOW, UTIME_OMIT, futimens};
+        let date = |tv_nsec| Timespec { tv_sec: 0, tv_nsec };
+        let dates = Timestamps {
+            last_access: date(UTIME_OMIT),
+            last_modification: date(UTIME_NOW),
+        };
+        Ok(futimens(&self.0, &dates)?)
+    }
+
     /// Put `text` into the file in place of what is there, for whoever finds it locked.
     pub(super) fn write(&self, text: &str) -> io::Result<()> {
         let mut file = &self.0;

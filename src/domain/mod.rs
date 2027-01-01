@@ -18,6 +18,7 @@ pub mod dod;
 pub mod edit;
 pub mod event;
 pub mod event_note;
+pub mod event_payload;
 pub mod facilitator;
 pub mod failure;
 pub mod finalize;
@@ -69,6 +70,11 @@ pub use dod::{
 };
 pub use edit::{EditDetail, EditedField, Replaced, replaced_since_start};
 pub use event::{EventKind, ItemEvent};
+pub use event_payload::{
+    AgentLinkPayload, AgentSyncPayload, CompletionPayload, EditPayload, EventPayload,
+    MachinePayload, PromptNotDeliveredPayload, PromptedPayload, ReviewRequestedPayload,
+    ReworkPayload, ScopePayload, WaitPayload,
+};
 pub use failure::{Failure, FailureKind};
 pub use finalize::{ChosenAgent, FinalizeState, ItemFinalize};
 pub use focus_request::{

@@ -223,7 +223,8 @@ pub struct ItemRefineArgs {
     /// Item key, for example S-12
     pub key: String,
 
-    /// Use this refinement JSON (or `-` for stdin) instead of asking the planner
+    /// Use this refinement JSON (or `-` for stdin) instead of asking the planner; the saved
+    /// output of `--json` works as it is
     #[arg(long, value_name = "FILE")]
     pub from: Option<String>,
 

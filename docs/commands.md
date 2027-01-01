@@ -481,7 +481,11 @@ auto|current|backlog` and report imported keys, skipped refs and truncated bodie
 `backup` writes the versioned JSON backup format, with the board as it is at one moment: its
 items with their events, dependencies and follow-ups, every sprint with its
 [burndown](reports.md#burndown) and [what joined or left
-it](sprints.md#timebox-scope-and-flow), and the Product Goals; `--out` writes a file.
+it](sprints.md#timebox-scope-and-flow), and the Product Goals; `--out` writes a file. A file
+that does not exist yet or is a regular file is there as a whole or not at all: the backup goes
+into a temporary file beside it, which is renamed over it, so a full disk or a killed process
+leaves an earlier file of that name as it was. A symbolic link, pipe or device is written
+through directly.
 `restore` inserts a backup into a fresh board named by `--as-slug`; the slug must not
 already exist, and must be one that herdr-scrum makes: lowercase letters, digits and single
 hyphens in between, such as `herdr-scrum`. Every item key in the backup must be `S-` followed by

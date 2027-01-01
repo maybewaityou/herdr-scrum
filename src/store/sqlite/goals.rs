@@ -5,8 +5,8 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use super::error::StoreError;
 use super::{Store, clean_text, now_rfc3339};
 use crate::domain::{
-    DodCheckResult, DomainError, Message, ProductGoal, ProductGoalState, Value, event_note,
-    short_commit,
+    DodCheckResult, DomainError, EventKind, EventPayload, Message, ProductGoal, ProductGoalState,
+    Value, event_note, short_commit,
 };
 
 fn map_product_goal(row: &Row<'_>) -> rusqlite::Result<ProductGoal> {
@@ -65,7 +65,7 @@ pub(super) fn insert_dod_check(
             item_id,
             now_rfc3339(),
             note,
-            serde_json::to_string(results)?
+            EventPayload::DodChecked(results.to_vec()).to_json_for(EventKind::DodChecked)
         ],
     )?;
     Ok(())

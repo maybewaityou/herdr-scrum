@@ -7,7 +7,6 @@
 
 use jiff::Timestamp;
 use rusqlite::{OptionalExtension, Transaction, params};
-use serde_json::json;
 
 use super::agents::{AgentStateUpdate, AgentSyncChange, round_on_this_server, this_server};
 use super::dispatches::{NOT_RECEIVED, open_dispatch};
@@ -17,8 +16,8 @@ use super::told_agents::follow_there;
 use super::turns::{NEWS_FOR, mark_known};
 use super::{Store, now_rfc3339, rfc3339};
 use crate::domain::{
-    AGENT_GONE, AgentRole, AgentStatus, AgentWait, BlockedBy, EventKind, Item, Message, Status,
-    is_waiting,
+    AGENT_GONE, AgentRole, AgentStatus, AgentWait, BlockedBy, EventKind, EventPayload, Item,
+    Message, Status, WaitPayload, is_waiting,
 };
 
 /// The rounds, what their agent does, and the columns with its name and pane.
@@ -86,15 +85,6 @@ pub(super) fn record_wait(
     let now = query_item(tx, item.board_id, &item.key)?;
     let (from, to) = (item.column(), now.as_ref().unwrap_or(item).column());
     // For `agent_changes_after`, as in `follow_agent`.
-    let mut payload = json!({
-        "agent_status": change.agent_status,
-        "role": change.role.as_str(),
-        "from": from.as_str(),
-        "to": to.as_str(),
-    });
-    if let Some(machine) = change.machine {
-        payload["machine"] = machine.into();
-    }
     tx.execute(
         "INSERT INTO item_event (item_id, at, kind, note, payload_json)
          VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -103,7 +93,14 @@ pub(super) fn record_wait(
             now_rfc3339(),
             kind.as_str(),
             Message::new(template, [change.agent.to_string()]).to_string(),
-            payload.to_string()
+            EventPayload::Wait(WaitPayload {
+                agent_status: change.agent_status.to_string(),
+                role: change.role,
+                from: from.as_str().to_string(),
+                to: to.as_str().to_string(),
+                machine: change.machine.map(str::to_string),
+            })
+            .to_json_for(kind),
         ],
     )?;
     Ok((from != to).then(|| AgentSyncChange {

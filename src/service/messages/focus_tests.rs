@@ -244,6 +244,27 @@ fn the_other_machine_shows_the_agent_and_the_item_stays_as_it_is() {
     assert_eq!(team.calls(MINI).len(), 1);
 }
 
+/// The item was dispatched again. Until the start gets to it, the agent from before is still
+/// there, and on record.
+#[test]
+fn the_agent_of_an_earlier_dispatch_is_not_shown_for_a_new_one() {
+    let (mut team, _) = Team::with_dispatch();
+    let database = team.database(MINI);
+    for change in [
+        "UPDATE received_dispatch SET step = 'waiting'",
+        "UPDATE item SET status = 'ready'",
+    ] {
+        assert_eq!(database.execute(change, []).expect("dispatch again"), 1);
+    }
+    let asking = team.asks(MAC);
+    for at in [MAC, MINI, MAC] {
+        team.step(at);
+    }
+    let expected = "the agent of S-1 on mini has not started yet";
+    assert_eq!(team.outcome(MAC, &asking), Some(Err(expected.to_string())));
+    assert_eq!(team.calls(MINI), [""; 0]);
+}
+
 /// The one whose turn it is, as for `f` on the Main Machine.
 #[test]
 fn the_main_machine_shows_its_own_agent() {

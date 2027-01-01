@@ -94,6 +94,48 @@ fn read_board<'a>(store: &Store, board: &'a Board) -> Result<Backup<'a>, StoreEr
     })
 }
 
+/// Write a backup to `path` such as `--out` names. When it is a regular file or does not exist
+/// yet, it is there as a whole or not at all, whatever ends this process or the computer
+/// meanwhile: the text goes into a temporary file beside it, which is renamed over it. A
+/// symbolic link, pipe or device is written through directly, since a rename would replace the
+/// link or device itself. An existing file keeps its permissions.
+pub fn write_backup_to(path: &Path, text: &str) -> anyhow::Result<()> {
+    let existing = match std::fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_file() => Some(metadata.permissions()),
+        Ok(_) => {
+            std::fs::write(path, text).with_context(|| format!("write {}", path.display()))?;
+            return Ok(());
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => None,
+        Err(error) => return Err(error).with_context(|| format!("write {}", path.display())),
+    };
+    let dir = path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "backup".to_string());
+    let write = || -> std::io::Result<()> {
+        // It is deleted again if anything fails from here on.
+        let mut file = tempfile::Builder::new()
+            .prefix(&format!("{name}."))
+            .suffix(PARTIAL)
+            // Like any other file, and not only for the user.
+            .permissions(Permissions::from_mode(0o666))
+            .tempfile_in(dir)?;
+        if let Some(permissions) = existing {
+            file.as_file().set_permissions(permissions)?;
+        }
+        file.write_all(text.as_bytes())?;
+        file.as_file().sync_all()?;
+        file.persist(path).map_err(|error| error.error)?;
+        Ok(())
+    };
+    write().with_context(|| format!("write {}", path.display()))
+}
+
 /// Write a backup to `dir`. Under `name`, it is there as a whole or not at all, whatever ends
 /// this process or the computer meanwhile.
 fn write_backup(store: &Store, board: &Board, dir: &Path, name: &str) -> anyhow::Result<PathBuf> {
@@ -398,6 +440,42 @@ mod tests {
 
         assert!(format!("{error:#}").contains(name), "{error:#}");
         assert_eq!(names(dir.path()), [name]);
+    }
+
+    #[test]
+    fn write_backup_to_replaces_a_file_and_writes_through_a_link() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let created = dir.path().join("new.json");
+        write_backup_to(&created, "first").expect("new file");
+        assert_eq!(std::fs::read_to_string(&created).expect("read"), "first");
+
+        std::fs::set_permissions(&created, Permissions::from_mode(0o600)).expect("mode");
+        write_backup_to(&created, "second").expect("replace");
+        assert_eq!(std::fs::read_to_string(&created).expect("read"), "second");
+        let mode = std::fs::metadata(&created)
+            .expect("metadata")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+        assert_eq!(names(dir.path()), ["new.json"]);
+
+        // A symbolic link stays a link, and the file it points at gets the text.
+        let target = dir.path().join("target.json");
+        std::fs::write(&target, "old").expect("target");
+        let link = dir.path().join("link.json");
+        std::os::unix::fs::symlink(&target, &link).expect("symlink");
+        write_backup_to(&link, "through").expect("write through link");
+        let file_type = std::fs::symlink_metadata(&link).expect("link").file_type();
+        assert!(file_type.is_symlink());
+        assert_eq!(
+            std::fs::read_to_string(&target).expect("read target"),
+            "through"
+        );
+
+        // A directory is written through as well, which fails as it did before.
+        let error = write_backup_to(dir.path(), "nope").expect_err("a directory");
+        assert!(format!("{error:#}").contains("write"), "{error:#}");
+        assert!(dir.path().is_dir());
     }
 
     /// What is left behind by a process that was killed does not count as a backup, and the

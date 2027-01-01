@@ -18,8 +18,9 @@ use super::merge_queue::leave_queue;
 use super::turns::mark_own;
 use super::{Store, clean_text, now_rfc3339};
 use crate::domain::{
-    EntryVerdict, EventKind, FollowUp, FollowUpSource, Item, ItemReview, Message, ReviewState,
-    ReviewVerdict, Shortage, ShownItem, Status, event_note, review_settle_grace,
+    EntryVerdict, EventKind, EventPayload, FollowUp, FollowUpSource, Item, ItemReview, Message,
+    ReviewRequestedPayload, ReviewState, ReviewVerdict, Shortage, ShownItem, Status, event_note,
+    review_settle_grace,
 };
 
 const REVIEW_COLUMNS: &str = "id, item_id, reviewer_agent, agent_kind, instead_of_json, \
@@ -332,9 +333,16 @@ impl Store {
         };
         tx.execute(
             "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note, payload_json)
-             VALUES (?1, ?2, 'review_requested', 'review', 'review', ?3,
-                     json_object('agent_kind', ?4))",
-            params![item.id, now, note.to_string(), request.agent_kind],
+             VALUES (?1, ?2, 'review_requested', 'review', 'review', ?3, ?4)",
+            params![
+                item.id,
+                now,
+                note.to_string(),
+                EventPayload::ReviewRequested(ReviewRequestedPayload {
+                    agent_kind: request.agent_kind.to_string(),
+                })
+                .to_json_for(EventKind::ReviewRequested),
+            ],
         )?;
         tx.commit()?;
 
