@@ -7,7 +7,7 @@ use crate::cli::HubMachineArgs;
 use crate::config::{Config, plugin_config_dir};
 use crate::domain::{Board, JoinedBoard};
 use crate::service::machine_look::{
-    Change, LookChange, change_look, decided_elsewhere, guard_known,
+    Change, LookChange, LookRefusal, change_look, decided_elsewhere, guard_known,
 };
 use crate::service::{aliases_in_copy, colors_in_copy, joined_boards};
 use crate::store::Store;
@@ -22,8 +22,21 @@ pub fn run(args: HubMachineArgs, board: Option<&str>) -> anyhow::Result<()> {
     }
     let path = plugin_config_dir().join("config.toml");
     let (store, board) = place(board)?;
-    let changed = change != LookChange::default()
-        && change_look(&store, board.as_ref(), &path, &args.name, &change)?;
+    let changed = if change != LookChange::default() {
+        change_look(&store, board.as_ref(), &path, &args.name, &change).map_err(|error| {
+            // A wrong alias or colour names the Machine it belongs to, as in the settings.
+            if matches!(
+                error.downcast_ref::<LookRefusal>(),
+                Some(LookRefusal::Alias(_) | LookRefusal::Color(_))
+            ) {
+                anyhow::anyhow!("machine {}: {error}", args.name)
+            } else {
+                error
+            }
+        })?
+    } else {
+        false
+    };
 
     let config = Config::load_from(&path)?;
     guard_known(&store, &config, &args.name)?;
