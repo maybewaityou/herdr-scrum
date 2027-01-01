@@ -11,7 +11,7 @@ use super::item::DomainError;
 const LONGEST: usize = 32;
 
 /// How many display columns a Machine's alias may take.
-const MAX_ALIAS_WIDTH: usize = 20;
+pub const MAX_ALIAS_WIDTH: usize = 20;
 
 /// A list of the Machines that is older says nothing any more about who is Offline. The
 /// Hub takes a Machine for that after the same time.

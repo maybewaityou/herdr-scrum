@@ -66,24 +66,20 @@ fn parse_cutoff(value: &str, now: Timestamp) -> anyhow::Result<Timestamp> {
         return Ok(timestamp);
     }
 
-    let (number, unit) = value.split_at(value.len().saturating_sub(1));
-    let amount: i64 = number
-        .parse()
-        .map_err(|_| anyhow!("invalid --since: {value} (use 24h, 7d, 90m or RFC3339)"))?;
+    let invalid = || anyhow!("invalid --since: {value} (use 24h, 7d, 90m or RFC3339)");
+    let Some((at, unit)) = value.char_indices().next_back() else {
+        return Err(invalid());
+    };
+    let number = &value[..at];
+    let amount: i64 = number.parse().map_err(|_| invalid())?;
     let duration = match unit {
-        "m" => SignedDuration::from_mins(amount),
-        "h" => SignedDuration::from_hours(amount),
-        "d" => {
-            let hours = amount
-                .checked_mul(24)
-                .ok_or_else(|| anyhow!("invalid --since: {value}"))?;
+        'm' => SignedDuration::from_mins(amount),
+        'h' => SignedDuration::from_hours(amount),
+        'd' => {
+            let hours = amount.checked_mul(24).ok_or_else(invalid)?;
             SignedDuration::from_hours(hours)
         }
-        _ => {
-            return Err(anyhow!(
-                "invalid --since: {value} (use 24h, 7d, 90m or RFC3339)"
-            ));
-        }
+        _ => return Err(invalid()),
     };
 
     Ok(now.checked_sub(duration)?)

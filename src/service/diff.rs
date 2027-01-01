@@ -110,7 +110,7 @@ fn branches(tips: &Tips, board: &Board, item: &Item) -> anyhow::Result<(String, 
             item.key
         ));
     }
-    Ok((tips.base_branch(item)?, branch))
+    Ok((tips.base_branch(item, &branch)?, branch))
 }
 
 /// How much an item changes, as `git diff --numstat` counts it.
@@ -246,7 +246,7 @@ fn merged_commits(
 
 /// `text` as one word of a shell command. It is quoted only if it has to be, so
 /// that a placeholder usually works inside the user's own quotes as well.
-fn shell_word(text: &str) -> String {
+pub(super) fn shell_word(text: &str) -> String {
     let plain = |c: char| c.is_alphanumeric() || "-_./+@%:,=".contains(c);
     if !text.is_empty() && text.chars().all(plain) {
         text.to_string()

@@ -13,6 +13,7 @@
 //! Nothing is tried twice. An item whose agent does not start leaves the queue, and the
 //! human hears why.
 
+use std::collections::HashSet;
 use std::io::Write;
 use std::path::Path;
 
@@ -97,6 +98,34 @@ impl<'a> QueueFor<'a> {
             Self::Any => StartAt::Chosen,
         })
     }
+}
+
+/// Ready items that can start, as `item list --ready` lists them: every dependency is Done
+/// or Cancelled, and they are neither in the Start Queue nor on their way to another
+/// Machine. With `machine` `None`, those assigned to another Machine are left out as well.
+pub fn ready_to_start(
+    store: &Store,
+    board: &Board,
+    config: &Config,
+    machine: Option<&str>,
+) -> Result<Vec<Item>, StoreError> {
+    let queue: HashSet<i64> = machine_choice::chosen_queue(store, board, config)?
+        .into_iter()
+        .map(|(_, queued)| queued.item_id)
+        .collect();
+    let dispatches = store.open_dispatches(board.id)?;
+    let hub = store.hub()?;
+    let is_here = |name: &String| hub.as_ref().is_some_and(|hub| hub.is_this(name));
+    let items = store.list_ready_items(board.id)?;
+    Ok(items
+        .into_iter()
+        .filter(|item| {
+            if queue.contains(&item.id) || dispatches.contains_key(&item.id) {
+                return false;
+            }
+            machine.is_some() || item.machine.as_ref().is_none_or(is_here)
+        })
+        .collect())
 }
 
 /// Put Ready items into the Start Queue, in the order of the `keys`: all of them, or none

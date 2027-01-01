@@ -2,13 +2,15 @@
 
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Margin, Rect};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{
     Block, BorderType, Borders, Cell, ListItem, Padding, Paragraph, Row, Table,
 };
 
 use super::i18n::{fill, tr};
+use super::machines::color_with;
+use super::marks::MACHINE;
 use super::theme::{cyan, gray, green, muted_text, priority_color};
 use super::wrap::wrapped;
 use super::{
@@ -127,7 +129,7 @@ pub(super) fn draw_new_item_modal(
         .borders(Borders::TOP)
         .border_type(BorderType::Rounded);
     let button = Button {
-        field: FormField::NewItem(NewItemField::Create),
+        target: Target::Field(FormField::NewItem(NewItemField::Create)),
         label: tr("[ Create item ]"),
         style: create_style,
     };
@@ -143,7 +145,11 @@ fn text_value(form: &NewItemForm, field: NewItemField, value: &str) -> String {
     }
 }
 
-fn form_row(label: &'static str, value: impl Into<Cell<'static>>, active: bool) -> Row<'static> {
+pub(super) fn form_row(
+    label: &'static str,
+    value: impl Into<Cell<'static>>,
+    active: bool,
+) -> Row<'static> {
     let style = if active {
         active_style()
     } else {
@@ -163,11 +169,7 @@ fn long_preview(text: &str) -> String {
 
     let lines = text.lines().count();
     let first = text.lines().next().unwrap_or("");
-    let mut preview = if first.chars().count() > 46 {
-        format!("{}…", first.chars().take(45).collect::<String>())
-    } else {
-        first.to_string()
-    };
+    let mut preview = fit_line(Line::from(first.to_string()), 46).to_string();
     if lines > 1 {
         preview.push_str(&fill("  ({} lines)", &[lines.to_string()]));
     }
@@ -191,7 +193,7 @@ pub(super) fn draw_dropdown(frame: &mut Frame, view: &BoardView, dropdown: &Drop
     let popup = centered_rect_fixed(width, rows + 2, area);
     clear_popup(frame, popup);
 
-    let has_priorities = dropdown.target == DropdownTarget::NewItem(NewItemField::Priority);
+    let has_colors = dropdown.target == DropdownTarget::MachineColor;
     let items = dropdown
         .options
         .iter()
@@ -210,14 +212,14 @@ pub(super) fn draw_dropdown(frame: &mut Frame, view: &BoardView, dropdown: &Drop
             };
             let pointer = if cursor { "▸ " } else { "  " };
             let check = if current { "  ✓" } else { "" };
-            let option_style = if has_priorities {
-                style.fg(priority_color(index as u8 + 1))
-            } else {
-                style
+            let option_style = match option_color(view, dropdown.target, index, option) {
+                Some(color) => style.fg(color),
+                None => style,
             };
+            let sign = if has_colors { MACHINE.symbol } else { "" };
             ListItem::new(Line::from(vec![
                 Span::styled(pointer, style),
-                Span::styled(option.as_str(), option_style),
+                Span::styled(format!("{sign}{option}"), option_style),
                 Span::styled(check, style),
             ]))
         })
@@ -231,16 +233,39 @@ pub(super) fn draw_dropdown(frame: &mut Frame, view: &BoardView, dropdown: &Drop
     draw_popup_list(frame, view, modal, block, items, selected, popup);
 }
 
+/// The colour of its own that an option of a list has, where it stands for one.
+fn option_color(
+    view: &BoardView,
+    target: DropdownTarget,
+    index: usize,
+    option: &str,
+) -> Option<Color> {
+    match target {
+        DropdownTarget::NewItem(NewItemField::Priority) => Some(priority_color(index as u8 + 1)),
+        DropdownTarget::NewItem(_) | DropdownTarget::AgentKind => None,
+        DropdownTarget::MachineColor => {
+            let form = view.machine_form.as_ref()?;
+            // The first one leaves it to the board, and the last one is a number to be written.
+            let chosen = option.parse().ok();
+            let has_color = index == 0 || chosen.is_some();
+            has_color.then(|| color_with(view, &form.machine, chosen))
+        }
+    }
+}
+
 pub(super) fn draw_start_form(frame: &mut Frame, view: &BoardView, form: &StartForm, area: Rect) {
     const FIELDS: u16 = 4;
     // What the items wait for needs more room than the fields.
     let has_machine = form.plan.iter().any(|planned| planned.has_machine());
-    let margin = if form.plan.len() > 1 || form.only_queues() || has_machine {
-        4
+    let width = if form.plan.len() > 1 || form.only_queues() || has_machine {
+        area.width.saturating_sub(4).min(70)
     } else {
-        40
+        // Usually narrow, beside the board, but a narrow window gets the room it has.
+        area.width
+            .saturating_sub(40)
+            .max(area.width.min(40))
+            .min(70)
     };
-    let width = area.width.saturating_sub(margin).min(70);
     let plan = start_plan_lines(
         view,
         form,
@@ -316,7 +341,7 @@ pub(super) fn draw_start_form(frame: &mut Frame, view: &BoardView, form: &StartF
         "[ Start ]"
     };
     let button = Button {
-        field: FormField::Start(StartField::Start),
+        target: Target::Field(FormField::Start(StartField::Start)),
         label: tr(button),
         style: button_style,
     };
@@ -370,7 +395,11 @@ pub(super) fn draw_link_form(
     asks: bool,
     area: Rect,
 ) {
-    let width = area.width.saturating_sub(30).min(76);
+    let width = area
+        .width
+        .saturating_sub(30)
+        .min(76)
+        .max(area.width.min(44));
     let popup = centered_rect_fixed(width, 9, area);
     let block = Block::default()
         .borders(Borders::ALL)
@@ -423,7 +452,7 @@ pub(super) fn draw_link_form(
         Style::default().fg(gray())
     };
     let button = Button {
-        field: FormField::Link(LinkField::Link),
+        target: Target::Field(FormField::Link(LinkField::Link)),
         label: tr("[ Link ]"),
         style: button_style,
     };
@@ -487,7 +516,7 @@ fn draw_text_form(
 
 /// The rows of a form below its header, each of which a click selects. The labels take
 /// `label_width` columns.
-fn draw_fields(
+pub(super) fn draw_fields(
     frame: &mut Frame,
     view: &BoardView,
     fields: &[FormField],
@@ -505,26 +534,40 @@ fn draw_fields(
     frame.render_widget(table, area);
 }
 
-/// What submits a form, below its fields.
-struct Button {
-    field: FormField,
-    label: &'static str,
-    style: Style,
+/// What a click on `label` does, below the fields of a form or below a list.
+pub(super) struct Button {
+    pub target: Target,
+    pub label: &'static str,
+    pub style: Style,
 }
 
 /// The label is in the middle of `area`. Only that can be clicked, and not what is next to it.
 fn draw_button(frame: &mut Frame, view: &BoardView, button: Button, area: Rect) {
-    let label = Line::from(Span::styled(button.label, button.style));
-    let width = u16::try_from(label.width()).unwrap_or(u16::MAX);
-    let left = (area.width / 2).saturating_sub(width / 2);
-    let place = Rect {
-        x: area.x + left,
-        width: width.min(area.width - left),
-        ..area
+    draw_buttons(frame, view, &[button], area);
+}
+
+/// The same with several ones next to each other.
+pub(super) fn draw_buttons(frame: &mut Frame, view: &BoardView, buttons: &[Button], area: Rect) {
+    const GAP: u16 = 2;
+
+    let width = |button: &Button| {
+        let width = Span::raw(button.label).width();
+        u16::try_from(width).unwrap_or(u16::MAX)
     };
-    frame.render_widget(label, place);
+    let gaps = GAP * (buttons.len() as u16).saturating_sub(1);
+    let all = buttons.iter().map(width).sum::<u16>() + gaps;
+    let mut left = (area.width / 2).saturating_sub(all / 2);
     let mut targets = view.targets.borrow_mut();
-    targets.add(place, Target::Field(button.field));
+    for button in buttons {
+        let place = Rect {
+            x: area.x + left.min(area.width),
+            width: width(button).min(area.width.saturating_sub(left)),
+            ..area
+        };
+        frame.render_widget(Span::styled(button.label, button.style), place);
+        targets.add(place, button.target);
+        left += width(button) + GAP;
+    }
 }
 
 /// The text of an input that takes several lines, in lines of at most `width` columns.
@@ -609,7 +652,7 @@ pub(super) fn draw_rework_form(
         active_style()
     };
     let button = Button {
-        field: FormField::Rework(ReworkField::Send),
+        target: Target::Field(FormField::Rework(ReworkField::Send)),
         label: tr("[ Return for rework ]"),
         style: button_style,
     };
@@ -692,7 +735,7 @@ pub(super) fn draw_sprint_form(
         Style::default().fg(gray())
     };
     let button = Button {
-        field: FormField::Sprint(SprintField::Start),
+        target: Target::Field(FormField::Sprint(SprintField::Start)),
         label: button,
         style: button_style,
     };
@@ -752,7 +795,7 @@ pub(super) fn draw_sprint_edit_form(
         Style::default().fg(gray())
     };
     let button = Button {
-        field: FormField::SprintEdit(SprintEditField::Save),
+        target: Target::Field(FormField::SprintEdit(SprintEditField::Save)),
         label: tr("[ Save sprint ]"),
         style: button_style,
     };
@@ -1302,5 +1345,86 @@ mod tests {
             .collect();
         assert!(contents.contains("Edit sprint"));
         assert!(contents.contains("Save sprint"));
+    }
+    /// A form that holds no more than its fields must still be there in a narrow window:
+    /// it shows what the keys are for and the button that confirms it.
+    #[test]
+    fn the_start_form_for_one_item_fits_in_a_narrow_window() {
+        TEST_LOCALE.set(Some(Locale::En));
+        let mut view = sample_view();
+        view.start_form = Some(StartForm {
+            item_keys: vec!["S-1".to_string()],
+            agent_kind: "claude".to_string(),
+            fallback: None,
+            dry_run: false,
+            field: StartField::Agent,
+            mode: StartMode::Start,
+            plan: vec![planned("S-1", starting(1))],
+        });
+        for width in [40, 50, 80] {
+            let cells = screen_cells(width, 12, |frame| draw(frame, &view));
+            let shown: String = cells
+                .iter()
+                .map(|row| row.concat())
+                .collect::<Vec<_>>()
+                .join("\n");
+            for text in ["Start S-1", "claude", "Dry run", "[ Start ]"] {
+                assert!(
+                    shown.contains(text),
+                    "{width} columns: {text} missing:\n{shown}"
+                );
+            }
+            assert!(
+                cells.iter().any(|row| row.concat().contains('╭')),
+                "{width} columns: the form has no frame"
+            );
+        }
+        TEST_LOCALE.set(None);
+    }
+    #[test]
+    fn the_link_form_fits_in_a_narrow_window() {
+        TEST_LOCALE.set(Some(Locale::En));
+        let mut view = sample_view();
+        let mut form = LinkForm::new("S-1".to_string(), [None, None, None, None]);
+        form.workspace = "w1_".to_string();
+        form.tab = "w1:t2".to_string();
+        form.pane = "w1:p1".to_string();
+        form.agent = "claude".to_string();
+        view.link_form = Some(form);
+        for width in [40, 50, 80] {
+            let cells = screen_cells(width, 12, |frame| draw(frame, &view));
+            let shown: String = cells
+                .iter()
+                .map(|row| row.concat())
+                .collect::<Vec<_>>()
+                .join("\n");
+            for text in ["Link S-1", "w1_", "w1:t2", "w1:p1", "claude", "[ Link ]"] {
+                assert!(
+                    shown.contains(text),
+                    "{width} columns: {text} missing:\n{shown}"
+                );
+            }
+        }
+        TEST_LOCALE.set(None);
+    }
+    #[test]
+    fn a_preview_is_cut_by_columns_not_by_characters() {
+        TEST_LOCALE.set(Some(Locale::En));
+        let long = "重试".repeat(20);
+        let preview = super::long_preview(&long);
+        assert!(preview.ends_with('…'), "{preview}");
+        let width = ratatui::text::Span::raw(preview.as_str()).width();
+        assert!(width <= 46, "{width}: {preview}");
+
+        let short = "重试一次失败后显示原因";
+        assert_eq!(super::long_preview(short), short);
+
+        let ascii = "a".repeat(46);
+        assert_eq!(super::long_preview(&ascii), ascii);
+        assert!(super::long_preview(&"a".repeat(47)).ends_with('…'));
+
+        let multi = format!("{long}\nsecond");
+        assert!(super::long_preview(&multi).ends_with("(2 lines)"));
+        TEST_LOCALE.set(None);
     }
 }

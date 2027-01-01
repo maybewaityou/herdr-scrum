@@ -1,7 +1,7 @@
 //! The Facilitator's rules: when an Impediment or a Waiting for Approval is
 //! escalated, when the human is told that a Machine with work on it is Offline,
-//! when the daily standup digest is due, and which Sprint event reminders a
-//! board needs.
+//! when the daily standup digest is due, which Sprint event reminders a
+//! board needs, and when the Backlog needs refinement.
 //!
 //! The rules are pure (data in, decisions out) so they can be tested without
 //! SQLite, Herdr or the clock. The Facilitator only ever acts on these
@@ -437,11 +437,7 @@ pub fn cadence_due(input: &CadenceInput<'_>, marks: &HashMap<String, String>) ->
         return due;
     }
 
-    let recently_active = input.last_activity.is_some_and(|at| {
-        let day = at.to_zoned_datetime(input.tz.clone()).date();
-        i64::from((input.today - day).get_days()) < ACTIVE_BOARD_DAYS
-    });
-    if !recently_active {
+    if !recently_active(input.today, input.tz, input.last_activity) {
         return due;
     }
 
@@ -480,6 +476,55 @@ pub fn cadence_due(input: &CadenceInput<'_>, marks: &HashMap<String, String>) ->
 
 pub fn date_key(date: Date) -> String {
     date.strftime("%Y-%m-%d").to_string()
+}
+
+/// Whether the board had item activity within the last [`ACTIVE_BOARD_DAYS`]
+/// days up to `today`.
+fn recently_active(today: Date, tz: &TimeZone, last_activity: Option<Timestamp>) -> bool {
+    last_activity.is_some_and(|at| {
+        let day = at.to_zoned_datetime(tz.clone()).date();
+        i64::from((today - day).get_days()) < ACTIVE_BOARD_DAYS
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Backlog refinement reminder
+// ---------------------------------------------------------------------------
+
+/// Mark key holding the local date the refinement reminder last went out.
+pub const REFINE_MARK: &str = "refine";
+
+/// What the refinement reminder looks at for one board.
+pub struct RefineInput<'a> {
+    /// Local date.
+    pub today: Date,
+    pub tz: &'a TimeZone,
+    /// Whether the board is archived.
+    pub archived: bool,
+    /// Whether a sprint is active.
+    pub active_sprint: bool,
+    /// The latest item activity on the board (excluding escalations).
+    pub last_activity: Option<Timestamp>,
+    /// How many Ready items can start now.
+    pub startable: usize,
+    /// The Backlog items in board order, highest priority first.
+    pub backlog: &'a [Item],
+    /// `[facilitator] refine_below`; `0` turns the reminder off.
+    pub refine_below: usize,
+}
+
+/// Whether the refinement reminder is due now: with an active sprint, fewer Ready
+/// items can start than `refine_below`, and the Backlog has items. It is sent at
+/// most once a day, only on boards with item activity in the last
+/// [`ACTIVE_BOARD_DAYS`] days, and never on an archived board.
+pub fn refine_due(input: &RefineInput<'_>, marks: &HashMap<String, String>) -> bool {
+    input.refine_below > 0
+        && !input.archived
+        && input.active_sprint
+        && input.startable < input.refine_below
+        && !input.backlog.is_empty()
+        && recently_active(input.today, input.tz, input.last_activity)
+        && marks.get(REFINE_MARK).map(String::as_str) != Some(&date_key(input.today))
 }
 
 #[cfg(test)]
@@ -1120,6 +1165,97 @@ mod tests {
             )
             .is_empty()
         );
+    }
+
+    #[test]
+    fn refinement_is_due_when_startable_work_is_short_and_the_backlog_has_items() {
+        let backlog = [blocked_item(BlockedBy::Human)];
+        let due = |refine_below: usize,
+                   archived: bool,
+                   active_sprint: bool,
+                   activity: Option<&str>,
+                   startable: usize,
+                   backlog: &[Item],
+                   sent: &[(&str, &str)]| {
+            refine_due(
+                &RefineInput {
+                    today: "2026-12-11".parse().unwrap(),
+                    tz: &TimeZone::UTC,
+                    archived,
+                    active_sprint,
+                    last_activity: activity.map(ts),
+                    startable,
+                    backlog,
+                    refine_below,
+                },
+                &marks(sent),
+            )
+        };
+        let recent = Some("2026-12-10T10:00:00Z");
+        assert!(due(3, false, true, recent, 2, &backlog, &[]));
+        assert!(due(3, false, true, recent, 0, &backlog, &[]));
+        assert!(
+            !due(3, false, true, recent, 3, &backlog, &[]),
+            "not fewer than refine_below"
+        );
+        assert!(
+            !due(0, false, true, recent, 0, &backlog, &[]),
+            "0 turns the reminder off"
+        );
+        assert!(
+            !due(3, false, false, recent, 0, &backlog, &[]),
+            "no active sprint"
+        );
+        assert!(
+            !due(3, false, true, recent, 0, &[], &[]),
+            "the Backlog is empty"
+        );
+        assert!(
+            !due(3, true, true, recent, 0, &backlog, &[]),
+            "an archived board"
+        );
+        assert!(
+            !due(
+                3,
+                false,
+                true,
+                Some("2026-12-04T10:00:00Z"),
+                0,
+                &backlog,
+                &[]
+            ),
+            "seven days without activity"
+        );
+        assert!(due(
+            3,
+            false,
+            true,
+            Some("2026-12-05T10:00:00Z"),
+            0,
+            &backlog,
+            &[]
+        ));
+        assert!(
+            !due(
+                3,
+                false,
+                true,
+                recent,
+                0,
+                &backlog,
+                &[(REFINE_MARK, "2026-12-11")]
+            ),
+            "once a day"
+        );
+        assert!(due(
+            3,
+            false,
+            true,
+            recent,
+            0,
+            &backlog,
+            &[(REFINE_MARK, "2026-12-10")]
+        ));
     }
 
     #[test]

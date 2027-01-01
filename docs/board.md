@@ -68,6 +68,10 @@ its latest state. `read-only · main machine mac · 3s ago` means that the board
 another machine](machines.md#open-a-board-on-another-machine), here `mac`, and how old is what
 you see.
 
+`3 items not pushed (>)` in the lower border, at the right, says how much is merged and not on the
+remote yet. `>`, or one click there, asks whether to
+[push it](review-and-merge.md#push-from-the-board). In a narrow window it is `↑3 (>)`.
+
 ### Columns
 
 The Backlog column has the items that are not in a sprint yet. An item in the
@@ -470,6 +474,7 @@ TUI item actions mirror the CLI:
 | `item edit --machine` / `--clear-machine` | `M` (also for all marked items; choose a machine, type the name of a new one unless there is a [hub](machines.md#assign-items), or cancel the assignment) |
 | `item take-back` | `M` on an item that is [at another machine](machines.md#take-an-item-back); asks first |
 | `hub away` / `hub back` | `Ctrl-O` in the list of `M`, on the [machine that leaves](machines.md#take-a-machine-with-you) or is back; asks first |
+| `hub machine` | `Ctrl-E` in the list of `M`, on the machine whose [alias or colour](machines.md#set-an-alias-or-a-colour) you want to change |
 | `item move` | `m` (only legal transitions are listed) |
 | `item move --to` (batch) | Space marks items, then `m` moves them together |
 | `item archive` (batch) | `A` archives all marked items |
@@ -491,6 +496,7 @@ TUI item actions mirror the CLI:
 | `item rework` | `w` on a Review item (form with the Reviewer's opinion, the failed checks or the merge failure) |
 | Review → Done | `d` (confirmation; merge/cleanup runs when `[finalize]` is set) |
 | `item finalize cancel` | `d` while the merge goes on or the item waits for it, then `c` |
+| `push` | `>` ([asks first](review-and-merge.md#push-from-the-board)) |
 | `item prompt` | `p` (send a message to the linked agent) |
 | `item focus` | `f` (jump to the agent working on the item, or to its tab, workspace or worktree) |
 | `item link` | `L` |
@@ -508,6 +514,7 @@ TUI item actions mirror the CLI:
 | `retro write` | `T` (`d` draft with the planner, `e` edit the notes, `w` write the document) |
 | `report burndown` | `B` (chart for the active sprint, or the last closed one) |
 | `report cfd` | `F` (cumulative flow for the active sprint, or the last closed one) |
+| `report flow` | `Q` (stage summary for the active sprint, or the last closed one) |
 | — | `W` (swimlanes grouped by kind/label/agent/machine; `g` cycles the grouping) |
 | — | `,` (opens the [config file](configuration.md#the-file) of this computer in [your editor](#your-editor)) |
 | — | `z` (expands the current column, or restores all columns; see [Columns](#columns)) |
@@ -565,11 +572,17 @@ a double click on a card, while one on the title, frame or blank part restores a
 | The list of follow-ups | selects the follow-up | nothing more |
 | An action in the Retrospective that is not a work item yet | selects the action | marks it for the Product Backlog or takes the mark away, like `Space` |
 | A field of a form | goes to it | opens its options or `$EDITOR`, or changes a switch; nothing more where you type right into the field |
-| A button of a form | goes to it | submits the form |
+| A button of a form | goes to it | submits the form, or cancels it |
+| `M Machines` in the last line of the board | opens the list of the machines, as the key does; it is there with a [hub](machines.md) or once an item is assigned to a machine | the same |
+| `[ Alias and colour ]` and `[ Close ]` below that list, or below the question about an item at another machine | [opens the form](machines.md#set-an-alias-or-a-colour) for the selected machine, or closes the list | the same |
+| `not pushed`, `pushing…` or `push failed` in the header, in any of its rows at the right end | opens the [question whether to push](review-and-merge.md#push-from-the-board) | nothing more |
+| A button of that question | goes to it; if it is the chosen one already, does what it says | does what it says |
+| `[▲▲]`, `[ ▲ ]`, `[ ▼ ]` or `[▼▼]` in its upper border | [turns the pages](review-and-merge.md#push-from-the-board) | turns two of them |
+| The right side of its frame, if it shows a long reason of a failure | [goes to that place](review-and-merge.md#push-from-the-board) in the text | goes on from there |
 
-Clicks anywhere else change nothing: outside an overlay, on a question, a chart or a text. Nor
-do those on the actions of the Retrospective while it asks about a document that exists
-already. So a stray click never closes an overlay or loses what you have entered. For the
+Clicks anywhere else change nothing: outside an overlay, on any other question, a chart or a
+text. Nor do those on the actions of the Retrospective while it asks about a document that exists
+already. So a stray click never loses what you have entered. For the
 second click of a double click you have 0.4 seconds, and it belongs to what the first one
 selected, even if that has moved away from under the pointer. In a column it may be up to three
 cells to the side and two lines up or down, also on the next card, so that two taps with a
@@ -727,7 +740,8 @@ workers. After you confirm, the card immediately shows `starting…`, `reviewing
 the agent or delivered the message; a second such action for the same item is rejected
 while it runs. Quitting the board does not wait for them: a message that was being sent
 may have arrived without being in the item's history. The planner is stopped, because nobody
-would read its answer.
+would read its answer. A [push](review-and-merge.md#push-from-the-board) that you have confirmed is
+done to its end, also without the board.
 
 When its terminal is gone, the board quits by itself within seconds, in the same way: after
 you close the window, SSH loses the connection or the pane disappears. A SIGTERM, for example

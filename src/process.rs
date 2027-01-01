@@ -267,6 +267,24 @@ pub struct Running {
 }
 
 impl Running {
+    /// Like [`Self::spawn`], for a `command` that only works for this process, see [`Helpers`]. It
+    /// gets a session of its own and so has no terminal that it could ask something in, or disturb.
+    pub fn helper(command: &mut Command) -> io::Result<Self> {
+        // SAFETY: this function may be called between fork and exec.
+        unsafe { command.pre_exec(|| Ok(rustix::process::setsid().map(|_| ())?)) };
+        let mut helpers = helpers();
+        if matches!(&*helpers, Helpers::Ended) {
+            return Err(io::Error::other("herdr-scrum is about to end"));
+        }
+        let mut helper = Self::spawn(command)?;
+        // The first process of a session is that of its group as well.
+        if let Helpers::EndWithUs(running) = &mut *helpers {
+            helper.is_helper = true;
+            running.push(Pid::from_child(&helper.child));
+        }
+        Ok(helper)
+    }
+
     pub fn spawn(command: &mut Command) -> io::Result<Self> {
         let child = spawn(command)?;
         let pid = Pid::from_child(&child);
@@ -284,6 +302,11 @@ impl Running {
             ended: Some(ended),
             is_helper: false,
         })
+    }
+
+    /// Nobody else gets it until this has been waited for.
+    pub fn id(&self) -> u32 {
+        self.child.id()
     }
 
     pub fn take_stdin(&mut self) -> Option<ChildStdin> {
@@ -732,6 +755,16 @@ mod tests {
         assert_ne!(parent, getpid());
         std::fs::write(dir.path().join("go"), "").expect("let it end");
         assert_gone(pid);
+    }
+
+    /// What it starts cannot ask anything in the terminal of the board either.
+    #[test]
+    fn a_helper_has_a_session_of_its_own() {
+        let mut helper = Running::helper(&mut sh("sleep 60")).expect("start it");
+        let pid = Pid::from_child(&helper.child);
+        let session = rustix::process::getsid(Some(pid)).expect("it runs");
+        helper.kill();
+        assert_eq!(session, pid);
     }
 
     #[test]

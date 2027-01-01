@@ -424,7 +424,12 @@ impl App {
     /// Show the slice of items that `sprint_view` names, and say which one it is.
     pub(super) fn show_sprint_view(&mut self, sprint_view: SprintView) {
         self.view.show_sprint_view(sprint_view);
-        match self.load_items() {
+        let loaded = self.load_items();
+        // The items are not the whole board: what the cards show besides them has to be read
+        // again as well.
+        self.reload_requested = true;
+        self.keep_marks_in_view();
+        match loaded {
             Ok(()) => {
                 let label = ui::sprint_view_label(&self.view);
                 self.view.info(status_text!("viewing: {}", label));
@@ -999,6 +1004,51 @@ mod tests {
             app.handle_key(KeyCode::Enter, KeyModifiers::NONE);
             assert_eq!(app.view.progress, Some(progress), "{}", app.view.status);
         }
+    }
+
+    #[test]
+    fn switching_the_sprint_view_drops_marks_outside_it() {
+        let mut app = test_app();
+        let board = app.board.id;
+        let sprint = app.store.start_sprint(board, "s1", 7, None).unwrap();
+        let done = app
+            .store
+            .create_item(board, &sample_new_item("done"), Some(sprint.id))
+            .unwrap();
+        for status in [
+            Status::Ready,
+            Status::InProgress,
+            Status::Review,
+            Status::Done,
+        ] {
+            app.store.move_item(board, &done.key, status).unwrap();
+        }
+        app.store.close_sprint(board).unwrap();
+        let outside = app
+            .store
+            .create_item(board, &sample_new_item("outside"), None)
+            .unwrap();
+        app.reload();
+        app.select_item(&outside.key);
+        app.handle_key(KeyCode::Char(' '), KeyModifiers::NONE);
+        assert!(app.view.marked.contains(&outside.key));
+
+        app.handle_key(KeyCode::Char('V'), KeyModifiers::NONE);
+        for _ in 0..2 {
+            app.handle_key(KeyCode::Down, KeyModifiers::NONE);
+        }
+        app.handle_key(KeyCode::Enter, KeyModifiers::NONE);
+
+        assert_eq!(app.view.sprint_view, SprintView::Sprint(sprint.id));
+        assert!(
+            app.view.marked.is_empty(),
+            "marks outside the view are gone"
+        );
+        assert!(app.reload_requested, "the cards need more than the items");
+        app.handle_key(KeyCode::Char('A'), KeyModifiers::NONE);
+        let outside = app.store.get_item(board, &outside.key).unwrap().unwrap();
+        assert!(outside.archived_at.is_none());
+        assert!(app.view.status_is_error, "{}", app.view.status);
     }
 
     #[test]

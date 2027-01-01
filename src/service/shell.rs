@@ -138,7 +138,7 @@ pub(super) fn run_supervised(
 ///
 /// With a pipe, reading would only end once every process that inherited it has
 /// exited, and a setup may leave a server running.
-fn output_file() -> io::Result<(File, File)> {
+pub(super) fn output_file() -> io::Result<(File, File)> {
     let (path, write) = temp_file()?;
     let read = File::open(&path);
     std::fs::remove_file(&path)?;

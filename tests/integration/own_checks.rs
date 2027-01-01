@@ -609,6 +609,9 @@ fn the_hook_hands_the_grace_after_the_checks_to_a_sync() {
     wait_until("the board follows after the checks grace", || {
         state(&slow.board) == in_review_for_the_human()
     });
+    wait_until("the human is told", || {
+        slow.board.notifications().contains(STOPPED)
+    });
     assert_eq!(slow.board.notifications().lines().count(), 1);
 }
 

@@ -339,6 +339,28 @@ pub enum Refusal {
         restore: String,
     },
 
+    /// It has to be merged, but nothing says that the board has ever started it, so its branch and
+    /// the worktree that has it are the work of a human. Nothing is merged or removed.
+    #[error("{}", Self::not_started_by_board(.key, .branch, .base, .merge))]
+    NotStartedByBoard {
+        key: String,
+        branch: String,
+        /// The Base Branch, which lacks commits of `branch`.
+        base: String,
+        /// The command that merges it.
+        merge: String,
+    },
+
+    /// An agent or its checks would work in the directory of a human, because that has its branch.
+    #[error("{}", Self::in_checkout_of_others(.key, .branch, .place, .free))]
+    InCheckoutOfOthers {
+        key: String,
+        branch: String,
+        place: String,
+        /// The command that takes the branch out of there. The directory keeps its files.
+        free: String,
+    },
+
     /// Nobody can tell whether the work on it is merged.
     #[error("{}", Self::repository_away(.key, .repo))]
     RepositoryAway { key: String, repo: String },
@@ -375,6 +397,15 @@ pub enum Refusal {
          create it, or set [worktree] base_branch to another local branch"
     )]
     BaseBranchMissing { base: String, repo: String },
+
+    /// Without one on record or in the settings it is the branch of the main checkout, but that is
+    /// the one of the item.
+    #[error("{}", Self::own_base_branch(.key, .branch, .repo))]
+    OwnBaseBranch {
+        key: String,
+        branch: String,
+        repo: String,
+    },
 
     /// The Base Branch that was recorded when the item was started.
     #[error(
@@ -449,6 +480,27 @@ impl Refusal {
     ) -> Message {
         let values = [key, branch, base, place, restore].map(ToString::to_string);
         Message::new(ItemFinalize::CHECKED_OUT_BY_OTHERS, values)
+    }
+
+    fn not_started_by_board(key: &str, branch: &str, base: &str, merge: &str) -> Message {
+        let values = [key, branch, base, merge].map(ToString::to_string);
+        Message::new(ItemFinalize::NOT_STARTED_BY_BOARD, values)
+    }
+
+    fn own_base_branch(key: &str, branch: &str, repo: &str) -> Message {
+        let values = [key, branch, repo].map(ToString::to_string);
+        Message::new(ItemFinalize::OWN_BASE_BRANCH, values)
+    }
+
+    /// Automatic Review keeps this as the reason why it has stopped.
+    pub(super) fn in_checkout_of_others(
+        key: &str,
+        branch: &str,
+        place: &str,
+        free: &str,
+    ) -> Message {
+        let values = [key, branch, place, free].map(ToString::to_string);
+        Message::new(CheckRound::IN_CHECKOUT_OF_OTHERS, values)
     }
 
     fn repository_away(key: &str, repo: &str) -> Message {
