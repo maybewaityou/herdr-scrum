@@ -1351,9 +1351,9 @@ fn a_plan_dry_run_refuses_reuse_keys_that_applying_refuses() {
             assert!(stderr.contains(expected), "{key}: {stderr}");
         }
     };
-    check("S-99", "not found");
-    check("S-2", "cannot move a done item");
-    check("S-3", "cannot move a cancelled item");
+    check("S-99", "not an item on the board");
+    check("S-2", "Done and cannot join a sprint");
+    check("S-3", "Cancelled and cannot join a sprint");
 
     fs::write(
         project.join("plan.json"),
