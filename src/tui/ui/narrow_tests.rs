@@ -300,6 +300,20 @@ fn what_is_found_in_a_hidden_column_is_shown() {
     assert!(desk.draw()[3].contains("(0)"));
 }
 
+/// What it leaves would have room for all six columns here.
+#[test]
+fn a_filter_makes_no_room_for_more_columns() {
+    let screen = Rect::new(0, 0, 49, 12);
+    let mut desk = Desk::new(board(6), screen);
+    assert_eq!(visible(&desk.app.view), [0, 1, 2, 3, 4]);
+    desk.after("/");
+    for text in ["S-10", "5", "x"] {
+        desk.app.handle_paste(text);
+        desk.draw();
+        assert_eq!(visible(&desk.app.view), [0, 1, 2, 3, 4], "{text}");
+    }
+}
+
 #[test]
 fn taps_alone_lead_to_every_column() {
     // Slower and faster than a double click.
