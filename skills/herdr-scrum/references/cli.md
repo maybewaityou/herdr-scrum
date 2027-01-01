@@ -139,6 +139,7 @@ the item out of the sprint.
 `--estimate`, `--clear-estimate`, `--spent`, `--clear-spent`, `--goal-item`,
 `--no-goal-item`, `--json`.
 `--desc` and `--accept` take values that start with `-`, as in `item new`.
+A field and its `--clear-*` flag cannot be given in the same edit.
 
 Pass at least one flag. Without flags the command opens `$VISUAL` / `$EDITOR`, or
 else `nvim`, `vim` or `vi`; agents must never do that. What the human wrote there and could not save is kept in
@@ -810,15 +811,16 @@ for S-1. It is separate from the runtime `Blocked` status. A `plan` writes the
 dependencies of its items in the same transaction; `item depend` is for an item that is
 already on the board.
 
-- `item move <key> in-progress` and `item start <key>` fail while any blocker is
-  not Done or Cancelled. `--force` overrides the guard; use it only when the user agrees.
+- `item move <key> in-progress` and `item start <key>` fail while any blocker that is
+  not archived is not Done or Cancelled. An archived blocker no longer counts as open.
+  `--force` overrides the guard; use it only when the user agrees.
   `item start <key> --queue` [waits](#start-queue) until they are Done.
 - [Automatic Acceptance](#automatic-acceptance) leaves such an item to the human.
 - `item list --ready` leaves out items with an open blocker.
 - `item show --json` includes
   `"dependencies": {"blocked_by": ["S-1"], "blocks": ["S-7"]}`.
-- Self-dependencies, duplicate edges and cycles are rejected. Adding an edge
-  that already exists is a no-op.
+- Self-dependencies and cycles are rejected. Adding an edge that already exists
+  is a no-op.
 - Events `dependency_added` / `dependency_removed` are recorded on the blocked
   item.
 - Backups include `dependencies` as blocker/blocked item keys; restores remap
@@ -1248,7 +1250,7 @@ Backlog, so run them only when the user asks. `sprint review --print --json`
 is read-only apart from feedback and is safe for summarizing the Increment:
 `increment` (Done items meeting the DoD), `excluded` (Done but failing or
 bypassing the DoD, with `reason`), `unfinished`, `feedback`,
-[`follow_ups`](#follow-ups), `goal_progress` and `tag`.
+[`follow_ups`](#follow-ups), `goal_progress` and `tag`, which is `null` when the sprint has no tag.
 
 ### Capacity and WIP warnings
 
@@ -1919,7 +1921,7 @@ that cannot be ended or may be the human's. Do not end the latter: the human dec
 that has to outlive the item has to be started by the human. Nothing ends while the item is in
 Review.
 
-`--watch` polls on an interval (default 10s, minimum 1s) and is meant for a human who
+`--watch` polls on an interval (default 10s, minimum 1s; a shorter interval is refused) and is meant for a human who
 wants to see what happens; with `--json` it prints one NDJSON array per
 change-bearing poll and stays quiet while idle. Each poll reports every change
 that agents caused since the previous one, including those the event hook or the

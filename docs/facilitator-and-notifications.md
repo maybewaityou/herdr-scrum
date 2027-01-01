@@ -57,7 +57,7 @@ desktop notifications about its items.
 - **Backlog refinement**: with an active sprint, when fewer Ready items can
   start than `refine_below` (default 3; `0` turns it off) while the Backlog has
   items, the human is reminded once a day. What can start is what
-  `item list --ready` shows: every dependency is Done or Cancelled, and the item
+  `item list --ready` shows: every dependency is Done, Cancelled or archived, and the item
   is not in the start queue, on its way to another machine, or assigned to one.
   The reminder says how many Ready items can start and how many items are in
   the Backlog and, when a Definition of Ready is configured, how many of them
@@ -231,8 +231,8 @@ when it does not run.
 
 ### `sync --watch`
 
-`sync --watch` does the same while it runs, on an interval of your choice (default 10s;
-`--interval 5s`, `1m`, `1h`), and shows what happens: it reports every change that
+`sync --watch` does the same while it runs, on an interval of your choice (default 10s,
+minimum 1s; `--interval 5s`, `1m`, `1h`), and shows what happens: it reports every change that
 agents caused since its previous poll, including those the hook or the TUI got to
 first. It ends when nobody reads its output any more, as with `sync --watch | head`,
 even if nothing happens on the board. If the board is [deleted](commands.md#delete-a-board),

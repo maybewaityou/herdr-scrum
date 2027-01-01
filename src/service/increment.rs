@@ -82,8 +82,7 @@ pub struct SprintReview {
     /// What agents left for later on the items of the sprint. The document lists those
     /// that nobody has decided about.
     pub follow_ups: Vec<FollowUp>,
-    /// The `sprint/<name>` tag, when it exists.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// The `sprint/<name>` tag, or `null` when there is none.
     pub tag: Option<String>,
 }
 

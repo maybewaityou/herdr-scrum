@@ -109,6 +109,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - `plan --dry-run` now refuses a plan that reuses an item that is missing, Done or Cancelled, as
   applying and the board's planner preview do, instead of printing a preview that fails when it
   is applied.
+- `item edit` now refuses a field together with its `--clear-*` flag, such as `--points 5
+  --clear-points`, instead of clearing the field and silently ignoring the value; the other fields
+  already did.
+- `sync --watch --interval` now refuses an interval shorter than 1s instead of silently using 1s,
+  and its help and error examples no longer suggest 500ms.
+- `sprint review --print --json` always has `tag`, `null` when the sprint has no tag, instead of
+  leaving the field out.
 - `report flow` and the Flow window now keep a row for each machine even when one machine's alias
   is the name of another machine, instead of joining the two into one row.
 - The Flow window wraps lines that are wider than its frame, so in a narrow window the longest
@@ -203,6 +210,16 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - `plan --dry-run` now checks `--name` as applying does: a blank name or one already used
   by another sprint is refused instead of printing a preview. A dry run shows the trimmed
   name that applying would write.
+- `plan --dry-run` now refuses reuse keys that applying the plan would refuse: an unknown
+  key, or one of a Done or Cancelled item, no longer prints a preview that applying would
+  reject.
+- `retro add-action --accept` now takes acceptance criteria that start with `-` (a Markdown
+  list), as `item new --accept` and `item edit --accept` do, instead of refusing the value
+  as an unknown option.
+- CLI help and the documentation now match the commands: native agent arguments are the
+  value of `--agent-arg` and may start with `-`, `item list --text` also matches labels,
+  `item list --ready` counts archived blockers as no longer open and excludes only
+  assignment to another machine, and adding an existing dependency does nothing.
 - `sprint edit` on a cancelled sprint now says that it is cancelled and cannot be edited,
   instead of calling it closed.
 - `standup --since` now refuses negative durations such as `-5h` and timestamps in the

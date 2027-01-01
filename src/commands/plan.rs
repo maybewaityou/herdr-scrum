@@ -10,13 +10,13 @@ use jiff::ZonedDateTime;
 use crate::cli::{PlanArgs, PlanMode};
 use crate::commands::context::{Ctx, open_board};
 use crate::commands::refusal::with_advice;
-use crate::domain::{Board, Difficulty, Item, Message, ShownItem};
+use crate::domain::{Board, Difficulty, Item, Message, ShownItem, Status};
 use crate::service::{
     AcceptedPlan, PlanTarget, SprintPlan, accept_plan, check_plan_reuse, guard_plan_machines,
     parse_plan, plan_warnings, requirements_doc_path, resolve_plan_dependencies,
     resolve_plan_points, validate_requirements_document,
 };
-use crate::store::Store;
+use crate::store::{Store, StoreError};
 
 pub fn run(args: PlanArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let (mut store, board) = open_board(ctx, args.dry_run)?;
@@ -125,6 +125,7 @@ pub fn run(args: PlanArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         .as_deref()
         .map(|path| display_path(path, repo_root.as_deref()));
     let warnings = plan_warnings(&store, &board, config, &plan)?;
+    guard_reused_items(&store, &board, &plan).map_err(with_advice)?;
 
     if args.dry_run {
         print_preview(
@@ -246,6 +247,21 @@ pub fn run(args: PlanArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         println!("requirements: {path}");
     }
 
+    Ok(())
+}
+
+/// Refuse the reuse keys that [`Store::write_sprint_plan`] would refuse, so that a dry run
+/// validates a plan as applying it does.
+fn guard_reused_items(store: &Store, board: &Board, plan: &SprintPlan) -> anyhow::Result<()> {
+    for reused in plan.reused_items() {
+        let key = reused.key.trim();
+        let Some(item) = store.get_item(board.id, key)? else {
+            return Err(StoreError::ItemNotFound(key.to_string()).into());
+        };
+        if matches!(item.status, Status::Done | Status::Cancelled) {
+            return Err(StoreError::ItemNotPlannable(item.status).into());
+        }
+    }
     Ok(())
 }
 
