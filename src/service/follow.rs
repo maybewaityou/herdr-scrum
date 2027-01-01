@@ -607,6 +607,7 @@ impl Step {
             let written = self.write(checkout, &record);
             begun.push(Begun { files, record });
             written.map_err(|error| {
+                let error = room::explain_write(error, self, checkout, directory, directories);
                 self.put_back(&begun, finished, write_failed(error), directories)
             })?;
         }

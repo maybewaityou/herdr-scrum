@@ -62,6 +62,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- If writing the checkout of a Base Branch fails because the disk is full even though the estimate
+  found room, for example because APFS reports about 2% more free room than it gives, `hub follow`
+  notes how much is needed with a margin in `scrum-follow-room` and no longer writes the files
+  again every minute until there is that much. Once there is room it goes on by itself. Failures
+  for other reasons are retried as before.
 - When Codex's quota cannot be looked up, the last shortage that a review recorded on any board
   decides who reviews: while the renewal it names has not passed, the fallback reviews instead of
   Codex, also when a Reviewer of an automatic review stops without a verdict and the quota cannot
