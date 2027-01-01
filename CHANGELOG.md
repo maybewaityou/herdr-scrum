@@ -6,6 +6,49 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.0] - 2027-01-01
+
+What is new since 0.3.0, in short:
+
+- **Several computers, one board.** Connect your computers through a hub that you run yourself,
+  share a board and start items on any of them. Finished work comes back to the main machine to be
+  reviewed and merged; see [Several
+  machines](https://github.com/maybewaityou/herdr-scrum/blob/main/docs/machines.md).
+- **Items that start by themselves.** `item start --queue` starts each of the items you name once
+  everything it depends on is Done and there is room, and can choose the computer as well.
+- **Automatic Review.** With `[review] auto = true`, what an agent reports is checked and reviewed,
+  and goes back to it with the reason if it is rejected. With `auto_done = true` as well, approved
+  work is accepted and merged without you; both are off by default.
+- **Review with less effort.** `D` shows what an item changes, `w` returns it to its agent with your
+  reason, and the Reviewer gives a verdict on every acceptance criterion.
+- **Safer merges.** The Base Branch only gets work that has passed its tests together with it, and a
+  board merges one item at a time.
+- **Agents say what they have done.** They report how many of their steps are finished, sum up their
+  work at the end, and leave follow-ups that you can turn into new items.
+- **Cards that you can read at a glance.** They show the kind of work, the agent, how far it is, for
+  how long it has been at it and how many lines have changed. `z` or a double click expands a column.
+- **You see what waits for you.** The header counts the items that need you, `y` goes to the next one,
+  and `o` lists all your boards. Notifications only come when an item needs you, and only once.
+- **It goes on while the board is closed.** The status of an agent arrives as soon as it changes, and
+  `watch install` has every board synced, and the Facilitator run where it is on, once a minute.
+- **Worktrees that are ready to use.** The files named in `.worktreeinclude` are copied and `[worktree]
+  setup` runs before the agent starts. Each board can have its own settings for this, the review and
+  the merge.
+- **Sprint Review and Retrospective on the board.** When a sprint closes, the board asks whether to
+  hold them. The planner can draft the Retrospective for you, and you choose which actions to keep.
+- **The whole board in Chinese, and in light terminals.** `[ui] locale = "zh"` now covers all fixed
+  text and the board's own messages, and the default theme follows the background of the terminal.
+- **When you update: the database changes.** The first command moves it from schema v20 to v71 and
+  backs it up before. [Updating and going
+  back](https://github.com/maybewaityou/herdr-scrum/blob/main/docs/updating.md) says how to return to
+  0.3.0 with that backup.
+- **When you update: close what is open.** Quit every board and stop every `sync --watch` before the
+  update, and start them again after it: they would go on with the old version, which may not work
+  with the new database.
+- **When you update: some things behave differently.** The board opens with all unfinished items
+  instead of only the active sprint, and `q` goes back one step before it quits. `base_branch` now
+  belongs to `[worktree]`, but its old place in `[finalize]` still works.
+
 ### Added
 
 - A machine can have an alias for the board in `[machines.NAME]`, such as `alias = "M6 主机"`. It
