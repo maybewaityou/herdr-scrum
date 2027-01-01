@@ -236,6 +236,17 @@ intends to follow [Semantic Versioning](https://semver.org/).
   commit too.
 - When Git fails to move the Base Branch and is then stuck a second time, the old files are back
   after 2 seconds, as documented. Until now they could wait for Git to end, for more than a minute.
+- On a board with only one column, the footer no longer shows the `z` hint to expand a column,
+  which does nothing there.
+- The line above the columns counts its separators by display width, so the hidden columns and
+  their counts fit whole one column longer before they are shortened.
+- The Chinese board says `恢复全部列` for restoring columns, `清除过滤` for clearing the filter and
+  `收尾 Agent` for the Finalizer in every message and in the Chinese Finalizer brief. The help now
+  says which layers the quit key leaves, and the start queue hint says that the machine it chooses
+  takes new items and can accept the item. Other messages use `这台电脑` for this computer, `评审`
+  for Review, `等待你确认` for Waiting for Approval, `报告了完工` for reporting completion,
+  `匹配过滤条件` for matching the filter, `跳过，直接整理回顾` for skipping to the Retrospective, and
+  `解除阻塞`/`解除关联` in the key help.
 
 ## [0.4.0] - 2027-01-01
 

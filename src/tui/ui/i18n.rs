@@ -450,7 +450,7 @@ translations! {
         "Accept" => "接受",
         "Archive" => "归档",
         "Restore" => "恢复",
-        "Restore columns" => "恢复列宽",
+        "Restore columns" => "恢复全部列",
         "Back to current work" => "回到当前工作",
         "Expand" => "展开",
         "To sprint" => "加入冲刺",
@@ -458,7 +458,7 @@ translations! {
         "Dependencies" => "依赖",
         "Clear" => "清除标记",
         "Clear marks" => "清除标记",
-        "Clear filter" => "清除筛选",
+        "Clear filter" => "清除过滤",
         "Clear marks, filter" => "先清除标记，再清除过滤",
         "Clear marks, columns" => "先清除标记，再恢复全部列",
         "Clear filter, columns" => "先清除过滤，再恢复全部列",
@@ -543,8 +543,8 @@ translations! {
         "mark Done (you confirm; may merge) / push what is merged" => {
             "标记为已完成（由你确认，可能会合并）/ 推送已合并的内容"
         }
-        "block (reason) / unblock (note)" => "阻塞(原因)/解除(备注)",
-        "link workspace/tab/pane/agent / unlink" => "关联工作区/标签页/窗格/Agent / 解除",
+        "block (reason) / unblock (note)" => "阻塞(原因)/解除阻塞(备注)",
+        "link workspace/tab/pane/agent / unlink" => "关联工作区/标签页/窗格/Agent / 解除关联",
         "choose what the item depends on" => "选择工作项的依赖",
         "into sprint / back to backlog (or marked items)" => {
             "加入冲刺/移回 Backlog(或已标记项)"
@@ -582,7 +582,7 @@ translations! {
         "not connected yet" => "还没有连接过",
         "unknown" => "未知",
         "not registered" => "没有登记",
-        "no item matches the filter" => "没有匹配的工作项",
+        "no item matches the filter" => "没有匹配过滤条件的工作项",
         "Confirm archive" => "确认归档",
         "Confirm archiving the marked items?" => "确认归档已标记项?",
         "{} already in the flow: {}" => "{} 个已进入流程:{}",
@@ -652,7 +652,7 @@ translations! {
         "this board will not be updated: {}" => "这块看板不会更新：{}",
         "the hub does not accept this computer any more; run `herdr-scrum hub connect` \
          with a new connection code" => {
-            "同步服务不再接受这台机器；请用新的连接码运行 `herdr-scrum hub connect`"
+            "同步服务不再接受这台电脑；请用新的连接码运行 `herdr-scrum hub connect`"
         }
         "the hub does not know this version of herdr-scrum; `herdr-scrum hub status` \
          says more" => {
@@ -663,7 +663,7 @@ translations! {
         }
         "{} has herdr-scrum {} (database version {}), which is newer than {} here ({}); \
          update the plugin on this computer" => {
-            "主机 {} 上的插件是 {}（数据库版本 {}），比这里的 {}（{}）新；请更新这台机器上的插件"
+            "主机 {} 上的插件是 {}（数据库版本 {}），比这里的 {}（{}）新；请更新这台电脑上的插件"
         }
         "the hub does not show this board here any more; `herdr-scrum boards join` joins it \
          again if it is still shared, `herdr-scrum boards leave` ends it here" => {
@@ -825,7 +825,7 @@ translations! {
             "Agent 审核已通过；请核对验收标准。"
         }
         "Agent reported completion; verify the acceptance criteria." => {
-            "Agent 报告已完成；请核对验收标准。"
+            "Agent 报告了完工；请核对验收标准。"
         }
         "The agent stopped without a report; verify the acceptance criteria." => {
             "Agent 没有报告完工就停下了；请核对验收标准。"
@@ -890,7 +890,7 @@ translations! {
             "清除标记、过滤，再恢复全部列，最后退出"
         }
         "clear marks, filter, columns, closed sprint; then quit" => {
-            "清除标记、过滤、列、已关闭冲刺，最后退出"
+            "清除标记、过滤，再恢复全部列，离开已关闭冲刺，最后退出"
         }
         "quit at once" => "立即退出",
         "close; where you write it is a letter" => "关闭；输入文字时就是字母",
@@ -959,7 +959,7 @@ translations! {
         "add / remove, saved at once" => "添加 / 移除，立即保存",
         "change goal outcome" => "切换目标达成",
         "keep the document" => "保留文档",
-        "skip to Retrospective" => "跳到回顾",
+        "skip to Retrospective" => "跳过，直接整理回顾",
         "send" => "发送",
         "generate plan" => "生成计划",
         "clear chat" => "清空对话",
@@ -1070,7 +1070,7 @@ translations! {
         "finalize" => "收尾",
         "start" => "启动",
         "Start Queue" => "启动队列",
-        "arrived from {}, on its way into Review" => "已从 {} 送到，正在进入审核",
+        "arrived from {}, on its way into Review" => "已从 {} 送到，正在进入评审",
         "archived" => "归档",
         "yes · Space + A restores" => "是 · 按 Space + A 恢复",
         "description" => "描述",
@@ -1114,7 +1114,7 @@ translations! {
         "stage" => "阶段",
         "{} · next: {}" => "{} · 下一步：{}",
         "acceptance and merge" => "接受并合并",
-        "progress in Review: {}" => "Review 里的进度：{}",
+        "progress in Review: {}" => "“评审”里的进度：{}",
         "accepted" => "接受",
         "automatically" => "自动",
         "created" => "创建",
@@ -1179,9 +1179,9 @@ translations! {
         "{} has new commits" => "{} 有了新提交",
         "{} is not what it was tested with" => "{} 和测试时用的不一样",
         "it does not wait to be merged any more" => "它不再等待合并",
-        "its finalizer is gone" => "它的完成者不在了",
-        "starting its finalizer was interrupted" => "启动它的完成者时被中断",
-        "its finalizer had not started when its turn came" => "轮到它时，它的完成者还没有启动",
+        "its finalizer is gone" => "它的收尾 Agent 不在了",
+        "starting its finalizer was interrupted" => "启动它的收尾 Agent 时被中断",
+        "its finalizer had not started when its turn came" => "轮到它时，它的收尾 Agent 还没有启动",
         "its checkout is gone" => "它的检出目录不在了",
         "it is not accepted automatically any more" => "不再自动接受它",
         "starting its Finalizer was interrupted" => "启动收尾 Agent 时被中断",
@@ -1429,7 +1429,7 @@ translations! {
         "Board deleted" => "看板已删除",
         "Board left" => "已退出看板",
         "{} is not shown on this computer any more. It is still on its main machine." => {
-            "这台机器不再显示 {}。它还在主机上。"
+            "这台电脑不再显示 {}。它还在主机上。"
         }
         "{} has been deleted, with all its items." => "{} 已被删除，工作项也一起删除了。",
         "This window does not show or change anything for it any more." => {
@@ -2308,7 +2308,7 @@ translations! {
         "started on {}" => "在 {} 上开始",
         "Its agent starts by itself once every dependency is Done and a machine that gets new \
          items is online and has room. The queue chooses that machine." => {
-            "所有依赖完成，并且有机器在线、有空位以后，Agent 会自动启动。机器由队列选。"
+            "所有依赖完成，而且接新工作项、能接受这一项的机器在线、有空位以后，Agent 会自动启动。机器由队列选。"
         }
         "for {}, waits for {}" => "去 {}，等 {}",
         "waits until {} is online" => "等 {} 上线",
@@ -2512,7 +2512,7 @@ translations! {
              联系上以后才会发出"
         }
         "not delivered by {}, the agent is Waiting for Approval: {}" => {
-            "机器 {} 没能送到，Agent 正在等人确认：{}"
+            "机器 {} 没能送到，Agent 正在等待你确认：{}"
         }
         "not delivered by {}, the agent has exited: {}" => {
             "机器 {} 没能送到，Agent 已经退出：{}"
@@ -2848,6 +2848,96 @@ mod tests {
             assert!(chinese.contains(is_chinese), "{english} => {chinese}");
         }
     }
+    #[test]
+    fn the_finalizer_is_called_by_the_glossary_term_everywhere() {
+        TEST_LOCALE.set(Some(Locale::Zh));
+        for text in [
+            "its finalizer is gone",
+            "starting its finalizer was interrupted",
+            "its finalizer had not started when its turn came",
+            "starting its Finalizer was interrupted",
+        ] {
+            let shown = tr(text);
+            assert!(shown.contains("收尾 Agent"), "{text} => {shown}");
+            assert!(!shown.contains("完成者"), "{text} => {shown}");
+        }
+        TEST_LOCALE.set(None);
+    }
+
+    #[test]
+    fn the_queue_hint_keeps_the_condition_on_the_machine() {
+        TEST_LOCALE.set(Some(Locale::Zh));
+        let shown = tr(
+            "Its agent starts by itself once every dependency is Done and a machine that gets new items is online and has room. The queue chooses that machine.",
+        );
+        assert!(shown.contains("接新工作项"), "{shown}");
+        assert!(shown.contains("能接受这一项"), "{shown}");
+        assert!(shown.contains("在线"), "{shown}");
+        assert!(shown.contains("有空位"), "{shown}");
+        TEST_LOCALE.set(None);
+    }
+
+    #[test]
+    fn the_review_found_the_same_term_in_every_entry() {
+        TEST_LOCALE.set(Some(Locale::Zh));
+        for (english, wanted, unwanted) in [
+            (
+                "the hub does not accept this computer any more; run `herdr-scrum hub connect` with a new connection code",
+                "这台电脑",
+                Some("这台机器"),
+            ),
+            (
+                "{} has herdr-scrum {} (database version {}), which is newer than {} here ({}); update the plugin on this computer",
+                "这台电脑上的插件",
+                Some("这台机器"),
+            ),
+            (
+                "{} is not shown on this computer any more. It is still on its main machine.",
+                "这台电脑",
+                Some("这台机器"),
+            ),
+            (
+                "arrived from {}, on its way into Review",
+                "正在进入评审",
+                Some("审核"),
+            ),
+            ("progress in Review: {}", "“评审”里的进度", Some("Review")),
+            (
+                "not delivered by {}, the agent is Waiting for Approval: {}",
+                "正在等待你确认",
+                Some("等人确认"),
+            ),
+            (
+                "Agent reported completion; verify the acceptance criteria.",
+                "报告了完工",
+                Some("报告已完成"),
+            ),
+            (
+                "no item matches the filter",
+                "匹配过滤条件",
+                Some("没有匹配的工作项"),
+            ),
+            (
+                "block (reason) / unblock (note)",
+                "解除阻塞",
+                Some("解除(备注)"),
+            ),
+            ("link workspace/tab/pane/agent / unlink", "解除关联", None),
+            (
+                "skip to Retrospective",
+                "跳过，直接整理回顾",
+                Some("跳到回顾"),
+            ),
+        ] {
+            let shown = tr(english);
+            assert!(shown.contains(wanted), "{english} => {shown}");
+            if let Some(unwanted) = unwanted {
+                assert!(!shown.contains(unwanted), "{english} => {shown}");
+            }
+        }
+        TEST_LOCALE.set(None);
+    }
+
     #[test]
     fn what_no_machine_takes_is_told_from_what_there_is_to_choose() {
         TEST_LOCALE.set(Some(Locale::Zh));
