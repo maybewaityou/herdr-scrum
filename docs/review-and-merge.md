@@ -252,7 +252,9 @@ you change nothing. A board can have its own `fallback_agent` under
 - If the quota runs out during an [automatic review](#automatic-review), that round is
   cancelled, and the fallback reviews the same commit at once. You are not notified, and it
   does not count as a Rework. This happens once: if the fallback gives no verdict either,
-  the item needs you.
+  the item needs you. If the quota is there again by the time the board looks, for example
+  after the computer slept for hours, the configured Reviewer reviews the same commit once
+  more; if it gives no verdict again, the item needs you.
 - A review that goes on is never handed back to Codex because its quota is renewed.
 - If you choose an agent yourself, with `--agent` or in the form, that one reviews, whatever
   is left. `--agent-arg` counts as a choice too, because arguments are for one kind of agent.
@@ -582,8 +584,8 @@ you`, `item show` and the top of the details say why, and with
   judged twice. Outside of `worktree` mode agents are not told to commit, so there
   uncommitted changes count as new work.
 - The Reviewer exited or stopped without a verdict. No other one is started, unless its
-  [quota is used up](#fallback), and it does not count as a Rework. If it only had a question, answer it: its verdict still
-  counts. Or go on without it: return the item, accept it or ask for another review.
+  [quota is used up](#fallback) or was there again when the board checked it, and it does not
+  count as a Rework. If it only had a question, answer it: its verdict still counts. Or go on without it: return the item, accept it or ask for another review.
   That cancels the old review, and a verdict that comes later changes nothing.
 - The checks were interrupted, no Reviewer could be started, or the item could not be
   returned, for example because its agent is Waiting for Approval.

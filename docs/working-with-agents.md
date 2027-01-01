@@ -47,7 +47,9 @@ earlier:   S-12 goes on with the commits and the uncommitted changes on scrum/de
 ```
 
 - Such an item always starts in a [worktree](#worktree), also if the board has another workspace
-  mode: only there does the agent find the branch.
+  mode: only there does the agent find the branch. If the main checkout is already on the branch
+  of the item, the agent works there instead: the kept changes go into the main checkout, and the
+  brief says what is there.
 - Nothing in the worktree is overwritten. If it has other changes than those that are kept, the
   agent goes on with what is in the worktree. The start and the brief name the reference with the
   others. The agent takes over what is still needed from there, and says in its [Completion
@@ -557,7 +559,8 @@ board is open: Herdr then runs the plugin's event hook. Agents that do not work
 on any board cause no write. If an agent goes idle within the grace period, the
 hook waits until it is over. It does the same for a Reviewer or a Finalizer that
 stops soon after it has started, and looks again as soon as the grace is over.
-Herdr reports no change when the pane of a working
+When an agent waits for its checks, the hook waits until they have ended, and
+looks again at once. Herdr reports no change when the pane of a working
 agent is closed; the next sync or TUI refresh notices that.
 
 An agent that starts [`item check`](review-and-merge.md#item-check) in the background and ends

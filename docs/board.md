@@ -724,6 +724,10 @@ the board's alternate screen. With `fg`, or a SIGCONT, it takes the terminal aga
 and draws the board again, also when the window has changed its size in between. If the SIGCONT
 comes before the board has stopped, it goes on without stopping.
 
+A SIGSTOP, such as `kill -STOP PID`, cannot be caught, so the board cannot give the terminal
+back before it stops, and the shell may take it meanwhile. When the board goes on after a
+SIGCONT, it takes the terminal again in raw mode and draws once more, as after a SIGTSTP.
+
 In a pane of its own there is no shell that could bring the board back, and the system stops no
 process there. The board gives the terminal back all the same and waits for the SIGCONT, although
 `ps` does not show it as stopped, and it ends when the pane is closed. An editor that you stop with
