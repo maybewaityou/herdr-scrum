@@ -42,7 +42,7 @@ pub fn start(args: ItemStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     options.dry_run = args.dry_run;
     options.force = args.force;
     if !args.agent_args.is_empty() {
-        options.agent_args = args.agent_args;
+        options.agent_args = args.agent_args.into();
     }
 
     // First, because nothing is started if a Machine is Offline, and it only takes seconds.
@@ -169,7 +169,8 @@ pub(super) fn guard_agent_args(
     };
     bail!(
         "--agent-arg is only for agents on this computer, and {key} is started on {machine}; \
-         the arguments there are up to `[agent_args]` in its own config.toml"
+         the arguments there are up to `[agent_args]` and `[extra_agent_args]` in its own \
+         config.toml"
     )
 }
 

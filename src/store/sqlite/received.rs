@@ -18,7 +18,9 @@ use super::start_queue::{fail, leave_start_queue, queue_received};
 use super::steps::forget_steps;
 use super::{Store, now_rfc3339};
 use crate::domain::dispatch::{NOT_STARTED, ReceivedDispatch, ReceivedStep, STARTED};
-use crate::domain::{Incoming, Item, JoinedBoard, MESSAGE_FORMAT, NewMessage, event_note};
+use crate::domain::{
+    Difficulty, Incoming, Item, JoinedBoard, MESSAGE_FORMAT, NewMessage, event_note,
+};
 
 /// The Dispatch that brought an item here, if its agent has yet to be started.
 fn waiting(tx: &Transaction<'_>, item_id: i64) -> Result<Option<ReceivedDispatch>, StoreError> {
@@ -227,6 +229,20 @@ impl Handling<'_> {
 }
 
 impl Store {
+    /// Take down how hard an item is that the Main Machine has dispatched to this computer. Nobody
+    /// has edited it here, so its history does not mention that.
+    pub fn set_received_difficulty(
+        &self,
+        item_id: i64,
+        difficulty: Option<Difficulty>,
+    ) -> Result<(), StoreError> {
+        self.conn.execute(
+            "UPDATE item SET difficulty = ?1 WHERE id = ?2",
+            params![difficulty.map(Difficulty::as_str), item_id],
+        )?;
+        Ok(())
+    }
+
     /// The entries of the Start Queue that an item had before the entry `id`, if a process has
     /// begun with them. It may not have noticed yet that nobody wants it to go on.
     pub fn earlier_starts(&self, item_id: i64, id: i64) -> Result<Vec<i64>, StoreError> {
