@@ -107,7 +107,7 @@ impl Home {
             .env("HERDR_PLUGIN_STATE_DIR", self.path("state"))
             .env("HERDR_PLUGIN_CONFIG_DIR", self.path("config"))
             .env("HERDR_SOCKET_PATH", "/sessions/work/herdr.sock")
-            .env("FAKE_HERDR_TEST_PID", std::process::id().to_string());
+            .env("HERDR_SCRUM_TEST_PID", std::process::id().to_string());
         shorten_fixed_times(&mut command);
         keep_settle_grace(&mut command);
         command
@@ -169,7 +169,7 @@ impl Home {
             .current_dir("/")
             .env_clear()
             .env("HOME", self.temp.path())
-            .env("FAKE_HERDR_TEST_PID", std::process::id().to_string())
+            .env("HERDR_SCRUM_TEST_PID", std::process::id().to_string())
             .envs(&job.env);
         shorten_fixed_times(&mut command);
         keep_settle_grace(&mut command);
