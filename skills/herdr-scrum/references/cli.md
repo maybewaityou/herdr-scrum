@@ -168,6 +168,14 @@ command exits with the end of the output, and the item stays in Ready with a
 start again; every start repeats the preparation. `--dry-run` runs nothing and
 reports the command as `.setup`.
 
+In `worktree` mode no agent works in a checkout that somebody else has made. `item start`,
+`item rework` with a new agent, `item review start` and `item check` fail with `<key>: its branch
+... is checked out in ..., which the board has not created and does not work in`, and nothing
+changes there. The message has the command that gets the branch back into the item's worktree. It
+leaves the files of that checkout alone, but takes its branch away, so run it only when the user
+agrees. Only `item check` and `item review start` do look at such a checkout, as long as the board
+has not started the item: somebody works on it there by hand.
+
 If the new agent has a question of its own before it takes any work, such as whether
 to trust the repository, it gets no brief. The command fails with `... is Waiting for
 Approval in <repository>; answer it ..., then start the item again`, the agent's tab
@@ -492,9 +500,10 @@ machine](#start-on-another-machine).
   its alias, use its real `name` in commands. Set it on the main machine of a shared board only:
   the other computers show what is set there, whatever their own `config.toml` says.
 - `[machines.NAME] color = "violet"` changes only the colour of the machine on the board: `cyan`,
-  `sky`, `blue`, `violet`, `lavender`, `pink` or `"#rrggbb"`, in any case; anything else makes the
-  whole `config.toml` invalid. Without it the board gives the machine a colour. Like `alias`, set
-  it on the main machine only. No command shows it.
+  `sky`, `blue`, `violet`, `lavender`, `pink`, `teal`, `mint`, `indigo`, `purple`, `magenta`, `rose`,
+  `coral`, `orange`, `brown`, `silver` or `"#rrggbb"`, in any case; anything else makes the whole
+  `config.toml` invalid. Without it the board gives the machine one of the first six. Like `alias`,
+  set it on the main machine only. No command shows it.
 - `machine` is the name or `null`, in `item show --json`, `item list --json` and
   `sprint current --json`. The table of `item list` has the column `MACHINE` only if one of
   the listed items has a machine.
@@ -1567,7 +1576,9 @@ both are set. A board can have its own values, see
 (`scrum/<board>/<key>`) is cut from there and the Base Branch is recorded on the
 item (`item show --json` → `.item.base_branch`). Later changes to the setting do
 not affect it, and a restart keeps it while the item's branch exists. The start
-fails if that branch does not exist locally.
+fails if that branch does not exist locally. The item's own branch never counts: starting and
+accepting fail with `the base branch of <key> is not known` if the main checkout is on it and no
+other branch is recorded or configured.
 
 In the item's worktree, the agent merges the recorded Base Branch into the item's
 branch, runs the tests and then calls one of these. It skips the tests if its brief names
@@ -1613,6 +1624,10 @@ branch in a directory of their own or in the main checkout: nothing is merged or
 The message has the command that brings the worktree back. Run it only when the user agrees,
 because it may end a merge that was left in there, or take the branch out of the user's checkout;
 then the item can be accepted again.
+
+If the message says that `the board has no record of starting the item`, somebody has worked on it
+by hand. The board neither merges that branch nor removes its worktree, and the command in the
+message merges the branch instead. That changes the Base Branch, so leave it to the user.
 
 They fail with `<key> stays in Review: its repository <path> is not there, ...` if the board's
 repository is missing and the item was started on a branch. Accept it again once the directory is
@@ -1969,7 +1984,7 @@ max_difficulty = "medium" # the hardest items that it takes: easy | medium | har
 assign = false            # this machine gets no new items
 # alias = "VPS 主机"      # only what the board shows; commands still use vps. Set it on the
                           # main machine: joined boards show what is set there
-# color = "violet"        # on the board: cyan | sky | blue | violet | lavender | pink | "#rrggbb";
+# color = "violet"        # on the board: one of the 16 names under Machines, or "#rrggbb";
                           # set on the main machine, like alias
 
 [backup]

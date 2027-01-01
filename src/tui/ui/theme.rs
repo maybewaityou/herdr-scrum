@@ -2,6 +2,7 @@
 
 use ratatui::style::{Color, Modifier, Style};
 
+use crate::domain::machine_color::ColorName;
 use crate::domain::{MachineColor, Status};
 use crate::tui::input::Rgb;
 
@@ -54,12 +55,12 @@ struct Theme {
     cyan: Color,
     blue: Color,
     gray: Color,
-    /// Those of the Machines. None looks like red, yellow or green, which stand for the
-    /// state of an item.
-    machines: [Color; 6],
-    /// Set if the theme only has the colours of the terminal: the nearest ones to the names that
-    /// the human can choose for a Machine. In the other themes, `machines` is in the order of these.
-    nearest_to_names: Option<[Color; 6]>,
+    /// For the names that the human can choose for a Machine, in the order of `ColorName`. None
+    /// looks like red, yellow or green, which stand for the state of an item.
+    named: [Color; ColorName::ALL.len()],
+    /// Set if the theme only has the colours of the terminal: those that Machines have by
+    /// themselves. In the other themes these are the first of `named`.
+    unchosen: Option<[Color; 6]>,
     /// Those of the priorities, from P1 to P5: the more urgent, the warmer.
     priorities: [Color; 5],
 }
@@ -88,15 +89,25 @@ impl Theme {
             muted_text: Color::Rgb(0x9a, 0xa5, 0xce),
             muted_border: Color::Rgb(0x73, 0x7a, 0xa2),
             selected_border: Color::Rgb(0x7b, 0x82, 0xab),
-            machines: [
+            named: [
                 Color::Rgb(0x2e, 0xe2, 0xfa),
                 Color::Rgb(0x4d, 0xac, 0xcb),
                 Color::Rgb(0x6c, 0x9c, 0xff),
                 Color::Rgb(0xa9, 0x8b, 0xfb),
                 Color::Rgb(0xdf, 0xb0, 0xff),
                 Color::Rgb(0xfb, 0x68, 0xea),
+                Color::Rgb(0x38, 0xd1, 0xc2),
+                Color::Rgb(0x90, 0xed, 0xbd),
+                Color::Rgb(0xa8, 0xb0, 0xfb),
+                Color::Rgb(0xd5, 0x7d, 0xfe),
+                Color::Rgb(0xff, 0x66, 0xb7),
+                Color::Rgb(0xfb, 0xa9, 0xbd),
+                Color::Rgb(0xfc, 0x91, 0x76),
+                Color::Rgb(0xf3, 0x89, 0x00),
+                Color::Rgb(0xc1, 0x95, 0x78),
+                Color::Rgb(0xd3, 0xd8, 0xe4),
             ],
-            nearest_to_names: None,
+            unchosen: None,
             priorities: [
                 Color::Rgb(0xff, 0x75, 0x7f),
                 Color::Rgb(0xff, 0xa6, 0x57),
@@ -143,15 +154,25 @@ impl Theme {
             cyan: Color::Rgb(0x00, 0x54, 0x6e),
             blue: Color::Rgb(0x1d, 0x4a, 0x9e),
             gray: Color::Rgb(0x40, 0x47, 0x66),
-            machines: [
+            named: [
                 Color::Rgb(0x1f, 0x56, 0x6b),
                 Color::Rgb(0x00, 0x50, 0xb8),
                 Color::Rgb(0x1c, 0x1c, 0x8f),
                 Color::Rgb(0x6a, 0x10, 0xd8),
                 Color::Rgb(0x5b, 0x3a, 0x6e),
                 Color::Rgb(0x8a, 0x0a, 0x86),
+                Color::Rgb(0x05, 0x47, 0x40),
+                Color::Rgb(0x00, 0x61, 0x4e),
+                Color::Rgb(0x45, 0x2e, 0xa4),
+                Color::Rgb(0x4b, 0x11, 0x82),
+                Color::Rgb(0xa5, 0x05, 0x6a),
+                Color::Rgb(0x6e, 0x14, 0x42),
+                Color::Rgb(0x80, 0x1e, 0x10),
+                Color::Rgb(0x8e, 0x3c, 0x03),
+                Color::Rgb(0x54, 0x2e, 0x0c),
+                Color::Rgb(0x45, 0x45, 0x4a),
             ],
-            nearest_to_names: None,
+            unchosen: None,
             priorities: [
                 Color::Rgb(0xaa, 0x00, 0x28),
                 Color::Rgb(0x8a, 0x3d, 0x00),
@@ -200,22 +221,32 @@ impl Theme {
             cyan: Color::Cyan,
             blue: Color::Blue,
             gray: Color::Gray,
-            machines: [
+            // Without `Blue`, which is hard to read on a dark background, and without those that
+            // stand for a state. So several are the same, and the warm ones are `LightMagenta`.
+            named: [
+                Color::LightCyan,
+                Color::Cyan,
+                Color::LightBlue,
+                Color::Magenta,
+                Color::LightMagenta,
+                Color::LightMagenta,
+                Color::Cyan,
+                Color::LightCyan,
+                Color::LightBlue,
+                Color::Magenta,
+                Color::Magenta,
+                Color::LightMagenta,
+                Color::LightMagenta,
+                Color::LightMagenta,
+                Color::Gray,
+                Color::Gray,
+            ],
+            unchosen: Some([
                 Color::Cyan,
                 Color::Blue,
                 Color::Magenta,
                 Color::LightCyan,
                 Color::LightBlue,
-                Color::LightMagenta,
-            ],
-            // Without `Blue`, which is hard to read on a dark background. So the last two are the
-            // same.
-            nearest_to_names: Some([
-                Color::LightCyan,
-                Color::Cyan,
-                Color::LightBlue,
-                Color::Magenta,
-                Color::LightMagenta,
                 Color::LightMagenta,
             ]),
             priorities,
@@ -265,16 +296,18 @@ fn shows_all_colors(variable: impl Fn(&str) -> Option<String>) -> bool {
     matches!(&*colorterm, "truecolor" | "24bit") || known.iter().any(|name| term.contains(name))
 }
 
+/// How much light a channel of an sRGB colour stands for, from 0 to 1.
+fn linear(channel: u8) -> f64 {
+    let channel = f64::from(channel) / 255.0;
+    if channel <= 0.04045 {
+        channel / 12.92
+    } else {
+        ((channel + 0.055) / 1.055).powf(2.4)
+    }
+}
+
 /// The relative luminance of WCAG 2, from 0 to 1.
 fn luminance((red, green, blue): Rgb) -> f64 {
-    let linear = |channel: u8| {
-        let channel = f64::from(channel) / 255.0;
-        if channel <= 0.04045 {
-            channel / 12.92
-        } else {
-            ((channel + 0.055) / 1.055).powf(2.4)
-        }
-    };
     0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
 }
 
@@ -492,8 +525,13 @@ pub(super) fn gray() -> Color {
     theme().gray
 }
 
+/// Those that the board gives to Machines by itself. More names to choose from leave them as they
+/// are, or Machines would get other colours.
 pub(super) fn machine_colors() -> [Color; 6] {
-    theme().machines
+    let theme = theme();
+    let [cyan, sky, blue, violet, lavender, pink, ..] = theme.named;
+    let named = [cyan, sky, blue, violet, lavender, pink];
+    theme.unchosen.unwrap_or(named)
 }
 
 /// What a theme shows for a colour that the human has chosen for a Machine. `None` if it only has
@@ -501,12 +539,9 @@ pub(super) fn machine_colors() -> [Color; 6] {
 pub(super) fn chosen_machine_color(chosen: MachineColor) -> Option<Color> {
     let theme = theme();
     match chosen {
-        MachineColor::Named(name) => {
-            let colors = theme.nearest_to_names.unwrap_or(theme.machines);
-            Some(colors[name as usize])
-        }
+        MachineColor::Named(name) => Some(theme.named[name as usize]),
         MachineColor::Rgb(red, green, blue) => {
-            let shows_any = theme.nearest_to_names.is_none();
+            let shows_any = theme.unchosen.is_none();
             shows_any.then_some(Color::Rgb(red, green, blue))
         }
     }
@@ -619,7 +654,7 @@ mod tests {
             assert!(contrast >= 4.5, "{name}: {contrast:.2}");
         }
         // All of it is on cards, which can be selected.
-        let on_cards = theme.machines.into_iter().chain(theme.priorities);
+        let on_cards = theme.named.into_iter().chain(theme.priorities);
         for color in on_cards.chain([theme.accent, theme.muted_text]) {
             for background in [NIGHT, theme.selection_bg, theme.landed_bg] {
                 let contrast = contrast(color, background);
@@ -658,11 +693,11 @@ mod tests {
             cyan,
             blue,
             gray,
-            machines,
-            nearest_to_names,
+            named,
+            unchosen,
             priorities,
         } = Theme::light();
-        assert_eq!(nearest_to_names, None, "the names are those of `machines`");
+        assert_eq!(unchosen, None, "they are the first of `named`");
         let dimmed = dimmed.fg.expect("a colour for finished items");
         for (name, color) in [
             ("text", text),
@@ -680,7 +715,7 @@ mod tests {
             ("gray", gray),
         ]
         .into_iter()
-        .chain(machines.map(|color| ("a machine", color)))
+        .chain(named.map(|color| ("a machine", color)))
         .chain(priorities.map(|color| ("a priority", color)))
         {
             for background in [DAY, selection_bg, landed_bg] {
@@ -696,63 +731,130 @@ mod tests {
         assert!(border < contrast(accent, DAY), "{border:.2}");
     }
 
+    /// Where OKLab has `color`: how light it is, from 0 to 1, and two axes for its hue.
+    fn oklab(color: Color) -> [f64; 3] {
+        let [r, g, b] = rgb(color).map(super::linear);
+        let [l, m, s] = [
+            0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b,
+            0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b,
+            0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b,
+        ]
+        .map(f64::cbrt);
+        [
+            0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+            1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+            0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s,
+        ]
+    }
+
+    /// How different two colours look: their distance in OKLab, in which equal steps look equal.
+    fn apart(one: Color, other: Color) -> f64 {
+        let (one, other) = (oklab(one), oklab(other));
+        let squares = (0..3).map(|axis| (one[axis] - other[axis]).powi(2));
+        squares.sum::<f64>().sqrt()
+    }
+
+    /// What `apart` has to be for colours of Machines.
+    ///
+    /// Areas that touch each other just look different at 0.02, which is also where CSS Color 4
+    /// draws the line. The name of a Machine is made of thin letters, and the next one is on another
+    /// card, so this asks for more than three times as much. Much more is not possible: what can be
+    /// read on a light background is dark, and 16 names and three states have to share that. The
+    /// nearest two of the colours that the board gives by itself, `blue` and `violet` in the dark
+    /// theme, are 0.084 apart.
+    const CLEARLY_APART: f64 = 0.07;
+
     /// Red, yellow and green say how an item is doing.
     #[test]
-    fn no_machine_looks_like_a_state() {
-        for theme in [Theme::dark(), Theme::light()] {
-            for (index, color) in theme.machines.into_iter().enumerate() {
-                let Color::Rgb(red, green, blue) = color else {
-                    panic!("{color}");
-                };
-                assert!(
-                    blue > red.max(green) || blue.abs_diff(red) < 0x20,
-                    "{color}"
-                );
-                assert!(blue > green, "{color}");
-                assert!(!theme.machines[..index].contains(&color), "{color}");
+    fn every_colour_of_a_machine_looks_different_from_the_others_and_from_a_state() {
+        let black_and_white = apart(Color::Rgb(0, 0, 0), Color::Rgb(255, 255, 255));
+        assert!((black_and_white - 1.0).abs() < 0.001, "{black_and_white}");
+        let [lightness, a, b] = oklab(Color::Rgb(255, 0, 0));
+        for (is, expected) in [(lightness, 0.628), (a, 0.225), (b, 0.126)] {
+            assert!((is - expected).abs() < 0.001, "{is}, not {expected}");
+        }
+
+        let (dark, light) = (Theme::dark(), Theme::light());
+        // In the dark theme, the terminal decides what the states look like. These are the ones of
+        // Tokyo Night, for which the theme is made.
+        let states_of_night = [
+            Color::Rgb(0xf7, 0x76, 0x8e),
+            Color::Rgb(0xe0, 0xaf, 0x68),
+            Color::Rgb(0x9e, 0xce, 0x6a),
+        ];
+        for (theme, named, states) in [
+            ("dark", dark.named, states_of_night),
+            ("light", light.named, [light.red, light.yellow, light.green]),
+        ] {
+            let states = ["red", "yellow", "green"].into_iter().zip(states);
+            let mut others: Vec<(&str, Color)> = states.collect();
+            for (name, color) in ColorName::ALL.map(ColorName::as_str).into_iter().zip(named) {
+                for (other, like) in &others {
+                    let apart = apart(color, *like);
+                    let what = format!("{theme}: {name} and {other}, {apart:.3}");
+                    assert!(apart >= CLEARLY_APART, "{what}");
+                }
+                others.push((name, color));
             }
         }
+    }
+
+    #[test]
+    fn the_colours_of_the_terminal_for_machines_are_not_those_of_a_state() {
         let theme = Theme::mono();
-        for (index, color) in theme.machines.into_iter().enumerate() {
-            assert!(!theme.machines[..index].contains(&color), "{color}");
-            let states = [Color::Red, Color::Yellow, Color::Green];
-            let light = [Color::LightRed, Color::LightYellow, Color::LightGreen];
+        let unchosen = theme.unchosen.expect("those of the terminal");
+        for (index, color) in unchosen.into_iter().enumerate() {
+            assert!(!unchosen[..index].contains(&color), "{color}");
+        }
+        let states = [Color::Red, Color::Yellow, Color::Green];
+        let light = [Color::LightRed, Color::LightYellow, Color::LightGreen];
+        for color in unchosen.into_iter().chain(theme.named) {
             assert!(
                 !states.contains(&color) && !light.contains(&color),
                 "{color}"
             );
         }
+        // It is hard to read on a dark background.
+        assert!(!theme.named.contains(&Color::Blue));
     }
 
-    /// Each of them can be read on a dark and on a light background: in the two themes of their own
-    /// colours they are those of `machines`, which are measured there.
+    /// Each theme has them in the order of `ColorName`.
     #[test]
     fn every_name_of_a_colour_has_one_in_every_theme() {
-        let named = || {
-            ColorName::ALL
-                .map(|name| chosen_machine_color(MachineColor::Named(name)).expect("a colour"))
-        };
+        let of = |name| chosen_machine_color(MachineColor::Named(name)).expect("a colour");
         in_every_theme(|theme| {
+            let named = ColorName::ALL.map(of);
+            assert_eq!(named, super::theme().named, "{theme}");
             if theme != "mono" {
-                assert_eq!(named(), machine_colors(), "{theme}");
-                return;
-            }
-            let states = [red(), yellow(), green()];
-            for (name, color) in ColorName::ALL.into_iter().zip(named()) {
-                assert!(!states.contains(&color), "{name:?}: {color}");
-                assert_ne!(color, Color::Blue, "{name:?} on a dark background");
+                assert_eq!(named[..6], machine_colors(), "{theme}");
             }
         });
-        TEST_THEME.set(Some(Theme::dark()));
-        assert_eq!(
-            ColorName::ALL.map(ColorName::as_str),
-            ["cyan", "sky", "blue", "violet", "lavender", "pink"]
-        );
-        let [cyan, .., violet, _, pink] = named();
-        assert_eq!(cyan, Color::Rgb(0x2e, 0xe2, 0xfa));
-        assert_eq!(violet, Color::Rgb(0xa9, 0x8b, 0xfb));
-        assert_eq!(pink, Color::Rgb(0xfb, 0x68, 0xea));
+        for (theme, expected) in [
+            (
+                Theme::dark(),
+                [0x2ee2fa, 0xa98bfb, 0xfb68ea, 0x38d1c2, 0xd3d8e4],
+            ),
+            (
+                Theme::light(),
+                [0x1f566b, 0x6a10d8, 0x8a0a86, 0x054740, 0x45454a],
+            ),
+        ] {
+            TEST_THEME.set(Some(theme));
+            let some = [
+                ColorName::Cyan,
+                ColorName::Violet,
+                ColorName::Pink,
+                ColorName::Teal,
+                ColorName::Silver,
+            ];
+            assert_eq!(some.map(of), expected.map(from_number));
+        }
         TEST_THEME.set(None);
+    }
+
+    fn from_number(rgb: u32) -> Color {
+        let [_, red, green, blue] = rgb.to_be_bytes();
+        Color::Rgb(red, green, blue)
     }
 
     /// A colour for each of the seven Machines, in the order of their names.
@@ -762,19 +864,15 @@ mod tests {
 
     /// What the version before the colours could be chosen has shown, in each theme.
     fn before(theme: &str) -> OfSeven {
-        let rgb = |it: u32| {
-            let [_, red, green, blue] = it.to_be_bytes();
-            Color::Rgb(red, green, blue)
-        };
         match theme {
             "dark" => [
                 0x4daccb, 0x6c9cff, 0xdfb0ff, 0xa98bfb, 0xfb68ea, 0x2ee2fa, 0x6c9cff,
             ]
-            .map(rgb),
+            .map(from_number),
             "light" => [
                 0x0050b8, 0x1c1c8f, 0x5b3a6e, 0x6a10d8, 0x8a0a86, 0x1f566b, 0x1c1c8f,
             ]
-            .map(rgb),
+            .map(from_number),
             _ => [
                 Color::Blue,
                 Color::Magenta,
@@ -1283,8 +1381,8 @@ mod tests {
             cyan,
             blue,
             gray,
-            machines,
-            nearest_to_names,
+            named,
+            unchosen,
             priorities,
         } = Theme::mono();
         assert_eq!(dimmed.fg, None);
@@ -1308,8 +1406,8 @@ mod tests {
             gray,
         ]
         .into_iter()
-        .chain(machines)
-        .chain(nearest_to_names.expect("a colour for each name"))
+        .chain(named)
+        .chain(unchosen.expect("those of Machines without a chosen one"))
         .chain(priorities)
         {
             assert!(
