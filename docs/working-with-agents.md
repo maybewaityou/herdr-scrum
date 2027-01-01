@@ -327,6 +327,14 @@ branch: if the Base Branch is a remote-tracking branch or a tag and the item's w
 merged there yet, accepting the item is refused with a message to set `base_branch` to a local
 branch; the remote-tracking branch or tag is never changed.
 
+Preparing the next item of the Merge Queue ahead and bringing saved progress back after
+`item take-back` resolve the Base Branch as Git does as well. A dispatch to another Machine
+needs a local branch, because that Machine follows the Base Branch as a branch of its own: if
+the Base Branch is a remote-tracking branch or a tag, the item is refused before anything is
+sent, with a message to set `[worktree] base_branch` to the local branch to follow. An item in
+the Start Queue is given up the same way: it leaves the queue once, the human hears why, and
+nobody tries again.
+
 Other computers that show the board of this one [get the new commits of this
 branch](machines.md#the-base-branch-on-every-machine) by themselves.
 

@@ -185,9 +185,13 @@ dependencies and publishes a GitHub release with that version's changelog
 section as its notes. A release has no prebuilt packages, because Herdr builds
 the plugin from source.
 
-GitHub takes no more than 125,000 characters for the notes. Of a longer section, they
-only have the summary, which is what comes before its first `###` heading, and a link to
-the whole section. To see the notes before you tag, run:
+GitHub takes no more than 125,000 characters for the notes, counted after the links are
+rewritten. Relative links to files of the repository become full addresses under the
+tag of the version, with their anchor, so that they open on the release page. Full
+addresses, anchor-only links, and text in code blocks and inline code stay as they are.
+Of a longer section, the notes only have the summary, which is what comes before its
+first `###` heading, and a link to the whole section. To see the notes before you tag,
+run:
 
 ```bash
 scripts/release-notes.sh v0.5.0

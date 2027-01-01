@@ -17,6 +17,21 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The notes of a GitHub release, printed by `scripts/release-notes.sh`, link to the files
+  of the repository under the tag of the version instead of relative paths, so that they
+  open on the release page.
+- Preparing the next item of the Merge Queue ahead (`[finalize] prepare_ahead`) and bringing
+  saved progress back after `item take-back` prefixed the Base Branch with `refs/heads/`, so a
+  Base Branch such as `origin/main` or a tag never resolved: the next item was not prepared, and
+  progress that was already merged there was put on the branch again. Sharing or joining a board
+  looked for the first commit of such a Base Branch the same way. All of them now resolve the
+  Base Branch as Git does.
+- Dispatching an item to another Machine prefixed its Base Branch with `refs/heads/` when it
+  packed the commits, so a Base Branch such as `origin/main` or a tag failed after the dispatch
+  was under way. Another Machine follows the Base Branch as a local branch: if it is a
+  remote-tracking branch or a tag, the dispatch is now refused before anything is sent, with a
+  message to set `[worktree] base_branch` to the local branch to follow; an item in the Start
+  Queue leaves the queue once, with the same reason, and is not tried again.
 - The command in [Updating and going back](docs/updating.md#go-back-to-an-older-version)
   that puts a backup in place of the database now moves only `scrum.db`, `scrum.db-wal`
   and `scrum.db-shm`, and the last two only when they exist. A backup renamed to a name
