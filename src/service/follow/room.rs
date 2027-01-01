@@ -6,6 +6,9 @@
 //!
 //! To try them out is a lot to write when they are large, and it is tried again every minute. So
 //! [`Needed`] says how much room there has to be first.
+//!
+//! Should writing the checkout fail because the disk is full after all, [`explain_write`] notes
+//! how much the files need there as well, and a little more for the error of the estimate.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File};
@@ -26,6 +29,10 @@ use crate::service::old_files::WRITTEN;
 /// If that does not fit any more, a disk is full: Git writes in pieces of 8 MB at most, until one
 /// of them fails.
 const PIECE: u64 = 16_000_000;
+
+/// More than the files need is required after a write has failed: APFS says there is about 2%
+/// more room free than it gives. A twentieth more leaves room for that error.
+const MARGIN: u64 = 20;
 
 /// After this time, the files are tried out again in any case. The human may have changed what a
 /// filter writes, such as with `git lfs install --skip-smudge`.
@@ -118,12 +125,7 @@ pub(super) fn check(step: &Step, directories: &[Temporary]) -> anyhow::Result<()
                 0
             };
             let all = *needed + copies;
-            let reason = format!(
-                "the disk of {} is too full for the new files: they need {} there while they are \
-                 written, and less is free; nothing in the checkout has changed",
-                checkout.display(),
-                size(all)
-            );
+            let reason = full_reason(checkout, all);
             Needed::note(step, checkout, all, &reason);
             bail!(reason);
         }
@@ -132,6 +134,10 @@ pub(super) fn check(step: &Step, directories: &[Temporary]) -> anyhow::Result<()
 }
 
 fn is_same_disk(one: &Path, other: &Path) -> bool {
+    #[cfg(test)]
+    if tests::apart() {
+        return false;
+    }
     let disk = |path: &Path| path.metadata().map(|found| found.dev()).ok();
     disk(one).is_some_and(|it| disk(other) == Some(it))
 }
@@ -152,6 +158,70 @@ fn written(step: &Step, directories: &[Temporary]) -> u64 {
         paths().filter_map(move |path| written.join(path).symlink_metadata().ok())
     });
     files.map(|found| found.blocks() * 512).sum()
+}
+
+/// What to say while the disk of `checkout` has no room for `all` bytes.
+fn full_reason(checkout: &Path, all: u64) -> String {
+    format!(
+        "the disk of {} is too full for the new files: they need {} there while they are \
+         written, and less is free; nothing in the checkout has changed",
+        checkout.display(),
+        size(all)
+    )
+}
+
+/// `bytes` and a twentieth more, so that the error of [`free_on`] can do no harm.
+fn with_margin(bytes: u64) -> u64 {
+    bytes + bytes.div_ceil(MARGIN)
+}
+
+/// How much room the new files need on each disk, by its number, when the checkouts are still as
+/// they were before any of them was written. Several checkouts can be on the same disk.
+pub(super) fn needed_by_disk(step: &Step, directories: &[Temporary]) -> HashMap<u64, u64> {
+    let mut needed: HashMap<u64, u64> = HashMap::new();
+    for (checkout, directory) in step.checkouts.iter().zip(directories) {
+        let Ok(disk) = checkout.metadata().map(|found| found.dev()) else {
+            continue;
+        };
+        let needs = needs(step, checkout, &directory.path().join(WRITTEN));
+        *needed.entry(disk).or_default() += needs;
+    }
+    needed
+}
+
+/// Note how much room the new files need if the `error` of writing `checkout` is because the disk
+/// is full, and say so in the error. Other failures are returned as they are.
+///
+/// `needed` is from [`needed_by_disk`], before Git wrote any file: what is in the checkout now
+/// can be only a part of the new file. Git does not say that the disk is full, so it is asked how
+/// much fits any more. [`with_margin`] leaves room for the error of [`free_on`], as [`check`] can
+/// be a little too sure.
+pub(super) fn explain_write(
+    error: anyhow::Error,
+    step: &Step,
+    checkout: &Path,
+    directory: &Temporary,
+    directories: &[Temporary],
+    needed: &HashMap<u64, u64>,
+) -> anyhow::Error {
+    let Ok(disk) = checkout.metadata().map(|found| found.dev()) else {
+        return error;
+    };
+    let needed = needed.get(&disk).copied().unwrap_or(0);
+    if needed == 0 || has_room(checkout, directory.path(), with_margin(needed)) != Some(false) {
+        return error;
+    }
+    let copies = if is_same_disk(checkout, directory.path()) {
+        written(step, directories)
+    } else {
+        0
+    };
+    let all = needed + copies;
+    let bytes = with_margin(all);
+    let reason = full_reason(checkout, bytes);
+    let error = error.context(reason);
+    Needed::note(step, checkout, bytes, &format!("{error:#}"));
+    error
 }
 
 /// Say so if the `error` of [`Step::rehearse`] is that the disk is full: Git does not.
@@ -241,6 +311,10 @@ fn fits(directory: &Path, bytes: u64) -> Option<bool> {
 
 /// How many bytes this user can still write there. `None` if that is unknown.
 fn free_on(place: &Path) -> Option<u64> {
+    #[cfg(test)]
+    if let Some(free) = tests::apart_free() {
+        return Some(free);
+    }
     // Some disks that are not on this computer say nothing about their size.
     let (size, blocks, each) = free_blocks(place).ok()?;
     (size > 0).then(|| blocks.saturating_mul(each))
@@ -280,10 +354,24 @@ pub(super) mod tests {
     use super::super::tests::{Machines, at, state, status};
     use super::super::{FastForward, WriteFailed, fast_forward};
     use crate::service::bundle::tests::{git, path};
+    use crate::test_fake::write_fake;
 
     thread_local! {
         /// What this thread takes for the free room of every disk before an attempt.
         static FREE: Cell<Option<u64>> = const { Cell::new(None) };
+        /// What this thread takes for the free room of the disk that the checkouts are on, when
+        /// they are on another disk than the objects.
+        static APART: Cell<Option<u64>> = const { Cell::new(None) };
+    }
+
+    /// Whether this thread puts the checkouts on another disk than the objects.
+    pub(super) fn apart() -> bool {
+        APART.get().is_some()
+    }
+
+    /// What this thread takes for the free room of that disk.
+    pub(super) fn apart_free() -> Option<u64> {
+        APART.get()
     }
 
     /// What is left of it now. `directory` is a temporary one, and there can be others.
@@ -320,6 +408,20 @@ pub(super) mod tests {
         outcome
     }
 
+    /// What it comes to when the checkouts are on another disk than the objects, which reports
+    /// that this much is free, while the objects have plenty of room.
+    pub(in super::super) fn follow_apart(
+        machines: &Machines,
+        free: u64,
+    ) -> anyhow::Result<FastForward> {
+        FREE.set(Some(u64::MAX / 4));
+        APART.set(Some(free));
+        let outcome = fast_forward(&machines.here, "main");
+        APART.set(None);
+        FREE.set(None);
+        outcome
+    }
+
     /// Have Git write 17 MB for `first`, which is noted in the file that this returns, and then
     /// fail at `third`.
     pub(in super::super) fn write_a_lot_and_fail(machines: &Machines) -> PathBuf {
@@ -350,6 +452,64 @@ pub(super) mod tests {
         git(there, &["add", "large"]);
         git(there, &["commit", "-q", "-m", "a large file"]);
         machines.send()
+    }
+
+    /// Have the Main Machine make `first`, which is there already, 3 MB of zeroes, and send it.
+    fn send_large_change(machines: &Machines) -> String {
+        let there = &machines.main_machine;
+        fs::write(there.join("first"), vec![0u8; 750 * 4096]).expect("write");
+        git(there, &["add", "first"]);
+        git(there, &["commit", "-q", "-m", "a large change"]);
+        machines.send()
+    }
+
+    /// How much room the new files need in `here` before anything is written, without the copies
+    /// in the objects, and with them.
+    fn room_needed(machines: &Machines) -> (u64, u64) {
+        let step = Step::find(&machines.here, "main")
+            .expect("look")
+            .expect("a step");
+        let directories = step.directories().expect("directories");
+        step.rehearse(&directories).expect("rehearse");
+        let needed: u64 = step
+            .checkouts
+            .iter()
+            .zip(&directories)
+            .map(|(checkout, directory)| needs(&step, checkout, &directory.path().join(WRITTEN)))
+            .sum();
+        let copies = written(&step, &directories);
+        (needed, needed + copies)
+    }
+
+    /// A filter for `first` that writes this many bytes of the new file into the checkout while
+    /// `full` exists, and then fails; the disk is full then. Every run is noted in the file that
+    /// this returns. Elsewhere it only copies.
+    fn fail_first_in_checkout(
+        machines: &Machines,
+        checkout: &Path,
+        full: &Path,
+        partial: u64,
+    ) -> PathBuf {
+        let here = &machines.here;
+        let log = machines.file("log");
+        let filter = machines.file("filter");
+        write_fake(
+            &filter,
+            format!(
+                "#!/bin/sh\ncase \"$(pwd -P)\" in */old) exec cat ;; esac\n\
+                 echo tried >>'{}'\n\
+                 if [ \"$(pwd -P)\" = '{}' ] && [ -e '{}' ]; then\n\
+                 cat >/dev/null\nhead -c {partial} /dev/zero >first\nexit 1\nfi\nexec cat\n",
+                log.display(),
+                checkout.display(),
+                full.display(),
+            ),
+        );
+        git(here, &["config", "filter.count.smudge", path(&filter)]);
+        git(here, &["config", "filter.count.clean", "cat"]);
+        git(here, &["config", "filter.count.required", "true"]);
+        fs::write(here.join(".git/info/attributes"), "first filter=count\n").expect("write");
+        log
     }
 
     #[test]
@@ -437,6 +597,146 @@ pub(super) mod tests {
         let other = follow_with(&machines, 40_000_000).expect_err("the filter fails");
         assert!(!other.to_string().contains("is full"), "{other:#}");
         assert_eq!(times_in(&log), 2);
+    }
+
+    /// Git fails in the middle because the disk is full. How much is needed is noted with a
+    /// margin, and the files are not written again until there is that much.
+    #[test]
+    fn a_write_that_ran_out_of_room_waits_until_there_is_enough() {
+        let machines = Machines::new();
+        let here = &machines.here;
+        let new = send_large_change(&machines);
+        let before = state(here);
+        let full = machines.file("full");
+        fs::write(&full, "").expect("write");
+        let log = fail_first_in_checkout(&machines, here, &full, 2_000_000);
+        let (needed, all) = room_needed(&machines);
+        fs::remove_file(&log).expect("remove the log");
+        // The estimate thinks there is enough by a hair, but the write does not fit.
+        let low = all + (with_margin(needed) - needed) / 2;
+        let high = with_margin(all) * 2;
+        let note = note_in(&here.join(".git"));
+        let expected = format!(
+            "the disk of {} is too full for the new files: they need {} there",
+            here.display(),
+            size(with_margin(all))
+        );
+
+        let error = follow_with(&machines, low).expect_err("the disk is full");
+        assert!(error.is::<WriteFailed>(), "{error:#}");
+        let reason = format!("{error:#}");
+        assert!(reason.starts_with(&expected), "{reason}");
+        assert_eq!(times_in(&log), 2);
+        assert_eq!(state(here), before);
+        assert!(note.exists());
+
+        // While there is no more room, nothing is written again.
+        for _ in 0..2 {
+            let error = follow_with(&machines, low).expect_err("there is too little room");
+            assert!(error.is::<WriteFailed>(), "{error:#}");
+            assert_eq!(format!("{error:#}"), reason);
+            assert_eq!(times_in(&log), 2);
+            assert_eq!(state(here), before);
+        }
+
+        // The filter works again, but the disk still has too little room.
+        fs::remove_file(&full).expect("remove");
+        let error = follow_with(&machines, low).expect_err("there is too little room");
+        assert_eq!(format!("{error:#}"), reason);
+        assert_eq!(times_in(&log), 2);
+
+        // With room, the branch follows by itself.
+        let outcome = follow_with(&machines, high).expect("there is room");
+        assert_eq!(outcome, FastForward::Advanced(1));
+        assert_eq!(at(here, "HEAD"), new);
+        assert_eq!(status(here), "");
+        assert!(!note.exists());
+        assert_eq!(times_in(&log), 4);
+    }
+
+    /// The checkouts are on another disk than the objects, so there are no copies there that
+    /// could hide what the checkout needs. Git writes 2 MB of the new file and then the disk is
+    /// full; `put_back` puts the old file back, and the room it reports is still not what was
+    /// noted.
+    #[test]
+    fn a_write_that_ran_out_of_room_apart_from_the_objects_waits_until_there_is_enough() {
+        let machines = Machines::new();
+        let here = &machines.here;
+        let new = send_large_change(&machines);
+        let before = state(here);
+        let full = machines.file("full");
+        fs::write(&full, "").expect("write");
+        let log = fail_first_in_checkout(&machines, here, &full, 2_000_000);
+        let (needed, _) = room_needed(&machines);
+        fs::remove_file(&log).expect("remove the log");
+        // The disk says there is enough by a hair, but not with the margin.
+        let low = needed + (with_margin(needed) - needed) / 2;
+        let high = with_margin(needed) * 2;
+        let note = note_in(&here.join(".git"));
+        let expected = format!(
+            "the disk of {} is too full for the new files: they need {} there",
+            here.display(),
+            size(with_margin(needed))
+        );
+
+        let error = follow_apart(&machines, low).expect_err("the disk is full");
+        assert!(error.is::<WriteFailed>(), "{error:#}");
+        let reason = format!("{error:#}");
+        assert!(reason.starts_with(&expected), "{reason}");
+        assert_eq!(times_in(&log), 2);
+        assert_eq!(state(here), before);
+        assert!(note.exists());
+
+        // After `put_back` there is room for the old state again, which is still too little.
+        for _ in 0..2 {
+            let error = follow_apart(&machines, low).expect_err("there is too little room");
+            assert!(error.is::<WriteFailed>(), "{error:#}");
+            assert_eq!(format!("{error:#}"), reason);
+            assert_eq!(times_in(&log), 2);
+            assert_eq!(state(here), before);
+        }
+
+        fs::remove_file(&full).expect("remove");
+        let error = follow_apart(&machines, low).expect_err("there is too little room");
+        assert_eq!(format!("{error:#}"), reason);
+        assert_eq!(times_in(&log), 2);
+
+        let outcome = follow_apart(&machines, high).expect("there is room");
+        assert_eq!(outcome, FastForward::Advanced(1));
+        assert_eq!(at(here, "HEAD"), new);
+        assert_eq!(status(here), "");
+        assert!(!note.exists());
+        assert_eq!(times_in(&log), 4);
+    }
+
+    /// A write that fails for another reason, such as a filter that cannot get a file, is tried
+    /// again as before and notes nothing.
+    #[test]
+    fn a_write_that_failed_for_another_reason_is_tried_again() {
+        let machines = Machines::new();
+        let here = &machines.here;
+        let new = send_large_change(&machines);
+        let full = machines.file("full");
+        fs::write(&full, "").expect("write");
+        let log = fail_first_in_checkout(&machines, here, &full, 1000);
+        let (_, all) = room_needed(&machines);
+        fs::remove_file(&log).expect("remove the log");
+        let room = with_margin(all) * 10;
+
+        for times in [2, 4] {
+            let error = follow_with(&machines, room).expect_err("the filter fails");
+            assert!(error.is::<WriteFailed>(), "{error:#}");
+            let text = format!("{error:#}");
+            assert!(!text.contains("too full"), "{text}");
+            assert_eq!(times_in(&log), times);
+            assert!(!note_in(&here.join(".git")).exists());
+        }
+
+        fs::remove_file(&full).expect("remove");
+        let outcome = follow_with(&machines, room).expect("the filter works");
+        assert_eq!(outcome, FastForward::Advanced(1));
+        assert_eq!(at(here, "HEAD"), new);
+        assert_eq!(status(here), "");
     }
 
     /// Whoever follows by hand does not need it any more.

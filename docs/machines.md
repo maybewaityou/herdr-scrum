@@ -657,17 +657,19 @@ git update-index --no-skip-worktree config.local
 git update-index --no-assume-unchanged config.local
 ```
 
-**If writing the files fails in the middle,** for example because the disk is full or Git LFS has
-lost its connection, everything is put back as it was, and it is tried again a minute later. What
-you have changed in the meantime is not touched. If a file cannot be put back either, the reason
-says that it is not a change of yours, and gives the command that puts it aside with `git stash`.
-It also works when one of the files is already deleted in the index, and with spaces in their names.
+**If writing the files fails in the middle,** for example because Git LFS has lost its connection,
+everything is put back as it was, and it is tried again a minute later. What you have changed in
+the meantime is not touched. If a file cannot be put back either, the reason says that it is not a
+change of yours, and gives the command that puts it aside with `git stash`. It also works when one
+of the files is already deleted in the index, and with spaces in their names.
 
 **If the disk has too little room,** no file in the checkout changes. The new files are tried out in
 `.git/objects` first, and those copies stay until the end, so for a while the files need room twice.
 The reason says which disk it is and how much has to be free there. Every minute it is checked
 whether there is that much, and the branch follows once there is. This only matters for very large
-files, such as those of Git LFS.
+files, such as those of Git LFS. If writing the checkout fails because the disk is full after all,
+because the system says there is a little more room than it gives, that is noted as well, with a
+margin, and nothing is written again until there is that much either.
 
 - The files are not written again before that, unless the main machine has new commits or an hour has
   passed. In that time you may have changed what Git LFS writes, for example.
