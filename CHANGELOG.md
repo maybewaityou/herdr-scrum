@@ -85,6 +85,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- If writing the checkout of a Base Branch fails because the disk is full even though the estimate
+  found room, for example because APFS reports about 2% more free room than it gives, `hub follow`
+  notes how much is needed with a margin in `scrum-follow-room` and no longer writes the files
+  again every minute until there is that much. Once there is room it goes on by itself. Failures
+  for other reasons are retried as before.
 - A review that ends while the sync is handling its Reviewer's exit is no longer written down
   as a Reviewer that exited without a verdict, and the human is not told so after the review
   was approved.
