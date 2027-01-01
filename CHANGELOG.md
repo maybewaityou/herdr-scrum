@@ -110,6 +110,16 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - When two board windows have the push question open and one of them pushes, confirming the other
   one's old question no longer starts another push or writes a second history event; it closes the
   question and shows what has arrived.
+- Archived boards no longer get the Facilitator's reminders or desktop notifications from a
+  background sync. Editing a sprint so that it ends on another day announces the new end again,
+  and the Sprint Review and Retrospective reminders quote a sprint name that has spaces or other
+  shell characters in the commands they show.
+- The sprint planner no longer offers Done or Cancelled unsprinted items for reuse, and a plan
+  that reuses an item that is missing, Done or Cancelled is refused when it arrives instead of
+  when it is accepted. A message typed but not sent when a plan is accepted is kept as a draft,
+  and reopening the planner no longer replaces a newer message with an older draft.
+- The Codex planner remembers its thread after a turn that timed out or failed, so the next turn
+  goes on with the same conversation instead of starting a new one.
 - When an agent is Waiting for Approval, the details, the history and the status line name the
   keys bound in `[keys]` for `focus` and `start`, `rework`, `review` or `done`, and name an
   action without a key as `no key`; notes stored before still show the keys of today. The
