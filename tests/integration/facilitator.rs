@@ -697,3 +697,53 @@ fn doctor_shows_the_facilitator_settings_of_a_board_that_turns_it_on() {
     );
     assert!(!text.contains("standup at 09:00"), "{text}");
 }
+
+#[test]
+fn doctor_shows_how_boards_change_the_facilitator() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo");
+    fs::create_dir_all(&project).expect("project dir");
+    write_config(
+        &config,
+        "[facilitator]\nenabled = true\n\
+         [boards.demo.facilitator]\nstandup_at = \"off\"\naging_after_hours = 0\n\
+         [boards.other.facilitator]\napproval_after_mins = 25\nrefine_below = 0\n\
+         [boards.quiet.facilitator]\nenabled = false\n",
+    );
+    let output = scrum(&state, &config, &project, &["doctor"]);
+    assert!(output.status.success(), "{output:?}");
+    let text = String::from_utf8_lossy(&output.stdout);
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|line| line.starts_with("facilitator"))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "facilitator: on (standup at 09:00; waiting for approval after 10m; impediments \
+             after 4h; aging after 48h; refine when fewer than 3 items can start)",
+            "facilitator: demo differs: no standup digest; no aging reminder",
+            "facilitator: other differs: waiting for approval after 25m; no refinement reminder",
+            "facilitator: quiet differs: off",
+        ]
+    );
+
+    // Without an override, the summary is as short as before.
+    write_config(&config, "[facilitator]\nenabled = true\n");
+    let output = scrum(&state, &config, &project, &["doctor"]);
+    assert!(output.status.success(), "{output:?}");
+    let text = String::from_utf8_lossy(&output.stdout);
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|line| line.starts_with("facilitator"))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "facilitator: on (standup at 09:00; waiting for approval after 10m; impediments \
+          after 4h; aging after 48h; refine when fewer than 3 items can start)"
+        ]
+    );
+}

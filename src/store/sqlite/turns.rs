@@ -13,6 +13,7 @@ use rusqlite::{Row, ToSql, Transaction, params};
 use super::auto_review::WITHOUT_VERDICT;
 use super::dispatches::NOT_RECEIVED;
 use super::error::StoreError;
+use super::finalize::REPORTED_MEANWHILE;
 use super::{Store, now_rfc3339, rfc3339};
 use crate::domain::{Automation, EventKind, Status, TurnEvent};
 
@@ -25,7 +26,7 @@ pub(super) const NEWS_FOR: SignedDuration = SignedDuration::from_hours(24);
 ///
 /// A Reviewer or Finalizer that has stopped without a result is not at work. An item in
 /// the Merge Queue is merged by itself once it is its turn, and one in the Start Queue is
-/// started.
+/// started. What was reported while it was being merged is looked at once that is over.
 fn nobody_at_work() -> String {
     nobody_at_work_with("?3")
 }
@@ -38,7 +39,8 @@ fn nobody_at_work_with(review: &str) -> String {
          AND NOT EXISTS (SELECT 1 FROM item_finalize f
                      WHERE f.item_id = i.id
                        AND (f.state = 'queued'
-                            OR (f.state = 'pending' AND f.stopped_at IS NULL)))
+                            OR (f.state = 'pending' AND f.stopped_at IS NULL)
+                            OR ({review} AND {REPORTED_MEANWHILE})))
          AND NOT EXISTS (SELECT 1 FROM item_review r
                          WHERE r.item_id = i.id AND r.state = 'pending'
                            AND NOT EXISTS (SELECT 1 FROM auto_review a
@@ -90,6 +92,7 @@ fn map_turn(row: &Row<'_>) -> rusqlite::Result<TurnEvent> {
         automatic: row.get("is_automatic")?,
         accepting: row.get("is_accepting")?,
         returning: row.get("is_returning")?,
+        reported: row.get("is_reported")?,
     })
 }
 
@@ -127,7 +130,9 @@ impl Store {
                               AND a.step = 'accepting') AS is_accepting,
                     EXISTS (SELECT 1 FROM auto_review a
                             WHERE a.item_id = i.id AND a.superseded_at IS NULL
-                              AND a.step = 'returning') AS is_returning
+                              AND a.step = 'returning') AS is_returning,
+                    EXISTS (SELECT 1 FROM item_finalize f
+                            WHERE f.item_id = i.id AND {REPORTED_MEANWHILE}) AS is_reported
              FROM item i
              JOIN item_event e ON e.id = (
                SELECT MAX(last.id) FROM item_event last
@@ -728,6 +733,45 @@ mod tests {
         see(&mut store, &board, "w20:p1", "working");
         store.abort_stale_finalizes(board.id, &[]).expect("abort");
         assert!(is_your_turn(&store, &board), "gone");
+    }
+
+    /// Automatic Review looks at that first. Without it, a failed merge is up to them.
+    #[test]
+    fn a_merge_that_failed_waits_for_the_human_unless_something_new_was_reported() {
+        let yours = |store: &Store, board: &Board, by: Automation| {
+            let is_yours = store.your_turns(board.id, by).expect("turns");
+            let told: Vec<Option<String>> = store
+                .undecided_turns(board.id, by)
+                .expect("turns")
+                .iter()
+                .map(|turn| turn.reason(by))
+                .collect();
+            let failed = |why: &Option<String>| why.as_deref() == Some("the merge failed");
+            let is_told = told.iter().any(failed);
+            assert_eq!(is_yours.contains("S-1"), is_told, "{told:?}");
+            is_told
+        };
+        for is_new in [true, false] {
+            let mut store = store();
+            let (board, item) = in_progress(&mut store);
+            report(&mut store, &board, PANE);
+            start_test_finalize(&mut store, board.id, &item.key);
+            report(&mut store, &board, PANE);
+            store
+                .fail_finalize(board.id, &item.key, "finalize-token", None)
+                .expect("fail");
+            assert!(yours(&store, &board, NOBODY));
+            assert!(!yours(&store, &board, REVIEW), "nobody has looked yet");
+
+            let (_, merge, _) = store.reports_after_merge(board.id).unwrap().remove(0);
+            if is_new {
+                let first = FirstStep::Checking { commit: None };
+                store.start_reported_review(&merge, None, first).unwrap();
+            } else {
+                store.settle_report(merge.id).unwrap();
+            }
+            assert_eq!(yours(&store, &board, REVIEW), !is_new);
+        }
     }
 
     /// The item stays in Review meanwhile, and the human had moved it there.

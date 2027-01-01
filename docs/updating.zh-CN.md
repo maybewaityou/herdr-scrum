@@ -33,7 +33,7 @@
    cp scrum-v20-20261226-153000.db scrum.db
    ```
 
-4. 从 [`config.toml`](configuration.zh-CN.md) 里删掉旧版本不认识的设置。只要还有一项,每条命令都会警告并指出是哪一项,而且整个文件都不生效。
+4. 从 [`config.toml`](configuration.zh-CN.md) 里删掉旧版本不认识的设置。只要还有一项,每条命令都会警告并指出是哪一项,而且整个文件都不生效。改好之前,靠设置运行的步骤会暂停,见[配置文件](configuration.zh-CN.md#配置文件)。
 
 升级之后的改动只保存在 `upgraded/` 里,不再需要时删除它。
 

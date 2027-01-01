@@ -32,6 +32,7 @@ use crate::service::dod::{CheckNotRun, CheckResults, Checks, OnFailure, changes,
 use crate::service::sessions::OtherSessions;
 use crate::service::start::{create_side_tab, item_label};
 use crate::service::steps_back;
+use crate::service::worktree::mode_of_the_work_in;
 use crate::store::Store;
 
 /// Name of the lock that shows that a round is being run, or waits for its turn.
@@ -260,7 +261,7 @@ fn open(
     }
 
     let label = format!("{} · checks", item_label(item));
-    let mode = config.workspace_mode_for(&board.slug);
+    let mode = mode_of_the_work_in(store, board, config, item);
     let target = create_side_tab(store, herdr, board, item, mode, &dir, &label)?;
     store.set_check_tab(round.id, &target.workspace_id, target.tab_id.as_deref())?;
     let round_id = round.id.to_string();
@@ -381,8 +382,13 @@ fn request_by_hand(
             board.slug
         ));
     }
-    check_dir(store, board, item, config.workspace_mode_of(board, item))?
-        .ok_or_else(|| anyhow!("the board has no repository checkout"))?;
+    check_dir(
+        store,
+        board,
+        item,
+        mode_of_the_work_in(store, board, config, item),
+    )?
+    .ok_or_else(|| anyhow!("the board has no repository checkout"))?;
     if let Some(round) = store.current_check(item.id)?
         && let Some(place) = running_place(store, &round)
     {
@@ -400,7 +406,7 @@ fn request_by_hand(
         && after.status != item.status
     {
         let herdr = Herdr::new();
-        let mode = config.workspace_mode_of(board, &after);
+        let mode = mode_of_the_work_in(store, board, config, &after);
         refresh_item_badges(&herdr, store, &after, mode);
         refresh_workspace_summary(&herdr, store, board, config.workspace_mode_for(&board.slug));
     }

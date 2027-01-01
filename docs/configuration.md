@@ -15,9 +15,13 @@ of another machine](machines.md#open-a-board-on-another-machine) as well, `,` op
 of the computer that you are looking at.
 
 - An unknown name or another mistake makes the whole file invalid. Commands then print a
-  warning and use the defaults for everything. A board that is open keeps the settings it has
-  and says above the columns in which line the mistake is, until you have corrected it. `doctor`
-  says what is wrong as well.
+  warning and use the built-in defaults for what you run yourself. The steps that run by
+  themselves pause what depends on the settings: dispatching from the start queue and choosing a
+  machine, starting queued items on this computer, and reporting the Base Branch. Messages still
+  go out and arrive, Completion Reports that have arrived are still taken in, and the computer
+  stays online; once the file is corrected, the next sync goes on by itself. A board that is open
+  keeps the settings it has and says above the columns in which line the mistake is and that
+  dispatch is paused, until you have corrected it. `doctor` says what is wrong as well.
 - Under `[keys]`, a wrong name or value only means that this one entry has [no effect](#keys).
   The board and `doctor` warn of it, and everything else in the file counts.
 - Everything below a `[section]` belongs to it, up to the next one. A setting without a section,
@@ -175,8 +179,8 @@ expanded its neighbours keep their width, the other columns are hidden, and its 
 more content. See [Columns](board.md#columns) and [Cards in an expanded
 column](board.md#cards-in-an-expanded-column).
 
-An entry has no effect if its name is no action, if its value is not a single character, or if
-another action has that key. The line above the columns names each of these entries with the
+An entry has no effect if its name is no action, if its value is not a string of one character, or
+if another action has that key. The line above the columns names each of these entries with the
 reason until you have corrected it, and so does `doctor`. A setting that belongs above the first
 `[...]`, such as `workspace_mode`, is to be moved there. If two entries want the same key, only
 one of them gets it, and the other action keeps the key it had.

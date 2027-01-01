@@ -317,6 +317,52 @@ impl AgentLanguage {
     }
 }
 
+/// The entries of `[keys]`. A string value can bind an action; any other value has no effect,
+/// as a key is a single character, and does not make the whole file invalid.
+#[derive(Debug, Clone, Default)]
+pub struct KeysConfig {
+    /// The entries whose value is a string.
+    pub strings: HashMap<String, String>,
+    /// The entries whose value is not a string, with the value as TOML writes it, for the
+    /// warning.
+    pub not_strings: BTreeMap<String, String>,
+}
+
+impl std::ops::Deref for KeysConfig {
+    type Target = HashMap<String, String>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.strings
+    }
+}
+
+impl From<HashMap<String, String>> for KeysConfig {
+    fn from(strings: HashMap<String, String>) -> Self {
+        Self {
+            strings,
+            not_strings: BTreeMap::new(),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for KeysConfig {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let entries = HashMap::<String, toml::Value>::deserialize(deserializer)?;
+        let mut keys = Self::default();
+        for (name, value) in entries {
+            match value {
+                toml::Value::String(text) => {
+                    keys.strings.insert(name, text);
+                }
+                other => {
+                    keys.not_strings.insert(name, other.to_string());
+                }
+            }
+        }
+        Ok(keys)
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
@@ -385,13 +431,15 @@ pub struct Config {
     pub backup: BackupConfig,
     /// TUI single-character key bindings, keyed by action name. Any name is accepted, because
     /// an error would make the whole file invalid; the board and `doctor` warn of the others.
-    pub keys: HashMap<String, String>,
+    pub keys: KeysConfig,
     /// See [`misplaced_keys`]. Some are actions, because `start` and `review` are sections too.
     #[serde(skip)]
     pub misplaced_keys: HashSet<String>,
-    /// Whether [`Config::load`] could not read `config.toml` and fell back to the built-in
-    /// defaults. A Hub step then keeps the aliases, colours and queue that the copies have, see
-    /// [`crate::service::hub::check_in`].
+    /// Whether `config.toml` could not be read when this config was made. The other settings
+    /// hold the built-in defaults or the previous config, but the steps that act by them wait
+    /// until the file is readable again: the Hub step dispatches nothing, reports no Base Branch
+    /// and keeps the aliases, colours and queue that the copies have; sync starts and merges
+    /// nothing. Messages, arrived reports and staying online go on.
     #[serde(skip)]
     pub settings_unreadable: bool,
     /// Definition of Done applied to every board unless overridden.
@@ -1462,10 +1510,9 @@ fn codex_args() -> Vec<String> {
 impl Config {
     /// Load the config for a command.
     ///
-    /// A read or parse error falls back to the built-in defaults so the plugin
-    /// stays usable, but it is reported on stderr: silently ignoring the file
-    /// changes behaviour (for example `workspace_mode` becomes `shared` and the
-    /// finalize gate disappears) without any signal to the user.
+    /// A read or parse error falls back to the built-in defaults for what the human runs by
+    /// hand, but it is reported on stderr and marked in [`Config::settings_unreadable`]: the
+    /// steps that act by settings pause until the file is corrected.
     pub fn load() -> Self {
         Self::load_from_or_default(&plugin_config_dir().join("config.toml"))
     }
@@ -1780,8 +1827,9 @@ fn warn_config_error(error: &ConfigError) {
     if WARNED.set(()).is_ok() {
         eprintln!("warning: {error}");
         eprintln!(
-            "warning: continuing with built-in defaults; config.toml settings are ignored \
-             (workspace_mode falls back to \"shared\")"
+            "warning: continuing with built-in defaults; config.toml settings are ignored; \
+             dispatch, queued starts and Base Branch reporting are paused until config.toml is \
+             corrected (workspace_mode falls back to \"shared\")"
         );
     }
 }

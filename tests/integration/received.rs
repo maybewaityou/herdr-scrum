@@ -301,6 +301,41 @@ fn a_computer_that_starts_nothing_itself_works_for_others() {
     assert_eq!(mini.answers(), ["started 1"]);
 }
 
+/// While `config.toml` cannot be read, a start that has arrived waits in the queue of this
+/// computer. The step still records it and stays online; once the file is readable again, the
+/// next step opens the tab that starts its agent.
+#[test]
+fn an_unreadable_config_pauses_a_start_that_arrived() {
+    let mini = Mini::new("");
+    mini.send(&mini.start(1, "S-1"));
+    let steps = mini.hub().times("machines.checkIn").len();
+    write_config(&mini.home().path("config"), "broken = [");
+    let output = mini.job().output().expect("run the job");
+    assert!(
+        !output.status.success(),
+        "the sync reports the broken config: {output:?}"
+    );
+    assert!(
+        mini.tabs().is_empty(),
+        "no tab starts the agent: {:?}",
+        mini.tabs()
+    );
+    assert!(
+        mini.hub().times("machines.checkIn").len() > steps,
+        "this computer stays online"
+    );
+    assert_eq!(mini.own("S-1", "status"), "ready");
+    assert!(mini.own("S-1", "agent_name").is_null());
+
+    mini.home().configure("");
+    mini.step();
+    assert_eq!(mini.tabs().len(), 1, "the next step starts the agent");
+    let said = mini.run_tab();
+    assert!(said.contains(" works on S-1"), "{said}");
+    mini.step();
+    assert_eq!(mini.answers(), ["started 1"]);
+}
+
 /// The tab that starts the agent is not in the worktree yet, and its workspace is the only one.
 #[test]
 fn a_dispatched_item_has_one_workspace_and_the_repository_none_that_nobody_uses() {

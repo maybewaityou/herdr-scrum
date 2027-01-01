@@ -82,7 +82,7 @@ enforce = "block"
 - 内置任务简报(en/zh)通过 `{definition_of_done}` 占位符包含清单;自定义 `[start]` 模板省略该占位符时会自动追加。`worktree` 模式下清单不写校验命令,只标明哪些条目由 [`item check`](#item-check) 校验,因为 Agent 运行的是它;`shared` 和 `per-item` 模式下 Agent 自己运行校验命令,清单会写出来。
 - 审核简报要求审核 Agent 用 `item review finish ... --dod-json '[{"text":"单元测试通过","met":true}]'` 逐条给出结论(按 `text` 或从 1 开始的 `index` 匹配)。`enforce` 不为 `off` 时,通过结论必须覆盖所有条目且不能通过未满足的条目(`block` 拒绝记录,`warn` 记录并警告)。校验[已经通过](#passed-checks)的条目可以不写。
 - 接受 Review → Done(CLI `item move`、批量移动、TUI `d` 对话框、`review.auto_done`)时,会在工作项的检出中运行带 `check` 的条目(worktree 模式下在该 worktree 内,否则在看板仓库)。校验失败或审核者标记未满足的条目视为失败:`warn` 打印后仍移动,`block` 拒绝移动。在 CLI 中可用 `--force` 跳过门禁并记录 `dod_bypassed` 事件;每次校验连同它对应的提交记录为 `dod_checked` 事件。
-- <a id="gone-worktree"></a>`worktree` 模式下,主检出里没有工作项的代码时,不会在那里校验:工作项的分支还在、却没有 worktree 时,`item check` 和接受都会被拒绝,并给出把 worktree 开回来的命令。这条命令会在看板记录的位置重新开出 worktree,即使 Herdr 后来被设置为在别的目录创建 worktree。如果只是目录被删、Git 仍登记着 worktree,会先在原来的位置重新开出它,并警告其中没有提交的改动已经没有了;只清除这一个登记,被[锁住](working-with-agents.zh-CN.md#worktree)的不会清除,拒绝会说明原因。目录还在、里面却检出了别的分支或处于 detached HEAD 时,什么都不改动:拒绝会给出在那个目录里切回工作项分支的 `git -C ... switch ...` 命令。`enforce = "warn"` 时照样接受,只给出警告。在分支当前的提交上已经通过的校验仍然有效;分支的提交都已经在基础分支里时(例如合并之后被中断),接受会跳过校验并给出警告,不要求把 worktree 开回来。重新开出 worktree 不会[准备 worktree](working-with-agents.zh-CN.md#准备-worktree),校验需要时请在里面自己运行 `setup`。主检出就在工作项的分支上,或者工作项没有分支时,校验在主检出里运行。分支检出在你自己的目录里时,只有看板没有启动过的工作项才在那里校验,否则会[被拒绝](working-with-agents.zh-CN.md#checkout-of-your-own)。
+- <a id="gone-worktree"></a>`worktree` 模式下,主检出里没有工作项的代码时,不会在那里校验:工作项的分支还在、却没有 worktree 时,`item check` 和接受都会被拒绝,并给出把 worktree 开回来的命令。这条命令会在看板记录的位置重新开出 worktree,即使 Herdr 后来被设置为在别的目录创建 worktree。如果只是目录被删、Git 仍登记着 worktree,会先在原来的位置重新开出它,并警告其中没有提交的改动已经没有了;只清除这一个登记,被[锁住](working-with-agents.zh-CN.md#worktree)的不会清除,拒绝会说明原因。目录还在、里面却检出了别的分支或处于 detached HEAD 时,什么都不改动:拒绝会给出在那个目录里切回工作项分支的 `git -C ... switch ...` 命令。`enforce = "warn"` 时照样接受,只给出警告。在分支当前的提交上已经通过的校验仍然有效;分支的提交都已经在基础分支里时(例如合并之后被中断),接受会跳过校验并给出警告,不要求把 worktree 开回来。重新开出 worktree 不会[准备 worktree](working-with-agents.zh-CN.md#准备-worktree),校验需要时请在里面自己运行 `setup`。主检出就在工作项的分支上,或者工作项没有分支时,校验在主检出里运行。把 `workspace_mode` 从 `worktree` 改成 `shared` 或 `per-item` 以后,只要工作项的分支上还有基础分支没有的提交,校验也仍按分支进行,worktree 已经移除时会在看板记录的位置重新开出它;分支上没有提交或提交都已合并时,按新的模式走。分支检出在你自己的目录里时,只有看板没有启动过的工作项才在那里校验,否则会[被拒绝](working-with-agents.zh-CN.md#checkout-of-your-own)。
 - 你的 shell 能找到的程序,校验也能找到,从 Herdr 里的看板运行时也一样,见[用哪个 `PATH`](working-with-agents.zh-CN.md#setup-和校验用哪个-path)。
 - 在检出当前的提交上已经通过的校验不会重复运行。前提是检出没有未提交的改动(包括未跟踪的文件);命令改了就算另一条校验。
 - <a id="passed-checks"></a>`worktree` 模式下,工作项的提交通过了全部校验之后,审核者和收尾 Agent 也不再重复运行。审核简报会列出这些结果,并请审核者把时间用在读代码、运行与验收标准有关的测试和实际试用上。审核者没有写到的条目按校验结果补上,在 `--json` 中带有 `checked_commit`;它写了不满足时以它为准。合并带来新提交时,收尾 Agent 仍然要测试。
@@ -203,6 +203,7 @@ token 不会出现在 `--json` 或 `item review show` 中;工作项离开 Review
 
 - 测试失败,或 worktree 里还有未提交的改动或未跟踪的文件时,基础分支不变。工作项留在 Review,`finalize failed` 事件会记录原因,工作区保持打开。自动接受的工作项必须改代码时,会[退回给它的 Agent](#unmerged)。
 - Agent 合入基础分支之后,基础分支又有了新提交(例如你自己提交的)时,`finish` 不做任何改动,并要求 Agent 重新合并和测试。
+- 你接受之后,工作项的分支又有了新提交,而且自动审核开着时,在[审核过这些提交](#reported-during-a-merge)或你重新接受之前,什么都不会合并。
 - 停在基础分支上的检出(通常是主检出)会快进。如果会覆盖未提交或被忽略的文件,就什么都不推进:文件保持原样,收尾记为失败。停在其他分支上的检出不受影响。
 - `finish` 推进基础分支之后被中断(例如电脑关机)时,合并保留。让收尾 Agent 再运行一次 `finish`,或者重新接受工作项:不会合并两次,剩下的步骤会做完,worktree 已经移除或者你已经解除工作项的关联时也一样。这时工作项的分支如果检出在别的目录里,那个检出和其中的文件都保留,分支也保留。
 - `finish` 在那之前被中断时,什么都没有合并,工作项的 worktree 可能停在 detached HEAD。工作项不会因此变成 Done:只要它的分支有基础分支没有的提交,又没有检出在工作项的 worktree 里,接受就会被拒绝,工作项留在 Review。你移除了 worktree 或删掉了它的目录时也一样。拒绝会给出恢复 worktree 的命令,运行之后重新接受即可。没有分支、或分支没有新提交的工作项照常接受。内容已经用别的方式合并(例如压成一个提交)时,用 `--force` 接受。
@@ -305,6 +306,14 @@ herdr-scrum --board demo item finalize test S-1 --token ... -- cargo test
 - Agent 没有报告、只是停下的工作项不会自动处理,因为它可能只是有问题要问。
 - <a id="reviewer-tests"></a>审核者在后台启动测试,结束这一轮、等测试跑完,不算停下,工作项仍然在审核中。为此,任务简报要求它用 `item review test S-1 --token ... -- cargo test` 运行每一条测试。规则和[收尾 Agent 的测试](#finalizer-tests)相同:测试结束后有一分钟接着做,一条测试最多算一小时,停在审批上或者已经不在的审核者马上需要你处理。
 - Agent 或审核者所在的沙箱可能访问不到 Herdr。这时由下一次同步接着做,事件钩子、TUI 和 `sync` 都会同步。
+- 中途有进程被杀或电脑重启时,下一次同步从已经做到的地方接着做。已经在工作的审核者继续审核,它的结论照样有效,所以同一个提交不会审两次。只有无法确定有没有审核者时,才需要你处理。
+- <a id="reported-during-a-merge"></a>工作项正在合并时,它的 Agent 可能会再报告一次。这时不会开始审核,因为检出由收尾 Agent 独用;Agent 会得到提示:自动审核在合并之后再查看有没有新提交。
+  - 有新提交时,它们不会被合并,不管工作项是你接受的还是 `auto_done` 接受的:`finish` 会失败,并写明其中一个提交。收尾 Agent 结束之后,工作项带着这些提交重新校验和审核,然后照常接受。这次合并失败不会通知你。
+  - 报告什么时候到都一样。还没有报告的新提交,`finish` 也会拒绝。这时会通知你,你看过之后可以重新接受;Agent 先报告时,则会审核它们。
+  - 新提交甚至可能在 `finish` 运行期间才出现。接受过的内容这时如果已经进入基础分支,就留在那里;工作项不会变成 Done,而是为剩下的内容留在 Review。worktree 也已经移除时,原因里有把它恢复回来的命令。
+  - 没有新提交时,例如 Agent 只是更正了总结,合并照常进行,就像没有报告过一样。
+  - 你取消合并时,审核要等收尾 Agent 停下或者退出之后才开始。你在那之前重新接受工作项,就连同报告的内容一起接受了。
+  - 工作项因为无法合并而[退回给它的 Agent](#unmerged) 时,等它下次报告之后再审核。
 - 标签页用完自动关闭;有校验失败或其他步骤出错的会一直开着,直到工作项离开 Review 或重新报告完工。
 - 校验正在运行或者[在排队](#校验队列check-queue)的工作项不能接受,除非在 CLI 中加 `--force`。标签页在校验结束前被关掉时,卡片显示「校验被中断」。
 - 你自己用 `item review start` 请的审核者驳回后,由你决定下一步;它停下时也一样,即使是因为额度用完。
@@ -345,7 +354,7 @@ auto_done = false
 - 工作项依赖的其他工作项还没有完成时,它也留下来等你。按 `d` 不检查这一点,要不要先接受它由你决定。
 - <a id="unmerged"></a>不改工作项的代码就无法合并时,它会自动退回给原来的 Agent [返工](#返工rework),原因就是收尾 Agent 的备注。这包括两种情况:和基础分支合在一起后测试不通过,或者冲突的解决方式不明确。Agent 先把基础分支合入工作项的分支,再解决问题;报告完工后照常校验、审核、自动接受和合并。这需要 `auto = true`,并且和审核驳回共用 `max_rework` 的次数。
 - 不能接受、因为其他原因(例如没有权限)合并失败,或收尾 Agent [没有结果就停下](#收尾-agent-没有结果就停下)时,工作项留在 Review,并[通知你一次](facilitator-and-notifications.zh-CN.md#通知),说明原因。它不会重试,由你用 `d`、`w` 或重新审核继续。
-- 你的操作优先。在自动接受之前,你可以自己接受或退回,也可以用 `item review cancel` 让它留在 Review。由 `auto_done` 接受的工作项排队等待合并时也一样;你自己接受的,要[用 `item finalize cancel`](#一次只合并一项)。在看板上都是按 `d` 再按 `c`。收尾 Agent 启动之后,`item review cancel` 会报错,要用 `item finalize cancel` 阻止合并。合并失败后,在工作项退回给 Agent 之前,你同样可以这样做。`auto` 开启时,再次报告完工会重新审核。
+- 你的操作优先。在自动接受之前,你可以自己接受或退回,也可以用 `item review cancel` 让它留在 Review。由 `auto_done` 接受的工作项排队等待合并时也一样;你自己接受的,要[用 `item finalize cancel`](#一次只合并一项)。在看板上都是按 `d` 再按 `c`。收尾 Agent 启动之后,`item review cancel` 会报错,要用 `item finalize cancel` 阻止合并。合并失败后,在工作项退回给 Agent 之前,你同样可以这样做。`auto` 开启时,再次报告完工会重新审核;正在合并时,则[在合并之后](#reported-during-a-merge)审核。
 - 开启 `auto_done` 之前就已通过的工作项,仍由你接受。
 - `auto` 关闭时,它对你用 `v` 或 `item review start` 发起的审核生效。
 - 和其他步骤一样,它在 Herdr 标签页里运行。审核者的沙箱访问不到 Herdr 时,由下一次同步打开标签页。

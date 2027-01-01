@@ -902,6 +902,36 @@ fn nothing_is_left_of_a_machine_that_has_left_the_board() {
     );
 }
 
+/// Without readable settings a step still says that this computer is there and passes messages
+/// both ways.
+#[test]
+fn messages_go_both_ways_and_the_computer_stays_online_without_settings() {
+    let mut pair = Pair::new();
+    let fallback = Config {
+        settings_unreadable: true,
+        ..Config::default()
+    };
+    pair.hub
+        .last_seen("mac", jiff::SignedDuration::from_mins(5));
+    let id = pair.write("ping", "S-1");
+    check_in_with(&mut pair.mac.store, &fallback, &Handlers).expect("a step");
+    let seen = pair.hub.last_seen_at("mac").expect("heard");
+    assert!(
+        Timestamp::now().duration_since(seen) < jiff::SignedDuration::from_mins(1),
+        "this computer stays online"
+    );
+    let sent = pair.sent("ping");
+    assert_eq!(sent.len(), 1, "it was sent to the hub");
+
+    step(&mut pair.mini, &Does(pong)).expect("a step");
+    assert_eq!(pair.effects(), [id], "it arrived and was handled");
+    assert!(pair.sent("ping")[0].is_done);
+
+    check_in_with(&mut pair.mac.store, &fallback, &Does(pong)).expect("a step");
+    assert_eq!(pair.sent("pong").len(), 1, "the answer went back");
+    assert!(pair.is_all_done(), "the answer arrived as well");
+}
+
 #[test]
 fn a_message_that_the_hub_does_not_take_is_announced_and_not_sent_again() {
     let mut pair = Pair::new();

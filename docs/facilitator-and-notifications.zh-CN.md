@@ -58,12 +58,14 @@ standup_at = "off"
 - **事件节奏**:活跃冲刺最后一天的前一天提醒(错过则在最后一天提醒)。过了最后一天,每天提醒一次,
   直到你关闭或取消这个冲刺;设置了 `[sprint] auto_close = true` 时由同步关闭它,不提醒。冲刺关闭后第二天起,
   每天提醒尚未举行的 Sprint Review(`sprint review`)与 Retrospective(`retro write`);
-  取消的冲刺只提醒 Retro;下一个冲刺开始后不再提醒,也不阻止开新冲刺。无活跃冲刺时每天提醒一次。
+  提醒正文照原样写出冲刺名,只在显示的命令里为 `--sprint` 加 shell 引用。
+  取消的冲刺只提醒 Retro;下一个冲刺开始后不再提醒,也不阻止开新冲刺。无活跃冲刺时每天提醒一次,
+  并写出 `[keys]` 中 `planner` 实际绑定的按键来规划下一个冲刺;没有绑定时只写 `herdr-scrum sprint start` 命令。
   无活跃冲刺时的提醒仅发给近 7 天内有过工作项活动的看板。
 
 无论用 CLI 还是 TUI,写入 Sprint Review 或 Retrospective 的文档时,都会在冲刺上记录举行时间
 (`review_held_at`、`retro_held_at`)。只输出或只起草不算举行;文档已存在而没有写入也不算,
-除非你在 TUI 中选择保留它。哪些提醒已发送记录在单独的表中,不进备份。`doctor` 会校验 `[facilitator]`。
+除非你在 TUI 中选择保留它。哪些提醒已发送记录在单独的表中,不进备份。`doctor` 会校验 `[facilitator]`,并写出哪些看板的设置和全局不同、不同在哪里。
 
 ## 通知
 
@@ -76,7 +78,7 @@ standup_at = "off"
 | Agent 没有报告就停下,或运行了 `item block` | `[notifications] enabled` |
 | 自动审核停下,例如返工次数已用完 | `[notifications] enabled` |
 | 你自己发起的审核被驳回,或没有结论就结束 | `[notifications] enabled` |
-| 接受后合并失败([自动退回给 Agent](review-and-merge.zh-CN.md#unmerged) 时不通知),或[自动接受](review-and-merge.zh-CN.md#自动接受automatic-acceptance)没能接受审核通过的工作项 | `[notifications] enabled` |
+| 接受后合并失败([自动退回给 Agent](review-and-merge.zh-CN.md#unmerged),或[先审核新的内容](review-and-merge.zh-CN.md#reported-during-a-merge)时不通知),或[自动接受](review-and-merge.zh-CN.md#自动接受automatic-acceptance)没能接受审核通过的工作项 | `[notifications] enabled` |
 | 收尾 Agent [没有结果就停下](review-and-merge.zh-CN.md#收尾-agent-没有结果就停下) | `[notifications] enabled` |
 | [启动队列](working-with-agents.zh-CN.md#排队启动)里的工作项没能启动 | `[notifications] enabled` |
 | 工作项没能[在另一台机器上启动](machines.zh-CN.md#在另一台机器上启动工作项) | `[notifications] enabled` |

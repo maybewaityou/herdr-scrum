@@ -4,6 +4,7 @@
 use super::auto_review::is_on;
 use super::diff::is_elsewhere;
 use super::dod::{PassedChecks, work_commit};
+use super::worktree::mode_of_the_work_in;
 use crate::config::Config;
 use crate::domain::{
     Board, Item, ItemFinalize, ReviewProgress, ReviewStages, ReviewState, StageState, StopCause,
@@ -46,8 +47,9 @@ pub fn review_progress(
     let stages = review_stages(store, config, board, item)?;
     let dispatch = store.open_dispatch(item.id)?;
     let config = config.filter(|_| !dispatch.as_ref().is_some_and(is_elsewhere));
-    let now =
-        config.and_then(|config| work_commit(board, item, config.workspace_mode_of(board, item)));
+    let now = config.and_then(|config| {
+        work_commit(board, item, mode_of_the_work_in(store, board, config, item))
+    });
     Ok(Some(stages.at(now.as_deref())))
 }
 

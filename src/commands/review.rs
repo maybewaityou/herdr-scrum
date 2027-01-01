@@ -192,14 +192,7 @@ fn finish(args: ReviewFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let herdr = Herdr::new();
     let mode = ctx.config.workspace_mode_of(&board, &outcome.item);
     refresh_item_badges(&herdr, &store, &outcome.item, mode);
-    let progress = auto_review::after_review(
-        &mut store,
-        &herdr,
-        &board,
-        config,
-        &args.key,
-        &outcome.review,
-    )?;
+    let progress = auto_review::after_review(&mut store, &herdr, &board, config, &args.key)?;
     warnings.extend(progress.warnings);
     // The sandbox of a Reviewer may not let it notify anybody.
     let undelivered = announce(&store, &board, config, Undelivered::LeaveToSync);

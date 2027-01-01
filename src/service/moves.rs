@@ -705,8 +705,12 @@ fn dod_gate(
     }
 
     if dod.items.iter().any(|entry| entry.check().is_some()) {
-        match super::dod::check_dir_ready(store, board, item, config.workspace_mode_of(board, item))
-        {
+        match super::dod::check_dir_ready(
+            store,
+            board,
+            item,
+            super::worktree::mode_of_the_work_in(store, board, config, item),
+        ) {
             Err(error) => {
                 let passed = PassedChecks::on_branch(store, &dod.items, board, item)?;
                 if let Some(PassedChecks { results, .. }) = passed {
