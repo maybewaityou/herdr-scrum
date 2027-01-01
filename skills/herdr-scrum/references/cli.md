@@ -956,7 +956,7 @@ has an answer, has stopped or has exited:
 
 | Command | Purpose |
 |---|---|
-| `boards goal set TEXT \| show \| achieve [--note] \| abandon [--note]` | Product Goal of the board (one active, history kept) |
+| `boards goal set TEXT \| show \| achieve [--note] \| abandon [--note]` | Product Goal of the board (one active, history kept); its text must not be blank |
 | `sprint current [--json]` | Active sprint, its items, the last closed sprint, and the next planned sprint |
 | `sprint start [--name N] [--days N] [--goal G] [--capacity P] [--json]` | Start a sprint |
 | `sprint start --from-planned NAME [--capacity P] [--json]` | Activate a planned sprint (cannot be combined with name/days/goal) |

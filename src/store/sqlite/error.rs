@@ -87,6 +87,9 @@ pub enum StoreError {
     )]
     ActiveProductGoalExists(String),
 
+    #[error("the Product Goal must not be empty")]
+    EmptyProductGoal,
+
     #[error("the board has no active Product Goal")]
     NoActiveProductGoal,
 

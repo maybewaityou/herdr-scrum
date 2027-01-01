@@ -258,6 +258,7 @@ fn refused_by_store(view: &BoardView, error: &StoreError, keymap: &Keymap) -> Op
         | StoreError::BoardArchived(_)
         | StoreError::EmptyBoardName
         | StoreError::ActiveProductGoalExists(_)
+        | StoreError::EmptyProductGoal
         | StoreError::NoActiveProductGoal => return None,
         // Backups.
         StoreError::UnsupportedBackupVersion(_)

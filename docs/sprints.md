@@ -195,8 +195,8 @@ herdr-scrum boards goal show            # active goal + history (--json)
 herdr-scrum boards goal achieve --note "v1 shipped"   # or: abandon
 ```
 
-A new goal can only be set after the active one is achieved or abandoned;
-closed goals stay as history (and in backups). The TUI header shows the
+A new goal can only be set after the active one is achieved or abandoned; its
+text must not be blank. Closed goals stay as history (and in backups). The TUI header shows the
 active goal (`◆`) if there is room, the sprint planner is asked to serve it, and `sprint
 review` prints it.
 

@@ -108,7 +108,7 @@ herdr-scrum boards goal show            # 当前目标与历史(--json)
 herdr-scrum boards goal achieve --note "v1 已发布"   # 或:abandon
 ```
 
-只有在当前目标被标记为达成或放弃后才能设置新目标;已结束的目标作为历史保留(也包含在备份中)。放得下时,TUI 标题栏显示当前目标(`◆`);冲刺规划器会被要求服务于它,`sprint review` 报告也会列出。
+只有在当前目标被标记为达成或放弃后才能设置新目标;目标内容不能为空。已结束的目标作为历史保留(也包含在备份中)。放得下时,TUI 标题栏显示当前目标(`◆`);冲刺规划器会被要求服务于它,`sprint review` 报告也会列出。
 
 ## 冲刺目标(Sprint Goal)
 
