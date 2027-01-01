@@ -204,7 +204,7 @@ impl Store {
                 params![incoming.message, event_id],
             )?;
             if !incoming.checks.is_empty() {
-                insert_dod_check(tx, item.id, incoming.checks)?;
+                insert_dod_check(tx, item.id, incoming.checks, 0)?;
             }
             find()
         })

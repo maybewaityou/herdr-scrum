@@ -1551,7 +1551,7 @@ mod tests {
         for status in ["idle", "done"] {
             let (mut store, board, item, round) = checking();
             assert_eq!(sees(&mut store, &board, status), []);
-            assert!(store.finish_check(&round, &[]).expect("finish"));
+            assert!(store.finish_check(&round, &[], 0).expect("finish"));
             assert_eq!(sees(&mut store, &board, status), []);
 
             let update = "UPDATE item_check SET finished_at = '2020-01-01T00:00:00Z'";
@@ -1567,7 +1567,7 @@ mod tests {
     #[test]
     fn an_agent_whose_checks_wait_for_their_turn_has_not_stopped() {
         let (mut store, board, item, running) = checking();
-        store.finish_check(&running, &[]).expect("finish");
+        store.finish_check(&running, &[], 0).expect("finish");
         let queued = store.request_check_by_hand(board.id, &item.key, Some("w9:p1"));
         let queued = queued.expect("request");
         assert_eq!(queued.state, CheckState::Pending);
@@ -1642,7 +1642,7 @@ mod tests {
         for status in ["working", "blocked", "unknown"] {
             assert_eq!(waiting(&store, status), []);
         }
-        store.finish_check(&round, &[]).expect("finish");
+        store.finish_check(&round, &[], 0).expect("finish");
         assert_eq!(waiting(&store, "idle"), []);
     }
 

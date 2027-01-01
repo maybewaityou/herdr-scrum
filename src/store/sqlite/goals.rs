@@ -25,11 +25,14 @@ fn map_product_goal(row: &Row<'_>) -> rusqlite::Result<ProductGoal> {
 /// Write a `dod_checked` event.
 ///
 /// The full results are kept in the event payload so later views can show
-/// which entries passed; the note is a one-line summary for the history.
+/// which entries passed; the note is a one-line summary for the history. `not_run` are the
+/// checks that did not run because an earlier one failed: the total counts them and the note
+/// says how many there are, but the payload holds only the results that ran.
 pub(super) fn insert_dod_check(
     conn: &Connection,
     item_id: i64,
     results: &[DodCheckResult],
+    not_run: usize,
 ) -> Result<(), StoreError> {
     let passed = results.iter().filter(|result| result.passed).count();
     let commit = results.iter().find_map(|result| result.commit.as_deref());
@@ -38,15 +41,21 @@ pub(super) fn insert_dod_check(
         .filter(|result| !result.passed)
         .map(|result| result.text.as_str())
         .collect();
-    let template = match (commit, failed.is_empty()) {
-        (Some(_), true) => event_note::CHECKED_COMMIT,
-        (Some(_), false) => event_note::CHECKED_COMMIT_WITH_FAILURES,
-        (None, true) => event_note::CHECKED,
-        (None, false) => event_note::CHECKED_WITH_FAILURES,
+    let template = match (commit, failed.is_empty(), not_run > 0) {
+        (Some(_), true, true) => event_note::CHECKED_COMMIT_NOT_RUN,
+        (Some(_), false, true) => event_note::CHECKED_COMMIT_WITH_FAILURES_NOT_RUN,
+        (Some(_), true, false) => event_note::CHECKED_COMMIT,
+        (Some(_), false, false) => event_note::CHECKED_COMMIT_WITH_FAILURES,
+        (None, true, true) => event_note::CHECKED_NOT_RUN,
+        (None, false, true) => event_note::CHECKED_WITH_FAILURES_NOT_RUN,
+        (None, true, false) => event_note::CHECKED,
+        (None, false, false) => event_note::CHECKED_WITH_FAILURES,
     };
-    let mut values = vec![passed.to_string(), results.len().to_string()];
+    let total = results.len() + not_run;
+    let mut values = vec![passed.to_string(), total.to_string()];
     values.extend(commit.map(|commit| short_commit(commit).to_string()));
     values.extend((!failed.is_empty()).then(|| failed.join(", ")));
+    values.extend((not_run > 0).then(|| not_run.to_string()));
     let values = values.into_iter().map(Value::Text).collect();
     let note = Message::parts(template, values).to_string();
     conn.execute(
@@ -73,7 +82,7 @@ impl Store {
         let item = self
             .get_item(board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
-        insert_dod_check(&self.conn, item.id, results)
+        insert_dod_check(&self.conn, item.id, results, 0)
     }
 
     /// The latest DoD check run during the item's current Review visit.

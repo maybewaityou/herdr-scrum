@@ -28,16 +28,23 @@ done_with() { # KIND WHAT
   exit 0
 }
 numbers_in() { # DIRECTORY; sets numbers, in their order and with a space after each
-  ones="" tens="" hundreds=""
+  ones="" tens="" hundreds="" thousands=""
   for file in "$1"/*; do
     file=${file##*/}
     case "$file" in
       [0-9]) ones="$ones$file " ;;
       [0-9][0-9]) tens="$tens$file " ;;
       [0-9][0-9][0-9]) hundreds="$hundreds$file " ;;
+      [0-9][0-9][0-9][0-9]) thousands="$thousands$file " ;;
+      [0-9]*)
+        case "$file" in
+          *[!0-9]*) ;;
+          *) fail number_too_long "the fake herdr knows numbers of at most four digits, not $file" ;;
+        esac
+        ;;
     esac
   done
-  numbers="$ones$tens$hundreds"
+  numbers="$ones$tens$hundreds$thousands"
 }
 count_up() { # FILE; sets counted
   line_of "$1" 0
