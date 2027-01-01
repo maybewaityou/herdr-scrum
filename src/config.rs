@@ -317,6 +317,52 @@ impl AgentLanguage {
     }
 }
 
+/// The entries of `[keys]`. A string value can bind an action; any other value has no effect,
+/// as a key is a single character, and does not make the whole file invalid.
+#[derive(Debug, Clone, Default)]
+pub struct KeysConfig {
+    /// The entries whose value is a string.
+    pub strings: HashMap<String, String>,
+    /// The entries whose value is not a string, with the value as TOML writes it, for the
+    /// warning.
+    pub not_strings: BTreeMap<String, String>,
+}
+
+impl std::ops::Deref for KeysConfig {
+    type Target = HashMap<String, String>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.strings
+    }
+}
+
+impl From<HashMap<String, String>> for KeysConfig {
+    fn from(strings: HashMap<String, String>) -> Self {
+        Self {
+            strings,
+            not_strings: BTreeMap::new(),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for KeysConfig {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let entries = HashMap::<String, toml::Value>::deserialize(deserializer)?;
+        let mut keys = Self::default();
+        for (name, value) in entries {
+            match value {
+                toml::Value::String(text) => {
+                    keys.strings.insert(name, text);
+                }
+                other => {
+                    keys.not_strings.insert(name, other.to_string());
+                }
+            }
+        }
+        Ok(keys)
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
@@ -385,7 +431,7 @@ pub struct Config {
     pub backup: BackupConfig,
     /// TUI single-character key bindings, keyed by action name. Any name is accepted, because
     /// an error would make the whole file invalid; the board and `doctor` warn of the others.
-    pub keys: HashMap<String, String>,
+    pub keys: KeysConfig,
     /// See [`misplaced_keys`]. Some are actions, because `start` and `review` are sections too.
     #[serde(skip)]
     pub misplaced_keys: HashSet<String>,

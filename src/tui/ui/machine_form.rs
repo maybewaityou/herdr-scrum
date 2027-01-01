@@ -76,7 +76,39 @@ pub(super) fn draw_machine_form(
     let inner = block.inner(popup);
     clear_popup(frame, popup);
     frame.render_widget(block, popup);
-    let [fields, _, look, below, buttons] = if inner.height >= 6 {
+    let has_problem = !form.problem.is_empty();
+    let [fields, _, look, below, buttons] = if has_problem && inner.height >= 6 {
+        // Keep a line for the reason why it was not saved; the blank line and, when
+        // there is even less room, the preview have to give way.
+        Layout::vertical([
+            Constraint::Length(FIELDS),
+            Constraint::Length(0),
+            Constraint::Length(1),
+            Constraint::Min(0),
+            Constraint::Length(1),
+        ])
+        .areas(inner)
+    } else if has_problem && inner.height == 5 {
+        Layout::vertical([
+            Constraint::Length(FIELDS),
+            Constraint::Length(0),
+            Constraint::Length(0),
+            Constraint::Length(1),
+            Constraint::Length(1),
+        ])
+        .areas(inner)
+    } else if has_problem {
+        // Only the reason and the buttons stay, with as many fields as fit.
+        let fields = FIELDS.min(inner.height.saturating_sub(2));
+        Layout::vertical([
+            Constraint::Length(fields),
+            Constraint::Length(0),
+            Constraint::Length(0),
+            Constraint::Min(0),
+            Constraint::Length(1),
+        ])
+        .areas(inner)
+    } else if inner.height >= 6 {
         Layout::vertical([
             Constraint::Length(FIELDS),
             Constraint::Length(1),
@@ -259,5 +291,19 @@ mod tests {
             let says_so = text.contains("this terminal cannot show it");
             assert_eq!(says_so, chosen.is_none(), "{theme}");
         });
+    }
+
+    #[test]
+    fn a_problem_saving_is_seen_in_a_short_window() {
+        let problem = "M4 is already the alias of mini";
+        for (width, height) in [(40, 8), (60, 8), (60, 9), (60, 10), (60, 15)] {
+            let mut view = form_for_air();
+            view.machine_form.as_mut().expect("the form").problem =
+                crate::tui::ui::StatusText::verbatim(problem);
+            let cells = screen_cells(width, height, |frame| draw(frame, &view));
+            let rows: Vec<String> = cells.iter().map(|row| row.concat()).collect();
+            let shown = rows.join("\n");
+            assert!(shown.contains(problem), "{width}x{height}: {shown}");
+        }
     }
 }

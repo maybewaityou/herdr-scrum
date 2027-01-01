@@ -1262,10 +1262,15 @@ mod tests {
         app.reload();
         assert_ne!(app.view.ignored_keys, "", "until it is corrected");
 
-        // A file that is wrong as a whole has another message, about what is in it now.
+        // A value that is not a string only means that this one entry has no effect.
         edit_config(&mut app, "[keys]\nstart = 3\n");
-        assert_eq!(app.view.ignored_keys, "");
-        assert!(app.view.notice.contains("line 2"), "{}", app.view.notice);
+        assert_eq!(app.view.notice, "", "nothing is wrong with the file");
+        assert_eq!(
+            app.view.ignored_keys.to_string(),
+            "check config.toml: `[keys] start = 3` has no effect: a key is a single character \
+             · press , to correct it"
+        );
+        assert_eq!(app.view.keymap.action_for('s'), Some(KeyAction::Start));
         // The key of an action that came later is there for the user.
         edit_config(&mut app, "[keys]\nstart = \"w\"\n");
         assert_eq!(app.view.ignored_keys, "");

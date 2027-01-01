@@ -102,6 +102,21 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Turning the wheel between two clicks makes the second one a new click even where the wheel
+  scrolled nothing, such as at the end of a list or over an empty column, so it no longer acts
+  as a double click that expands a column or moves an item.
+- A second tap right after a button that acts at once, the push label of the header or the
+  chosen button of the push question, does nothing more instead of scrolling the reason,
+  closing the next question or selecting what is behind it.
+- The form for a machine's alias and colour keeps showing why a value was not saved in a low
+  window instead of dropping the reason when there are only a few rows.
+- `item edit` now refuses a field together with its `--clear-*` flag, such as `--points 5
+  --clear-points`, instead of clearing the field and silently ignoring the value; the other fields
+  already did.
+- `sync --watch --interval` now refuses an interval shorter than 1s instead of silently using 1s,
+  and its help and error examples no longer suggest 500ms.
+- `sprint review --print --json` always has `tag`, `null` when the sprint has no tag, instead of
+  leaving the field out.
 - `report flow` and the Flow window now keep a row for each machine even when one machine's alias
   is the name of another machine, instead of joining the two into one row.
 - The Flow window wraps lines that are wider than its frame, so in a narrow window the longest
@@ -401,10 +416,21 @@ intends to follow [Semantic Versioning](https://semver.org/).
   DoD checks when a `[boards.<slug>.review]` section turns Automatic Review on for them.
 - `doctor` shows the Facilitator settings of a board that enables it through
   `[boards.<slug>.facilitator]`, instead of the global defaults around it.
+- `doctor` no longer warns that the hub knows no machine with a name in `[machines]` when the
+  hub did not answer this time: the list from an earlier answer says nothing about now.
+- A value under `[keys]` that is not a string, such as `help = 1`, now only means that this entry
+  has no effect and gets a warning, as the other entries under `[keys]` do; the rest of the file
+  counts, and other type mistakes still make the whole file invalid.
+- `doctor` now shows how `[boards.<slug>.facilitator]` overrides change the Facilitator settings,
+  naming each board whose settings differ from the global ones and where; without overrides the
+  summary is as short as before.
 - `hub status` and `hub connect` now warn when `config.toml` cannot be read and use the
   built-in defaults, as the other commands do.
 - `hub machine` no longer reports that the machine is unknown after clearing the last alias
   or colour of a machine that was written with dotted keys or an inline table.
+- `hub machine NAME` on a computer that shows another machine's board now reads the alias, the
+  colour and the main machine from the copy even when `config.toml` here has a mistake, as it
+  already did when changing them.
 - The sprint planner detects skills that a Claude plugin declares in `.claude-plugin/plugin.json`
   as one path string, or as a directory that contains the skills.
 
