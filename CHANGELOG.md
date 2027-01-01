@@ -22,8 +22,6 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - A card whose marks have no room behind its key shows the whole key alone. It ended in `…` right
   behind the key, as at 80 columns with Cancelled and Archived shown, which looked like a longer key
   that was cut.
-### Fixed
-
 - The command in [Updating and going back](docs/updating.md#go-back-to-an-older-version)
   that puts a backup in place of the database now moves only `scrum.db`, `scrum.db-wal`
   and `scrum.db-shm`, and the last two only when they exist. A backup renamed to a name
