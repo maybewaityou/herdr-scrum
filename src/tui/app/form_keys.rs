@@ -15,7 +15,7 @@ use crate::domain::Status;
 use crate::herdr::Herdr;
 use crate::service::moves::guard_blockers;
 use crate::service::{MoveOptions, refresh_workspace_summary, release_items};
-use crate::tui::ui::{self, StatusText, status_text};
+use crate::tui::ui::{self, status_text};
 
 impl App {
     pub(super) fn key_pending_done(&mut self, code: KeyCode) {
@@ -254,11 +254,11 @@ impl App {
                         let mut message =
                             status_text!("{} -> {}", item.key, ui::status_label(item.column()));
                         for warning in &outcome.warnings {
-                            message.push(StatusText::from(warning));
+                            message.push(self.message(warning));
                         }
                         message.push_left_open(&outcome.left_open);
                         for notice in &outcome.review_notices {
-                            message.push(StatusText::verbatim(notice.to_string()));
+                            message.push(self.notice(notice));
                         }
                         self.view.info(message);
                         self.pending_select = Some(item.key);

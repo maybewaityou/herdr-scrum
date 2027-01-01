@@ -78,7 +78,7 @@ pub use focus_request::{
 pub use follow_up::{FollowUp, FollowUpSource, FollowUpState};
 pub use item::{BlockedBy, DomainError, Item, ItemKind, NewItem, ShownItem, is_valid_item_key};
 pub use joined_board::JoinedBoard;
-pub use machine::{HubLink, HubStop, Machine, Presence, machine_name};
+pub use machine::{HubLink, HubStop, Machine, Presence, machine_display_name, machine_name};
 pub use machine_choice::{MachineRule, MachineRules, QueueChoice};
 pub use machine_message::{
     Incoming, LARGEST_PAYLOAD, MESSAGE_FORMAT, MessageStatus, NOT_UNDERSTOOD, NewMessage, Outcome,

@@ -100,6 +100,11 @@ impl TurnEvent {
     /// What the item needs the human for. `None` when somebody else goes on, or
     /// when it was the human who did this.
     pub fn reason(&self, by: Automation) -> Option<String> {
+        self.reason_with(by, |name| name.to_string())
+    }
+
+    /// [`Self::reason`], with the Machines shown through `display`.
+    pub fn reason_with(&self, by: Automation, display: impl Fn(&str) -> String) -> Option<String> {
         if self.by_human {
             return None;
         }
@@ -110,7 +115,7 @@ impl TurnEvent {
         };
         // Everything else is dealt with on the Main Machine, or its note says where.
         let at_its_agent = |what: &str| match &self.machine {
-            Some(machine) => format!("{what} (on {machine})"),
+            Some(machine) => format!("{what} (on {})", display(machine)),
             None => what.to_string(),
         };
         let judged = by.review && self.automatic;
@@ -121,7 +126,9 @@ impl TurnEvent {
                     note.unwrap_or("its agent stopped without a report"),
                 )),
                 Some(Status::Blocked) if !by.facilitator => Some(match &self.machine {
-                    Some(machine) => format!("its agent on {machine} is Waiting for Approval"),
+                    Some(machine) => {
+                        format!("its agent on {} is Waiting for Approval", display(machine))
+                    }
                     None => "its agent is Waiting for Approval".to_string(),
                 }),
                 _ => None,

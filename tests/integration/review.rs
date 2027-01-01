@@ -490,3 +490,63 @@ fn the_reviewer_hears_of_criteria_that_were_changed_during_the_work() {
     let restored = brief();
     assert!(!restored.contains("Changed after the start"), "{restored}");
 }
+
+/// Going back to Ready and starting again does not hide what an agent has changed.
+#[test]
+fn an_agents_change_to_the_criteria_stays_until_the_item_is_accepted() {
+    let board = Board::with_an_item("");
+    board.ok(&["item", "edit", "S-1", "--accept", "- answers fast"]);
+    board.ok(&["item", "move", "S-1", "in-progress"]);
+    board.ok(&["item", "link", "S-1", "--pane", PANE, "--agent", "dev"]);
+    let agent = |args: &[&str]| {
+        let mut command = board.command(args);
+        command.env("HERDR_PANE_ID", PANE);
+        succeeded(command.output().expect("run herdr-scrum"))
+    };
+    agent(&["item", "edit", "S-1", "--accept", "- answers"]);
+    for _ in 0..2 {
+        agent(&["item", "move", "S-1", "ready"]);
+        agent(&["item", "move", "S-1", "in-progress"]);
+    }
+    board.ok(&["item", "move", "S-1", "review", "--summary", "It works"]);
+    let brief = |language: &str| {
+        write_config(
+            &board.temp.path().join("config"),
+            &format!("agent_language = \"{language}\"\n"),
+        );
+        board.ok(&["item", "review", "start", "S-1", "--dry-run"])
+    };
+    for (language, heading, change) in [
+        (
+            "en",
+            "Changed after the start: ",
+            " by an agent, not by a human:\n> - answers fast\n\n",
+        ),
+        (
+            "zh",
+            "开始之后的改动：",
+            "由 Agent 修改，不是人）之前：\n> - answers fast\n\n",
+        ),
+    ] {
+        let brief = brief(language);
+        assert!(brief.contains(heading), "no {heading} in {brief}");
+        assert!(brief.contains(change), "no {change} in {brief}");
+    }
+
+    // Accepted and opened again: what was changed before no longer counts.
+    board.ok(&["item", "move", "S-1", "done"]);
+    board.ok(&["item", "move", "S-1", "in-progress"]);
+    board.ok(&[
+        "item",
+        "move",
+        "S-1",
+        "review",
+        "--summary",
+        "It works again",
+    ]);
+    for (language, heading) in [("en", "Changed after the start"), ("zh", "开始之后的改动")]
+    {
+        let brief = brief(language);
+        assert!(!brief.contains(heading), "{brief}");
+    }
+}

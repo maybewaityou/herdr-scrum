@@ -537,7 +537,7 @@ pub(super) fn check_in_with(
                 let _ = give_up_all(store);
             }
             if error.stop().is_some() && config.notifications.enabled {
-                let text = error.to_string();
+                let text = super::notify::with_aliases(&error.to_string(), config);
                 // The log has it as well.
                 let _ = notify(&config.notifications, &notification_title(None), &text);
             }

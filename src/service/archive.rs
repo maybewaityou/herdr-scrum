@@ -22,8 +22,12 @@ pub enum ArchiveAction {
 /// What became of one item of a batch.
 #[derive(Debug)]
 pub enum ArchiveResult {
-    /// The item is archived now, with its link to a tab or agent cleared.
-    Archived { item: Item },
+    /// The item is archived now, with its link to a tab or agent cleared. `unlink_error`
+    /// says why the link stayed when clearing it failed; the item is archived either way.
+    Archived {
+        item: Item,
+        unlink_error: Option<StoreError>,
+    },
     /// The item is visible again; `from_closed_sprint` says whether it came back to the
     /// backlog instead of the closed sprint it was archived in.
     Restored {
@@ -49,8 +53,9 @@ pub struct ArchiveOutcome {
 /// Archive or restore each of `keys`, one by one, so that one that fails does not stop
 /// the others.
 ///
-/// An archived item releases its managed tab, then clears the link to it, and the board's
-/// badges are refreshed at the end, also when some item failed.
+/// An archived item releases its managed tab, then clears the link to it; when clearing
+/// fails, the item stays archived and the result carries the error. The board's badges are
+/// refreshed at the end, also when some item failed.
 pub fn archive_items(
     herdr: &Herdr,
     store: &mut Store,
@@ -110,13 +115,15 @@ pub fn archive_items(
             Ok(mut item) => {
                 let mode = configured.for_item(&before);
                 release_item(herdr, store, &before, mode, &mut left_open);
+                let mut unlink_error = None;
                 if has_links(&item) {
                     // Best effort, as on the board: the item is archived already.
-                    if let Ok(unlinked) = store.unlink_item(board.id, &item.key) {
-                        item = unlinked;
+                    match store.unlink_item(board.id, &item.key) {
+                        Ok(unlinked) => item = unlinked,
+                        Err(error) => unlink_error = Some(error),
                     }
                 }
-                results.push(ArchiveResult::Archived { item });
+                results.push(ArchiveResult::Archived { item, unlink_error });
             }
             Err(error) => results.push(ArchiveResult::Failed {
                 key: key.clone(),
@@ -134,4 +141,55 @@ fn has_links(item: &Item) -> bool {
         || item.tab_id.is_some()
         || item.pane_id.is_some()
         || item.agent_name.is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::NewItem;
+    use crate::service::moves::tests::new_item;
+
+    /// An item that still has a link when it is archived.
+    fn linked_item(title: &str) -> NewItem {
+        NewItem {
+            agent_name: Some("dev".to_string()),
+            ..new_item(title)
+        }
+    }
+
+    #[test]
+    fn a_failed_unlink_after_archiving_keeps_the_item_archived_and_is_reported() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("scrum.db");
+        let mut store = Store::open(&path).expect("store");
+        let board = store
+            .get_or_create_board("demo", "Demo", None)
+            .expect("board");
+        let item = store
+            .create_item(board.id, &linked_item("linked"), None)
+            .expect("item");
+        rusqlite::Connection::open(&path)
+            .expect("database")
+            .execute_batch(
+                "CREATE TRIGGER refuse_unlink BEFORE UPDATE OF workspace_id ON item
+                 BEGIN SELECT RAISE(ABORT, 'unlink refused'); END",
+            )
+            .expect("trigger");
+
+        let outcome = archive_items(
+            &Herdr::new(),
+            &mut store,
+            &board,
+            std::slice::from_ref(&item.key),
+            ArchiveAction::Archive,
+            WorkspaceMode::Shared,
+        );
+        let [ArchiveResult::Archived { item, unlink_error }] = outcome.results.as_slice() else {
+            panic!("{:?}", outcome.results);
+        };
+        assert!(item.archived_at.is_some(), "it stays archived");
+        assert_eq!(item.agent_name.as_deref(), Some("dev"), "its link stayed");
+        let error = unlink_error.as_ref().expect("the failure is reported");
+        assert!(error.to_string().contains("unlink refused"), "{error}");
+    }
 }
