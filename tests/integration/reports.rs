@@ -8,6 +8,7 @@ use crate::common::{
     fake_herdr, finalize_token_from_log, item_in_review_with_fake, scrum, scrum_json,
     scrum_json_with_fake, scrum_with_fake,
 };
+use crate::joined_boards::{Machines, json_of};
 use crate::screen::Screen;
 
 #[test]
@@ -378,6 +379,41 @@ fn aging_and_impediment_reports_read_the_event_log() {
     let burndown = String::from_utf8_lossy(&burndown.stdout);
     assert!(burndown.contains("| Scope |"), "{burndown}");
     assert!(burndown.contains("Burnup"), "{burndown}");
+}
+
+#[test]
+fn report_aging_accepts_only_hours_of_at_least_one() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+
+    for hours in ["0", "-5"] {
+        let output = scrum(
+            &state,
+            &config,
+            &project,
+            &["report", "aging", "--hours", hours],
+        );
+        assert!(
+            !output.status.success(),
+            "--hours {hours} should be refused: {output:?}"
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("--hours"), "{hours}: {stderr}");
+        assert!(stderr.contains("at least 1"), "{hours}: {stderr}");
+        assert!(stderr.contains(hours), "{hours}: {stderr}");
+        assert!(!stderr.contains("panicked"), "{hours}: {stderr}");
+    }
+
+    let aging = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["report", "aging", "--hours", "1", "--format", "json"],
+    );
+    assert_eq!(aging["threshold_hours"], 1);
 }
 
 fn flow_item_id(db: &Connection, key: &str) -> i64 {
@@ -758,7 +794,7 @@ fn report_flow_lists_stages_machines_and_merge_capacity() {
         &state,
         &config,
         &project,
-        &["report", "flow", "--sprint", "s1", "--json"],
+        &["report", "flow", "--sprint", "s1", "--format", "json"],
     );
     assert_eq!(flow["sprint"]["name"], "s1");
     let items = flow["items"].as_array().expect("items");
@@ -946,8 +982,67 @@ fn report_flow_lists_stages_machines_and_merge_capacity() {
     );
 
     // Without --sprint it uses the active sprint, which is the same one.
-    let default = scrum_json(&state, &config, &project, &["report", "flow", "--json"]);
+    let default = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["report", "flow", "--format", "json"],
+    );
     assert_eq!(default["summary"], flow["summary"]);
+
+    // The output options match the other reports: `--format md|json` and `--out`.
+    let json_out = temp.path().join("flow.json");
+    let output = scrum(
+        &state,
+        &config,
+        &project,
+        &[
+            "report",
+            "flow",
+            "--sprint",
+            "s1",
+            "--format",
+            "json",
+            "--out",
+            json_out.to_str().expect("path"),
+        ],
+    );
+    assert!(output.status.success(), "flow failed: {output:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        format!("wrote {}\n", json_out.display())
+    );
+    let from_file: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&json_out).expect("read flow.json"))
+            .expect("json");
+    assert_eq!(from_file, flow);
+
+    let md_out = temp.path().join("flow.md");
+    let output = scrum(
+        &state,
+        &config,
+        &project,
+        &[
+            "report",
+            "flow",
+            "--sprint",
+            "s1",
+            "--format",
+            "md",
+            "--out",
+            md_out.to_str().expect("path"),
+        ],
+    );
+    assert!(output.status.success(), "flow failed: {output:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        format!("wrote {}\n", md_out.display())
+    );
+    assert_eq!(
+        fs::read_to_string(&md_out).expect("read flow.md"),
+        stdout.as_ref(),
+        "explicit Markdown matches the default"
+    );
 }
 
 #[test]
@@ -997,7 +1092,12 @@ fn report_flow_handles_a_sprint_without_completed_items() {
         &["item", "move", "S-2", "in-progress", "--json"],
     );
 
-    let flow = scrum_json(&state, &config, &project, &["report", "flow", "--json"]);
+    let flow = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["report", "flow", "--format", "json"],
+    );
     assert_eq!(flow["sprint"]["name"], "empty");
     assert_eq!(flow["items"], serde_json::json!([]));
     assert_eq!(flow["summary"]["completed"], 0);
@@ -1223,7 +1323,7 @@ fn report_flow_excludes_cancelled_and_branchless_finalizes() {
         &state,
         &config,
         &project,
-        &["report", "flow", "--sprint", "s1", "--json"],
+        &["report", "flow", "--sprint", "s1", "--format", "json"],
     );
     let items = flow["items"].as_array().expect("items");
     assert_eq!(items.len(), 3);
@@ -1323,7 +1423,12 @@ fn a_finalizer_without_a_branch_is_not_a_merge() {
     );
     assert_eq!(finished["item"]["status"], "done");
 
-    let flow = scrum_json(&state, &config, &project, &["report", "flow", "--json"]);
+    let flow = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["report", "flow", "--format", "json"],
+    );
     let items = flow["items"].as_array().expect("items");
     assert_eq!(items.len(), 1);
     assert!(items[0]["merge_minutes"].is_null());
@@ -1458,7 +1563,7 @@ fn the_board_flow_window_shows_the_same_summary_as_the_report() {
         Some("in_progress"),
     );
 
-    let flow = board.scrum(&["report", "flow", "--json"]);
+    let flow = board.scrum(&["report", "flow", "--format", "json"]);
     assert_eq!(flow["summary"]["completed"], 2);
     assert_eq!(flow["summary"]["development"]["median_minutes"], 25);
     assert_eq!(flow["summary"]["development"]["average_minutes"], 25);
@@ -1503,6 +1608,108 @@ fn the_board_flow_window_shows_the_same_summary_as_the_report() {
 }
 
 #[test]
+fn report_flow_on_a_joined_board_shows_the_aliases_of_the_copy() {
+    let machines = Machines::new();
+    let Machines { mac, mini, .. } = &machines;
+    mac.configure("[machines.mini]\nalias = \"M6 主机\"\n");
+    // Its own settings do not count for a joined board.
+    mini.configure("[machines.mini]\nalias = \"Local Only\"\n");
+    let db = Connection::open(mac.path("state/scrum.db")).expect("mac database");
+    set_flow_item(
+        &db,
+        "S-1",
+        "done",
+        Some("2026-12-01T10:00:00Z"),
+        Some("mini"),
+    );
+    replace_flow_history(
+        &db,
+        "S-1",
+        &[
+            (
+                "2026-12-01T09:00:00Z",
+                "moved",
+                Some("ready"),
+                Some("in_progress"),
+                None,
+            ),
+            (
+                "2026-12-01T09:30:00Z",
+                "moved",
+                Some("in_progress"),
+                Some("review"),
+                None,
+            ),
+            (
+                "2026-12-01T09:30:00Z",
+                "completion_reported",
+                None,
+                None,
+                None,
+            ),
+            ("2026-12-01T09:40:00Z", "review_approved", None, None, None),
+            (
+                "2026-12-01T09:50:00Z",
+                "finalize_requested",
+                None,
+                None,
+                None,
+            ),
+            (
+                "2026-12-01T10:00:00Z",
+                "finalized",
+                Some("review"),
+                Some("done"),
+                None,
+            ),
+        ],
+    );
+    db.execute(
+        "UPDATE item SET points = 3, base_branch = 'main' WHERE key = 'S-1'",
+        [],
+    )
+    .expect("points and branch");
+    drop(db);
+    let _live = machines.join_in(&mini.path("demo"));
+
+    // The JSON keeps the real machine name and carries the alias of the copy.
+    let flow = json_of(mini, &["report", "flow", "--format", "json"]);
+    assert_eq!(flow["items"][0]["key"], "S-1");
+    assert_eq!(flow["items"][0]["machine"], "mini");
+    assert_eq!(flow["items"][0]["machine_alias"], "M6 主机");
+    assert_eq!(flow["machines"][0]["machine"], "mini");
+    assert_eq!(flow["machines"][0]["machine_alias"], "M6 主机");
+
+    // The Markdown uses the alias like the board, not the settings of this computer.
+    let markdown = mini.ok(&["report", "flow"]);
+    assert!(
+        markdown.contains("| S-1 | 30m | 10m | 20m | 1h 0m | 0 | M6 主机 | 3 |"),
+        "{markdown}"
+    );
+    assert!(
+        markdown.contains(
+            "| M6 主机 | 1 | 30m / 30m / 30m (S-1) | 10m / 10m / 10m (S-1) | \
+             20m / 20m / 20m (S-1) | 1h 0m / 1h 0m / 1h 0m (S-1) |"
+        ),
+        "{markdown}"
+    );
+    assert!(!markdown.contains("Local Only"), "{markdown}");
+
+    // The Flow window on the board shows the same alias.
+    let mut board = crate::joined_boards::open_board(mini);
+    board.wait_to_see("read-only · main machine mac · ");
+    board.wait_to_see("second on");
+    board.send("Q");
+    board.wait_to_see("Flow · s1");
+    board.wait_until("the machine of the copy in the Flow window", |shown| {
+        shown.contains("Machine: M6") && shown.contains("Done: 1")
+    });
+    assert!(!board.shown().contains("Local Only"), "{}", board.shown());
+    board.send("\x03");
+    board.wait_for_the_end();
+}
+
+#[test]
 fn a_malformed_since_window_is_an_error_not_a_panic() {
     let temp = tempfile::tempdir().expect("tempdir");
     let state = temp.path().join("state");
@@ -1520,6 +1727,41 @@ fn a_malformed_since_window_is_an_error_not_a_panic() {
         );
         assert!(!stderr.contains("panicked"), "{since}: {stderr}");
     }
+}
+
+#[test]
+fn a_negative_or_future_since_window_is_refused_with_examples() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+
+    for since in ["-5h", "-30m", "-2d"] {
+        let arg = format!("--since={since}");
+        let output = scrum(&state, &config, &project, &["standup", &arg]);
+        assert!(!output.status.success(), "{since} accepted: {output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("invalid --since"), "{since}: {stderr}");
+        assert!(stderr.contains(since), "{since}: {stderr}");
+        for example in ["24h", "7d", "90m"] {
+            assert!(stderr.contains(example), "{since}: {stderr}");
+        }
+        assert!(!stderr.contains("panicked"), "{since}: {stderr}");
+    }
+
+    let future = "2999-01-01T00:00:00Z";
+    let arg = format!("--since={future}");
+    let output = scrum(&state, &config, &project, &["standup", &arg]);
+    assert!(!output.status.success(), "future time accepted: {output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("invalid --since"), "{stderr}");
+    assert!(stderr.contains(future), "{stderr}");
+    assert!(stderr.contains("24h"), "{stderr}");
+    assert!(!stderr.contains("panicked"), "{stderr}");
+
+    let ok = scrum(&state, &config, &project, &["standup", "--since", "24h"]);
+    assert!(ok.status.success(), "{ok:?}");
 }
 
 #[test]
