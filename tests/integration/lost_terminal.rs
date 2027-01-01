@@ -202,28 +202,41 @@ impl Board {
         });
     }
 
-    /// It is on its screen and does what a key asks for.
+    /// Wait until the help is on the screen. Only a complete frame counts: the text may be
+    /// written at the start of a frame, before the rest has arrived.
     #[track_caller]
-    fn assert_in_use(&mut self) {
-        self.output.clear();
-        self.press("?");
+    fn wait_for_help(&mut self) {
         self.read_until("in the help", |board| {
-            String::from_utf8_lossy(&board.output).contains("Navigate")
+            shown(&String::from_utf8_lossy(&board.output)).contains("Navigate")
         });
-        self.press("q");
+    }
+
+    /// Wait until the help is gone again, and the board is back on a complete frame.
+    #[track_caller]
+    fn wait_out_of_help(&mut self) {
         self.read_until("out of the help", |board| {
             let frame = shown(&String::from_utf8_lossy(&board.output));
             frame.contains("▸ S-1") && !frame.contains("Navigate")
         });
     }
 
+    /// It is on its screen and does what a key asks for.
+    #[track_caller]
+    fn assert_in_use(&mut self) {
+        self.output.clear();
+        self.press("?");
+        self.wait_for_help();
+        self.press("q");
+        self.wait_out_of_help();
+    }
+
     /// Wait for the end of the board while its terminal is there.
     #[track_caller]
     fn read_to_the_end(&mut self) -> ExitStatus {
         let begun = Instant::now();
-        loop {
+        let status = loop {
             if let Some(status) = self.process.try_wait().expect("ask") {
-                return status;
+                break status;
             }
             // PATIENCE only keeps a board that never ends from hanging the test.
             assert!(
@@ -231,6 +244,14 @@ impl Board {
                 "the board did not end within {PATIENCE:?}"
             );
             self.read();
+        };
+        // What it wrote before it ended may still be on its way to the reader.
+        loop {
+            let before = self.output.len();
+            self.read();
+            if self.output.len() == before {
+                return status;
+            }
         }
     }
 
@@ -561,11 +582,9 @@ fn ctrl_z_undoes_the_move_and_does_not_stop_the_board() {
     );
     board.output.clear();
     board.press("?");
-    board.read_until("in the help", |board| {
-        String::from_utf8_lossy(&board.output).contains("Navigate")
-    });
+    board.wait_for_help();
     board.press("q");
-    board.wait_to_see("▸ S-1");
+    board.wait_out_of_help();
     board.press("q");
     let status = board.read_to_the_end();
     assert!(status.success(), "{status}");
@@ -628,9 +647,7 @@ fn a_board_comes_back_from_the_background_and_ends_with_its_shell() {
     board.output.clear();
     // The board has the terminal again in raw mode, so a key needs no Enter.
     board.press("?");
-    board.read_until("in the help", |board| {
-        String::from_utf8_lossy(&board.output).contains("Navigate")
-    });
+    board.wait_for_help();
     assert!(is_running(&pid));
 
     board.lose_terminal();

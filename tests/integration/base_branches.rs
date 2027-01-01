@@ -882,6 +882,14 @@ fn hold(lock: &Path, minutes: i64) -> fs::File {
     file
 }
 
+/// Wait until nobody holds the lock any more. A program that another thread of the tests has
+/// just started keeps a copy of the file until it runs its program, and with it the lock.
+fn wait_until_unlocked(lock: &Path) {
+    wait_until("the lock is free", || {
+        fs::File::open(lock).is_ok_and(|file| file.try_lock().is_ok())
+    });
+}
+
 #[test]
 fn the_status_says_when_a_process_has_been_at_it_for_minutes() {
     let behind = Behind::new();
@@ -907,6 +915,7 @@ fn the_status_says_when_a_process_has_been_at_it_for_minutes() {
     assert!(said.contains(&format!("demo: {stuck}\n")), "{said}");
 
     drop(held);
+    wait_until_unlocked(&lock);
     assert_eq!(
         behind.mini().ok(&["hub", "follow"]),
         "demo: main got 1 commit\n"
