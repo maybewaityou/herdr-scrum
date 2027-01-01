@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
 
-use super::failure::Failure;
+use super::failure::{Failure, FailureKind};
 
 /// The Hub gets no more than one copy of a board in this time.
 pub const COPY_INTERVAL: Duration = Duration::from_secs(2);
@@ -105,8 +105,8 @@ impl SharedBoard {
     }
 
     /// The problem to record when a copy has failed `now` because of `text`.
-    pub fn failed(&self, now: Timestamp, text: String, is_temporary: bool) -> Failure {
-        Failure::after(self.problem.as_ref(), now, text, is_temporary)
+    pub fn failed(&self, now: Timestamp, text: String, kind: FailureKind) -> Failure {
+        Failure::after(self.problem.as_ref(), now, text, kind)
     }
 
     /// The time for a copy that is made `now`. Whoever gets it ignores one that is older
@@ -259,9 +259,9 @@ mod tests {
     #[test]
     fn after_a_failure_the_next_copy_waits_for_its_time() {
         let mut board = copied(0);
-        board.problem = Some(board.failed(at(100), "slow".to_string(), true));
+        board.problem = Some(board.failed(at(100), "slow".to_string(), FailureKind::Temporary));
         assert_eq!(board.next_copy_in(at(100)), Duration::from_secs(2));
-        board.problem = Some(board.failed(at(102), "slow".to_string(), true));
+        board.problem = Some(board.failed(at(102), "slow".to_string(), FailureKind::Temporary));
         assert_eq!(board.next_copy_in(at(103)), Duration::from_secs(3));
     }
 

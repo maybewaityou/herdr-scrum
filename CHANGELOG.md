@@ -1009,6 +1009,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- When the file that came with a message from another machine arrived damaged, it was downloaded
+  again every minute until the message was 30 days old, which for a file of 64 MB could be tens
+  of gigabytes a day. It is now tried again after 1 minute, then with a pause that doubles each
+  time, up to 1 hour; a file that is whole again is handled as usual, and a restart goes on with
+  the pause that was set. Other failures keep their pauses.
 - When an untracked file name with a line break stopped a Base Branch from following, `hub status`
   and `hub follow` printed the reason over several lines. Both now show it on one line, as
   `--json` does, with the file name written the same way; spaces within a name stay as they are.
