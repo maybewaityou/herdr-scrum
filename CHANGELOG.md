@@ -102,6 +102,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- When two board windows had the push window (`>`) open while a push was under way and failed,
+  closing the reason in one of them could leave the other showing `Pushing…` for good. The other
+  window now shows the same failure and reason; closing a failure still forgets only the push that
+  the window was showing.
 - When the push window (`>`) is open while a push ends, it no longer closes: it shows how many
   commits were pushed and where, and whether anything merged meanwhile is not pushed yet (or that
   the remote has all that is merged). On failure it shows the same reason that `>` opens from
@@ -143,6 +147,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
   `item finalize prepare`, `item review continue` and `item check --round` say why, give back
   their place, and leave the step to the next sync once the file is corrected. Commands that you
   run yourself in a terminal still warn and use the built-in defaults.
+- The tab of `item finalize prepare` that paused because `config.toml` could not be read stayed
+  open after the file was corrected and the next sync prepared the item ahead again. The next sync
+  now closes it, as it does for the other commands that run in a tab.
 - The Facilitator's Sprint Review and Retrospective reminders write the sprint
   name as it is in their text and quote it in the commands they show only when
   the shell needs it: `--sprint S1` for an ordinary name, while a name with

@@ -182,6 +182,9 @@ struct Record {
     /// The process for it has the lock.
     is_at_work: bool,
     outcome: Option<Outcome>,
+    /// Somebody has seen what became of it. Kept only for windows that still show it.
+    #[serde(default)]
+    forgotten: bool,
 }
 
 impl Record {
@@ -260,6 +263,7 @@ pub fn begin(store: &Store, board: &Board, plan: &PushPlan) -> anyhow::Result<()
         began_at: began_at.to_string(),
         is_at_work: false,
         outcome: None,
+        forgotten: false,
     };
     // What was said about the push before this one is not about this one.
     let log = beside(store, board, "log").context("the database has no file")?;
@@ -325,6 +329,19 @@ pub fn run(store: &mut Store, board: &Board, caller_pane: Option<&str>) -> anyho
 
 /// The last push that was confirmed on this board, unless it is [forgotten](forget).
 pub fn last(store: &Store, board: &Board) -> Option<BoardPush> {
+    let (forgotten, push) = read(store, board)?;
+    (!forgotten).then_some(push)
+}
+
+/// The push with the id `seen`, also if somebody has [forgotten](forget) it already. A window
+/// that still shows it as under way asks for what became of it, after another window closed it.
+pub fn following(store: &Store, board: &Board, seen: &PushId) -> Option<BoardPush> {
+    let (_, push) = read(store, board)?;
+    (push.id == *seen).then_some(push)
+}
+
+/// What is in the record, and what has become of that push.
+fn read(store: &Store, board: &Board) -> Option<(bool, BoardPush)> {
     if !Record::path(store, board)?.exists() {
         return None;
     }
@@ -345,16 +362,26 @@ pub fn last(store: &Store, board: &Board) -> Option<BoardPush> {
         let place = record.confirmed.place();
         Outcome::Failed(Why::NotPushed(NotPushed::Interrupted { place }))
     });
-    Some(BoardPush {
+    let forgotten = record.forgotten;
+    let push = BoardPush {
         id: record.id,
         began_at: record.began_at.parse().ok()?,
         outcome: record.outcome.or(ended),
         confirmed: record.confirmed,
-    })
+    };
+    Some((forgotten, push))
 }
 
-/// What Git and the hook have written during the [`last`] push.
-pub fn said(store: &Store, board: &Board) -> Said {
+/// What Git and the hook have written during the push `id`, also if somebody has forgotten it.
+pub fn said_of(store: &Store, board: &Board, id: &PushId) -> Said {
+    let record = Record::read(store, board);
+    if record.is_none_or(|record| record.id != *id) {
+        return Said::default();
+    }
+    log_of(store, board)
+}
+
+fn log_of(store: &Store, board: &Board) -> Said {
     let log = beside(store, board, "log");
     // There is none if it did not even come to that.
     log.and_then(|log| Said::of(File::open(log).ok()?).ok())
@@ -363,15 +390,20 @@ pub fn said(store: &Store, board: &Board) -> Said {
 
 /// The human knows what has become of the push `seen`. If that is not the last one any more, they
 /// do not know of that yet, so it stays. One that goes on is not forgotten either.
+///
+/// The record and the log stay for a window that still shows the push as under way, which has not
+/// looked again yet. A new window does not see them, and the next push puts them in their place.
 pub fn forget(store: &Store, board: &Board, seen: &PushId) {
     // Without the guard, another push could begin after the look.
     let Ok(_guard) = guard(store, board) else {
         return;
     };
     if last(store, board).is_some_and(|last| last.id == *seen && last.outcome.is_some())
-        && let Some(record) = Record::read(store, board)
+        && let Some(mut record) = Record::read(store, board)
+        && !record.forgotten
     {
-        record.remove(store, board);
+        record.forgotten = true;
+        let _ = record.write(store, board);
     }
 }
 
@@ -405,6 +437,11 @@ mod tests {
     fn all(said: &Said) -> String {
         let parts = (0..said.parts()).map(|index| said.part(index).expect("read"));
         parts.collect()
+    }
+
+    /// What Git and the hook have written during the last push that nobody has forgotten.
+    fn said(store: &Store, board: &Board) -> Said {
+        last(store, board).map_or_else(Said::default, |last| said_of(store, board, &last.id))
     }
 
     fn why(outcome: &Outcome) -> NotPushed {
@@ -530,6 +567,35 @@ mod tests {
         }
     }
 
+    /// One window has closed a failure before another window that still shows the push as under
+    /// way has looked again. The other one learns what became of it; a new window does not.
+    #[test]
+    fn a_failure_that_somebody_has_forgotten_is_still_there_for_a_window_that_follows_it() {
+        let desk = Desk::new(&[]);
+        commit(&desk.repo(), "ours");
+        let plan = desk.plan().expect("a plan");
+        write_fake(
+            desk.repo().join(".git/hooks/pre-push"),
+            "#!/bin/sh\necho FIRST_FAILURE\nexit 1\n",
+        );
+        let outcome = pushed(&desk, &plan);
+        assert!(matches!(outcome, Outcome::Failed(_)), "{outcome:?}");
+        let (store, board) = (&desk.store, &desk.board);
+        let seen = last(store, board).expect("the push");
+        forget(store, board, &seen.id);
+
+        assert_eq!(last(store, board), None, "a new window does not see it");
+        assert_eq!(said(store, board).parts(), 0);
+        let followed = following(store, board, &seen.id).expect("a window that still shows it");
+        assert_eq!(followed.outcome, seen.outcome);
+        assert!(all(&said_of(store, board, &seen.id)).starts_with("FIRST_FAILURE\n"));
+        // The next push puts it in its place.
+        let next = pushed(&desk, &plan);
+        assert_eq!(last(store, board).and_then(|it| it.outcome), Some(next));
+        assert_eq!(following(store, board, &seen.id), None);
+        assert_eq!(said_of(store, board, &seen.id).parts(), 0);
+    }
+
     /// Another window has tried it again meanwhile, and nobody has seen what came of that.
     #[test]
     fn only_the_push_that_somebody_has_seen_is_forgotten() {
@@ -645,6 +711,7 @@ mod tests {
                 began_at: began_at.to_string(),
                 is_at_work,
                 outcome: None,
+                forgotten: false,
             };
             record.write(store, board).expect("write");
             let log = beside(store, board, "log").expect("a path");
@@ -655,7 +722,18 @@ mod tests {
             assert_eq!(outcome.is_none(), goes_on, "{case}");
             forget(store, board, &id);
             assert_eq!(last(store, board).is_some(), goes_on, "{case}");
-            assert_eq!(log.exists(), goes_on, "{case}");
+            if goes_on {
+                assert_eq!(all(&said(store, board)), "test 1\n", "{case}");
+            } else {
+                // It stays for a window that still shows the push as under way.
+                assert_eq!(said(store, board).parts(), 0, "{case}");
+                assert_eq!(
+                    following(store, board, &id).and_then(|it| it.outcome),
+                    outcome
+                );
+                assert_eq!(all(&said_of(store, board, &id)), "test 1\n", "{case}");
+                assert!(log.exists(), "{case}");
+            }
             if let Some(outcome) = outcome {
                 let place = "origin/main".to_string();
                 assert_eq!(why(&outcome), NotPushed::Interrupted { place }, "{case}");

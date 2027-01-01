@@ -790,7 +790,7 @@ fn a_finalizer_that_is_gone_prepares_nothing_and_is_not_missed() {
 
 /// The tab for S-2 was opened just before `config.toml` became unreadable. It prepares nothing
 /// with the default settings, says why and gives the preparation back; once the file is
-/// readable again, the next sync prepares S-2 ahead.
+/// readable again, the next sync closes that tab and prepares S-2 ahead in a new one.
 #[test]
 fn a_prepare_tab_with_an_unreadable_config_gives_the_preparation_back_until_it_is_fixed() {
     let ahead = Ahead::new(2, "");
@@ -799,6 +799,14 @@ fn a_prepare_tab_with_an_unreadable_config_gives_the_preparation_back_until_it_i
     let wanted = " item finalize prepare S-2 --id ";
     assert!(command.contains(wanted), "{command}");
     assert_eq!(ahead.state(2), "starting");
+    let tab: String = ahead
+        .database()
+        .query_row(
+            "SELECT start_tab_id FROM merge_ahead WHERE state = 'starting' ORDER BY id DESC LIMIT 1",
+            [],
+            |row| row.get(0),
+        )
+        .expect("the tab that runs it");
 
     let config = ahead.queue.board.temp.path().join("config/config.toml");
     let saved = fs::read_to_string(&config).expect("config");
@@ -822,6 +830,11 @@ fn a_prepare_tab_with_an_unreadable_config_gives_the_preparation_back_until_it_i
 
     write_config(&ahead.queue.board.temp.path().join("config"), &saved);
     ahead.queue.board.ok(&["sync"]);
+    let closed = ahead.queue.board.closed();
+    assert!(
+        closed.lines().any(|line| line == tab),
+        "{tab} was not closed: {closed}"
+    );
     let command = ahead.queue.board.tab_commands().pop().expect("a tab");
     assert!(command.contains(wanted), "{command}");
     let transcript = succeeded(ahead.queue.board.run_tab());

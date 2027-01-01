@@ -22,7 +22,7 @@ use jiff::Timestamp;
 use super::auto_review::{forget_runner, is_at_work, is_running};
 use super::leftovers::Leftovers;
 use super::workspaces::{OpenWorkspaces, close_unused};
-use super::{arrived_reports, merge_queue, saved_progress, start_queue};
+use super::{arrived_reports, merge_queue, prepare_ahead, saved_progress, start_queue};
 use crate::domain::{Board, CheckState};
 use crate::herdr::Herdr;
 use crate::store::{Store, UnusedTab};
@@ -126,6 +126,22 @@ pub fn cleanup_finished_rounds(
             store
                 .clear_queued_start_tab(unused.id)
                 .context("clear the tab of the Start Queue")?;
+            closed += 1;
+        }
+        touched_workspaces.extend(unused.workspace_id);
+    }
+
+    for unused in store
+        .paused_ahead_tabs(board.id)
+        .context("list the tabs of Prepare Ahead that paused")?
+    {
+        if prepare_ahead::is_starting(store, unused.id) {
+            continue;
+        }
+        if close_unused_tab(store, &mut open, &unused, goes_on) {
+            store
+                .clear_ahead_start_tab(unused.id)
+                .context("clear the tab of Prepare Ahead that paused")?;
             closed += 1;
         }
         touched_workspaces.extend(unused.workspace_id);

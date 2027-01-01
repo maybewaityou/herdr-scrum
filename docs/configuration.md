@@ -21,7 +21,8 @@ of the computer that you are looking at.
   the Merge Queue, the Definition of Done checks and Prepare Ahead. A tab that was opened just
   before the file became unreadable, or a Rework that was about to begin, does not go on with
   the defaults either: it says why, gives back its place and leaves the step to the next sync.
-  Messages still go out and arrive, Completion Reports that have arrived are still taken in, and
+  The next sync closes that tab. Messages still go out and arrive, Completion Reports that have
+  arrived are still taken in, and
   the computer stays online; once the file is corrected, the next sync goes on by itself. A
   board that is open keeps the settings it has and says above the columns in which line the
   mistake is and that dispatch is paused, until you have corrected it. `doctor` says what is

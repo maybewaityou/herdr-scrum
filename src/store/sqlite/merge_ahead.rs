@@ -6,10 +6,10 @@
 
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 
-use super::agents::{LINK_SERVER, this_server};
+use super::agents::{LINK_SERVER, round_on_this_server, this_server};
 use super::error::StoreError;
 use super::finalize::{FINALIZE_COLUMNS, MERGES, map_finalize};
-use super::{Store, clean_text, now_rfc3339};
+use super::{Store, UnusedTab, clean_text, now_rfc3339};
 use crate::domain::short_commit;
 use crate::domain::{AheadState, EventKind, ItemFinalize, MergeAhead, Message, event_note};
 
@@ -170,7 +170,8 @@ impl Store {
                  WHERE f.id = ?1 AND f.state = 'queued' AND f.opened_at IS NULL
                    AND EXISTS (SELECT 1 FROM item_finalize WHERE id = ?2 AND state = 'pending')
                    AND NOT EXISTS (SELECT 1 FROM merge_ahead
-                                   WHERE finalize_id = ?1 AND built_on = ?4)
+                                   WHERE finalize_id = ?1 AND built_on = ?4
+                                     AND NOT (state = 'void' AND note = ?8))
                    AND NOT EXISTS (SELECT 1 FROM merge_ahead a JOIN item o ON o.id = a.item_id
                                    WHERE o.board_id = i.board_id AND {IS_OPEN})"
             ),
@@ -182,6 +183,7 @@ impl Store {
                 new.checkout,
                 now_rfc3339(),
                 this_server(),
+                event_note::AHEAD_CONFIG_UNREADABLE,
             ],
         )?;
         let id = tx.last_insert_rowid();
@@ -388,6 +390,38 @@ impl Store {
         Ok(())
     }
 
+    /// The tabs of this Herdr session that a preparation left open when it paused because
+    /// `config.toml` could not be read, until the next sync closes them.
+    pub fn paused_ahead_tabs(&self, board_id: i64) -> Result<Vec<UnusedTab>, StoreError> {
+        let here = round_on_this_server("a.herdr_socket");
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT a.id, a.item_id, a.workspace_id, a.start_tab_id FROM merge_ahead a
+             JOIN item i ON i.id = a.item_id
+             WHERE i.board_id = ?1 AND a.start_tab_id IS NOT NULL
+               AND a.state = 'void' AND a.note = ?3 AND {here}
+             ORDER BY a.id"
+        ))?;
+        let rows = stmt.query_map(
+            params![board_id, this_server(), event_note::AHEAD_CONFIG_UNREADABLE],
+            |row| {
+                Ok(UnusedTab {
+                    id: row.get(0)?,
+                    item_id: row.get(1)?,
+                    workspace_id: row.get(2)?,
+                    tab_id: row.get(3)?,
+                })
+            },
+        )?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Forget the tab of a paused preparation after it was closed (or was already gone).
+    pub fn clear_ahead_start_tab(&self, id: i64) -> Result<(), StoreError> {
+        let update = "UPDATE merge_ahead SET start_tab_id = NULL WHERE id = ?1";
+        self.conn.execute(update, [id])?;
+        Ok(())
+    }
+
     /// Every commit of another item that this one was ever tested on top of.
     pub fn was_built_on(&self, item_id: i64) -> Result<Vec<BuiltOn>, StoreError> {
         let mut stmt = self.conn.prepare_cached(&format!(
@@ -403,13 +437,18 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Whether a round was prepared on top of this commit, whatever has become of it.
+    /// Whether a round was prepared on top of this commit, whatever has become of it. Not
+    /// counting one that was given back before anything was prepared because the settings
+    /// could not be read, so that the next sync tries it again.
     pub fn was_prepared_on(&self, finalize_id: i64, commit: &str) -> Result<bool, StoreError> {
         let query = "SELECT EXISTS (SELECT 1 FROM merge_ahead
-                                    WHERE finalize_id = ?1 AND built_on = ?2)";
-        let was = self
-            .conn
-            .query_row(query, params![finalize_id, commit], |row| row.get(0))?;
+                                    WHERE finalize_id = ?1 AND built_on = ?2
+                                      AND NOT (state = 'void' AND note = ?3))";
+        let was = self.conn.query_row(
+            query,
+            params![finalize_id, commit, event_note::AHEAD_CONFIG_UNREADABLE],
+            |row| row.get(0),
+        )?;
         Ok(was)
     }
 }

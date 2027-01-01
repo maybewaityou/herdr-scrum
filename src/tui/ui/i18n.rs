@@ -1234,6 +1234,7 @@ translations! {
         "starting its finalizer was interrupted" => "启动它的收尾 Agent 时被中断",
         "its finalizer had not started when its turn came" => "轮到它时，它的收尾 Agent 还没有启动",
         "its checkout is gone" => "它的检出目录不在了",
+        "config.toml cannot be read" => "config.toml 无法读取",
         "it is not accepted automatically any more" => "不再自动接受它",
         "starting its Finalizer was interrupted" => "启动收尾 Agent 时被中断",
         "a human went on without its verdict" => "人没有等它的结论就继续了",

@@ -57,6 +57,8 @@ pub const AHEAD_AGENT_GONE: &str = "its finalizer is gone";
 pub const AHEAD_INTERRUPTED: &str = "starting its finalizer was interrupted";
 pub const AHEAD_TOO_SLOW: &str = "its finalizer had not started when its turn came";
 pub const AHEAD_CHECKOUT_GONE: &str = "its checkout is gone";
+/// It was given back before anything was prepared, because `config.toml` could not be read.
+pub const AHEAD_CONFIG_UNREADABLE: &str = "config.toml cannot be read";
 pub const WAITS_FOR_ITEMS: &str = "waits for {}";
 /// The items that are Done, and the Base Branch that lacks their work.
 pub const WAITS_FOR_MERGE: &str = "waits until {} is merged into {}";
@@ -272,6 +274,7 @@ impl EventKind {
                 AHEAD_INTERRUPTED,
                 AHEAD_TOO_SLOW,
                 AHEAD_CHECKOUT_GONE,
+                AHEAD_CONFIG_UNREADABLE,
                 AHEAD_NOT_MERGED,
                 AHEAD_MOVED_ON,
                 AHEAD_NOT_THE_SAME,
