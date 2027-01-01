@@ -58,7 +58,10 @@ standup_at = "off"
 - **事件节奏**:活跃冲刺最后一天的前一天提醒(错过则在最后一天提醒)。过了最后一天,每天提醒一次,
   直到你关闭或取消这个冲刺;设置了 `[sprint] auto_close = true` 时由同步关闭它,不提醒。冲刺关闭后第二天起,
   每天提醒尚未举行的 Sprint Review(`sprint review`)与 Retrospective(`retro write`);
-  取消的冲刺只提醒 Retro;下一个冲刺开始后不再提醒,也不阻止开新冲刺。无活跃冲刺时每天提醒一次。
+  提醒正文照原样写出冲刺名,显示的命令里只在 shell 需要时为 `--sprint` 加引用:
+  普通的冲刺名写成 `--sprint S1`,含空格或引号的名字仍作为一个词。
+  取消的冲刺只提醒 Retro;下一个冲刺开始后不再提醒,也不阻止开新冲刺。无活跃冲刺时每天提醒一次,
+  并写出 `[keys]` 中 `planner` 实际绑定的按键来规划下一个冲刺;没有绑定时只写 `herdr-scrum sprint start` 命令。
   无活跃冲刺时的提醒仅发给近 7 天内有过工作项活动的看板。
 
 无论用 CLI 还是 TUI,写入 Sprint Review 或 Retrospective 的文档时,都会在冲刺上记录举行时间

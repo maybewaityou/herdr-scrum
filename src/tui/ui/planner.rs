@@ -150,7 +150,7 @@ pub(super) fn draw_planner_preview(
     }
     lines.push(Line::from(""));
     for (index, item) in preview.plan.items.iter().enumerate() {
-        let points = points_label(item.points);
+        let points = points_label(preview.plan.points_of(index));
         let difficulty = match item.difficulty {
             Some(Some(difficulty)) => format!("{}  ", difficulty_label(difficulty)),
             Some(None) => format!("{}  ", tr("no difficulty")),

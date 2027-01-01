@@ -14,7 +14,9 @@ use jiff::{SignedDuration, Timestamp};
 use super::auto_review::tab::Alive;
 use super::boot::waiting_agent;
 use super::focus::{FocusError, Seat};
+use super::herdr_runs::recognize_link;
 use super::live_connection;
+use super::messages::stop::herdr_of;
 use crate::config::session_name;
 use crate::domain::dispatch::Dispatch;
 use crate::domain::facilitator::format_lasted;
@@ -129,6 +131,7 @@ fn look_into(store: &mut Store, request: &FocusRequest) -> Result<Option<Shown>,
             }
         },
     };
+    let item = recognize_link(store, &herdr_of(store, &item)?, &item)?;
     // The same one as for `f` on this computer.
     let seat = match Seat::of(store, &item) {
         Err(FocusError::Nowhere(nowhere)) if nowhere.is_elsewhere() => {

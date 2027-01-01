@@ -274,7 +274,8 @@ fn a_session_that_comes_back_keeps_its_items() {
     for noticed_by in [PLAY, WORK] {
         let board = at_work(SHARED);
         let play = Session::play(&board);
-        list_agent(&Session::work(&board).log, "dev", "w9:p1", "working");
+        let log = Session::work(&board).log;
+        list_agent(&log, "scrum-demo-s-1", "w9:p1", "working");
         let before = state(&board);
         let sync = || {
             play.ok(&["sync"]);

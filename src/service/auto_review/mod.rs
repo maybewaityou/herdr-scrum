@@ -772,6 +772,9 @@ pub fn advance_at(
     agents: &[AgentStateUpdate],
     now: Timestamp,
 ) -> anyhow::Result<Progress> {
+    if config.settings_unreadable {
+        return Ok(Progress::default());
+    }
     let mut progress = Progress::default();
     take_up(store, herdr, board, config, agents, &mut progress)?;
     checks::advance(store, herdr, board, config, &mut progress)?;

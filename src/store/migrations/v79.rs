@@ -1,19 +1,25 @@
-//! v79 (M20) records that an item was reported or moved to Review while nobody has begun to review
-//! it yet, so that Automatic Review does not miss it if the process that should begin is killed.
+//! v79 (M20) records from which run of a Herdr server the ids on record are, and what it showed
+//! under them, so that the board does not take a workspace or an agent for that of an item because
+//! Herdr has used an id again.
 //!
-//! `item.review_due` is 1 from that moment, in the same transaction, until the Automatic Review has
-//! begun, or it is clear that there is nothing to do, or the item leaves Review. That usually takes
-//! a fraction of a second, and as long as the Finalizer of a cancelled merge is still at work. A
-//! backup leaves it out, and it is 0 for a restored item. Copies have it: the other Machines do not
-//! show the item as waiting for the human meanwhile.
+//! `herdr_run.run` tells the run of the server on `herdr_socket` from the one before it, and
+//! `seen_json` has the workspaces on record as they were at `seen_at`. Without a row, as after the
+//! upgrade, an id only counts if something else shows whose it is.
+//!
+//! It is about the Herdr of this computer and not about a board: it is not backed up or restored,
+//! and deleting a board leaves it alone. Copies have the table without rows.
 
 use rusqlite::Connection;
 
-use super::add_columns;
-
 pub(super) fn upgrade(conn: &Connection) -> Result<(), rusqlite::Error> {
-    add_columns(
-        conn,
-        &[("item", "review_due", "INTEGER NOT NULL DEFAULT 0")],
+    conn.execute_batch(
+        "
+CREATE TABLE IF NOT EXISTS herdr_run (
+  herdr_socket TEXT PRIMARY KEY,
+  run TEXT NOT NULL,
+  seen_at TEXT NOT NULL,
+  seen_json TEXT NOT NULL
+);
+",
     )
 }

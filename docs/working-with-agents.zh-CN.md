@@ -93,7 +93,7 @@ workspace_mode = "shared"   # shared | per-item | worktree
 
 如果只删掉了 worktree 的目录,Git 仍登记着它:重新启动工作项、用新 Agent 返工、开审核 Agent(看板没有校验命令时 Automatic Review 开审核 Agent 也一样),以及运行校验(包括接受和 Automatic Review)时,会在原来的位置按工作项的分支重新开出 worktree,并提醒其中没有提交的改动已经没有了。只清除这一个 worktree 的登记,不动别的;被锁住的(`git worktree lock`,例如所在磁盘没有插上)不会清除,命令会拒绝并说明原因。worktree 已经被移除时,启动或重新启动工作项、用新 Agent 返工和开审核 Agent 会在看板记录的位置重新开出它,即使 Herdr 后来被设置为在别的目录创建 worktree。目录还在、里面却检出了别的分支或处于 detached HEAD 时,什么都不改动:命令会拒绝,并给出在那个目录里切回工作项分支的 `git -C ... switch ...` 命令;请自己运行,因为那里可能有人正在工作。
 
-把 `workspace_mode` 从 `worktree` 改成 `shared` 或 `per-item` 以后,只要工作项的分支上还有基础分支没有的提交,审核者、返工的新 Agent 和完成定义的校验(`item check`、接受和 Automatic Review)都仍按 worktree 处理工作项:worktree 已经移除时,会先在看板记录的位置重新开出它,即使 Herdr 后来被设置为在别的目录创建 worktree。分支上没有提交或提交都已合并时,按新的模式走。
+把 `workspace_mode` 从 `worktree` 改成 `shared` 或 `per-item` 以后,只要工作项的分支上还有基础分支没有的提交,审核者、返工的新 Agent 和完成定义的校验(`item check`、接受和 Automatic Review)都仍按 worktree 处理工作项:worktree 已经移除时,会先在看板记录的位置重新开出它,即使 Herdr 后来被设置为在别的目录创建 worktree。看板显示的改动、进度和徽章也按同一个分支判断,与校验一致。分支上没有提交或提交都已合并时,按新的模式走。
 
 <a id="checkout-of-your-own"></a>Agent 不会在你自己的检出里工作。工作项的分支检出在别的目录里,而不是在[看板为它建的 worktree](review-and-merge.zh-CN.md#own-worktree) 里时,启动或重新启动工作项、用新 Agent 返工、开审核 Agent 和运行校验都会被拒绝,那个目录里什么都不会改变。拒绝给出的命令把分支换回工作项的 worktree:你的目录保留全部文件,停在同一个提交上(detached HEAD)。运行之后再试一次即可。看板没有启动过的工作项不同,因为那是你自己在做:校验和审核 Agent 就看你的目录,只有启动和用新 Agent 返工会被拒绝。
 
@@ -355,6 +355,18 @@ Agent 可能在后台启动了一个服务或一条很久才结束的命令,然�
 - 连续大约两分钟都联系不上那个会话之后,它的 Agent 才算已经不在。更新 Herdr 也会让会话中断,但只有一会儿;在这之前恢复,就什么都不改变。否则结果和当前会话里的 Agent 退出时一样:In Progress 和因 Agent 而 Blocked 的工作项转到 Review,标明没有完工报告,并让出 In Progress 的名额;进行中的审核或合并中止。
 
 你自己标记的阻塞保持不变。在 `item start` 或 `item rework` 为工作项启动新 Agent 之前,它仍然属于已经结束的会话,但看板不再叫你到那里去:不再提示标签页没有关闭,也不记录 `tab_left_open` 事件;`item prompt` 说明那个会话已经结束,并给出在当前会话里为工作项启动新 Agent 的命令;`item focus` 打开工作项的 worktree,没有 worktree 时说明为什么没有地方可跳。无法判断会话是否已经结束时(例如沙箱看不到 Herdr 的 socket),仍按会话还在处理。
+
+### Herdr 重新启动以后
+
+Herdr 会恢复你的工作区,编号、名字和里面的 Agent 都不变,其中的工作项照常继续。但是,你关掉的工作区的编号,会给下一个新开的工作区用。所以 Herdr 重新启动以后,或者更新 Herdr、把窗格交给新的服务以后,看板会先逐个确认记下的工作区还是不是原来那个。下面几条有一条成立就算是:
+
+- 里面有 Agent 的名字或 Agent 会话是看板知道的。
+- 它的名字和上次同步时一样,或者就是看板给它起的名字。Herdr 自己起的名字(例如目录名)不算。
+- 里面有一个 shell 比记录还早,例如更新 Herdr 以后就是这样。
+
+一条都不成立的工作区当作已经关闭,里面的标签页和 Agent 也一样,哪怕其实弄错了:宁可新开一个 Agent,也不把消息发给不相干的。Agent 原来在里面的工作项,按 Agent 已经退出处理:`item rework` 和 `item start` 会启动新的 Agent,`item focus` 打开它的 worktree(如果有),什么都不会发给现在用着这个编号的那一个。记下的编号会留着,前面加上 `gone:`,例如工作项详情里的 `pane=gone:w5:p1`。如果弄错了而你想保留原来的 Agent,用 `item link` 重新关联它。
+
+你给工作区或 Agent 改了名字,看板从下一次同步起就知道。从还不会这样确认的旧版本更新上来时,看板也会这样确认一次。
 
 ## Herdr 侧边栏里的徽章
 

@@ -9,7 +9,7 @@ use std::process::{Command, Output, Stdio};
 use serde_json::{Value, json};
 
 use crate::auto_review::{Board, succeeded};
-use crate::common::{end_session, git, open_workspace, track_workspaces};
+use crate::common::{end_session, git, open_workspace, track_workspaces, write_config};
 use crate::test_hub::TestHub;
 
 pub const WORKTREE: &str = "[boards.demo]\nworkspace_mode = \"worktree\"\n";
@@ -148,6 +148,32 @@ fn state(board: &Board) -> PathBuf {
 fn text(output: Output) -> String {
     let text = [output.stdout, output.stderr].concat();
     String::from_utf8(text).expect("UTF-8")
+}
+
+/// S-2 waits for room. While `config.toml` cannot be read, a move that makes room and a sync
+/// start nothing; once the file is readable again, the next sync starts it.
+#[test]
+fn an_unreadable_config_pauses_the_start_queue_until_it_is_fixed() {
+    let queue = Queue::new(2, ONE);
+    queue.queue(&[1, 2]);
+    assert_eq!(queue.started(), ["S-1"]);
+    assert_eq!(queue.statuses(), ["in_progress", "ready"]);
+
+    write_config(&queue.board.temp.path().join("config"), "broken = [");
+    let output = queue.board.run(&["item", "move", "S-1", "review"]);
+    assert!(output.status.success(), "{output:?}");
+    let output = queue.board.run(&["sync"]);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        queue.turns(),
+        Vec::<String>::new(),
+        "no tab starts S-2 without readable settings"
+    );
+    assert_eq!(queue.statuses(), ["review", "ready"]);
+
+    queue.board.configure(&format!("{ONE}{WORKTREE}"));
+    queue.board.ok(&["sync"]);
+    assert_eq!(queue.turns(), ["S-2"]);
 }
 
 /// S-2 builds on S-1. S-3 is Ready as well, but nobody has asked for it.

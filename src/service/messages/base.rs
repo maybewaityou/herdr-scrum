@@ -61,10 +61,16 @@ pub(super) fn handle(message: &Incoming, handling: &Handling<'_>) -> Result<Outc
 ///
 /// This is a part of the step, so only one process at a time does it. Nothing is read for a
 /// board that nobody has joined. What goes wrong with one board does not keep the others.
+///
+/// Without readable settings it reports nothing: which branch is the Base Branch is a setting,
+/// and the built-in default or the previous one may be another branch.
 pub(in crate::service) fn send_base_branches(
     store: &mut Store,
     exchange: &mut Exchange<'_>,
 ) -> anyhow::Result<Option<Duration>> {
+    if !exchange.settings_known {
+        return Ok(None);
+    }
     let mut listed: Option<Vec<ListedBoard>> = None;
     let mut has_written = false;
     let mut problem = None;

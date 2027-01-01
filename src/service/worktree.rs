@@ -1,6 +1,7 @@
 //! The branch of an item and the worktree that it is checked out in, and which Base Branch the item
 //! starts from.
 
+use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fs::{File, TryLockError};
 use std::os::unix::ffi::OsStrExt;
@@ -160,7 +161,7 @@ pub(super) fn mode_of_the_work(
 }
 
 /// [`mode_of_the_work`] with the workspace mode and Base Branch of `board` that `config` names.
-pub(super) fn mode_of_the_work_in(
+pub(crate) fn mode_of_the_work_in(
     store: &Store,
     board: &Board,
     config: &Config,
@@ -174,6 +175,25 @@ pub(super) fn mode_of_the_work_in(
         config.workspace_mode_for(&board.slug),
         base.as_deref(),
     )
+}
+
+/// The workspace mode that each of `items` has when its work is not on its branch: the
+/// configured one, or the shared workspace that its link says; see [`item_workspace_mode`].
+/// This is the last resort of [`super::tips::Tips::mode_of_the_work`].
+pub(crate) fn modes_without_the_branch(
+    store: &Store,
+    board: &Board,
+    config: &Config,
+    items: &[Item],
+) -> HashMap<i64, WorkspaceMode> {
+    items
+        .iter()
+        .map(|item| {
+            let configured = config.workspace_mode_of(board, item);
+            let mode = item_workspace_mode(store, item, configured);
+            (item.id, mode)
+        })
+        .collect()
 }
 
 /// Where the branch of an item is checked out, or what stands in the way.
@@ -815,7 +835,7 @@ pub(super) fn worktree_listing(repo: &Path) -> Option<String> {
 /// `git worktree list` always lists the main checkout first, so skip that block:
 /// the item's branch belongs to a linked worktree, and a branch checked out in
 /// the source checkout is not this item's workspace.
-fn find_worktree_path(listing: &str, branch: &str) -> Option<PathBuf> {
+pub(super) fn find_worktree_path(listing: &str, branch: &str) -> Option<PathBuf> {
     let expected = format!("refs/heads/{branch}");
     let mut current: Option<PathBuf> = None;
     let mut main_checkout = true;

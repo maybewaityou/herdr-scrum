@@ -14,9 +14,9 @@ use crate::service::warnings::{
     hub_not_have_dispatch, incoming_branch_left_behind, incoming_worktree_replaced,
     merge_queue_failed, no_listener_for_answer, no_listener_to_hub, not_copied, not_ready,
     not_ready_bypassed, notification_failed, notifications_failed, other_work_not_begun,
-    other_work_stays_here, reviewer_failure, rework_offline, round_cleanup_failed,
-    start_queue_failed, timebox_failed, too_hard_by_now, uncommitted_review, wip_limit, with_key,
-    worktree_mode_fallback,
+    other_work_stays_here, plan_points_ignored, reviewer_failure, rework_offline,
+    round_cleanup_failed, start_queue_failed, timebox_failed, too_hard_by_now, uncommitted_review,
+    wip_limit, with_key, worktree_mode_fallback,
 };
 
 /// The English to display and the Chinese on the board.
@@ -57,6 +57,20 @@ fn an_item_that_has_become_too_hard_for_its_machine() {
          this setting, or assign it to another machine",
         "S-1 的难度现在是困难，超过了 mini 的难度上限（中等）：配置里写了 `[machines.mini] \
          max_difficulty = \"medium\"`；它不能在那里启动，除非改它的难度或这项设置，或者换一台机器",
+    );
+}
+
+#[test]
+fn reused_items_keep_the_points_they_have_on_the_board() {
+    both(
+        plan_points_ignored("S-1", Some(5), 2),
+        "S-1 already has 5 points on the board; the 2 points in the plan do not take effect",
+        "S-1 在看板上已有 5 点；计划里的 2 点不会生效",
+    );
+    both(
+        plan_points_ignored("S-1", None, 2),
+        "S-1 has no points on the board; the 2 points in the plan do not take effect",
+        "S-1 在看板上没有点数；计划里的 2 点不会生效",
     );
 }
 

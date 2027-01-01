@@ -34,17 +34,17 @@ impl Desk {
         Self(board)
     }
 
-    fn herdr(&self, args: &[&str]) -> Value {
+    pub fn herdr(&self, args: &[&str]) -> Value {
         by_hand(&self.0.herdr, &self.0.log, args)
     }
 
     /// The user opens a workspace.
-    fn open(&self, directory: &Path, label: &str) -> String {
+    pub fn open(&self, directory: &Path, label: &str) -> String {
         open_workspace(&self.0.herdr, &self.0.log, directory, label)
     }
 
     /// The user opens a tab.
-    fn open_tab(&self, workspace: &str, directory: &Path) {
+    pub fn open_tab(&self, workspace: &str, directory: &Path) {
         let directory = directory.to_str().expect("UTF-8");
         let create = [
             "tab",
@@ -64,18 +64,18 @@ impl Desk {
         tools
     }
 
-    fn list(&self) -> Vec<Value> {
+    pub fn list(&self) -> Vec<Value> {
         let listed = self.herdr(&["workspace", "list"]);
         listed["workspaces"].as_array().expect("a list").clone()
     }
 
     /// The names of all that are open, oldest first.
-    fn workspaces(&self) -> Vec<String> {
+    pub fn workspaces(&self) -> Vec<String> {
         names(&self.list())
     }
 
     /// What the tabs of a workspace are called.
-    fn tabs(&self, workspace: &str) -> Vec<String> {
+    pub fn tabs(&self, workspace: &str) -> Vec<String> {
         let listed = self.herdr(&["tab", "list", "--workspace", workspace]);
         let tabs = listed["tabs"].as_array().expect("tabs").iter();
         tabs.map(|tab| tab["label"].as_str().expect("a label").to_string())
@@ -135,7 +135,7 @@ impl Desk {
         counted(&self.log())
     }
 
-    fn log(&self) -> String {
+    pub fn log(&self) -> String {
         fs::read_to_string(&self.0.log).unwrap_or_default()
     }
 
@@ -155,7 +155,7 @@ impl Desk {
         list_agents(&self.0.log, &agents);
     }
 
-    fn json(&self, args: &[&str]) -> Value {
+    pub fn json(&self, args: &[&str]) -> Value {
         serde_json::from_str(&self.0.ok(args)).expect("json")
     }
 

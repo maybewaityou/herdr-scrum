@@ -5,12 +5,14 @@ use rusqlite::{OptionalExtension, params};
 
 use super::agents::{LINK_SERVER, in_session, round_server, this_server};
 use super::error::StoreError;
+use super::herdr_runs::original_id;
 use super::{Store, parse_rfc3339};
 use crate::domain::{EventKind, Item};
 
 /// The pane of an agent, as it is on record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentPane {
+    /// What its programs know it as, also if the board takes the id for somebody else's by now.
     pub id: String,
     /// The agent was in it at this time. Herdr can have given the id to another pane since.
     pub seen_at: Timestamp,
@@ -51,7 +53,7 @@ impl Store {
             return Ok(None);
         };
         Ok(Some(AgentPane {
-            id,
+            id: original_id(&id).to_string(),
             seen_at,
             since: (kind != EventKind::Started.as_str()).then_some(seen_at),
         }))
@@ -143,6 +145,11 @@ impl AgentPane {
     /// That of a round, which was opened for its agent. Without a time, the agent is there now.
     pub fn of_round(id: String, seen_at: Option<&str>) -> Self {
         let seen_at = seen_at.and_then(parse_rfc3339);
+        // Somebody else's would count as the agent's.
+        let id = match seen_at {
+            Some(_) => original_id(&id).to_string(),
+            None => id,
+        };
         Self {
             id,
             seen_at: seen_at.unwrap_or_else(Timestamp::now),
@@ -275,5 +282,21 @@ mod tests {
         assert!(!pane.is_seen_after(at(103)));
         let now = AgentPane::of_round("w1:p1".to_string(), None);
         assert!(now.is_seen_after(Timestamp::now()));
+    }
+
+    /// What the agent has left running still knows its pane by the id that this had.
+    #[test]
+    fn a_pane_that_may_be_somebody_elses_is_only_looked_for_as_of_back_then() {
+        let mut store = store();
+        let board = board(&mut store);
+        let mut item = item_in_review(&mut store, board.id, "first");
+        item.pane_id = Some("gone:w9:p1".to_string());
+        let pane = store.agent_pane(&item).expect("pane").expect("its pane");
+        assert_eq!(pane.id, "w9:p1");
+
+        let of_round = |seen_at| AgentPane::of_round("gone:w9:p1".to_string(), seen_at).id;
+        assert_eq!(of_round(Some("2026-12-01T10:00:00Z")), "w9:p1");
+        // Without a time, whoever is in there now would count as the agent.
+        assert_eq!(of_round(None), "gone:w9:p1");
     }
 }
