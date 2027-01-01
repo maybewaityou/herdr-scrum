@@ -121,6 +121,7 @@ impl App {
             }
             _ => {}
         }
+        self.view.prune_form_problems();
     }
 
     /// The input that typed characters go to; see [`App::handle_key`]. The filter of

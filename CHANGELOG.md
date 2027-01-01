@@ -102,6 +102,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Every form of the board now shows why it was not submitted inside the form itself, in the
+  error colour right above its buttons, also in a window of only a few rows where the status
+  line is covered. A field that has to change takes the keys and comes into sight, a long
+  reason wraps and scrolls with the wheel, touch or PgUp/PgDn, and the reason goes once the
+  content changes or the form is submitted again; the status line still says it as before.
+  The Done confirmation keeps why an item cannot be accepted at the top of its dialog, in
+  the error colour.
 - After Herdr has started again, the board no longer takes somebody else's workspace or agent for
   that of an item. Herdr gives the ids of closed workspaces to new ones then, so the reason for a
   Rework could go to another agent, an item could follow the state of that agent or refuse to start

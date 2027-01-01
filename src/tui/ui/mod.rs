@@ -47,6 +47,8 @@ mod click_tests;
 #[cfg(test)]
 mod discard_tests;
 #[cfg(test)]
+mod form_error_tests;
+#[cfg(test)]
 mod frame_tests;
 #[cfg(test)]
 mod glide_tests;
@@ -118,6 +120,7 @@ use self::reports::{draw_retro, draw_sprint_review, draw_standup};
 use self::theme::{accent, on_accent, selection_bg, text, yellow};
 
 pub fn draw(frame: &mut Frame, view: &BoardView) {
+    view.prune_form_problems();
     // For all that is drawn without a colour of its own.
     let area = frame.area();
     frame.buffer_mut().set_style(area, text());
@@ -224,7 +227,7 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal, area: Rect) -> 
         }
         Modal::MachineForm => {
             if let Some(form) = &view.machine_form {
-                draw_machine_form(frame, view, form, asks, area);
+                return draw_machine_form(frame, view, form, asks, area);
             }
         }
         Modal::BatchMove => {
@@ -234,17 +237,17 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal, area: Rect) -> 
         }
         Modal::StartForm => {
             if let Some(form) = &view.start_form {
-                draw_start_form(frame, view, form, area);
+                return draw_start_form(frame, view, form, area);
             }
         }
         Modal::LinkForm => {
             if let Some(form) = &view.link_form {
-                draw_link_form(frame, view, form, asks, area);
+                return draw_link_form(frame, view, form, asks, area);
             }
         }
         Modal::NoteForm => {
             if let Some(form) = &view.note_form {
-                draw_note_form(frame, form, asks, area);
+                return draw_note_form(frame, view, form, asks, area);
             }
         }
         Modal::ReworkForm => {
@@ -254,22 +257,22 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal, area: Rect) -> 
         }
         Modal::PromptForm => {
             if let Some(form) = &view.prompt_form {
-                draw_prompt_form(frame, form, asks, area);
+                return draw_prompt_form(frame, view, form, asks, area);
             }
         }
         Modal::RenameForm => {
             if let Some(form) = &view.rename_form {
-                draw_rename_form(frame, form, asks, area);
+                return draw_rename_form(frame, view, form, asks, area);
             }
         }
         Modal::SprintForm => {
             if let Some(form) = &view.sprint_form {
-                draw_sprint_form(frame, view, form, asks, area);
+                return draw_sprint_form(frame, view, form, asks, area);
             }
         }
         Modal::SprintEditForm => {
             if let Some(form) = &view.sprint_edit_form {
-                draw_sprint_edit_form(frame, view, form, asks, area);
+                return draw_sprint_edit_form(frame, view, form, asks, area);
             }
         }
         Modal::PendingCloseSprint => {
@@ -286,7 +289,7 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal, area: Rect) -> 
         Modal::Deleted => draw_deleted(frame, view, area),
         Modal::NewItem => {
             if let Some(form) = &view.new_item {
-                draw_new_item_modal(frame, view, form, asks, area);
+                return draw_new_item_modal(frame, view, form, asks, area);
             }
         }
         Modal::Dropdown => {
