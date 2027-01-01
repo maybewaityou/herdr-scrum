@@ -612,7 +612,7 @@ mod tests {
             spent_minutes: None,
             machine: Some(Some("new".to_string())),
         };
-        let refused = store.update_item(board.id, "S-1", &edit);
+        let refused = store.update_item(board.id, "S-1", &edit, None);
         assert!(is_not_registered(refused, "new"));
 
         let reuse = |machine: &str| ReusedItem {

@@ -378,6 +378,29 @@ fn what_another_machine_has_finished_is_reviewed_and_merged_here() {
     review_and_merge(mac, &commit);
 }
 
+/// The criteria are those of the board here. An agent there cannot change them: its board refuses
+/// every `item edit`, see [`crate::received`].
+#[test]
+fn the_reviewer_hears_of_criteria_that_have_changed_since_the_dispatch() {
+    let machines = Machines::new(1, "");
+    let Machines { mac, .. } = &machines;
+    mac.ok(&["item", "edit", "S-1", "--accept", "- answers"]);
+
+    machines.commit(1, "work");
+    succeeded(machines.report(1));
+    machines.pass_on();
+    run_last_tab(mac);
+    assert_eq!(status(mac, 1), "review");
+    let brief = mac.ok(&["item", "review", "start", "S-1", "--dry-run"]);
+    for part in [
+        "\n\nAcceptance criteria:\n1. answers\n\nChanged after the start: ",
+        " by a human:\n> (none)\n\n",
+        "\n> It is done\n(end of the Completion Report)\n",
+    ] {
+        assert!(brief.contains(part), "no {part} in {brief}");
+    }
+}
+
 #[test]
 fn what_did_not_pass_on_the_other_machine_is_checked_here() {
     let machines = Machines::new(1, "[review]\nauto = true\n");

@@ -6,7 +6,7 @@ use std::str::FromStr;
 use jiff::civil::Date;
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 
-use super::agents::{clear_link, link_payload};
+use super::agents::{clear_link, is_any_agent, link_payload};
 use super::dispatches::{NOT_RECEIVED, guard_may_leave_board};
 use super::error::StoreError;
 use super::machines::{assign_in_tx, guard_new_items, record_assignment};
@@ -18,11 +18,12 @@ use super::start_queue::{fail_dependents, leave_start_queue};
 use super::started_here::is_started_here;
 use super::steps::end_round;
 use super::transitions::{closed_sprint_name, is_terminal, move_in_tx};
+use super::turns::mark_own;
 use super::waiting::{waits, waits_after_move};
 use super::{Store, clean_text, now_rfc3339};
 use crate::domain::{
-    AgentRole, AgentWait, BlockedBy, Difficulty, DomainError, EventKind, Item, ItemKind, NewItem,
-    QueuedStart, Status,
+    AgentRole, AgentWait, BlockedBy, Difficulty, DomainError, EditDetail, EditedField, EventKind,
+    Item, ItemKind, Message, NewItem, QueuedStart, Status, event_note, machine_name,
 };
 
 /// SQL: the agent that has been Waiting for Approval for the longest while the item is in Review,
@@ -201,6 +202,45 @@ pub struct ItemFilter {
     pub sprint: SprintFilter,
     /// Include soft-archived items (normally hidden).
     pub include_archived: bool,
+}
+
+/// Record an edit of an item: the fields in which it differs `after` that, and what its
+/// description and its acceptance criteria said `before`, if they are among them.
+pub(super) fn record_edit(
+    tx: &Transaction<'_>,
+    before: &Item,
+    after: &Item,
+    by_agent: bool,
+    now: &str,
+) -> Result<(), StoreError> {
+    let changed = EditedField::changed(before, after);
+    let note = if changed.is_empty() {
+        event_note::FIELDS_UPDATED.to_string()
+    } else {
+        let names: Vec<&str> = changed.iter().map(|field| field.as_str()).collect();
+        let template = if by_agent {
+            event_note::CHANGED_BY_AGENT
+        } else {
+            event_note::CHANGED
+        };
+        Message::new(template, [names.join(", ")]).to_string()
+    };
+    let detail = EditDetail::of(before, &changed, !by_agent);
+    tx.execute(
+        "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note, payload_json)
+         VALUES (?1, ?2, 'edited', ?3, ?3, ?4, ?5)",
+        params![
+            before.id,
+            now,
+            before.status.as_str(),
+            note,
+            detail.as_ref().map(EditDetail::payload)
+        ],
+    )?;
+    if !by_agent {
+        mark_own(tx, tx.last_insert_rowid())?;
+    }
+    Ok(())
 }
 
 /// See [`Store::set_item_sprint`].
@@ -728,11 +768,15 @@ impl Store {
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))
     }
 
+    /// Save what somebody has edited. `caller_pane` is the Herdr pane the request comes from: the
+    /// history says whether it was one of an agent, because an agent can change the criteria that
+    /// its own work is judged by.
     pub fn update_item(
         &mut self,
         board_id: i64,
         key: &str,
         edit: &ItemEdit,
+        caller_pane: Option<&str>,
     ) -> Result<Item, StoreError> {
         let title = edit.title.trim();
         if title.is_empty() {
@@ -792,11 +836,13 @@ impl Store {
                 item.id
             ],
         )?;
-        tx.execute(
-            "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
-             VALUES (?1, ?2, 'edited', ?3, ?3, 'fields updated')",
-            params![item.id, now, item.status.as_str()],
-        )?;
+        let mut edited = query_item(&tx, board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
+        if let Some(machine) = &edit.machine {
+            edited.machine = machine.as_deref().map(machine_name).transpose()?;
+        }
+        let by_agent = is_any_agent(&tx, caller_pane)?;
+        record_edit(&tx, &item, &edited, by_agent, &now)?;
         if let Some(machine) = &edit.machine {
             assign_in_tx(&tx, &item, machine.as_deref(), &now)?;
         }
@@ -1373,7 +1419,7 @@ mod tests {
             machine: None,
         };
         let updated = store
-            .update_item(board.id, &item.key, &edit)
+            .update_item(board.id, &item.key, &edit, None)
             .expect("update");
         assert_eq!(updated.title, "updated title");
         assert_eq!(updated.kind, ItemKind::Bug);
@@ -1394,7 +1440,7 @@ mod tests {
             ..edit.clone()
         };
         assert!(matches!(
-            store.update_item(board.id, &item.key, &invalid),
+            store.update_item(board.id, &item.key, &invalid, None),
             Err(StoreError::Domain(DomainError::EmptyTitle))
         ));
 
@@ -1403,8 +1449,118 @@ mod tests {
             ..edit
         };
         assert!(matches!(
-            store.update_item(board.id, &item.key, &invalid_due),
+            store.update_item(board.id, &item.key, &invalid_due, None),
             Err(StoreError::InvalidDueDate(_))
         ));
+    }
+
+    /// What an edit of `item` leaves alone.
+    fn same(item: &Item) -> ItemEdit {
+        ItemEdit {
+            title: item.title.clone(),
+            kind: item.kind,
+            priority: item.priority,
+            points: item.points,
+            difficulty: item.difficulty,
+            description: item.description.clone(),
+            acceptance: item.acceptance.clone(),
+            labels: item.labels.clone(),
+            external_ref: item.external_ref.clone(),
+            due_on: None,
+            estimate_minutes: None,
+            spent_minutes: None,
+            machine: None,
+        }
+    }
+
+    #[test]
+    fn the_history_says_what_an_edit_has_changed() {
+        let mut store = store();
+        let board = board(&mut store);
+        let new = NewItem {
+            acceptance: Some("- fast\n- safe\n".to_string()),
+            ..new_item("upload", Some(1))
+        };
+        let item = store.create_item(board.id, &new, None).expect("item");
+        let mut edit = |change: &dyn Fn(&mut ItemEdit)| {
+            let item = store.get_item(board.id, &item.key).unwrap().unwrap();
+            let mut edit = same(&item);
+            change(&mut edit);
+            store
+                .update_item(board.id, &item.key, &edit, None)
+                .expect("edit");
+            let mut events = store.events_for_item(item.id).expect("events");
+            events.retain(|event| event.is(EventKind::Edited));
+            let last = events.pop().expect("an edit");
+            let detail = last.edit.map(|edit| serde_json::json!(edit));
+            (last.note.expect("a note"), detail.unwrap_or_default())
+        };
+        let nothing = serde_json::Value::Null;
+        // Only the blanks around the criteria are gone.
+        let unchanged = ("fields updated".to_string(), nothing.clone());
+        assert_eq!(edit(&|_| ()), unchanged);
+        let some = edit(&|edit| {
+            edit.points = Some(2);
+            edit.due_on = Some(Some("2027-01-15".to_string()));
+            edit.machine = Some(Some("mini".to_string()));
+        });
+        assert_eq!(
+            some,
+            ("changed: points, due_on, machine".to_string(), nothing)
+        );
+        let texts = edit(&|edit| {
+            edit.title = "download".to_string();
+            edit.acceptance = Some("- fast".to_string());
+            edit.description = Some("why".to_string());
+        });
+        assert_eq!(texts.0, "changed: title, description, acceptance");
+        let before = serde_json::json!({ "acceptance": "- fast\n- safe", "description": null });
+        let detail = serde_json::json!({ "before": before, "by_human": true });
+        assert_eq!(texts.1, detail);
+        assert_eq!(edit(&|_| ()), unchanged);
+    }
+
+    #[test]
+    fn an_edit_is_by_an_agent_if_it_comes_from_the_pane_of_one() {
+        let mut store = store();
+        let board = board(&mut store);
+        let agent = ready_item(&mut store, board.id);
+        store
+            .start_item_link(board.id, &agent, "w5", "w5:p1", None, "scrum-s-1")
+            .expect("start");
+        let reviewed = item_in_review(&mut store, board.id, "reviewed");
+        start_test_review(&mut store, board.id, &reviewed.key);
+        let mut count = 0;
+        let mut by_human = |store: &mut Store, key: &str, pane: Option<&str>| {
+            count += 1;
+            let item = store.get_item(board.id, key).unwrap().unwrap();
+            let edit = ItemEdit {
+                acceptance: Some(format!("version {count}")),
+                ..same(&item)
+            };
+            store.update_item(board.id, key, &edit, pane).expect("edit");
+            let event = store.events_for_item(item.id).expect("events").pop();
+            let event = event.expect("an event");
+            let by_human = event.edit.expect("a detail").by_human;
+            let note = if by_human {
+                "changed: acceptance"
+            } else {
+                "changed by an agent: acceptance"
+            };
+            assert_eq!(event.note.as_deref(), Some(note));
+            let marked = store.events_by_human(board.id).expect("events");
+            assert_eq!(marked.contains(&event.id), by_human);
+            by_human
+        };
+        // The agent of the item, that of another one and a Reviewer.
+        assert!(!by_human(&mut store, &agent, Some("w5:p1")));
+        assert!(!by_human(&mut store, &reviewed.key, Some("w5:p1")));
+        assert!(!by_human(&mut store, &reviewed.key, Some("w10:p1")));
+        assert!(by_human(&mut store, &agent, None));
+        assert!(by_human(&mut store, &agent, Some("w5:p2")));
+        // Every Herdr session has a pane with this id.
+        let item = store.get_item(board.id, &agent).unwrap().unwrap();
+        link_in_session(&store, item.id, Some("/sessions/other/herdr.sock"));
+        assert!(by_human(&mut store, &agent, Some("w5:p1")));
     }
 }

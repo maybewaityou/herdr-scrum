@@ -144,6 +144,13 @@ Pass at least one flag. Without flags the command opens `$VISUAL` / `$EDITOR`, o
 else `nvim`, `vim` or `vi`; agents must never do that. What the human wrote there and could not save is kept in
 `unsaved/` in the state directory, and their next edit goes on from it: leave it alone.
 
+The `edited` event names the changed fields in its `note`: `changed: points, acceptance`, or
+`changed by an agent: acceptance` if the command ran in the pane of an agent that works for a board.
+`fields updated` is an edit that has changed nothing, or an old one. If the description or the
+acceptance criteria have changed, the event in `item show --json` also has
+`"edit": {"before": {"acceptance": "..."}, "by_human": false}`, with the text from before or `null`
+if there was none.
+
 ### `item start`
 
 In `worktree` mode the worktree is prepared before the agent starts: the files
@@ -656,7 +663,8 @@ file, `-` from stdin; the two flags exclude each other.
   or exited, or `null`.
 - Only a report since the item last entered In Progress counts. Older ones are
   still in `events`.
-- The review brief contains the current report, or says that there is none.
+- The review brief contains the current report, with a `>` in front of each line, or says that
+  there is none.
 
 ### Reports from other machines
 
@@ -1433,6 +1441,9 @@ herdr-scrum --board <slug> item review finish <key> --verdict approved --note ".
 herdr-scrum --board <slug> item review finish <key> --verdict rejected --note "..." --criteria-json '[...]' --token <token>
 ```
 
+- If the acceptance criteria or the description have changed since the work on the item began, the
+  brief has the earlier text as well, with who changed it. Coming back from Blocked or for Rework
+  does not begin the work anew.
 - `--criteria-json` has one object per acceptance criterion:
   `{"index": 1, "met": true, "note": "..."}`, with the number from the brief, or with
   `text` instead of `index`. `note` is optional.

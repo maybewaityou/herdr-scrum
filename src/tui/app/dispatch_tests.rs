@@ -355,7 +355,7 @@ fn edit(app: &mut App, key: &str, change: impl Fn(&mut ItemEdit)) {
     let item = app.store.get_item(app.board.id, key).expect("get");
     let mut edit = parse_template(&render_template(&item.expect("item"))).expect("template");
     change(&mut edit);
-    let edited = update_item(&mut app.store, &app.board, &app.config, key, &edit);
+    let edited = update_item(&mut app.store, &app.board, &app.config, key, &edit, None);
     app.edited(&edited.expect("saved"));
     app.reload();
 }

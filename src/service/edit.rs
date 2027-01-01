@@ -12,14 +12,17 @@ use crate::domain::{Board, Difficulty, Item, ItemKind, machine_name};
 use crate::store::{ItemEdit, Store};
 
 /// Let the human edit the item and save it. A text that cannot be saved is kept, and the
-/// error is an [`Unsaved`](super::Unsaved).
+/// error is an [`Unsaved`](super::Unsaved). `caller_pane` is as for [`update_item`]: an agent can
+/// name a program of its own as the editor.
 pub fn edit_item_interactive(
     store: &mut Store,
     board: &Board,
     config: &Config,
     key: &str,
+    caller_pane: Option<&str>,
 ) -> anyhow::Result<EditedItem> {
-    edit_item(store, board, config, key, &unsaved_dir(), &editor_command())
+    let (unsaved, editor) = (unsaved_dir(), editor_command());
+    edit_item(store, board, config, key, caller_pane, &unsaved, &editor)
 }
 
 fn edit_item(
@@ -27,6 +30,7 @@ fn edit_item(
     board: &Board,
     config: &Config,
     key: &str,
+    caller_pane: Option<&str>,
     unsaved: &Path,
     editor: &str,
 ) -> anyhow::Result<EditedItem> {
@@ -58,7 +62,7 @@ fn edit_item(
             if now == given.machine && parse_template(edit.before()).is_ok_and(is_same) {
                 given.machine = None;
             }
-            update_item(store, board, config, key, &given)
+            update_item(store, board, config, key, &given, caller_pane)
         });
     match saved {
         Ok(edited) => {
@@ -511,14 +515,15 @@ mod tests {
         )
         .unwrap();
         let editor = replacing("Session expires", "Session expires after an hour");
-        let error = edit_item(&mut store, &board, &config, "S-1", &unsaved, &editor).unwrap_err();
+        let error =
+            edit_item(&mut store, &board, &config, "S-1", None, &unsaved, &editor).unwrap_err();
         let kept: &Unsaved = error.downcast_ref().expect("unsaved");
         assert!(kept.problem.contains("not today"), "{}", kept.problem);
         let text = std::fs::read_to_string(&kept.path).unwrap();
         assert!(text.contains("Session expires after an hour."), "{text}");
 
         db.execute_batch("DROP TRIGGER refuse").unwrap();
-        let edited = edit_item(&mut store, &board, &config, "S-1", &unsaved, "true").unwrap();
+        let edited = edit_item(&mut store, &board, &config, "S-1", None, &unsaved, "true").unwrap();
         let description = edited.item.description.as_deref();
         assert_eq!(description, Some("Session expires after an hour."));
         assert_eq!(std::fs::read_dir(&unsaved).unwrap().count(), 0);
@@ -539,8 +544,8 @@ mod tests {
                 &format!("^difficulty: {from}$"),
                 &format!("difficulty: {to}"),
             );
-            let edited =
-                edit_item(&mut store, &board, &config, "S-1", &unsaved, &editor).expect("save");
+            let edited = edit_item(&mut store, &board, &config, "S-1", None, &unsaved, &editor)
+                .expect("save");
             let item = edited.item;
             assert_eq!(item.difficulty, expected, "{from:?} to {to:?}");
             assert_eq!(item.points, Some(3));
@@ -553,17 +558,18 @@ mod tests {
         let config = Config::default();
         let unsaved = root.path().join("unsaved");
         let editor = replacing("priority: 2", "priority: high");
-        edit_item(&mut store, &board, &config, "S-1", &unsaved, &editor).unwrap_err();
+        edit_item(&mut store, &board, &config, "S-1", None, &unsaved, &editor).unwrap_err();
 
         let mut edit = parse_template(&render_template(&item())).unwrap();
         edit.points = Some(8);
         edit.acceptance = None;
-        store.update_item(board.id, "S-1", &edit).unwrap();
+        store.update_item(board.id, "S-1", &edit, None).unwrap();
 
         // Only an intact notice gets through this editor.
         let notice = "S-1 has changed on the board since you started: points, acceptance. Saving";
         let editor = format!("f() {{ grep -q '{notice}' \"$1\" && : > \"$1\"; }}; f");
-        let error = edit_item(&mut store, &board, &config, "S-1", &unsaved, &editor).unwrap_err();
+        let error =
+            edit_item(&mut store, &board, &config, "S-1", None, &unsaved, &editor).unwrap_err();
         assert_eq!(
             error.to_string(),
             "the file is empty, so S-1 stays as it is"
@@ -585,7 +591,8 @@ mod tests {
         };
         assign(&mut store, "air");
         let editor = replacing("machine: air", "machine: vps");
-        let error = edit_item(&mut store, &board, &config, "S-1", &unsaved, &editor).unwrap_err();
+        let error =
+            edit_item(&mut store, &board, &config, "S-1", None, &unsaved, &editor).unwrap_err();
         let kept: &Unsaved = error.downcast_ref().expect("unsaved");
         let why = "vps gets no new items: `[machines.vps] assign = false` in config.toml";
         assert!(kept.problem.contains(why), "{}", kept.problem);
@@ -593,7 +600,8 @@ mod tests {
 
         assign(&mut store, "vps");
         let editor = replacing("priority: 2", "priority: 1");
-        let edited = edit_item(&mut store, &board, &config, "S-1", &unsaved, &editor).unwrap();
+        let edited =
+            edit_item(&mut store, &board, &config, "S-1", None, &unsaved, &editor).unwrap();
         let item = edited.item;
         assert_eq!((item.priority, item.machine.as_deref()), (1, Some("vps")));
     }
@@ -611,7 +619,8 @@ mod tests {
             assert_eq!(started.unwrap().machine.as_deref(), Some("mini"));
         };
         let edit = |store: &mut Store, editor: &str| {
-            edit_item(store, &board, &config, "S-1", &unsaved, editor).map(|edited| edited.item)
+            edit_item(store, &board, &config, "S-1", None, &unsaved, editor)
+                .map(|edited| edited.item)
         };
 
         // The editor is still open when the item starts, and the text has no machine.

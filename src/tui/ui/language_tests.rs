@@ -243,6 +243,7 @@ fn event(kind: EventKind, note: Option<&str>) -> ItemEvent {
         from_status: Some(Status::InProgress),
         to_status: Some(Status::Review),
         note: note.map(str::to_string),
+        edit: None,
         rework: None,
     }
 }
@@ -262,6 +263,7 @@ fn rework_event(
         from_status: Some(Status::Review),
         to_status: Some(Status::InProgress),
         note: Some(note.to_string()),
+        edit: None,
         rework: (rework_kind.is_some() || agent_kind.is_some()).then(|| ReworkDetail {
             kind: rework_kind,
             agent_kind: agent_kind.map(str::to_string),
@@ -1088,6 +1090,7 @@ fn expanded_cards(screens: &mut Screens) {
                     from_status: Some(Status::InProgress),
                     to_status: Some(Status::Blocked),
                     note: Some("等待接口密钥".to_string()),
+                    edit: None,
                     rework: None,
                 },
             );

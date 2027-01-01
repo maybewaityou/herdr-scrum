@@ -156,19 +156,21 @@ pub struct EditedItem {
     pub warning: Option<Message>,
 }
 
-/// Save an item that the human has edited, who may have assigned it as well.
+/// Save an item that somebody has edited, who may have assigned it as well. `caller_pane` is the
+/// Herdr pane that the request comes from, see [`Store::update_item`].
 pub fn update_item(
     store: &mut Store,
     board: &Board,
     config: &Config,
     key: &str,
     edit: &ItemEdit,
+    caller_pane: Option<&str>,
 ) -> anyhow::Result<EditedItem> {
     let before = store.get_item(board.id, key)?;
     if let (Some(to), Some(item)) = (&edit.machine, &before) {
         guard_assignable(store, config, item, edit.difficulty, to.as_deref())?;
     }
-    let item = store.update_item(board.id, key, edit)?;
+    let item = store.update_item(board.id, key, edit, caller_pane)?;
     let warning = match &before {
         Some(before) => too_hard_by_now(store, config, before, &item)?,
         None => None,
@@ -439,7 +441,7 @@ mod tests {
                 spent_minutes: None,
                 machine: Some(Some(machine.to_string())),
             };
-            let updated = update_item(store, &board, &config, "S-2", &edit);
+            let updated = update_item(store, &board, &config, "S-2", &edit, None);
             updated.map(|_| ()).map_err(|error| error.to_string())
         };
         // Nobody has said how hard S-2 is.
@@ -478,7 +480,7 @@ mod tests {
             let item = store.get_item(board.id, "S-1").expect("get").expect("item");
             let mut edit = parse_template(&render_template(&item)).expect("template");
             change(&mut edit);
-            let edited = update_item(store, &board, &config, "S-1", &edit).expect("saved");
+            let edited = update_item(store, &board, &config, "S-1", &edit, None).expect("saved");
             (
                 edited.item.difficulty,
                 edited.warning.map(|it| it.to_string()),
@@ -543,7 +545,7 @@ mod tests {
                 let item = store.get_item(board.id, "S-1").expect("get").expect("item");
                 let mut edit = parse_template(&render_template(&item)).expect("template");
                 edit.difficulty = Some(difficulty);
-                let edited = update_item(&mut store, &board, &config, "S-1", &edit);
+                let edited = update_item(&mut store, &board, &config, "S-1", &edit, None);
                 edited.expect("saved").warning.is_some()
             });
             assert!(!warnings[0], "it takes easy ones");

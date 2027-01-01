@@ -15,6 +15,7 @@ pub mod completion;
 pub mod difficulty;
 pub mod dispatch;
 pub mod dod;
+pub mod edit;
 pub mod event;
 pub mod event_note;
 pub mod facilitator;
@@ -49,7 +50,7 @@ pub mod verdict;
 pub use test_time::test_setting;
 
 pub use absence::{AWAY, Absence, Away, AwayPayload};
-pub use acceptance::{Acceptance, AcceptancePart, hanging};
+pub use acceptance::{Acceptance, AcceptancePart, hanging, quoted};
 pub use agent_sync::{
     AGENT_CHECKING, AGENT_GONE, AGENT_QUEUED, AGENT_WORKING, AgentStatus, AgentSyncDecision,
     ItemChecks, agent_settles_in, agent_sync_transition, is_waiting, review_settle_grace,
@@ -66,6 +67,7 @@ pub use difficulty::Difficulty;
 pub use dod::{
     CheckFailure, DodCheckResult, DodEntryStatus, DodItem, DodStatus, Enforce, parse_dod_verdicts,
 };
+pub use edit::{EditDetail, EditedField, Replaced, replaced_since_start};
 pub use event::{EventKind, ItemEvent};
 pub use failure::{Failure, FailureKind};
 pub use finalize::{ChosenAgent, FinalizeState, ItemFinalize};

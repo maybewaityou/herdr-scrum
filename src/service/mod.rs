@@ -67,6 +67,7 @@ pub mod refine;
 mod refusal;
 pub mod release;
 pub mod removed_checkouts;
+mod replaced_texts;
 mod repo_board;
 mod report_back;
 pub mod retro;

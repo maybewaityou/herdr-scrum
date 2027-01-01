@@ -20,8 +20,9 @@ herdr-scrum --board my-repo item move S-12 review --summary "Added a retry; test
 
 which moves the item to Review and stores the summary (`--summary-file FILE`, or
 `-` for stdin, for longer ones). `item show`, the TUI details and the review brief
-show this Completion Report. An agent that is stuck runs `item block S-12
---reason "..."` before it asks, and `item unblock S-12` once it has its answer.
+show this Completion Report. The review brief has a `>` in front of each of its lines and says
+where it ends, so nothing in it passes for a part of the brief. An agent that is stuck runs `item
+block S-12 --reason "..."` before it asks, and `item unblock S-12` once it has its answer.
 The commands in the brief name the board and run the build that wrote it.
 
 An agent that stops without a report still lands in Review, so that nothing waits
@@ -304,6 +305,16 @@ dialog mark each criterion `[x]` met, `[!]` unmet or `[ ]` not judged, with the
 reviewer's note. The suggested reason for a [Rework](#rework) lists the unmet ones. If
 you edit a criterion after the review, it counts as not judged. Accepting the item is
 still up to you, whatever the verdicts say.
+
+<a id="changed-criteria"></a>Anybody can [edit an item](commands.md#edit-items) while it is being
+worked on, also the agent whose work is judged by its criteria. If the acceptance criteria or the
+description have changed since the work began, the brief also has the text from before, and says
+when it was changed and whether a human or an agent did it. Your changes count as they are. A change
+by an agent needs a reason that the reviewer can verify. If it made a requirement weaker without
+one, the reviewer judges the work by the earlier text. The work begins when the item is started or
+moved to In Progress, or dispatched to another machine. An item that comes back from Blocked or is
+returned for Rework goes on with the same work, so the change stays in the brief. A text that is
+again as it was at the start is left out.
 
 ### Review rounds
 

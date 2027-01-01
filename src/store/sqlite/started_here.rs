@@ -587,7 +587,7 @@ mod tests {
             spent_minutes: None,
             machine,
         };
-        store.update_item(board.id, key, &edit).expect("edit");
+        store.update_item(board.id, key, &edit, None).expect("edit");
     }
 
     fn queue_at(store: &mut Store, board: &Board, key: &str, at: StartAt<'_>) {

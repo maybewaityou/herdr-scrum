@@ -313,6 +313,25 @@ but obvious change is easy, and a short one in concurrent code can be hard.
 - It stays in a [backup](#backup-and-restore) and on [another
   board](#move-an-item-to-another-board).
 
+### Edit items
+
+`item edit` changes an item in any status, with flags or in [your
+editor](board.md#your-editor), which `e` on the board opens as well. The history says what each
+edit was about, in `item show` and in the details:
+
+- `changed: points, acceptance` names the fields. `changed by an agent: acceptance` says that the
+  edit came from the Herdr pane of an agent that works for a board: one that was started on an
+  item, a Reviewer or a Finalizer. Every other edit counts as yours, also one that you have an
+  agent of your own make.
+- If the description or the acceptance criteria have changed, the history keeps the text from
+  before. In `item show KEY --json`, the event has it in `edit.before`, `null` if there was none,
+  and `edit.by_human` says whether the edit counts as yours. A [backup](#backup-and-restore) has
+  both.
+- `fields updated` is an edit that has changed nothing, or one from before the history said more.
+
+What has changed after the work on an item began is [shown to its
+Reviewer](review-and-merge.md#changed-criteria).
+
 ### Move and order items
 
 The state machine is strict: `Ready → In Progress → Review → Done`.

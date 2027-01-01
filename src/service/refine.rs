@@ -217,12 +217,13 @@ pub fn request_refinement(
 
 /// Write a confirmed refinement back: acceptance, points and difficulty replace the
 /// item's, the description only fills a missing one, and split items become
-/// backlog children of the refined item.
+/// backlog children of the refined item. `caller_pane` is as for [`Store::update_item`].
 pub fn apply_refinement(
     store: &mut Store,
     board: &Board,
     item: &Item,
     refinement: &Refinement,
+    caller_pane: Option<&str>,
 ) -> anyhow::Result<(Item, Vec<Item>)> {
     let description = match (&item.description, &refinement.description) {
         (Some(existing), _) if !existing.trim().is_empty() => Some(existing.clone()),
@@ -247,7 +248,7 @@ pub fn apply_refinement(
         spent_minutes: None,
         machine: None,
     };
-    let updated = store.update_item(board.id, &item.key, &edit)?;
+    let updated = store.update_item(board.id, &item.key, &edit, caller_pane)?;
     store.record_item_event(
         board.id,
         &item.key,
@@ -467,7 +468,8 @@ mod tests {
             r#"{"difficulty":"hard","split":[{"title":"a","difficulty":"easy"},{"title":"b"}]}"#,
         );
         let refinement = refinement.expect("parse");
-        let (refined, parts) = apply_refinement(&mut store, &board, &item, &refinement).unwrap();
+        let (refined, parts) =
+            apply_refinement(&mut store, &board, &item, &refinement, None).unwrap();
         assert_eq!(refined.difficulty, Some(Difficulty::Hard));
         let parts: Vec<_> = parts.iter().map(|part| part.difficulty).collect();
         assert_eq!(parts, [Some(Difficulty::Easy), None]);
@@ -479,7 +481,7 @@ mod tests {
                 .unwrap()
                 .contains("difficulty")
         );
-        let (kept, _) = apply_refinement(&mut store, &board, &refined, &silent).unwrap();
+        let (kept, _) = apply_refinement(&mut store, &board, &refined, &silent, None).unwrap();
         assert_eq!(kept.difficulty, Some(Difficulty::Hard));
         let error = parse_refinement(r#"{"difficulty":"tricky"}"#).expect_err("a name");
         let error = error.to_string();

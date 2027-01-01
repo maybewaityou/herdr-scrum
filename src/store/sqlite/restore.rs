@@ -10,8 +10,9 @@ use super::relations::ItemDependency;
 use super::started_here::forget_old_name;
 use super::{Store, now_rfc3339};
 use crate::domain::{
-    AgentRole, BlockedBy, Board, Difficulty, EventKind, FollowUp, FollowUpState, GoalOutcome, Item,
-    ItemEvent, ProductGoal, ProductGoalState, Sprint, SprintState, Status, WaitsInHistory,
+    AgentRole, BlockedBy, Board, Difficulty, EditDetail, EventKind, FollowUp, FollowUpState,
+    GoalOutcome, Item, ItemEvent, ProductGoal, ProductGoalState, Sprint, SprintState, Status,
+    WaitsInHistory,
 };
 use crate::store::migrations::BY_HUMAN_BEFORE_V29;
 
@@ -283,7 +284,8 @@ impl Store {
                         .as_ref()
                         .filter(|detail| detail.kind.is_some() || detail.agent_kind.is_some())
                         .map(serde_json::to_string)
-                        .transpose()?;
+                        .transpose()?
+                        .or_else(|| event.edit.as_ref().map(EditDetail::payload));
                     tx.execute(
                         "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note,
                                                  payload_json, announced_at, by_human)

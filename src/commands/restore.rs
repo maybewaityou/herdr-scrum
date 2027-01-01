@@ -148,10 +148,12 @@ fn read_backup(path: &str) -> anyhow::Result<String> {
 mod tests {
     use super::*;
 
-    use crate::domain::{AgentStatus, Automation, Board, ItemKind, NewItem, Status};
+    use crate::domain::{
+        AgentStatus, Automation, Board, ItemKind, NewItem, Status, replaced_since_start,
+    };
     use crate::service::flow;
     use crate::service::{build_backup, file_follow_up};
-    use crate::store::{AgentStateUpdate, NewReport, NewReview};
+    use crate::store::{AgentStateUpdate, ItemEdit, NewReport, NewReview};
 
     const AGENT: Option<&str> = Some("w9:p1");
     const HUMAN: Option<&str> = None;
@@ -261,6 +263,48 @@ mod tests {
         let payload = parse_backup(&old.to_string(), "old".to_string(), None).expect("parse");
         let restored = store.restore_board(&payload).expect("restore");
         assert_eq!(your_turns(&store, &restored), ["S-3", "S-4", "S-6", "S-7"]);
+    }
+
+    #[test]
+    fn what_an_edit_has_replaced_survives_a_restore() {
+        let mut store = Store::open_in_memory().expect("store");
+        let board = store
+            .get_or_create_board("demo", "Demo", None)
+            .expect("board");
+        let key = in_progress(&mut store, &board);
+        for (acceptance, caller) in [("- fast", HUMAN), ("- done", AGENT)] {
+            let item = store.get_item(board.id, &key).unwrap().unwrap();
+            let edit = ItemEdit {
+                title: item.title,
+                kind: item.kind,
+                priority: item.priority,
+                points: item.points,
+                difficulty: None,
+                description: None,
+                acceptance: Some(acceptance.to_string()),
+                labels: Vec::new(),
+                external_ref: None,
+                due_on: None,
+                estimate_minutes: None,
+                spent_minutes: None,
+                machine: None,
+            };
+            store
+                .update_item(board.id, &key, &edit, caller)
+                .expect("edit");
+        }
+        let replaced = |store: &Store, board: &Board| {
+            let item = store.get_item(board.id, &key).unwrap().unwrap();
+            replaced_since_start(&store.events_for_item(item.id).unwrap(), &item)
+        };
+        let before = replaced(&store, &board);
+        let texts: Vec<_> = before.iter().map(|it| it.before.as_deref()).collect();
+        assert_eq!(texts, [None, Some("- fast")]);
+
+        let backup = build_backup(&store, &board).expect("backup");
+        let payload = parse_backup(&backup, "restored".to_string(), None).expect("parse");
+        let restored = store.restore_board(&payload).expect("restore");
+        assert_eq!(replaced(&store, &restored), before);
     }
 
     /// A backup from while an agent waited has the beginning of the wait, not its end.

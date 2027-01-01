@@ -8,6 +8,17 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- The history says what an edit of an item has changed: `changed: points, acceptance`, or `changed
+  by an agent: acceptance` if it came from the pane of an agent that works for a board. If the
+  description or the acceptance criteria have changed, it keeps the text from before, which
+  `item show --json` has in `edit.before` of the event, next to `edit.by_human`. Until now it only
+  said `fields updated`. Backups have this too, and edits from before the update stay as they are.
+- If the acceptance criteria or the description of an item have changed since the work on it began,
+  the review brief also has the earlier text and says who changed it and when. The Reviewer judges
+  whether the change is justified. If an agent has made a requirement weaker without a reason that
+  can be verified, the Reviewer goes by the earlier text. So with `review.auto_done`, an agent
+  cannot lower its own bar without anybody noticing. Who may edit or accept an item stays the same,
+  and so does the brief of an item whose texts have not changed.
 - `[extra_agent_args.<kind>]` in the configuration has more arguments for one kind of agent, by
   what the agent is for: `easy`, `medium` and `hard` for work on an item of this difficulty,
   `review` for Reviewers and `finalize` for Finalizers. So easy items can do with a lower reasoning
@@ -693,6 +704,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- In the review brief, each line of the Completion Report has a `>` in front, and a line says where
+  the report ends. What looks like a heading or an instruction in there no longer passes for a part
+  of the brief.
 - The briefs of Reviewers and Finalizers have all their rules, each of them once, and the skill
   only points there instead of repeating them. New in the briefs: go on within a minute after a
   test has ended; stop if a command says that nothing is pending any more or that the token does
