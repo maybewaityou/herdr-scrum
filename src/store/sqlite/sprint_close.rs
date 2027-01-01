@@ -18,7 +18,9 @@ use super::start_queue::leave_start_queue;
 use super::steps::end_round;
 use super::take_back::take_back_if_dispatched;
 use super::{Store, clean_text, now_rfc3339};
-use crate::domain::{EventKind, GoalOutcome, Item, Sprint, SprintState, Status};
+use crate::domain::{
+    EventKind, EventPayload, GoalOutcome, Item, ScopePayload, Sprint, SprintState, Status,
+};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct SprintCloseSummary {
@@ -141,15 +143,10 @@ pub(super) fn record_scope_event(
             now,
             kind.as_str(),
             sprint_name,
-            scope_payload(sprint_id)
+            EventPayload::Scope(ScopePayload { sprint_id }).to_json_for(kind)
         ],
     )?;
     Ok(())
-}
-
-/// What such an event keeps in `payload_json`.
-pub(super) fn scope_payload(sprint_id: i64) -> String {
-    serde_json::json!({ "sprint_id": sprint_id }).to_string()
 }
 
 impl Store {

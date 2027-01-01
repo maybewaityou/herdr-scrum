@@ -216,6 +216,7 @@ mod tests {
         // to Herdr and the agent kinds, and what came from or went to other Machines. The
         // history still has the events themselves.
         "item_event.payload_json.rework_requested.commit",
+        "item_event.payload_json.auto_rework_requested.commit",
         "item_event.payload_json.dod_checked.[].text",
         "item_event.payload_json.dod_checked.[].command",
         "item_event.payload_json.dod_checked.[].passed",
@@ -224,6 +225,7 @@ mod tests {
         "item_event.payload_json.dod_checked.[].commit",
         "item_event.payload_json.dod_checked.[].machine",
         "item_event.payload_json.created.herdr_socket",
+        "item_event.payload_json.created.agent_kind",
         "item_event.payload_json.started.herdr_socket",
         "item_event.payload_json.started.agent_kind",
         "item_event.payload_json.linked.herdr_socket",
@@ -457,149 +459,18 @@ mod tests {
         }
     }
 
-    fn around(source: &str, at: usize, before: usize, after: usize) -> &str {
-        let mut start = at.saturating_sub(before);
-        while !source.is_char_boundary(start) {
-            start -= 1;
-        }
-        let mut end = (at + after).min(source.len());
-        while !source.is_char_boundary(end) {
-            end += 1;
-        }
-        &source[start..end]
-    }
-
-    /// The source near every occurrence of `needle`.
-    fn windows<'a>(source: &'a str, needle: &str, radius: usize) -> Vec<&'a str> {
-        source
-            .match_indices(needle)
-            .map(|(at, _)| around(source, at, radius, radius + needle.len()))
-            .collect()
-    }
-
-    /// The source after every function whose name contains `part`.
-    fn function_windows<'a>(source: &'a str, part: &str, after: usize) -> Vec<&'a str> {
-        let mut found = Vec::new();
-        for (at, _) in source.match_indices("fn ") {
-            let rest = &source[at + 3..];
-            let name = match rest.find('(') {
-                Some(end) => &rest[..end],
-                None => rest,
-            };
-            if name.contains(part) {
-                found.push(around(source, at, 0, after));
-            }
-        }
-        found
-    }
-
-    /// The public fields of a struct in the source.
-    fn struct_fields(source: &str, name: &str, keys: &mut BTreeSet<String>) {
-        let needle = format!("pub struct {name} {{");
-        let at = source
-            .find(&needle)
-            .unwrap_or_else(|| panic!("no struct {name}"));
-        let body = &source[at + needle.len()..];
-        let end = body.find("\n}").expect("the end of the struct");
-        for line in body[..end].lines() {
-            let Some(rest) = line.trim().strip_prefix("pub ") else {
-                continue;
-            };
-            if let Some(field) = rest.split(':').next().map(str::trim)
-                && !field.is_empty()
-            {
-                keys.insert(field.to_string());
-            }
-        }
-    }
-
-    /// The JSON keys that a piece of source writes into an event payload.
-    fn payload_keys_in(snippet: &str, keys: &mut BTreeSet<String>) {
-        // SQL: json_object('key', ...)
-        let object = "json_object('";
-        for (at, _) in snippet.match_indices(object) {
-            let rest = &snippet[at + object.len()..];
-            let key: String = rest
-                .chars()
-                .take_while(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '_')
-                .collect();
-            if !key.is_empty() {
-                keys.insert(key);
-            }
-        }
-        // SQL: '$.key' or '$.before.key'
-        for (at, _) in snippet.match_indices("'$.") {
-            let rest = &snippet[at + 3..];
-            let path: String = rest
-                .chars()
-                .take_while(|c| {
-                    c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '_' || *c == '.'
-                })
-                .collect();
-            if let Some(key) = path.rsplit('.').next().filter(|it| !it.is_empty()) {
-                keys.insert(key.to_string());
-            }
-        }
-        // Rust: "key": in a JSON object
-        let bytes = snippet.as_bytes();
-        let mut at = 0;
-        while at < bytes.len() {
-            if bytes[at] == b'"' {
-                let start = at + 1;
-                let mut end = start;
-                while end < bytes.len()
-                    && (bytes[end].is_ascii_lowercase()
-                        || bytes[end].is_ascii_digit()
-                        || bytes[end] == b'_')
-                {
-                    end += 1;
-                }
-                if end > start && end < bytes.len() && bytes[end] == b'"' {
-                    let mut after = end + 1;
-                    while after < bytes.len() && bytes[after].is_ascii_whitespace() {
-                        after += 1;
-                    }
-                    if after < bytes.len() && bytes[after] == b':' {
-                        keys.insert(snippet[start..end].to_string());
-                    }
-                    at = end + 1;
-                    continue;
-                }
-            }
-            at += 1;
-        }
-        // Rust: payload["key"] = ... and payload.insert("key", ...)
-        for needle in ["payload[\"", "payload.insert(\""] {
-            for (at, _) in snippet.match_indices(needle) {
-                let rest = &snippet[at + needle.len()..];
-                let Some(quote) = rest.find('"') else {
-                    continue;
-                };
-                let key = &rest[..quote];
-                if key.is_empty()
-                    || !key
-                        .bytes()
-                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
-                {
-                    continue;
-                }
-                if needle == "payload[\"" && !rest[quote + 1..].trim_start().starts_with('=') {
-                    continue;
-                }
-                keys.insert(key.to_string());
-            }
-        }
-    }
-
-    /// A new kind of content in `item_event.payload_json` fails this test until
-    /// `board_with_every_column` gives it a value and somebody has decided whether a backup
-    /// keeps it: to add it to the backup, or to `LEFT_OUT` when a restored board can do
-    /// without it.
+    /// A new kind of content in `item_event.payload_json` has to be built with
+    /// `EventPayload::to_json_for`, whose types give the backup test samples for every event
+    /// kind and field. Store SQL that writes `payload_json` any other way fails here.
     #[test]
-    fn every_payload_field_in_the_store_source_is_covered_by_the_backup_test() {
+    fn every_event_payload_is_built_with_event_payload() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let mut keys = BTreeSet::new();
         let store = root.join("src/store/sqlite");
+        let mapped: BTreeSet<String> = crate::domain::event_payload::all_event_kinds()
+            .into_iter()
+            .map(|kind| format!("{kind:?}"))
+            .collect();
+        let mut checked = 0;
         for entry in std::fs::read_dir(&store).expect("store modules") {
             let path = entry.expect("entry").path();
             let name = path
@@ -610,58 +481,69 @@ mod tests {
                 continue;
             }
             let source = production_source(&path);
-            for snippet in windows(&source, "payload_json", 800) {
-                payload_keys_in(snippet, &mut keys);
-            }
-            for snippet in function_windows(&source, "payload", 1500) {
-                payload_keys_in(snippet, &mut keys);
+            for start in [
+                "INSERT INTO item_event",
+                "INSERT OR REPLACE INTO item_event",
+                "UPDATE item_event",
+            ] {
+                for (at, _) in source.match_indices(start) {
+                    let end = source[at..].find(';').map_or(source.len(), |end| at + end);
+                    let statement = &source[at..end];
+                    if !statement.contains("payload_json") {
+                        continue;
+                    }
+                    if statement.contains("SET at = ")
+                        || statement.contains("SET payload_json = NULL")
+                    {
+                        continue;
+                    }
+                    let writes = statement.starts_with("UPDATE item_event")
+                        && statement.contains("SET payload_json")
+                        || statement.starts_with("INSERT")
+                            && statement[..statement.find("VALUES").unwrap_or(statement.len())]
+                                .contains("payload_json");
+                    if !writes {
+                        continue;
+                    }
+                    assert!(
+                        statement.contains("EventPayload::") && statement.contains(".to_json_for("),
+                        "{name}: an event payload is written without EventPayload::to_json_for: \
+                         {statement}"
+                    );
+                    for raw in [
+                        "json_object(",
+                        "json_set(",
+                        "serde_json::to_string",
+                        "json!(",
+                        ".insert(\"",
+                        ".payload()",
+                    ] {
+                        assert!(
+                            !statement.contains(raw),
+                            "{name}: an event payload is built with `{raw}` instead of \
+                             EventPayload: {statement}"
+                        );
+                    }
+                    let marker = "EventKind::";
+                    for (at, _) in statement.match_indices(marker) {
+                        let rest = &statement[at + marker.len()..];
+                        let variant: String = rest
+                            .chars()
+                            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                            .collect();
+                        assert!(
+                            mapped.contains(&variant),
+                            "{name}: {variant} has no content in `event_payloads!`, so the \
+                             backup test would not see its fields: {statement}"
+                        );
+                    }
+                    checked += 1;
+                }
             }
         }
-        for file in [
-            "src/domain/edit.rs",
-            "src/domain/dod.rs",
-            "src/domain/rework.rs",
-        ] {
-            let source = production_source(&root.join(file));
-            for snippet in windows(&source, "payload_json", 800) {
-                payload_keys_in(snippet, &mut keys);
-            }
-            for snippet in function_windows(&source, "payload", 1500) {
-                payload_keys_in(snippet, &mut keys);
-            }
-        }
-        struct_fields(
-            &production_source(&root.join("src/domain/dod.rs")),
-            "DodCheckResult",
-            &mut keys,
-        );
-        struct_fields(
-            &production_source(&root.join("src/domain/rework.rs")),
-            "ReworkDetail",
-            &mut keys,
-        );
-
-        let mut store = Store::open_in_memory().expect("store");
-        let board = board_with_every_column(&mut store, "demo");
-        let covered: BTreeSet<String> = columns_of_board(&store, &board)
-            .keys()
-            .filter_map(|name| name.strip_prefix("item_event.payload_json."))
-            .flat_map(|rest| rest.split('.'))
-            .map(|part| part.trim_matches(|c| c == '[' || c == ']'))
-            .filter(|part| !part.is_empty())
-            .map(str::to_string)
-            .collect();
-        let missing: Vec<_> = keys.difference(&covered).cloned().collect();
         assert!(
-            missing.is_empty(),
-            "item_event.payload_json has {missing:?} in the store source, but \
-             `board_with_every_column` has no value for them: give them one there, and add them \
-             to the backup or to `LEFT_OUT`"
-        );
-        assert!(
-            keys.len() >= 15,
-            "the scan found only {} payload fields",
-            keys.len()
+            checked >= 12,
+            "only {checked} event payload writes were checked"
         );
     }
 

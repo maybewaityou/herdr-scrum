@@ -16,8 +16,8 @@ use super::delete_board::tests::board_with_everything;
 use super::finalize::NewFinalize;
 use super::reviews::NewReview;
 use crate::domain::{
-    AgentRole, Board, DodCheckResult, EditDetail, EditedField, HubLink, Item, ItemFinalize,
-    ItemKind, ItemReview, Machine, NewItem, ReworkDetail, ReworkKind, Status,
+    Board, EventKind, EventPayload, HubLink, Item, ItemFinalize, ItemKind, ItemReview, Machine,
+    NewItem, Status,
 };
 use crate::store::migrations;
 use crate::test_dispatch::{self, TestDispatch};
@@ -132,14 +132,6 @@ pub fn board_with_every_column(store: &mut Store, slug: &str) -> Board {
             |row| row.get(0),
         )
         .expect("the parent item");
-    let child: i64 = store
-        .conn
-        .query_row(
-            "SELECT id FROM item WHERE board_id = ?1 AND key = 'S-2'",
-            [id],
-            |row| row.get(0),
-        )
-        .expect("the child item");
     let sprint: i64 = store
         .conn
         .query_row(
@@ -159,111 +151,28 @@ pub fn board_with_every_column(store: &mut Store, slug: &str) -> Board {
             .expect("an event with a payload");
     };
 
-    let scope = super::sprint_close::scope_payload(sprint);
-    let link = super::agents::link_payload(Some("claude"));
-    let rework = {
-        let mut detail = serde_json::to_value(ReworkDetail {
-            kind: Some(ReworkKind::Review),
-            agent_kind: Some("claude".to_string()),
-        })
-        .expect("a Rework detail");
-        detail["commit"] = "abc123".into();
-        detail.to_string()
-    };
-    let edit = EditDetail {
-        before: [
-            (EditedField::Description, Some("older".to_string())),
-            (EditedField::Acceptance, Some("older".to_string())),
-        ]
-        .into_iter()
-        .collect(),
-        by_human: false,
+    // Every kind of payload content, for every event kind that carries it. The samples come
+    // from the types of the store, so a field that is added there reaches the backup test.
+    for (kind, mut payload) in crate::domain::event_payload::samples() {
+        if let EventPayload::Scope(scope) = &mut payload {
+            scope.sprint_id = sprint;
+        }
+        let note = match (&kind, &payload) {
+            (EventKind::AgentWaiting, EventPayload::Wait(wait)) => {
+                Some(wait.role.waiting().replace("{}", "agent"))
+            }
+            (EventKind::AgentWaitOver, EventPayload::Wait(wait)) => {
+                Some(wait.role.wait_over().replace("{}", "agent"))
+            }
+            _ => None,
+        };
+        add_event(
+            parent,
+            kind.as_str(),
+            note.as_deref(),
+            &payload.to_json_for(kind),
+        );
     }
-    .payload();
-    let checks = serde_json::to_string(&[DodCheckResult {
-        text: "tests".to_string(),
-        command: "cargo test".to_string(),
-        passed: true,
-        exit_code: Some(0),
-        output: "all good".to_string(),
-        commit: Some("abc123".to_string()),
-        machine: Some("mini".to_string()),
-    }])
-    .expect("check results");
-    let role = AgentRole::Developer;
-    let waiting = role.waiting().replace("{}", "scrum-demo-s-1");
-    let wait_over = role.wait_over().replace("{}", "scrum-demo-s-1");
-    let wait_payload = serde_json::json!({
-        "agent_status": "blocked",
-        "role": role.as_str(),
-        "from": "review",
-        "to": "blocked",
-        "machine": "mini",
-    })
-    .to_string();
-
-    // All events of an item come together, in the order in which restore writes them.
-    add_event(parent, "added_to_sprint", None, &scope);
-    add_event(parent, "edited", Some("changed: description"), &edit);
-    add_event(
-        parent,
-        "dod_checked",
-        Some("0/1 DoD checks passed"),
-        &checks,
-    );
-    add_event(
-        parent,
-        "created",
-        Some("parent"),
-        &super::agents::link_payload(None),
-    );
-    add_event(parent, "started", Some("agent"), &link);
-    add_event(
-        parent,
-        "linked",
-        Some("workspace/pane/agent link updated"),
-        &link,
-    );
-    add_event(
-        parent,
-        "review_requested",
-        Some("reviewer reviewer"),
-        &serde_json::json!({ "agent_kind": "claude" }).to_string(),
-    );
-    add_event(
-        parent,
-        "agent_sync",
-        Some("blocked"),
-        &serde_json::json!({ "agent_status": "blocked", "machine": "mini" }).to_string(),
-    );
-    add_event(parent, "agent_waiting", Some(&waiting), &wait_payload);
-    add_event(parent, "agent_wait_over", Some(&wait_over), &wait_payload);
-    add_event(
-        parent,
-        "completion_reported",
-        Some("done"),
-        &serde_json::json!({ "message": "m_1", "settled": 1 }).to_string(),
-    );
-    add_event(
-        parent,
-        "prompted",
-        Some("go on"),
-        &serde_json::json!({ "message": "m_2", "machine": "mini", "text": "go on" }).to_string(),
-    );
-    add_event(
-        parent,
-        "prompt_not_delivered",
-        Some("not delivered"),
-        &serde_json::json!({ "message": "m_3" }).to_string(),
-    );
-    add_event(
-        parent,
-        "blocked",
-        Some("waiting for the API key"),
-        &serde_json::json!({ "machine": "mini" }).to_string(),
-    );
-    add_event(child, "removed_from_sprint", None, &scope);
-    add_event(child, "rework_requested", Some("no tests"), &rework);
 
     store.board_by_id(id).expect("look up").expect("the board")
 }

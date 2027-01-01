@@ -24,9 +24,10 @@ use super::waiting::{developer_waits, has_waited_before};
 use super::{Store, now_rfc3339};
 use crate::config::socket_path;
 use crate::domain::{
-    AGENT_GONE, AGENT_WORKING, AgentRole, AgentStatus, AgentSyncDecision, BlockedBy, Board,
-    CheckRound, EventKind, Item, ItemChecks, ItemFinalize, ItemReview, Status, agent_settles_in,
-    agent_sync_transition, ensure_transition, waits_for_checks,
+    AGENT_GONE, AGENT_WORKING, AgentLinkPayload, AgentRole, AgentStatus, AgentSyncDecision,
+    AgentSyncPayload, BlockedBy, Board, CheckRound, EventKind, EventPayload, Item, ItemChecks,
+    ItemFinalize, ItemReview, Status, agent_settles_in, agent_sync_transition, ensure_transition,
+    waits_for_checks,
 };
 
 /// The agents of one Herdr session.
@@ -149,15 +150,6 @@ const IN_REVIEW_AFTER_LINK: &str = "(i.status = 'review' AND NOT EXISTS (
                             AND e.id > (SELECT MAX(link.id) FROM item_event link
                                         WHERE link.item_id = i.id
                                           AND link.kind IN ('created', 'started', 'linked'))))";
-
-/// The payload of an event that links an item, for `LINK_SERVER` and `LINK_KIND`.
-pub(super) fn link_payload(agent_kind: Option<&str>) -> String {
-    let mut payload = serde_json::json!({ "herdr_socket": this_server() });
-    if let Some(kind) = agent_kind {
-        payload["agent_kind"] = kind.into();
-    }
-    payload.to_string()
-}
 
 /// What is on record about an agent that works on an item or reviews it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -371,13 +363,16 @@ pub(super) fn follow_agent(
     )?;
     // For `agent_changes_after`; the note does not tell done from idle. The human is told of
     // the machine as well.
-    let mut payload = serde_json::json!({ "agent_status": agent_status });
-    if let Some(machine) = machine {
-        payload["machine"] = machine.into();
-    }
     tx.execute(
         "UPDATE item_event SET payload_json = ?1 WHERE id = ?2",
-        params![payload.to_string(), event_id],
+        params![
+            EventPayload::AgentSync(AgentSyncPayload {
+                agent_status: agent_status.to_string(),
+                machine: machine.map(str::to_string),
+            })
+            .to_json_for(EventKind::AgentSync),
+            event_id
+        ],
     )?;
     if is_known {
         mark_known(tx, event_id)?;
@@ -595,7 +590,11 @@ impl Store {
                 now,
                 item.status.as_str(),
                 agent_name,
-                link_payload(Some(kind))
+                EventPayload::AgentLink(AgentLinkPayload {
+                    herdr_socket: this_server(),
+                    agent_kind: Some(kind.to_string()),
+                })
+                .to_json_for(EventKind::Started)
             ],
         )?;
         record_start_here(&tx, &item, turn, &now)?;
@@ -666,7 +665,15 @@ impl Store {
         tx.execute(
             "INSERT INTO item_event (item_id, at, kind, note, payload_json)
              VALUES (?1, ?2, 'linked', 'workspace/pane/agent link updated', ?3)",
-            params![item.id, now, link_payload(kind.as_deref())],
+            params![
+                item.id,
+                now,
+                EventPayload::AgentLink(AgentLinkPayload {
+                    herdr_socket: this_server(),
+                    agent_kind: kind,
+                })
+                .to_json_for(EventKind::Linked)
+            ],
         )?;
 
         tx.commit()?;

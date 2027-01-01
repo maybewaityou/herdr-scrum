@@ -6,7 +6,7 @@ use std::str::FromStr;
 use jiff::civil::Date;
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 
-use super::agents::{clear_link, is_any_agent, link_payload};
+use super::agents::{clear_link, is_any_agent, this_server};
 use super::checks::end_checks;
 use super::dispatches::{NOT_RECEIVED, guard_may_leave_board};
 use super::error::StoreError;
@@ -24,8 +24,9 @@ use super::turns::mark_own;
 use super::waiting::{waits, waits_after_move};
 use super::{Store, clean_text, now_rfc3339};
 use crate::domain::{
-    AgentRole, AgentWait, BlockedBy, Difficulty, DomainError, EditDetail, EditedField, EventKind,
-    Item, ItemKind, Message, NewItem, QueuedStart, Status, event_note, machine_name,
+    AgentLinkPayload, AgentRole, AgentWait, BlockedBy, Difficulty, DomainError, EditDetail,
+    EditPayload, EditedField, EventKind, EventPayload, Item, ItemKind, Message, NewItem,
+    QueuedStart, Status, event_note, machine_name,
 };
 
 /// SQL: the agent that has been Waiting for Approval for the longest while the item is in Review,
@@ -391,7 +392,12 @@ pub(super) fn record_edit(
             now,
             before.status.as_str(),
             note,
-            detail.as_ref().map(EditDetail::payload)
+            detail.as_ref().map(|detail| {
+                EventPayload::Edit(EditPayload {
+                    before: detail.before.clone(),
+                })
+                .to_json_for(EventKind::Edited)
+            })
         ],
     )?;
     if !by_agent {
@@ -545,7 +551,13 @@ impl Store {
                 id,
                 now,
                 new.title.trim(),
-                new.is_linked().then(|| link_payload(None))
+                new.is_linked().then(|| {
+                    EventPayload::AgentLink(AgentLinkPayload {
+                        herdr_socket: this_server(),
+                        agent_kind: None,
+                    })
+                    .to_json_for(EventKind::Created)
+                })
             ],
         )?;
         record_assignment(&tx, id, None, new.machine.as_deref(), &now)?;

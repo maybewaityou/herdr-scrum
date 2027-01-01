@@ -19,8 +19,8 @@ use super::waiting::developer_waits;
 use super::{Store, now_rfc3339};
 use crate::domain::dispatch::ReceivedStep;
 use crate::domain::{
-    AgentStatus, Completion, DodCheckResult, EventKind, FollowUpSource, Item, NewMessage,
-    OpenCheck, Status, event_note,
+    AgentStatus, Completion, CompletionPayload, DodCheckResult, EventKind, EventPayload,
+    FollowUpSource, Item, NewMessage, OpenCheck, Status, event_note,
 };
 
 /// What a Completion Report says. A summary alone is one as well.
@@ -200,8 +200,15 @@ impl Store {
             report_replaces_progress(tx, item.id, incoming.message)?;
             let event_id = record_report(tx, &item, incoming.report, true)?;
             tx.execute(
-                "UPDATE item_event SET payload_json = json_object('message', ?1) WHERE id = ?2",
-                params![incoming.message, event_id],
+                "UPDATE item_event SET payload_json = ?1 WHERE id = ?2",
+                params![
+                    EventPayload::Completion(CompletionPayload {
+                        message: incoming.message.to_string(),
+                        settled: None,
+                    })
+                    .to_json_for(EventKind::CompletionReported),
+                    event_id
+                ],
             )?;
             if !incoming.checks.is_empty() {
                 insert_dod_check(tx, item.id, incoming.checks, 0)?;
@@ -283,11 +290,31 @@ impl Store {
     /// Nothing is left to do for the report that came with `message`: its worktree is ready,
     /// and the item was handed on to its review.
     pub fn settle_incoming(&self, item_id: i64, message: &str) -> Result<(), StoreError> {
-        self.conn.execute(
-            "UPDATE item_event SET payload_json = json_set(payload_json, '$.settled', 1)
-             WHERE item_id = ?1 AND kind = ?2 AND json_extract(payload_json, '$.message') = ?3",
-            params![item_id, EventKind::CompletionReported.as_str(), message],
-        )?;
+        let ids: Vec<i64> = {
+            let mut stmt = self.conn.prepare(
+                "SELECT id FROM item_event
+                 WHERE item_id = ?1 AND kind = ?2
+                   AND json_extract(payload_json, '$.message') = ?3",
+            )?;
+            let rows = stmt.query_map(
+                params![item_id, EventKind::CompletionReported.as_str(), message],
+                |row| row.get(0),
+            )?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        for id in ids {
+            self.conn.execute(
+                "UPDATE item_event SET payload_json = ?1 WHERE id = ?2",
+                params![
+                    EventPayload::Completion(CompletionPayload {
+                        message: message.to_string(),
+                        settled: Some(1),
+                    })
+                    .to_json_for(EventKind::CompletionReported),
+                    id
+                ],
+            )?;
+        }
         Ok(())
     }
 
