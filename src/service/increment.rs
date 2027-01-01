@@ -15,10 +15,12 @@ use serde::Serialize;
 use crate::config::{Config, SprintReviewConfig};
 use crate::domain::{
     Board, DodStatus, EventKind, FinalizeState, FollowUp, GoalOutcome, GoalProgress, Item,
-    ItemKind, Message, NewItem, Sprint, SprintState, Status, Wording, hanging,
+    ItemKind, Message, NewItem, ScrumEvent, Sprint, SprintState, Status, Wording, hanging,
 };
 use crate::process;
-use crate::store::Store;
+use crate::store::{ItemFilter, SprintFilter, Store};
+
+use super::sprint_events::{DocumentOutcome, write_document};
 
 /// Prefix of `external_ref` on backlog items created from review feedback.
 pub const FEEDBACK_REF_PREFIX: &str = "review:";
@@ -121,18 +123,8 @@ pub fn build_sprint_review(
     }
     let increment_points = increment.iter().filter_map(|entry| entry.points).sum();
 
-    let reference = feedback_ref(sprint);
-    let feedback = store
-        .list_items(
-            board.id,
-            crate::store::ItemFilter {
-                status: None,
-                sprint: crate::store::SprintFilter::All,
-                include_archived: false,
-            },
-        )?
+    let feedback = review_feedback_items(store, board.id, sprint)?
         .into_iter()
-        .filter(|item| item.external_ref.as_deref() == Some(reference.as_str()))
         .map(|item| {
             let status = item.column();
             FeedbackEntry {
@@ -241,18 +233,33 @@ pub fn feedback_ref(sprint: &Sprint) -> String {
     format!("{FEEDBACK_REF_PREFIX}{}", sprint.name)
 }
 
-/// Turn one piece of Sprint Review feedback into a Product Backlog item.
-pub fn add_feedback(
-    store: &mut Store,
-    board: &Board,
+/// The items that feedback of `sprint`'s review put into the Product Backlog.
+fn review_feedback_items(
+    store: &Store,
+    board_id: i64,
     sprint: &Sprint,
-    text: &str,
-) -> anyhow::Result<Item> {
+) -> anyhow::Result<Vec<Item>> {
+    let reference = feedback_ref(sprint);
+    Ok(store
+        .list_items(
+            board_id,
+            ItemFilter {
+                status: None,
+                sprint: SprintFilter::All,
+                include_archived: false,
+            },
+        )?
+        .into_iter()
+        .filter(|item| item.external_ref.as_deref() == Some(reference.as_str()))
+        .collect())
+}
+
+fn feedback_item(sprint: &Sprint, text: &str) -> anyhow::Result<NewItem> {
     let text = text.trim();
     if text.is_empty() {
         return Err(anyhow!("feedback must not be empty"));
     }
-    let new = NewItem {
+    Ok(NewItem {
         kind: ItemKind::Story,
         title: NewItem::title_of(text),
         description: Some(format!(
@@ -274,8 +281,108 @@ pub fn add_feedback(
         spent_minutes: None,
         goal_item: false,
         machine: None,
+    })
+}
+
+/// Turn one piece of Sprint Review feedback into a Product Backlog item. A piece that is in
+/// the backlog already is returned as it is.
+pub fn add_feedback(
+    store: &mut Store,
+    board: &Board,
+    sprint: &Sprint,
+    text: &str,
+) -> anyhow::Result<Item> {
+    let new = feedback_item(sprint, text)?;
+    let description = new.description.as_deref();
+    if let Some(existing) = review_feedback_items(store, board.id, sprint)?
+        .into_iter()
+        .find(|item| item.description.as_deref() == description)
+    {
+        return Ok(existing);
+    }
+    let mut created = store.create_backlog_items(board.id, &[new])?;
+    created
+        .pop()
+        .ok_or_else(|| anyhow!("feedback was not stored"))
+}
+
+/// The new feedback items of `texts`, skipping the pieces that are in the backlog already and
+/// the repeats within `texts`.
+fn new_feedback_items(
+    store: &Store,
+    board_id: i64,
+    sprint: &Sprint,
+    texts: &[String],
+) -> anyhow::Result<Vec<NewItem>> {
+    let mut known: Vec<String> = review_feedback_items(store, board_id, sprint)?
+        .into_iter()
+        .filter_map(|item| item.description)
+        .collect();
+    let mut items = Vec::new();
+    for text in texts {
+        let new = feedback_item(sprint, text)?;
+        let description = new.description.clone().unwrap_or_default();
+        if known.contains(&description) {
+            continue;
+        }
+        known.push(description);
+        items.push(new);
+    }
+    Ok(items)
+}
+
+/// Add feedback of several pieces to the Product Backlog, all or nothing.
+pub fn add_feedback_batch(
+    store: &mut Store,
+    board: &Board,
+    sprint: &Sprint,
+    texts: &[String],
+) -> anyhow::Result<Vec<Item>> {
+    let items = new_feedback_items(store, board.id, sprint, texts)?;
+    Ok(store.create_backlog_items(board.id, &items)?)
+}
+
+/// What writing the Sprint Review document wrote on the board.
+#[derive(Debug, Clone)]
+pub struct ReviewWritten {
+    pub outcome: DocumentOutcome,
+    pub created: Vec<Item>,
+}
+
+/// Write the Sprint Review document, putting its new feedback into the Product Backlog in the
+/// same operation: if either cannot be written, neither stays.
+pub fn write_sprint_review(
+    store: &mut Store,
+    config: &Config,
+    board: &Board,
+    sprint: &Sprint,
+    feedback: &[String],
+    path: &Path,
+    overwrite: bool,
+) -> anyhow::Result<ReviewWritten> {
+    let items = new_feedback_items(store, board.id, sprint, feedback)?;
+    let written = write_document(
+        store,
+        sprint,
+        ScrumEvent::SprintReview,
+        path,
+        overwrite,
+        items,
+        |store| {
+            let review = build_sprint_review(store, config, board, sprint)?;
+            Ok(render_sprint_review_markdown(&review))
+        },
+    )?;
+    let created = if written.outcome == DocumentOutcome::Kept {
+        // The document was kept; feedback is an addition to the backlog of its own.
+        add_feedback_batch(store, board, sprint, feedback)?
+    } else {
+        written.created
     };
-    Ok(store.create_item(board.id, &new, None)?)
+    Ok(ReviewWritten {
+        outcome: written.outcome,
+        created,
+    })
 }
 
 pub fn render_sprint_review_markdown(review: &SprintReview) -> String {

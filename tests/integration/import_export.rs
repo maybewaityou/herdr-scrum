@@ -68,6 +68,55 @@ fn m4_export_markdown_and_json() {
     assert!(markdown.contains("# Board: demo-project"), "{markdown}");
     assert!(markdown.contains("## Ready (1)"), "{markdown}");
     assert!(markdown.contains("## In Progress (1)"), "{markdown}");
+    assert!(!markdown.contains("## Cancelled"), "{markdown}");
+}
+
+#[test]
+fn markdown_export_lists_cancelled_items_in_a_last_section() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "done work", "--json"],
+    );
+    for status in ["ready", "in-progress", "review", "done"] {
+        scrum_json(
+            &state,
+            &config,
+            &project,
+            &["item", "move", "S-1", status, "--json"],
+        );
+    }
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "dropped work", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-2", "cancelled", "--json"],
+    );
+
+    let markdown = scrum(&state, &config, &project, &["export", "--format", "md"]);
+    assert!(markdown.status.success(), "{markdown:?}");
+    let text = String::from_utf8_lossy(&markdown.stdout);
+    let done = text.find("## Done (1)").expect("Done section");
+    let cancelled = text
+        .find("## Cancelled (1)")
+        .unwrap_or_else(|| panic!("Cancelled section missing:\n{text}"));
+    assert!(cancelled > done, "Cancelled must come last:\n{text}");
+    let section = &text[cancelled..];
+    assert!(section.contains("- **S-2** dropped work"), "{text}");
+    assert!(!section.contains("S-1"), "{text}");
 }
 
 #[test]

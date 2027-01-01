@@ -1097,16 +1097,19 @@ impl App {
             return;
         }
 
-        let mut text = self.prompt_drafts.get(&key).cloned().unwrap_or_default();
+        let text = self.prompt_drafts.get(&key).cloned().unwrap_or_default();
+        let mut form = PromptForm::new(key.clone(), text);
         if let Some(FormDraft::Prompt {
             item_key,
             text: saved,
         }) = self.saved_draft(&drafts::prompt_key(&key))
             && item_key == key
         {
-            text = saved;
+            // `opened_with` stays the text without a draft, so the restored one
+            // is kept until the human changes it back to that.
+            form.text = saved;
         }
-        self.view.prompt_form = Some(PromptForm::new(key, text));
+        self.view.prompt_form = Some(form);
         self.view.info(status_text!("prompt: type a message"));
     }
 

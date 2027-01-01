@@ -109,6 +109,21 @@ fn product_goal_has_one_active_goal_and_keeps_history() {
 }
 
 #[test]
+fn a_blank_product_goal_names_the_product_goal_not_a_title() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+
+    let output = scrum(&state, &config, &project, &["boards", "goal", "set", "   "]);
+    assert!(!output.status.success(), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("Product Goal"), "{stderr}");
+    assert!(!stderr.contains("title"), "{stderr}");
+}
+
+#[test]
 fn definition_of_ready_gates_backlog_to_ready_and_refine_fixes_it() {
     let temp = tempfile::tempdir().expect("tempdir");
     let state = temp.path().join("state");
