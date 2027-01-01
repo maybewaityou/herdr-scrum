@@ -287,7 +287,7 @@ fn a_review_finds_the_worktree_of_the_item_after_the_mode_changed() {
     assert_eq!(started["worktree_path"], checkout, "{started}");
     let calls = fs::read_to_string(&log).expect("fake herdr log");
     assert!(
-        calls.contains(&format!("agent prompt review-demo-project-s-1 ")),
+        calls.contains("agent prompt review-demo-project-s-1 "),
         "{calls}"
     );
 }

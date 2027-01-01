@@ -675,7 +675,7 @@ mod tests {
         store
             .queue_starts_at(
                 board.id,
-                &[s2.key.clone()],
+                std::slice::from_ref(&s2.key),
                 StartAt::Assigned,
                 &rules,
                 request,
