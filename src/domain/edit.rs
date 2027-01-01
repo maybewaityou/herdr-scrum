@@ -252,6 +252,7 @@ mod tests {
             note: None,
             rework: None,
             edit: None,
+            extra_changes: None,
         }
     }
 

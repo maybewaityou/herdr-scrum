@@ -21,6 +21,9 @@ pub const MIN_HERDR_VERSION: &str = "0.9.5";
 /// The oldest Git that everything works with, as `docs/machines.md` says.
 pub const MIN_GIT_VERSION: &str = "2.30.0";
 
+/// The oldest Git that can make a merge again without a checkout, which finds Extra Changes.
+pub const REDO_GIT_VERSION: &str = "2.38.0";
+
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
     #[error("read {path}: {source}")]

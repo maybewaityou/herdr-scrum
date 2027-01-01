@@ -8,6 +8,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- A merge commit that also changes files without a conflict is no longer merged unnoticed. Since only
+  accepted commits are merged, such a commit could still bring in something else. `item finalize
+  finish` now makes every merge commit that is newer than the acceptance again in memory and compares
+  the two. The item is merged as before; its history, the details on the board, `item finalize show`
+  and `extra_changes` in `item show --json` name the commit, up to eight files and the Git command
+  that shows them. Nobody is notified, because most of these changes are in order. This needs Git 2.38
+  or newer, and `doctor` says so if yours is older. See [Accept and
+  merge](https://github.com/maybewaityou/herdr-scrum/blob/main/docs/review-and-merge.md#extra-changes).
 - `[agent_tests] max_mins` sets how many minutes the board waits for a command that an agent runs
   in the background with `item test`, `item review test` or `item finalize test` (default 60,
   from 1 to 1440). The setting of the machine that runs the command counts, and a command that

@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
-use super::{AgentRole, DodCheckResult, EditedField, EventKind, ReworkKind};
+use super::{AgentRole, DodCheckResult, EditedField, EventKind, ExtraChanges, ReworkKind};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ScopePayload {
@@ -175,6 +175,7 @@ event_payloads!(
     PromptNotDelivered(PromptNotDeliveredPayload) : [PromptNotDelivered],
     ReviewRequested(ReviewRequestedPayload) : [ReviewRequested],
     Machine(MachinePayload) : [Blocked],
+    ExtraChanges(ExtraChanges) : [ExtraChanges],
 );
 
 #[cfg(test)]
@@ -336,3 +337,10 @@ sampled!(PromptNotDeliveredPayload { message: String });
 sampled!(ReviewRequestedPayload { agent_kind: String });
 #[cfg(test)]
 sampled!(MachinePayload { machine: String });
+#[cfg(test)]
+sampled!(ExtraChanges {
+    commit: String,
+    files: Vec<String>,
+    more: usize,
+    command: String,
+});

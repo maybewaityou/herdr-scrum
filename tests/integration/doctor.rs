@@ -94,9 +94,19 @@ fn doctor_shows_the_version_of_git_and_warns_if_it_is_too_old() {
         let mut lines = stdout.lines().filter(|it| it.starts_with("git version"));
         lines.next().expect("a line about Git").to_string()
     };
-    for version in ["2.30.0", "2.30.2", "2.54.0 (Apple Git-157)"] {
+    for version in ["2.38.0", "2.54.0 (Apple Git-157)"] {
         let said = line(&format!("#!/bin/sh\necho 'git version {version}'\n"));
         assert_eq!(said, format!("git version: {version}"));
+    }
+    for version in ["2.30.0", "2.37.7"] {
+        let said = line(&format!("#!/bin/sh\necho 'git version {version}'\n"));
+        assert_eq!(
+            said,
+            format!(
+                "git version: {version} (with 2.38.0 or newer, the board also says which files a \
+                 merge commit changes beyond the merge)"
+            )
+        );
     }
     for version in ["2.9.5", "2.29.3"] {
         let said = line(&format!("#!/bin/sh\necho 'git version {version}'\n"));

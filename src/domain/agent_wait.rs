@@ -189,6 +189,7 @@ mod tests {
             to_status: to,
             note: Some(note.to_string()),
             edit: None,
+            extra_changes: None,
             rework: None,
         }
     }

@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::edit::EditDetail;
+use super::extra_changes::ExtraChanges;
 use super::rework::ReworkDetail;
 use super::status::Status;
 
@@ -24,6 +25,10 @@ pub struct ItemEvent {
     /// `payload_json` as well. `None` for other edits and those from before this was kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edit: Option<EditDetail>,
+    /// What a merge commit changes beyond the merge, kept in `payload_json` as well. `None` for all
+    /// but [`EventKind::ExtraChanges`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extra_changes: Option<ExtraChanges>,
 }
 
 impl ItemEvent {
@@ -150,6 +155,9 @@ pub enum EventKind {
     FinalizeAborted,
     FinalizeFailed,
     Finalized,
+    /// A merge commit that came to the item after it was accepted changes files that Git merges
+    /// without a conflict; the note says which, and how to look at them.
+    ExtraChanges,
     /// The human has had the merged work pushed to the remote; the note says who did it, to
     /// which branch and up to which commit.
     Pushed,
@@ -241,6 +249,7 @@ impl EventKind {
         EventKind::FinalizeAborted,
         EventKind::FinalizeFailed,
         EventKind::Finalized,
+        EventKind::ExtraChanges,
         EventKind::Pushed,
         EventKind::DodChecked,
         EventKind::DodCheckInterrupted,
@@ -317,6 +326,7 @@ impl EventKind {
             EventKind::FinalizeAborted => "finalize_aborted",
             EventKind::FinalizeFailed => "finalize_failed",
             EventKind::Finalized => "finalized",
+            EventKind::ExtraChanges => "extra_changes",
             EventKind::Pushed => "pushed",
             EventKind::DodChecked => "dod_checked",
             EventKind::DodCheckInterrupted => "dod_check_interrupted",
