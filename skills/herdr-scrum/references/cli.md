@@ -80,7 +80,7 @@ Consequences for agents:
 | `item take-back <key>... [--json]` | **Human-only**: [take items back](#machines) from the machine that works on them, all or none |
 | `item start <key>... [--agent KIND] [--on NAME] [--dry-run] [--force\|--queue [--anywhere]] [--json]` | **Human-only**: start a Herdr tab or worktree and an agent for each item, in parallel; with `--queue`, those that cannot start yet [start later](#start-queue), and with `--anywhere` on the machine that [the queue chooses](#the-queue-chooses-the-machine); with `--on`, on [another machine](#start-on-another-machine) |
 | `item unqueue <key>... [--json]` | **Human-only**: take items out of the [start queue](#start-queue), also while their agents are being started |
-| `item check <key> [--json]` | Run the Definition of Done checks of an In Progress or Review item in this terminal, once before you report; it may first wait for [its turn](#check-queue); exits with an error if one fails or the run has no result |
+| `item check <key> [--all] [--json]` | Run the Definition of Done checks of an In Progress or Review item in this terminal, once before you report; it stops at the first failure unless `--all`; it may first wait for [its turn](#check-queue); exits with an error if one fails or the run has no result |
 | `item take-in <key>` | Try again at once to bring what [another machine has finished](#reports-from-other-machines) into Review; it also happens by itself |
 | `item review start <key> [--agent KIND] [--dry-run] [--json]` | **Human-only**: spawn an independent reviewer for a Review item |
 | `item review test <key> --token T -- COMMAND...` | **Reviewer-only**: run a test for the review, so that the board knows that the reviewer [waits for it](#reviewer-tests) |
@@ -1309,8 +1309,18 @@ for the human, unless `[review] auto_done = true` [accepts it](#automatic-accept
 
 `item check <key>` runs the checks in the foreground, with `auto` on or off, for an item
 that is In Progress or in Review. `--json` prints `{"key", "passed", "commit",
-"results": [...]}` and sends the output of the checks to stderr.
+"results": [...], "not_run": [...]}` and sends the output of the checks to stderr.
 
+- It stops at the first check that fails, also when it times out or cannot start; the checks
+  after it do not run. The output names them and the check that stopped the run, and tells
+  how to run all of them with `--all`. A check that did not run has no result: it counts
+  neither as passed nor as failed, `item show`, `item show --json` (`check_passed: null`) and
+  the details show it as `[ ]`. `not_run` lists the checks that did not run, each with `text`
+  and `command`.
+- `--all` runs every check even after one fails, so that one run shows every failure. The
+  checks of Automatic Review (`item check <key> --round ID`) and those that accepting an item
+  still does always run every check, so that the item goes back to its agent with all reasons
+  at once.
 - Before the report, a `warning:` on stderr says that the results will not count: the
   checkout has uncommitted changes (`commit` is `null` if it had them from the start) or
   has changed during the run. The exit code is still 0 if all have passed.

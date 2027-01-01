@@ -1,3 +1,5 @@
+//! The file with the address of the Hub, and with the token and the key of this computer.
+
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::os::unix::fs::OpenOptionsExt;

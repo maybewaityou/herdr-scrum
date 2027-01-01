@@ -56,6 +56,7 @@ mod machine_choice;
 mod machines;
 mod merge_queue;
 mod messages;
+mod modules;
 mod mouse;
 mod newest_copies;
 mod notifications;

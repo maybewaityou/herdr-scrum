@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use crossterm::event::{KeyCode, KeyModifiers};
 use jiff::{SignedDuration, Timestamp};
 
+use super::targets::Target;
 use super::test_support::*;
 use super::view::{BoardColumn, Modal, SprintView};
 use super::{App, KeyAction, Keymap};
@@ -683,6 +684,16 @@ fn a_column_of_the_copy_expands_like_any_other() {
     press(&mut app, KeyCode::Esc);
     assert_eq!(app.view.expanded_column(), None);
     assert!(!app.should_quit);
+
+    // So does one on a card, and then a click on another column expands that one.
+    let at = cells_of(&app, Target::Card(2, 0), 70)[0];
+    let now = now + Duration::from_secs(1);
+    click_on(&mut app, SCREEN, at, now);
+    click_on(&mut app, SCREEN, at, now + Duration::from_millis(100));
+    assert_eq!(app.view.active_modal(), None);
+    assert!(app.view.is_expanded(2));
+    click_on(&mut app, SCREEN, (20, 20), now + Duration::from_secs(1));
+    assert!(app.view.is_expanded(1));
     assert!(app.view.joined.is_some());
 }
 

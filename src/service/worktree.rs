@@ -1,3 +1,6 @@
+//! The branch of an item and the worktree that it is checked out in, and which Base Branch the item
+//! starts from.
+
 use std::ffi::OsStr;
 use std::fs::{File, TryLockError};
 use std::os::unix::ffi::OsStrExt;

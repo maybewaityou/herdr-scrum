@@ -1,3 +1,6 @@
+//! The subcommands of the command line, a module for each: they have `service` do the work and
+//! print what came of it.
+
 pub mod agent_event;
 mod agent_test;
 pub mod backup;

@@ -1,3 +1,6 @@
+//! The settings in `config.toml`, with their defaults and what single boards override, and the
+//! directories and files that herdr-scrum uses.
+
 use jiff::SignedDuration;
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer};

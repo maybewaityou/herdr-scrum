@@ -93,14 +93,14 @@ fn check_step(command: &str, zh: bool) -> String {
             "\
 - 全部提交之后，运行一次下面的命令，代替自己逐条运行完成定义的校验命令：\n  \
 {command}\n  \
-它可能要几分钟，有时还要先排队等这台电脑上的其他校验：给它足够的时间（例如调高工具的超时），等它结束，中途不要停下，否则会丢掉排队的位置。没通过就修好、提交，再运行一次；通过后直接报告完工。结果对应到这个提交，看板不会在同一个提交上再跑一遍。\n"
+它可能要几分钟，有时还要先排队等这台电脑上的其他校验：给它足够的时间（例如调高工具的超时），等它结束，中途不要停下，否则会丢掉排队的位置。有一条没通过就会停下，后面的不运行。没通过就修好、提交，再运行一次；通过后直接报告完工。结果对应到这个提交，看板不会在同一个提交上再跑一遍。\n"
         )
     } else {
         format!(
             "\
 - Once everything is committed, run this command once, instead of running the check commands of the Definition of Done yourself:\n  \
 {command}\n  \
-It can take several minutes, and sometimes it first waits for other checks on this computer: allow it enough time, for example with a longer timeout of your tool, and do not stop it before it ends, or it loses its place in the queue. If a check fails, fix that, commit and run the command again. Once all have passed, report right away: the result counts for this commit, and the board does not run the checks on it again.\n"
+It can take several minutes, and sometimes it first waits for other checks on this computer: allow it enough time, for example with a longer timeout of your tool, and do not stop it before it ends, or it loses its place in the queue. It stops at the first check that fails, and the checks after it do not run. If a check fails, fix that, commit and run the command again. Once all have passed, report right away: the result counts for this commit, and the board does not run the checks on it again.\n"
         )
     }
 }
@@ -196,6 +196,7 @@ mod tests {
                     "before the checks, run `git merge release` once",
                     "The order is: commit, merge once, check, report right away.",
                     "item check S-12",
+                    "It stops at the first check that fails, and the checks after it do not run.",
                     "After a failed check, do not merge `release` again: fix it, commit and run",
                     "Merge once more in two cases only",
                     "already fixed on `release`",
@@ -211,6 +212,7 @@ mod tests {
                     "校验之前，在工作项的检出目录里运行一次 `git merge release`",
                     "次序是：提交 → 合并一次 → 校验 → 马上报告。",
                     "item check S-12",
+                    "有一条没通过就会停下，后面的不运行。",
                     "没通过时，修好、提交以后直接再运行，不用再合并 `release`",
                     "只有两种情况再合并一次",
                     "在 `release` 上已经修好",

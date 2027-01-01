@@ -1,3 +1,5 @@
+//! The schema of the database, and the steps that bring an older database up to it.
+
 use rusqlite::Connection;
 
 pub const SCHEMA_VERSION: i64 = 68;

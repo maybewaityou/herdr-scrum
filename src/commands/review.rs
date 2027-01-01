@@ -1,3 +1,5 @@
+//! `item review`: starting a Reviewer for an item in Review, and the verdict that it reports.
+
 use anyhow::{Context, anyhow};
 
 use crate::cli::{

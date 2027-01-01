@@ -1,3 +1,5 @@
+//! An item in the Start Queue: what it waits for, where it starts, and how the board says so.
+
 use serde::{Deserialize, Serialize};
 
 use super::machine_choice::{Lack, QueueChoice};

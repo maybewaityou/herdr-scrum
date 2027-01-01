@@ -1,3 +1,5 @@
+//! Connection Codes, and the address of the Hub that is in them.
+
 use std::fmt;
 use std::net::IpAddr;
 

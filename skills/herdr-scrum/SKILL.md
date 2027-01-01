@@ -622,9 +622,10 @@ move to Review. All its checks together keep the machine busy for minutes, so th
 2. Commit. If your brief says so, merge the Base Branch as well (`git merge main`) and
    resolve conflicts. Do that once, before the checks.
 3. Run `herdr-scrum item check S-12` once instead of the listed check commands. It runs
-   them in the item's checkout and records the results for its commit. Raise the timeout
-   of your tool: a run that is stopped has no result. If it says `waiting for other checks
-   on this computer: 2 ahead`, let it wait: a run that is stopped loses its place.
+   them in the item's checkout and records the results for its commit. It stops at the
+   first check that fails; the checks after it do not run (`--all` runs them all). Raise the
+   timeout of your tool: a run that is stopped has no result. If it says `waiting for other
+   checks on this computer: 2 ahead`, let it wait: a run that is stopped loses its place.
 4. If it exits with an error, fix that, commit and run it again, without another merge.
    Merge the Base Branch once more in two cases only: the cause is already fixed there, or
    the item says that it waits for what another item brings. If it warns that the

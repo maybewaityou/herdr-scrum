@@ -29,7 +29,7 @@ HERDR_PLUGIN_STATE_DIR="$T/state" HERDR_PLUGIN_CONFIG_DIR="$T/config" cargo run 
 ## 目录结构
 
 - `herdr-plugin.toml` — Herdr 插件清单
-- `scripts/` — 插件窗格入口(`open-standup.sh`、`show-standup.sh`、`show-diff.sh`)
+- `scripts/` — 插件窗格入口(`open-standup.sh`、`show-standup.sh`、`show-diff.sh`),以及列出 `src/` 各模块的 `modules.sh`
 - `skills/herdr-scrum/` — 用于从 Agent 驱动看板的可移植 Agent Skill
 - `src/domain/` — 看板/工作项/冲刺类型以及状态机
 - `src/store/` — SQLite schema、迁移与仓储层
@@ -39,6 +39,15 @@ HERDR_PLUGIN_STATE_DIR="$T/state" HERDR_PLUGIN_CONFIG_DIR="$T/config" cargo run 
 - `src/tui/` — ratatui 看板
 - `src/commands/` — CLI 子命令
 - `docs/` — 这些页面(中英文各一份),以及设计的依据:[决策记录](adr)(英文)、[路线图](roadmap.md)和 [Scrum 指南 2020](scrum-guide-2020.zh-CN.md)。术语见 [`GLOSSARY.md`](../GLOSSARY.md)
+
+要找该改的文件,先列出 `src/` 的每个模块是做什么的,可以列全部,也可以只列其中一个目录:
+
+```bash
+scripts/modules.sh
+scripts/modules.sh service
+```
+
+每行是一个模块的路径,和它开头 `//!` 注释的第一句话(英文)。模块缺少这个注释时,有一个测试会失败。测试模块不列出。
 
 看板的表单使用 ratatui 的 `Table` 对齐字段、每个下拉框使用 `List`、圆角 `Block` 边框以及居中的 `Create` 按钮。
 

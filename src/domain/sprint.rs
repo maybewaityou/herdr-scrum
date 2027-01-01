@@ -1,3 +1,6 @@
+//! A sprint with its dates, its Sprint Goal and its outcome, and the numbers of each day for its
+//! charts.
+
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 

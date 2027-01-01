@@ -51,6 +51,16 @@ pub enum Target {
     Field(FormField),
 }
 
+impl Target {
+    /// The index of the column of the board that it is in.
+    pub(super) fn column(self) -> Option<usize> {
+        match self {
+            Self::Card(column, _) | Self::Column(column) => Some(column),
+            Self::Entry(_) | Self::Field(_) => None,
+        }
+    }
+}
+
 /// All that the last frame has for a click. While an overlay is open, that is only what is
 /// in the topmost one.
 #[derive(Debug, Clone, Default)]

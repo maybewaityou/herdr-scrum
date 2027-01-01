@@ -1,3 +1,6 @@
+//! Which board a command is about, whether that is its own or a Board Copy, and whether the command
+//! may change it.
+
 use std::borrow::Cow;
 use std::path::PathBuf;
 use std::slice;
