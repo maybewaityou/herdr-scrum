@@ -1335,3 +1335,42 @@ fn checks_on_moving_to_review_follow_the_new_mode_when_there_is_no_branch() {
         check_follows_the_new_mode("no branch", mode, "review");
     }
 }
+
+/// The worktree is removed and the board says `shared` or `per-item`, but the branch still has
+/// commits that `main` lacks: the badges and the tabs follow the item's branch, as its checks do.
+#[test]
+fn badges_follow_the_branch_after_the_mode_changed() {
+    for mode in ["shared", "per-item"] {
+        let item = Item::started("block", "");
+        let board = &item.board;
+        let workspace = board.show()["item"]["workspace_id"]
+            .as_str()
+            .expect("a workspace")
+            .to_string();
+        board.ok(&["item", "move", "S-1", "review"]);
+        item.lose_worktree(Lost::Removed);
+        configure(
+            board,
+            "block",
+            &format!("[boards.demo]\nworkspace_mode = \"{mode}\"\n"),
+        );
+        let badge = format!("workspace report-metadata {workspace} ");
+        for action in [
+            &["badges"][..],
+            &["item", "block", "S-1", "--reason", "wait"],
+            &["item", "unblock", "S-1"],
+            &["item", "move", "S-1", "review"],
+        ] {
+            let before = fs::read_to_string(&board.log).expect("log");
+            board.ok(action);
+            let after = fs::read_to_string(&board.log).expect("log");
+            let calls = after.strip_prefix(&before).expect("only more calls");
+            assert!(
+                calls
+                    .lines()
+                    .any(|line| line.starts_with(&badge) && line.contains("scrum_key=S-1")),
+                "{mode}: {action:?}: {calls}"
+            );
+        }
+    }
+}

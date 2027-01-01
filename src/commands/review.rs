@@ -20,6 +20,7 @@ use crate::herdr::{Herdr, own_pane_id};
 use crate::output;
 use crate::service::auto_review;
 use crate::service::warnings as own_warnings;
+use crate::service::worktree::mode_of_the_work_in;
 use crate::service::{
     CancelledReview, ReviewOptions, Undelivered, announce, cancel_review, refresh_item_badges,
     request_review,
@@ -190,7 +191,7 @@ fn finish(args: ReviewFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         .context("record review verdict")?;
 
     let herdr = Herdr::new();
-    let mode = ctx.config.workspace_mode_of(&board, &outcome.item);
+    let mode = mode_of_the_work_in(&store, &board, config, &outcome.item);
     refresh_item_badges(&herdr, &store, &outcome.item, mode);
     let progress = auto_review::after_review(&mut store, &herdr, &board, config, &args.key)?;
     warnings.extend(progress.warnings);

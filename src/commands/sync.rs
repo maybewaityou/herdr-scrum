@@ -10,7 +10,7 @@ use serde::Serialize;
 
 use crate::cli::SyncArgs;
 use crate::commands::context::{Ctx, resolve_board};
-use crate::config::{Config, WorkspaceMode};
+use crate::config::Config;
 use crate::domain::{AgentRole, Board, EventKind, Message, Status};
 use crate::herdr::{Agent, Herdr};
 use crate::output;
@@ -200,7 +200,7 @@ fn finish_sync(
     }
     let herdr = Herdr::new();
     let mode = config.workspace_mode_for(&board.slug);
-    let mut warnings = review_warnings(store, board, &changes.items, mode);
+    let mut warnings = review_warnings(store, board, config, &changes.items);
     // Release tabs of rounds that just reached a terminal state. Done before
     // badge refresh so an emptied shared workspace is not written to again.
     if let Err(error) = cleanup_finished_rounds(store, &herdr, board) {
@@ -224,7 +224,7 @@ fn finish_sync(
         let left_open = release_items(&herdr, store, &summary.carryover, mode);
         warnings.extend(left_open.messages());
     }
-    let badged = refresh_board_badges(store, board, mode)?;
+    let badged = refresh_board_badges(store, board, config)?;
     Ok(SyncOutcome {
         is_joined: false,
         changes,
@@ -244,12 +244,11 @@ fn finish_received(
     config: &Config,
     changes: AgentChanges,
 ) -> anyhow::Result<SyncOutcome> {
-    let mode = config.workspace_mode_for(&board.slug);
-    let mut warnings = review_warnings(store, board, &changes.items, mode);
+    let mut warnings = review_warnings(store, board, config, &changes.items);
     if let Err(error) = cleanup_finished_rounds(store, &Herdr::new(), board) {
         warnings.push(own_warnings::round_cleanup_failed(&format!("{error:#}")));
     }
-    let badged = refresh_board_badges(store, board, mode)?;
+    let badged = refresh_board_badges(store, board, config)?;
     Ok(SyncOutcome {
         is_joined: true,
         changes,
@@ -262,19 +261,20 @@ fn finish_received(
 
 /// Entering Review in worktree mode only merges what was committed; warn
 /// (without blocking) when the item's checkout still has uncommitted work.
-/// `mode` is that of the board.
+/// `config` is that of this computer.
 pub(super) fn review_warnings(
     store: &Store,
     board: &Board,
+    config: &Config,
     changes: &[AgentSyncChange],
-    mode: WorkspaceMode,
 ) -> Vec<Message> {
     changes
         .iter()
         .filter(|change| change.to == Status::Review && change.waiting.is_none())
         .filter_map(|change| store.get_item(board.id, &change.key).ok().flatten())
         .filter_map(|item| {
-            uncommitted_review_warning(board, &item, Status::Review, mode.for_item(&item))
+            let mode = crate::service::worktree::mode_of_the_work_in(store, board, config, &item);
+            uncommitted_review_warning(board, &item, Status::Review, mode)
         })
         .collect()
 }

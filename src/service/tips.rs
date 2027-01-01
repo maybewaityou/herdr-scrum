@@ -1,14 +1,16 @@
 //! The commits that many items are at, asked with as few Git processes as for one.
 
-use std::cell::OnceCell;
-use std::collections::{BTreeSet, HashMap};
+use std::cell::{OnceCell, RefCell};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use super::start::worktree_branch;
 use super::worktree::{
-    BranchCheckout, checkout_in, main_checkout_branch, started_base_branch_or, worktree_listing,
+    BranchCheckout, checkout_in, find_worktree_path, main_checkout_branch, started_base_branch_or,
+    worktree_listing,
 };
+use crate::config::WorkspaceMode;
 use crate::domain::{Board, Item};
 use crate::process;
 
@@ -24,6 +26,9 @@ pub struct Tips {
     listing: OnceCell<Option<String>>,
     /// The commits by the names that Git was asked for, such as `main` or `refs/heads/main`.
     commits: HashMap<String, String>,
+    /// The local branches merged into each Base Branch, by the Base Branch's name, from one
+    /// `git branch --merged`; `None` if Git could not say.
+    merged: RefCell<HashMap<String, Option<HashSet<String>>>>,
 }
 
 impl Tips {
@@ -51,6 +56,7 @@ impl Tips {
             configured: configured.map(str::to_string),
             listing: OnceCell::new(),
             commits: HashMap::new(),
+            merged: RefCell::new(HashMap::new()),
         };
         let mut names = BTreeSet::from(["HEAD".to_string()]);
         for item in items {
@@ -93,10 +99,96 @@ impl Tips {
         })
     }
 
+    /// The linked worktree checkout of the item's branch, if one exists, from the listing that
+    /// `self` knows; see [`super::worktree::item_worktree_path`].
+    fn item_worktree_path(&self, board: &Board, item: &Item) -> Option<PathBuf> {
+        if !self.repo.is_dir() {
+            return None;
+        }
+        let branch = worktree_branch(board, item);
+        find_worktree_path(self.listing()?, &branch)
+    }
+
+    /// Whether the item's branch exists and holds commits that its Base Branch lacks, from what
+    /// `self` knows; see [`super::worktree::branch_has_unmerged_commits`].
+    fn branch_has_unmerged_commits(&self, board: &Board, item: &Item) -> bool {
+        if !self.repo.is_dir() {
+            return false;
+        }
+        let branch = worktree_branch(board, item);
+        if self.branch(&branch).is_none() {
+            return false;
+        }
+        let Ok(base) = self.base_branch(item, &branch) else {
+            // Without a Base Branch nobody can tell that the commits are merged; keep them in view.
+            return true;
+        };
+        if base == branch {
+            return true;
+        }
+        !self.is_merged(&branch, &base).unwrap_or(false)
+    }
+
+    /// Whether the local branch `branch` is merged into `base`, as
+    /// [`super::finalize::branch_is_merged`] says; `None` if Git could not say. All branches
+    /// with the same Base Branch are asked about in one process.
+    fn is_merged(&self, branch: &str, base: &str) -> Option<bool> {
+        let mut merged = self.merged.borrow_mut();
+        let branches = merged
+            .entry(base.to_string())
+            .or_insert_with(|| merged_branches(&self.repo, base));
+        branches
+            .as_ref()
+            .map(|branches| branches.contains(&format!("refs/heads/{branch}")))
+    }
+
+    /// The workspace mode that leads to the work already done on `item`, with the worktrees,
+    /// Base Branch and commit tips that `self` knows, so that this asks Git for nothing more.
+    /// `otherwise` is the mode that [`super::worktree::modes_without_the_branch`] gives the
+    /// item, which [`super::worktree::mode_of_the_work`] returns when its work is not on its
+    /// branch.
+    pub(super) fn mode_of_the_work(
+        &self,
+        board: &Board,
+        item: &Item,
+        otherwise: WorkspaceMode,
+    ) -> WorkspaceMode {
+        if self.item_worktree_path(board, item).is_some()
+            || self.branch_has_unmerged_commits(board, item)
+        {
+            return WorkspaceMode::Worktree;
+        }
+        otherwise
+    }
+
     fn listing(&self) -> Option<&str> {
         let listing = self.listing.get_or_init(|| worktree_listing(&self.repo));
         listing.as_deref()
     }
+}
+
+/// The refs of the local branches merged into `base`, from one `git branch --merged`; `None`
+/// if Git could not say.
+fn merged_branches(repo: &Path, base: &str) -> Option<HashSet<String>> {
+    let into = format!("refs/heads/{base}");
+    let mut command = Command::new("git");
+    command
+        .arg("-C")
+        .arg(repo)
+        .args(["branch", "--merged", &into, "--format=%(refname)"]);
+    let output = process::output(&mut command).ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let names = String::from_utf8_lossy(&output.stdout);
+    Some(
+        names
+            .lines()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_string)
+            .collect(),
+    )
 }
 
 fn full_name(branch: &str) -> String {
@@ -133,10 +225,10 @@ mod tests {
 
     use crate::config::{Config, WorkspaceMode};
     use crate::process::STARTED;
-    use crate::service::dod::{check_dir, head};
+    use crate::service::dod::{check_dir, head, work_commit};
     use crate::service::finalize::{git, rev_parse};
     use crate::service::moves::tests::new_item;
-    use crate::service::worktree::branch_tip;
+    use crate::service::worktree::{branch_tip, mode_of_the_work_in, modes_without_the_branch};
     use crate::service::{Counted, count_changes, work_commits};
     use crate::store::Store;
 
@@ -223,9 +315,10 @@ mod tests {
             let before = STARTED.get();
             let (board, items) = (&self.board, &self.items);
             let tips = Tips::of(board, items, None).expect("a repository");
+            let otherwise = modes_without_the_branch(&self.store, board, &self.config, items);
             Found {
                 counted: count_changes(board, items, &tips, known),
-                commits: work_commits(&self.config, board, items, &tips),
+                commits: work_commits(board, items, &tips, |item| otherwise[&item.id]),
                 processes: STARTED.get() - before,
             }
         }
@@ -274,7 +367,8 @@ mod tests {
 
             desk.remove_worktrees();
             let known = behind.counted;
-            assert_eq!(desk.refresh(&known).processes, 2, "without worktrees");
+            // One more process for all of them: which branches are merged into the Base Branch.
+            assert_eq!(desk.refresh(&known).processes, 3, "without worktrees");
             // They are not compared again, although there is nothing to show.
             run(&desk.repo(), &["checkout", "-q", "--orphan", "apart"]);
             run(&desk.repo(), &["commit", "-q", "-m", "apart"]);
@@ -282,7 +376,7 @@ mod tests {
             assert!(apart.counted.changes.is_empty());
             assert_eq!(apart.counted.apart.len(), count);
             let again = desk.refresh(&apart.counted);
-            assert_eq!(again.processes, 2, "{count} items");
+            assert_eq!(again.processes, 3, "{count} items");
             assert_eq!(again.counted, apart.counted);
 
             for branch in desk.items.iter().map(|item| desk.branch(item)) {
@@ -298,6 +392,45 @@ mod tests {
             assert_eq!(nowhere.processes, 3, "it is no repository of Git");
             assert_eq!(nowhere.counted, Counted::default());
             assert!(nowhere.commits.is_empty());
+        }
+    }
+
+    /// With the board now saying `shared` or `per-item` and the worktrees gone, the work of
+    /// each item is still on its branch, as its checks see it, and asking Git once more for all
+    /// of them takes the same number of processes for one item as for many.
+    #[test]
+    fn the_work_stays_on_its_branch_after_the_mode_changed_and_the_worktrees_are_gone() {
+        for mode in ["shared", "per-item"] {
+            for count in [1, 4] {
+                let mut desk = Desk::new(count);
+                desk.remove_worktrees();
+                desk.config =
+                    toml::from_str(&format!("workspace_mode = \"{mode}\"")).expect("config");
+                let main = rev_parse(&desk.repo(), "main").expect("main");
+                let found = desk.refresh(&Counted::default());
+                for item in &desk.items {
+                    let branch = desk.branch(item);
+                    let tip = rev_parse(&desk.repo(), &branch).expect("branch tip");
+                    assert_ne!(tip, main, "{mode}: {}", item.key);
+                    let shown = found.commits.get(&item.id);
+                    assert_eq!(shown, Some(&tip), "{mode}: {} at {count} items", item.key);
+                    let checked = work_commit(
+                        &desk.board,
+                        item,
+                        mode_of_the_work_in(&desk.store, &desk.board, &desk.config, item),
+                    );
+                    assert_eq!(
+                        checked.as_deref(),
+                        Some(tip.as_str()),
+                        "{mode}: {}",
+                        item.key
+                    );
+                    assert!(found.counted.changes[&item.id].added > 0);
+                }
+                // One cat-file, one worktree list and one `git branch --merged` for all items,
+                // plus one `git diff` for each.
+                assert_eq!(found.processes, 3 + count, "{mode}: {count} items");
+            }
         }
     }
 
