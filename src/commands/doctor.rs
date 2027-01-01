@@ -338,6 +338,10 @@ fn boards_without_checks(config: &config::Config) -> Vec<String> {
 
 /// Who reviews next where a fallback is set. Each kind of agent is asked for its quota once.
 fn report_fallback(config: &config::Config) {
+    let recorded = Store::open_default_for_reading()
+        .and_then(|store| store.last_shortage())
+        .ok()
+        .flatten();
     let mut sections: Vec<_> = config
         .boards
         .iter()
@@ -367,10 +371,18 @@ fn report_fallback(config: &config::Config) {
                 "[{name}]: WARNING fallback_agent = \"{fallback}\" has no effect: the quota of \
                  {agent} cannot be looked up, only that of codex"
             ),
-            Some(Err(why)) => println!(
-                "[{name}]: WARNING the next Reviewer is {agent}, whatever is left of its quota, \
-                 and not the fallback {fallback}: {why}"
-            ),
+            Some(Err(why)) => {
+                match quota::recorded_shortage(recorded.as_ref(), agent, Timestamp::now()) {
+                    Some(shortage) => println!(
+                        "[{name}]: the next Reviewer is the fallback {fallback}, because {}",
+                        shortage.message()
+                    ),
+                    None => println!(
+                        "[{name}]: WARNING the next Reviewer is {agent}, whatever is left of its \
+                         quota, and not the fallback {fallback}: {why}"
+                    ),
+                }
+            }
             Some(Ok(quota)) => match quota.shortage(agent) {
                 Some(shortage) => println!(
                     "[{name}]: the next Reviewer is the fallback {fallback}, because {}",

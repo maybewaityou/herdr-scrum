@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -14,7 +14,7 @@ use crate::common::*;
 use crate::dispatches::database;
 use crate::screen::Screen;
 use crate::test_dispatch::{AGENT, PANE, dispatched, received};
-use crate::test_hub::TestHub;
+use crate::test_hub::{Fault, TestHub};
 use crate::watch::Home;
 
 /// `hub run`, for as long as the test needs it. Its Herdr writes to [`herdr_log`].
@@ -328,6 +328,79 @@ fn a_shallow_clone_or_one_with_items_cannot_join() {
     assert_eq!(left["was_joined"], true);
 }
 
+/// Recording the joined board here happens before the Hub is told about it. On a busy computer
+/// that can take longer than one request to the Hub may. The Hub is then still asked, with time
+/// of its own, and the board is joined.
+#[test]
+fn a_board_is_joined_although_recording_it_took_longer_than_a_hub_request() {
+    let machines = Machines::new();
+    let Machines { hub, mac, mini } = &machines;
+    machines.clone_with(&[]);
+    let limit = Duration::from_millis(800);
+
+    // Hold the answer to the list of boards, so that the command's next step is to record the
+    // board here.
+    hub.hold("boards.list");
+    let mut join = mini.command(&["boards", "join"]);
+    join.env(
+        "HERDR_SCRUM_TEST_HUB_LIMIT_MS",
+        limit.as_millis().to_string(),
+    );
+    let join = thread::spawn(move || join.output().expect("run herdr-scrum"));
+    wait_until("the list of boards to be asked for", || {
+        hub.holds("boards.list")
+    });
+
+    // Another process holds the database longer than a request to the Hub may take.
+    let lock = database(mini);
+    lock.execute_batch("BEGIN IMMEDIATE")
+        .expect("hold the database");
+    hub.stop_holding("boards.list");
+    thread::sleep(limit + Duration::from_millis(200));
+    lock.execute_batch("COMMIT").expect("release the database");
+
+    // The Main Machine is there to send the first copy once it is asked for it.
+    let live = LiveConnection::of(mac);
+    let output = join.join().expect("no panic");
+    assert!(output.status.success(), "{output:?}");
+    let shown = String::from_utf8(output.stdout).expect("utf-8");
+    assert!(shown.contains("board demo of mac is now shown"), "{shown}");
+    assert!(shown.contains("the copy here is as of "), "{shown}");
+    assert_eq!(hub.joined("demo"), ["mini"]);
+    assert_eq!(hub.times("boards.join").len(), 1);
+    drop(live);
+}
+
+/// A Hub that does not answer to the join is still reported as not answering in time, within the
+/// limit of one request, and nothing is joined here.
+#[test]
+fn a_hub_that_does_not_answer_the_join_is_reported_within_its_time() {
+    let machines = Machines::new();
+    let Machines { hub, mini, .. } = &machines;
+    machines.clone_with(&[]);
+    let before = json_of(mini, &["boards", "--json"]);
+    let limit = Duration::from_millis(500);
+    hub.fail_after(0, "boards.join", Some(Fault::Silence));
+
+    let mut join = mini.command(&["boards", "join"]);
+    join.env(
+        "HERDR_SCRUM_TEST_HUB_LIMIT_MS",
+        limit.as_millis().to_string(),
+    );
+    let begun = Instant::now();
+    let output = join.output().expect("run herdr-scrum");
+    let lasted = begun.elapsed();
+    assert!(!output.status.success(), "{output:?}");
+    let says = String::from_utf8_lossy(&output.stderr);
+    assert!(says.contains("the hub did not answer in time"), "{says}");
+    assert!(says.contains("join board demo"), "{says}");
+    assert_eq!(hub.times("boards.join").len(), 1);
+    // A busy computer may take longer than the limit, but not as long as the Hub would hang.
+    assert!(lasted < Duration::from_secs(5), "{lasted:?}");
+    assert_eq!(hub.joined("demo"), [""; 0]);
+    assert_eq!(json_of(mini, &["boards", "--json"]), before);
+}
+
 /// Every command that changes a board, as somebody would run it.
 const CHANGES: &[&str] = &[
     "item new another",
@@ -381,6 +454,8 @@ const CHANGES: &[&str] = &[
     "retro add-action better",
     "follow-up file 1",
     "follow-up dismiss 1",
+    "push",
+    "push --dry-run",
     "sync",
     "badges",
     "import github --repo a/b",

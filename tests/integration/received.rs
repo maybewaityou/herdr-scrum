@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 
 use crate::auto_review::succeeded;
 use crate::common::{
-    by_hand, for_at_most, git, git_run, list_agent, list_agents, track_workspaces, wait_until,
-    while_test_runs, with_git, write_config,
+    by_hand, for_at_most, git, git_run, list_agent, list_agents, record_worktree, track_workspaces,
+    wait_until, while_test_runs, with_git, write_config,
 };
 use crate::dispatches::{database, item};
 use crate::joined_boards::{LiveConnection, Machines, problem_until_confirmed};
@@ -1529,6 +1529,8 @@ impl Mini {
         let worktree = self.machines.mac.path("worktree");
         let to = worktree.to_str().expect("UTF-8");
         git_run(&repo, &["worktree", "add", "--quiet", "-B", BRANCH, to]);
+        let board = self.machines.mac.path("state/scrum.db");
+        record_worktree(&board, "demo", "S-1", &worktree);
         fs::write(worktree.join("one"), "").expect("write");
         git(&worktree, &["add", "."]);
         git(&worktree, &["commit", "--quiet", "-m", "one"]);

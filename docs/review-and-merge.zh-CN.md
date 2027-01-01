@@ -2,7 +2,7 @@
 
 [← README](../README.zh-CN.md) · [English](review-and-merge.md) | **简体中文**
 
-工作项从 Agent 报告完工到 Done 的过程。Agent 用[完工报告](#完工报告completion-report)交付;你[查看改动](#查看改动),也可以请[另一个 Agent 审核](#agent-审核);然后[接受](#接受与合并)它(可以同时合并),或退回[返工](#返工rework)。[自动审核](#自动审核automatic-review)和[自动接受](#自动接受automatic-acceptance)可以替你完成这些步骤。
+工作项从 Agent 报告完工到 Done 的过程。Agent 用[完工报告](#完工报告completion-report)交付;你[查看改动](#查看改动),也可以请[另一个 Agent 审核](#agent-审核);然后[接受](#接受与合并)它(可以同时合并),或退回[返工](#返工rework)。[自动审核](#自动审核automatic-review)和[自动接受](#自动接受automatic-acceptance)可以替你完成这些步骤。已合并的内容留在这台电脑上,直到你[推送](#推送已合并的工作)。
 
 ## 完工报告(Completion Report)
 
@@ -82,7 +82,7 @@ enforce = "block"
 - 内置任务简报(en/zh)通过 `{definition_of_done}` 占位符包含清单;自定义 `[start]` 模板省略该占位符时会自动追加。`worktree` 模式下清单不写校验命令,只标明哪些条目由 [`item check`](#item-check) 校验,因为 Agent 运行的是它;`shared` 和 `per-item` 模式下 Agent 自己运行校验命令,清单会写出来。
 - 审核简报要求审核 Agent 用 `item review finish ... --dod-json '[{"text":"单元测试通过","met":true}]'` 逐条给出结论(按 `text` 或从 1 开始的 `index` 匹配)。`enforce` 不为 `off` 时,通过结论必须覆盖所有条目且不能通过未满足的条目(`block` 拒绝记录,`warn` 记录并警告)。校验[已经通过](#passed-checks)的条目可以不写。
 - 接受 Review → Done(CLI `item move`、批量移动、TUI `d` 对话框、`review.auto_done`)时,会在工作项的检出中运行带 `check` 的条目(worktree 模式下在该 worktree 内,否则在看板仓库)。校验失败或审核者标记未满足的条目视为失败:`warn` 打印后仍移动,`block` 拒绝移动。在 CLI 中可用 `--force` 跳过门禁并记录 `dod_bypassed` 事件;每次校验连同它对应的提交记录为 `dod_checked` 事件。
-- <a id="gone-worktree"></a>`worktree` 模式下,主检出里没有工作项的代码时,不会在那里校验:工作项的分支还在、却没有 worktree 时,`item check` 和接受都会被拒绝,并给出把 worktree 开回来的命令。如果只是目录被删、Git 仍登记着 worktree,会先在原来的位置重新开出它,并警告其中没有提交的改动已经没有了;只清除这一个登记,被[锁住](working-with-agents.zh-CN.md#worktree)的不会清除,拒绝会说明原因。目录还在、里面却检出了别的分支或处于 detached HEAD 时,什么都不改动:拒绝会给出在那个目录里切回工作项分支的 `git -C ... switch ...` 命令。`enforce = "warn"` 时照样接受,只给出警告。在分支当前的提交上已经通过的校验仍然有效;分支的提交都已经在基础分支里时(例如合并之后被中断),接受会跳过校验并给出警告,不要求把 worktree 开回来。重新开出 worktree 不会[准备 worktree](working-with-agents.zh-CN.md#准备-worktree),校验需要时请在里面自己运行 `setup`。主检出就在工作项的分支上,或者工作项没有分支时,校验在主检出里运行。
+- <a id="gone-worktree"></a>`worktree` 模式下,主检出里没有工作项的代码时,不会在那里校验:工作项的分支还在、却没有 worktree 时,`item check` 和接受都会被拒绝,并给出把 worktree 开回来的命令。如果只是目录被删、Git 仍登记着 worktree,会先在原来的位置重新开出它,并警告其中没有提交的改动已经没有了;只清除这一个登记,被[锁住](working-with-agents.zh-CN.md#worktree)的不会清除,拒绝会说明原因。目录还在、里面却检出了别的分支或处于 detached HEAD 时,什么都不改动:拒绝会给出在那个目录里切回工作项分支的 `git -C ... switch ...` 命令。`enforce = "warn"` 时照样接受,只给出警告。在分支当前的提交上已经通过的校验仍然有效;分支的提交都已经在基础分支里时(例如合并之后被中断),接受会跳过校验并给出警告,不要求把 worktree 开回来。重新开出 worktree 不会[准备 worktree](working-with-agents.zh-CN.md#准备-worktree),校验需要时请在里面自己运行 `setup`。主检出就在工作项的分支上,或者工作项没有分支时,校验在主检出里运行。分支检出在你自己的目录里时,只有看板没有启动过的工作项才在那里校验,否则会[被拒绝](working-with-agents.zh-CN.md#checkout-of-your-own)。
 - 你的 shell 能找到的程序,校验也能找到,从 Herdr 里的看板运行时也一样,见[用哪个 `PATH`](working-with-agents.zh-CN.md#setup-和校验用哪个-path)。
 - 在检出当前的提交上已经通过的校验不会重复运行。前提是检出没有未提交的改动(包括未跟踪的文件);命令改了就算另一条校验。
 - <a id="passed-checks"></a>`worktree` 模式下,工作项的提交通过了全部校验之后,审核者和收尾 Agent 也不再重复运行。审核简报会列出这些结果,并请审核者把时间用在读代码、运行与验收标准有关的测试和实际试用上。审核者没有写到的条目按校验结果补上,在 `--json` 中带有 `checked_commit`;它写了不满足时以它为准。合并带来新提交时,收尾 Agent 仍然要测试。
@@ -141,7 +141,7 @@ auto_done = false   # true:审核通过后自动接受,不需要你操作(自动
 - [自动审核](#自动审核automatic-review)途中额度用完时,这一轮取消,马上由兜底的 Agent 重新审核同一个提交。不通知你,也不算一次返工。这样最多换一次:兜底的 Agent 也没有给出结论时,就需要你处理。看板查看时额度已经恢复的(例如电脑睡了几个小时),改为由配置的审核者把同一个提交再审一次;它还没有给出结论时,同样需要你处理。
 - 正在进行的审核不会因为额度恢复而换回 Codex。
 - 你用 `--agent` 或在表单里选了 Agent 时,不管额度还剩多少,都用你选的。写了 `--agent-arg` 也算选了,因为参数只适用于一种 Agent。
-- 查询不消耗额度,大约 3 秒,最多 20 秒,在启动审核者的标签页里进行,看板和其他审核不用等。查不到时(Codex 没有安装、没有登录、版本太旧或回答太慢)照样由 Codex 审核。
+- 查询不消耗额度,大约 3 秒,最多 20 秒,在启动审核者的标签页里进行,看板和其他审核不用等。查不到时(Codex 没有安装、没有登录、版本太旧或回答太慢),由审核记录里最近一次写下的短缺决定;额度属于账号,所以所有看板都算。它写明的恢复时间还没到,就仍然当作额度用完,由兜底的 Agent 审核;时间已经过了,或者从来没有记录,就和原来一样由 Codex 审核。自动审核中审核者没有给出结论就停下、看板再查额度也查不到时,同样按这条判断:记录写明还没恢复,就由兜底的 Agent 审核同一个提交,仍然只换一次;否则需要你处理。
 - `item show`、`item review show`、详情和历史写明这一轮用的是哪种 Agent;用了兜底的时,还写明原因和额度什么时候恢复。`herdr-scrum doctor` 会说明现在会由谁审核。
 - 只记录不够用的那一项额度的数字,不记录任何账号信息。
 
@@ -207,6 +207,10 @@ token 不会出现在 `--json` 或 `item review show` 中;工作项离开 Review
 - `finish` 推进基础分支之后被中断(例如电脑关机)时,合并保留。让收尾 Agent 再运行一次 `finish`,或者重新接受工作项:不会合并两次,剩下的步骤会做完,worktree 已经移除或者你已经解除工作项的关联时也一样。这时工作项的分支如果检出在别的目录里,那个检出和其中的文件都保留,分支也保留。
 - `finish` 在那之前被中断时,什么都没有合并,工作项的 worktree 可能停在 detached HEAD。工作项不会因此变成 Done:只要它的分支有基础分支没有的提交,又没有检出在工作项的 worktree 里,接受就会被拒绝,工作项留在 Review。你移除了 worktree 或删掉了它的目录时也一样。拒绝会给出恢复 worktree 的命令,运行之后重新接受即可。没有分支、或分支没有新提交的工作项照常接受。内容已经用别的方式合并(例如压成一个提交)时,用 `--force` 接受。
 - <a id="own-worktree"></a>只有看板为工作项建的 worktree 才会用来合并,也只有它会被移除。你把工作项的分支检出到了自己的目录或主检出里,而分支还没有合并时,接受会被拒绝,那个目录里什么都不会发生。拒绝给出的命令把分支换回工作项的 worktree:你的目录保留全部文件,停在同一个提交上(detached HEAD);主检出则切回基础分支。
+
+  看板建 worktree 时会记录它的路径,并按这个路径认出它。由旧版本启动的工作项,以及从备份恢复的工作项,没有这条记录。这时只有恰好位于 Herdr 会建它的那个目录里的才算:Herdr 设置中 `[worktrees]` 的 `directory` 下的 `<仓库>/<分支>`。你后来改过这个设置时,接受会被拒绝,拒绝给出的命令会在新的位置为这个分支开出新的 worktree。
+
+  没有看板启动过这个工作项的记录时,例如你在自己建的 worktree 里做了它,里面的工作就是你的:什么都不会合并或移除,拒绝会给出由你自己合并这个分支的命令。合并之后重新接受即可。
 - 看板的仓库目录不在时(例如所在的磁盘没有挂载),无法确认哪些内容已经合并。在分支上启动过的工作项这时留在 Review,拒绝会写明是哪个目录;目录回来后重新接受即可。
 
 收尾 Agent 在你接受之后,或 `auto_done` 接受审核通过的工作项之后才运行。要不要接受从不由它决定,它只负责随后的测试、合并和清理。
@@ -335,7 +339,7 @@ agent = "claude"
 auto_done = false
 ```
 
-这意味着没有人看过的改动也会进入基础分支;理由和代价见 [ADR 0003](adr/0003-an-approval-can-accept-and-merge.md)。推送和启动下一个工作项仍由你来做。`doctor` 会列出哪些看板开启了它。
+这意味着没有人看过的改动也会进入基础分支;理由和代价见 [ADR 0003](adr/0003-an-approval-can-accept-and-merge.md)。[推送](#推送已合并的工作)和启动下一个工作项仍由你来做。`doctor` 会列出哪些看板开启了它。
 
 - 只接受审核过的内容。审核之后有新提交,或检出里有未提交的改动时,工作项留下来等你;收尾 Agent 也只能添加与基础分支的合并提交。`shared` 和 `per-item` 模式下工作项共用一个检出,其他工作项未提交的改动也算在内;`worktree` 模式没有这个问题。新文件也算改动,不管 `status.showUntrackedFiles` 怎么设置。仓库还没有任何提交时,工作项总是留下来等你。在[合并队列](#一次只合并一项)里等候的工作项,轮到时会再检查一次;有变化就留在 Review,并说明原因。
 - 工作项依赖的其他工作项还没有完成时,它也留下来等你。按 `d` 不检查这一点,要不要先接受它由你决定。
@@ -346,6 +350,41 @@ auto_done = false
 - `auto` 关闭时,它对你用 `v` 或 `item review start` 发起的审核生效。
 - 和其他步骤一样,它在 Herdr 标签页里运行。审核者的沙箱访问不到 Herdr 时,由下一次同步打开标签页。
 - 历史(`auto_accepted`)、`item show` 和详情会写明工作项是自动接受的,以及审核通过的是哪个提交。
+
+## 推送已合并的工作
+
+合并后的工作只在这台电脑的基础分支里。看板和 Agent 都不会自己推送,理由见 [ADR 0007](adr/0007-a-human-confirms-every-push.md)。想把它送到 GitHub 或其他远程仓库时,运行:
+
+```bash
+herdr-scrum push             # 显示那边还缺什么,问一次,然后推送
+herdr-scrum push --dry-run   # 只显示
+herdr-scrum push --yes       # 不问
+```
+
+它先问远程仓库分支在哪个提交,再列出那边缺多少个提交、其中包括哪些工作项、推送到哪个远程的哪个分支:
+
+```text
+board: my-repo
+from:  main, at 80fc2be
+to:    main on origin (github.com:me/my-repo.git), at 1a2b3c4 there
+
+5 commits, with the work of 2 items:
+  S-12 Retry failed uploads
+  S-14 Show the order number
+
+Push 5 commits to origin/main? [y/N]
+```
+
+- 推送的正好是它显示的那个提交。你看的时候又合并进来的留在这里,输出的最后会说明还有多少。标签不会一起推送。
+- 绝不强制推送。远程有基础分支没有的提交时,什么都不推送,并给出合并它们的命令;它自己不会去合并。
+- 推送到哪里由 Git 的设置决定:基础分支的 `pushRemote`,或者它的上游分支。都没有设置时,给出设置的命令。
+- 你的 `pre-push` 钩子照常运行。你能看到它的输出,它也可以拒绝推送。
+- 没有终端时(例如在脚本里),只有加上 `--yes` 才推送。Agent 只有在你要求推送时才能运行它。
+- 只能在看板的[主机](machines.zh-CN.md#共享看板)上使用。
+
+你自己动手合并的分支,工作项也会列出来。用 squash 合并的认不出来,但提交数仍然算上。每个工作项的历史会记下谁在什么时候把它推送到哪个分支、哪个提交。脚本可以用 `--json` 得到同样的内容:`pushed` 说明有没有推送,`left` 是这期间又合并进来的。
+
+<a id="push-password"></a>Git 不会问密码,所以这条命令不会一直等一个没有人给的回答。`ssh` 密钥有口令时,先运行 `ssh-add`。`https` 地址请让[凭据助手](https://git-scm.com/docs/gitcredentials)保存密码,或者在终端里运行 `GIT_TERMINAL_PROMPT=1 herdr-scrum push`。你设置过 `GIT_SSH_COMMAND`、`GIT_SSH` 或 `core.sshCommand` 时,就按你的设置来。远程仓库有一分钟的时间回答,推送连同钩子最多 30 分钟。失败时你会看到 Git 的原话;地址里如果有用户名和密码,它们不会显示出来。
 
 ## 遗留事项(Follow-up)
 

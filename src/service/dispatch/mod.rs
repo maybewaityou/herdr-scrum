@@ -351,7 +351,10 @@ fn ask_hub(store: &mut Store, board: &Board) -> anyhow::Result<(HubLink, Option<
     let Some(shared) = store.shared_board(board.id)? else {
         return Ok((link, None));
     };
+    // Looking for the board here may have taken longer than one request to the Hub may. The
+    // list starts with a time of its own.
     let on_hub = hub
+        .within(hub::limit())
         .boards()?
         .into_iter()
         .find(|listed| listed.id == shared.hub_id);

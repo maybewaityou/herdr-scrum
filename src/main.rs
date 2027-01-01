@@ -67,6 +67,7 @@ fn run(cli: cli::Cli) -> anyhow::Result<()> {
         cli::Command::Report(args) => commands::report::run(args, ctx),
         cli::Command::Retro(args) => commands::retro::run(args, ctx),
         cli::Command::FollowUp(args) => commands::follow_up::run(args, ctx),
+        cli::Command::Push(args) => commands::push::run(args, ctx),
         cli::Command::Sync(args) => commands::sync::run(args, ctx),
         cli::Command::Watch(args) => commands::watch::run(args),
         cli::Command::Hub(args) => commands::hub::run(args),

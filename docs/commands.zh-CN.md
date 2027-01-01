@@ -174,6 +174,10 @@ herdr-scrum plan --from plan.json --mode append
 herdr-scrum requirements list --json
 herdr-scrum requirements show sprint-2026-12-10
 
+# 推送已合并的工作,只确认一次(见 review-and-merge.zh-CN.md#推送已合并的工作)
+herdr-scrum push --dry-run
+herdr-scrum push
+
 # 站会报告(Markdown,可选输出到文件)
 herdr-scrum standup
 herdr-scrum standup --since 48h --out standup.md

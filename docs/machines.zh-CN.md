@@ -164,7 +164,29 @@ alias = "Mac M6"
 color = "violet"      # 或 "#a98bfb"
 ```
 
-- `cyan`、`sky`、`blue`、`violet`、`lavender`、`pink` 就是看板自己给机器用的六种颜色。每种[配色](configuration.zh-CN.md#配色)各有合适的深浅,所以在深色和浅色背景上都看得清。`mono` 配色用你的终端里最接近的一种,这时 `lavender` 和 `pink` 是同一种。
+这些颜色有名称:
+
+| 名称 | 颜色 |
+|---|---|
+| `cyan` | 青 |
+| `sky` | 天蓝 |
+| `blue` | 蓝 |
+| `violet` | 蓝紫 |
+| `lavender` | 淡紫 |
+| `pink` | 粉紫 |
+| `teal` | 青绿 |
+| `mint` | 薄荷绿 |
+| `indigo` | 靛蓝 |
+| `purple` | 深紫 |
+| `magenta` | 洋红 |
+| `rose` | 玫红 |
+| `coral` | 珊瑚 |
+| `orange` | 橙 |
+| `brown` | 棕 |
+| `silver` | 银灰 |
+
+- 每种[配色](configuration.zh-CN.md#配色)各有合适的深浅,所以它们在深色和浅色背景上都看得清;浅色背景上都偏深。`mono` 配色用你的终端里最接近的一种,这时有几个名称看起来一样。
+- 前六种,从 `cyan` 到 `pink`,是看板自己分配给机器的颜色。其余的只有你选了才会用。
 - `#rrggbb` 在深色和浅色配色下原样使用,看不看得清由你自己保证;两种配色都用时,两种都要看一下。`mono` 配色只用终端自己的颜色,所以这时按没有设置处理。
 - 大小写不限。写别的会报错,写明是哪台机器、可以写哪些值。没有 `red`、`yellow`、`green`,因为它们在看板上表示状态;写 `#rrggbb` 时也请避开这几种颜色。
 - 没有写 `color` 的机器,颜色和以前一样,给别的机器选了颜色也不会变。两台机器可以用同一种颜色。
@@ -532,7 +554,7 @@ herdr-scrum --board my-repo item move S-12 review --summary "加了重试;测试
 - 即使看板的 `workspace_mode` 是 `shared` 或 `per-item`,这样的工作项也有自己的 worktree,也会合并。
 - 在那台机器上已经通过的校验,[在这里同样算数](review-and-merge.zh-CN.md#其他机器上的校验)。
 
-**需要等待时。** 例如主机上没有运行 Herdr,或者那里的 worktree 有未提交的改动,工作项就保持原样。详情和 `item show` 会说明原因,并[通知你一次](facilitator-and-notifications.zh-CN.md#通知)。主机会自己再试,至少每一两分钟一次。想马上再试,就运行:
+**需要等待时。** 例如主机上没有运行 Herdr,或者那里的 worktree 有未提交的改动,或者分支检出在[你自己的目录](working-with-agents.zh-CN.md#checkout-of-your-own)里,工作项就保持原样。详情和 `item show` 会说明原因,并[通知你一次](facilitator-and-notifications.zh-CN.md#通知)。主机会自己再试,至少每一两分钟一次。想马上再试,就运行:
 
 ```bash
 herdr-scrum item take-in S-12
