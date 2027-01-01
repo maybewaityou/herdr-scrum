@@ -400,7 +400,7 @@ const MOUSE_HELP: OverlayHelp = (
     &[
         ("Wheel", &[], "scroll"),
         ("Click", &[], "choose"),
-        ("Double-click", &[], "expand column"),
+        ("Double-click", &[], "expand / open"),
     ],
 );
 
@@ -1544,13 +1544,9 @@ mod tests {
         for (locale, texts) in [
             (
                 Locale::En,
-                [
-                    "MouseWheelscroll",
-                    "Clickchoose",
-                    "Double-clickexpandcolumn",
-                ],
+                ["MouseWheelscroll", "Clickchoose", "Double-clickexpand/open"],
             ),
-            (Locale::Zh, ["鼠标滚轮滚动", "单击选择", "双击展开列"]),
+            (Locale::Zh, ["鼠标滚轮滚动", "单击选择", "双击展开/打开"]),
         ] {
             TEST_LOCALE.set(Some(locale));
             let with = help(&mouse_view(), 160, 45).0.concat();

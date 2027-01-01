@@ -136,7 +136,8 @@ pub(super) fn brief_rule(tester: Tester, test_command: &str, language: &AgentLan
         return format!(
             "每条测试或构建命令都这样运行，放在后台也一样：\n  \
 {test_command} <命令>\n  \
-这样看板知道你在等它，等它时结束这一轮也不算停下。否则看板会当成你停下了：{otherwise}。\
+这样看板知道你在等它，等它时结束这一轮也不算停下；它结束后，你要在一分钟内继续。\
+否则看板会当成你停下了：{otherwise}。\
 它的输出和退出码就是那条命令的。管道等 shell 语法写成 `sh -c '...'`。\
 自己不会结束的命令（例如开发服务器）不要这样运行。"
         );
@@ -148,9 +149,9 @@ pub(super) fn brief_rule(tester: Tester, test_command: &str, language: &AgentLan
     format!(
         "Run each test or build command like this, also in the background:\n  \
 {test_command} <command>\n  \
-The board then knows that you wait for it, even if you end your turn meanwhile. Otherwise it \
-takes you for stopped, {otherwise}. Output and exit code \
-are those of the command. Write shell syntax such as a pipe as `sh -c '...'`. Do not run \
+The board then knows that you wait for it, even if you end your turn meanwhile. Go on within a \
+minute after it has ended. Otherwise the board takes you for stopped, {otherwise}. Output and \
+exit code are those of the command. Write shell syntax such as a pipe as `sh -c '...'`. Do not run \
 anything like this that does not end by itself, such as a server."
     )
 }

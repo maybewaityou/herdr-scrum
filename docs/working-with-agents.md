@@ -50,7 +50,8 @@ earlier:   S-12 goes on with the commits and the uncommitted changes on scrum/de
   mode: only there does the agent find the branch.
 - Nothing in the worktree is overwritten. If it has other changes than those that are kept, the
   agent goes on with what is in the worktree. The start and the brief name the reference with the
-  others.
+  others. The agent takes over what is still needed from there, and says in its [Completion
+  Report](review-and-merge.md#completion-report) what it has left out.
 - Kept changes only count as long as the branch is at the commit that they were made on.
 
 On [another machine](machines.md#earlier-work-on-another-machine), the agent gets all of this as
@@ -438,8 +439,9 @@ The steps before the report are to commit the work and, if the Definition of Don
 entry with a `check`, to get by with one full run of the checks per item: the agent runs
 only the tests of its changes while it works, commits, merges the [Base Branch](#base-branch)
 once if a [Finalizer](review-and-merge.md#accept-and-merge) is set, runs [`item
-check`](review-and-merge.md#item-check) once, and reports as soon as that has passed. A Rework
-message has the same steps.
+check`](review-and-merge.md#item-check) once, and reports as soon as that has passed. Without such
+an entry, and in `shared` and `per-item` mode, the built-in template only asks for the relevant
+tests. A Rework message says the same.
 
 <a id="merge-once"></a>The Base Branch often has new commits again by the time the checks have
 passed. The agent does not merge and check a second time because of them: that would repeat all
@@ -752,7 +754,8 @@ file and claim items, [split what you want into items](#have-an-agent-split-the-
 report blockers, move finished work to Review, and build a standup. It follows the
 same rules as the board — above all, **Done is a human decision** unless the board
 opts into `review.auto_done`; an independent reviewer records a verdict and never
-moves the item to Done itself.
+moves the item to Done itself. What a Reviewer or a Finalizer has to do is in the brief that it
+gets, and the skill only points there.
 
 Install it with the [`skills` CLI][skills-cli], which indexes public
 repositories containing `skills/<name>/SKILL.md`, detects installed agents, and

@@ -695,8 +695,32 @@ fn a_column_of_the_copy_expands_like_any_other() {
     click_on(&mut app, SCREEN, at, now + Duration::from_millis(100));
     assert_eq!(app.view.active_modal(), None);
     assert!(app.view.is_expanded(2));
+    let key = app.view.selected_item().expect("a card").key.clone();
+
+    // In the expanded column two clicks on the card open its details.
+    let at = cells_of(&app, Target::Card(2, 0), 70)[0];
+    let now = now + Duration::from_secs(1);
+    click_on(&mut app, SCREEN, at, now);
+    click_on(&mut app, SCREEN, at, now + Duration::from_millis(100));
+    let opened = app.view.item_detail.as_ref().map(|it| it.item.key.clone());
+    assert_eq!(opened.as_deref(), Some(key.as_str()));
+    assert!(app.view.is_expanded(2));
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(app.view.active_modal(), None);
+    assert!(app.view.is_expanded(2));
+    assert_eq!(app.view.selected_item().expect("a card").key, key);
+
+    // A click on another column while one is expanded expands that one.
     click_on(&mut app, SCREEN, (20, 20), now + Duration::from_secs(1));
     assert!(app.view.is_expanded(1));
+
+    // Two clicks on its title restore all columns.
+    let at = cells_of(&app, Target::Column(1), 70)[0];
+    let now = now + Duration::from_secs(2);
+    click_on(&mut app, SCREEN, at, now);
+    click_on(&mut app, SCREEN, at, now + Duration::from_millis(100));
+    assert_eq!(app.view.active_modal(), None);
+    assert_eq!(app.view.expanded_column(), None);
     assert!(app.view.joined.is_some());
 }
 

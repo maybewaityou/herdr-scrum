@@ -24,7 +24,7 @@ earlier:   S-12 goes on with the commits and the uncommitted changes on scrum/de
 ```
 
 - 这样的工作项总是在 [worktree](#worktree) 里启动,即使看板用的是别的工作区模式:只有在那里 Agent 才找得到这个分支。
-- worktree 里的内容不会被覆盖。里面有别的改动,和保存的不一样时,Agent 接着 worktree 里的做,启动时的提示和任务简报写明另一份在哪个引用里。
+- worktree 里的内容不会被覆盖。里面有别的改动,和保存的不一样时,Agent 接着 worktree 里的做,启动时的提示和任务简报写明另一份在哪个引用里。Agent 从那里拿过来还需要的,并在[完工报告](review-and-merge.zh-CN.md#完工报告completion-report)里写明没有拿过来的。
 - 分支还在这些改动所基于的提交上时,保存的改动才算数。
 
 在[另一台机器](machines.zh-CN.md#在另一台机器上接着做)上启动时,Agent 同样能得到这些内容。
@@ -205,7 +205,7 @@ finalize = ["--effort", "medium"]
 
 可用占位符:`{key}`、`{title}`、`{kind}`、`{priority}`、`{points}`、`{repo_root}`、`{description}`、`{acceptance}`、`{earlier_work}`(之前已经做过的部分,没有则为空,见「[已有的进度](#已有的进度)」)、`{rework_reasons}`(历次从 Review 退回的原因,没有退回过则为空,见「[返工](review-and-merge.zh-CN.md#返工rework)」)、`{definition_of_done}`(见「[完成定义](review-and-merge.zh-CN.md#完成定义definition-of-done)」)、`{commit_instructions}`(`worktree` 模式下展开为报告前的步骤,`shared`/`per-item` 模式下为空)、`{steps_instructions}`(怎样报告工作的步骤,见「[Agent 做到了第几步](#agent-做到了第几步)」),以及 `{report_instructions}`(报告完工或受阻的命令,见「[完工报告](review-and-merge.zh-CN.md#完工报告completion-report)」;还有怎样[等一条命令](#item-test))。`worktree` 模式下的自定义简报若省略 `{commit_instructions}`,仍会自动追加这些步骤,避免 finalize 合并漏掉未提交的改动;任何简报省略 `{earlier_work}`、`{rework_reasons}`、`{steps_instructions}` 或 `{report_instructions}` 时都会自动追加。未设置的字段渲染为 `(none)`。两者都未配置时使用内置模板。
 
-报告前的步骤是提交工作。完成定义里有带 `check` 的条目时,还会让每个工作项只完整跑一遍校验:Agent 改的过程中只运行和改动有关的测试;然后提交;配置了[收尾 Agent](review-and-merge.zh-CN.md#接受与合并) 时合入一次[基础分支](#基础分支);再运行一次 [`item check`](review-and-merge.zh-CN.md#item-check),通过后马上报告。返工消息里也有这些步骤。
+报告前的步骤是提交工作。完成定义里有带 `check` 的条目时,还会让每个工作项只完整跑一遍校验:Agent 改的过程中只运行和改动有关的测试;然后提交;配置了[收尾 Agent](review-and-merge.zh-CN.md#接受与合并) 时合入一次[基础分支](#基础分支);再运行一次 [`item check`](review-and-merge.zh-CN.md#item-check),通过后马上报告。没有这样的条目时,以及在 `shared` 和 `per-item` 模式下,内置模板只要求运行相关测试。返工消息里说的也一样。
 
 <a id="merge-once"></a>校验通过时,基础分支常常又有了新提交。Agent 不会因此再合并、再校验:那样全部校验要重跑一遍,而收尾 Agent 本来就会合入最新的基础分支并测试。代价是,和这些新提交的冲突要到合并时才会出现。解决方式显然时由收尾 Agent 解决,否则工作项[退回给它的 Agent](review-and-merge.zh-CN.md#unmerged)。
 
@@ -352,7 +352,7 @@ Agent 可能在后台启动了一个服务或一条很久才结束的命令,然�
 
 ## Agent 技能
 
-`skills/herdr-scrum/` 是一个可移植的 [Agent Skill][agent-skills],教编码 Agent 通过 CLI 操作看板:读取活跃冲刺、创建并认领工作项、[把需求拆成工作项](#让-agent-拆分工作)、报告阻塞、把完成的工作移到 Review,以及生成站会报告。它遵循与看板相同的规则——最重要的是,**Done 默认是人的决定**,除非看板启用 `review.auto_done`;独立审核 Agent 只回写结论,从不自己把工作项移到 Done。
+`skills/herdr-scrum/` 是一个可移植的 [Agent Skill][agent-skills],教编码 Agent 通过 CLI 操作看板:读取活跃冲刺、创建并认领工作项、[把需求拆成工作项](#让-agent-拆分工作)、报告阻塞、把完成的工作移到 Review,以及生成站会报告。它遵循与看板相同的规则——最重要的是,**Done 默认是人的决定**,除非看板启用 `review.auto_done`;独立审核 Agent 只回写结论,从不自己把工作项移到 Done。审核 Agent 和收尾 Agent 要做什么,写在它们收到的任务简报里,技能只指向那里。
 
 用 [`skills` CLI][skills-cli] 安装它。该 CLI 会索引包含 `skills/<name>/SKILL.md` 的公开仓库,检测已安装的 Agent,并把技能链接到它们的目录中:
 

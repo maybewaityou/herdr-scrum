@@ -1232,10 +1232,9 @@ fn how_to_prepare_ahead(
   git -C {path} merge -m {message} {commit}\n\
 即使显示 Already up to date 也要测试。只在这个目录里操作：不要改动 {own} 和 {source}，\
 也不要检出、移动 `{branch}` 或 `{base}`，或者在它们上面提交：{first} 合并以前，它的提交不能进入这个工作项的分支。\n\
-测试通过后运行 finish 命令。如果 {first} 还在合并，它只记录这一项已经准备好：{first} 合并后，这一项会自动合并，不再测试。\
-如果 {first} 那时已经合并，它就把这一项合并到 `{base}`。\n\
 如果 {first} 最后没有合并，或者 `{base}` 有了别的提交，你准备的结果就作废：你的标签页会被关闭，这一项之后照常合并。\
-这不算这一项失败，你什么都不用做。你记录的失败也只在 {first} 合并以后才算数。\n\
+这不算这一项失败，你什么都不用做。如果命令说这一项不再提前准备了（not prepared ahead any more），也到此为止。\
+你记录的失败也只在 {first} 合并以后才算数。\n\
 如果 finish 要求重试，说明什么都没有改动：按它的提示处理，再运行 finish。其他错误都已记录，到此为止即可。"
         )
     } else {
@@ -1249,13 +1248,10 @@ there what `{base}` will be with {first}, which is commit {commit}, then run the
 Test even if it says Already up to date. Work only in that checkout: leave {own} and {source} \
 alone, and do not check out, move or commit to `{branch}` or `{base}`. As long as {first} is not \
 merged, its commits must not get onto the branch of this item.\n\
-Once your tests have passed, run the finish command. If {first} is still being merged, that only \
-records that this item is ready: it is merged by itself right after {first}, without another test. \
-If {first} is merged by then, the command merges this item into `{base}`.\n\
 If {first} is not merged after all, or `{base}` gets other commits, what you have prepared does not \
 count: your tab is closed, and this item is merged in the ordinary way later. That is no failure of \
-this item, and you do not have to do anything. A failure that you record only counts once {first} is \
-merged, too.\n\
+this item, and you do not have to do anything. If a command says that the item is not prepared ahead \
+any more, stop there as well. A failure that you record only counts once {first} is merged, too.\n\
 If finish asks you to retry, nothing has changed: do what it says, then run finish again. Any other \
 error is already recorded, so stop there."
         )
@@ -1289,6 +1285,37 @@ pub(super) fn own_command() -> String {
 
 pub fn shell_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
+}
+
+/// The one place of the brief that says it. `ahead` is set if the item is Prepared Ahead.
+fn what_finish_does(merges: bool, ahead: Option<&MergeAhead>, language: &AgentLanguage) -> String {
+    let steps = match (language.is_chinese(), merges) {
+        (true, true) => {
+            "合并到基础分支、移除 Git worktree、把工作项移到 Done、删除已合并的工作项分支，\
+最后关闭实现工作区/标签页/Agent。"
+        }
+        (true, false) => "把工作项移到 Done，最后关闭实现工作区/标签页/Agent。",
+        (false, true) => {
+            "merges into the Base Branch, removes the Git worktree, moves the item to Done, \
+deletes the item's merged branch, and closes the implementation workspace/tab/agent last."
+        }
+        (false, false) => {
+            "moves the item to Done and closes the implementation workspace/tab/agent last."
+        }
+    };
+    match (language.is_chinese(), ahead.map(|ahead| &ahead.after)) {
+        (true, None) => format!("finish 命令会{steps}"),
+        (false, None) => format!("The finish command {steps}"),
+        (true, Some(first)) => format!(
+            "如果 {first} 还在合并，finish 命令只记录这一项已经准备好：{first} 合并后，这一项会自动合并，不再测试。\
+如果 {first} 那时已经合并，finish 命令会{steps}"
+        ),
+        (false, Some(first)) => format!(
+            "If {first} is still being merged, the finish command only records that this item is \
+ready: it is merged by itself right after {first}, without another test. If {first} is merged by \
+then, the finish command {steps}"
+        ),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1352,69 +1379,70 @@ If HEAD is still the commit above, you merge exactly what was checked: do not te
 finish right away. If it is not, there are new commits: run the tests in that checkout first. "
                 ),
             };
-            let finish = match (language.is_chinese(), checked.is_some()) {
-                (true, false) => "测试通过后，finish 命令",
-                (true, true) => "finish 命令",
-                (false, false) => "Once your tests have passed, the finish command",
-                (false, true) => "The finish command",
-            };
             if language.is_chinese() {
                 format!(
                     "该工作项的改动在分支 `{branch}` 上，检出目录是 {worktree}，要合并到的基础分支是 `{base}`。\n\
-{steps}只在这个目录里操作：不要检出、合并到或移动 `{base}`，也不要改动 {source}。\
-{finish}会把 `{branch}` 合并到 `{base}`。\n\
+{steps}只在这个目录里操作：不要检出、合并到或移动 `{base}`，也不要改动 {source}。\n\
 如果 finish 要求重试（通常是因为 `{base}` 在此期间有了新提交），说明什么都没有改动：按它的提示重新合并和测试，再运行 finish。其他错误都已记录为失败，到此为止即可。"
                 )
             } else {
                 format!(
                     "The item's work is on branch `{branch}`, checked out in {worktree}. Its Base Branch is `{base}`.\n\
 {steps}Work only in that checkout: do not check out, merge into or \
-move `{base}`, and leave {source} alone. {finish} merges `{branch}` \
-into `{base}`.\n\
+move `{base}`, and leave {source} alone.\n\
 If finish asks you to retry, usually because `{base}` has new commits by now, nothing has changed: merge \
 and test again as it says, then run finish again. Any other error is already recorded as a failure, so stop there."
                 )
             }
         }
-        _ if language.is_chinese() => "没有可合并的关联 worktree 分支。请验证结果后继续；\
-finish 命令只会关闭实现工作区/标签页/Agent。"
-            .to_string(),
-        _ => "There is no linked worktree branch to merge. Verify the result and continue; \
-the finish command only closes the implementation workspace/tab/agent."
+        _ if language.is_chinese() => {
+            "没有可合并的关联 worktree 分支。请验证结果后继续。".to_string()
+        }
+        _ => "There is no linked worktree branch to merge. Verify the result and continue."
             .to_string(),
     };
 
-    let (accepted, only_merge) = match (language.is_chinese(), approved) {
-        (true, None) => ("人工已从 Review 接受了该工作项".to_string(), ""),
-        (false, None) => ("A human accepted this item from Review".to_string(), ""),
-        (true, Some(review)) => (
-            match &review.commit {
-                Some(commit) => format!(
-                    "Reviewer 通过了提交 {}，自动审核（Automatic Review）随即接受了该工作项，没有人看过",
-                    short_commit(commit)
-                ),
-                None => {
-                    "Reviewer 通过后，自动审核（Automatic Review）随即接受了该工作项，没有人看过"
-                        .to_string()
-                }
-            },
-            "- 除了合入基础分支的合并提交，不要提交任何改动：finish 会拒绝没有审核过的提交。\
-如果必须改代码测试才能通过，就记录失败。\n",
-        ),
-        (false, Some(review)) => (
-            match &review.commit {
-                Some(commit) => format!(
-                    "Automatic Review accepted this item without a human once a Reviewer had \
-approved commit {}",
-                    short_commit(commit)
-                ),
-                None => "Automatic Review accepted this item without a human once a Reviewer had \
+    let accepted = match (language.is_chinese(), approved) {
+        (true, None) => "人工已从 Review 接受了该工作项".to_string(),
+        (false, None) => "A human accepted this item from Review".to_string(),
+        (true, Some(review)) => match &review.commit {
+            Some(commit) => format!(
+                "Reviewer 通过了提交 {}，自动审核（Automatic Review）随即接受了该工作项，没有人看过",
+                short_commit(commit)
+            ),
+            None => "Reviewer 通过后，自动审核（Automatic Review）随即接受了该工作项，没有人看过"
+                .to_string(),
+        },
+        (false, Some(review)) => match &review.commit {
+            Some(commit) => format!(
+                "Automatic Review accepted this item without a human once a Reviewer had approved \
+commit {}",
+                short_commit(commit)
+            ),
+            None => "Automatic Review accepted this item without a human once a Reviewer had \
 approved it"
-                    .to_string(),
-            },
+                .to_string(),
+        },
+    };
+    // What to do if the code has to change is said with `--needs-rework`, if there is that.
+    let needs_rework = approved.is_some() && returns_unmerged;
+    let only_merge = match (language.is_chinese(), approved.is_some(), needs_rework) {
+        (_, false, _) => "",
+        (true, true, true) => {
+            "- 除了合入基础分支的合并提交，不要提交任何改动：finish 会拒绝没有审核过的提交。\n"
+        }
+        (true, true, false) => {
+            "- 除了合入基础分支的合并提交，不要提交任何改动：finish 会拒绝没有审核过的提交。\
+如果必须改代码测试才能通过，就记录失败。\n"
+        }
+        (false, true, true) => {
             "- Commit nothing but the merge of the Base Branch: finish refuses commits that no \
-Reviewer has seen. If the tests only pass with a change to the code, record the failure.\n",
-        ),
+Reviewer has seen.\n"
+        }
+        (false, true, false) => {
+            "- Commit nothing but the merge of the Base Branch: finish refuses commits that no \
+Reviewer has seen. If the tests only pass with a change to the code, record the failure.\n"
+        }
     };
 
     let run_tests = match (language.is_chinese(), checked.is_some()) {
@@ -1458,10 +1486,7 @@ not see your checkout. Make this command your last step",
             ahead.after
         ),
     };
-    let on_failure = match (
-        language.is_chinese(),
-        approved.is_some() && returns_unmerged,
-    ) {
+    let on_failure = match (language.is_chinese(), needs_rework) {
         (true, false) => format!(
             "如果合并或测试失败，让工作项留在 Review 并记录原因：\n  \
 {fail} --note \"...\" --token {token}"
@@ -1494,6 +1519,8 @@ the item in Review and record why:\n  \
         ),
     };
 
+    let what_finish_does = what_finish_does(target.branch.is_some(), ahead, language);
+
     let mut prompt = if language.is_chinese() {
         format!(
             "完成 Scrum 工作项 {key}：{title}\n\n\
@@ -1517,8 +1544,10 @@ the item in Review and record why:\n  \
 成功时，照抄以下命令记录完成：\n\
   {scrum} --board {board} item finalize finish {key} --note \"...\" --token {token}\n\n\
 {on_failure}\n\n\
-finish 命令会合并到基础分支、移除 Git worktree、把工作项移到 Done、删除已合并的工作项分支，最后关闭实现工作区/标签页/Agent。\
-如果你就运行在那个工作区里，你会随它一起结束：把 finish 作为最后一步，要交代的都写进 --note。",
+{what_finish_does}\
+如果你就运行在那个工作区里，你会随它一起结束：把 finish 作为最后一步，要交代的都写进 --note。\n\n\
+运行 finish 或 fail 之前不要停下，除非有问题要问人；得到答复后接着做，这两条命令仍然有效。\
+如果命令说没有待处理的合并（no pending finalize），或者 token 不符，说明人已经接着处理了：到此为止，也不要再合并。",
             title = item.title,
             kind = item.kind,
             priority = item.priority,
@@ -1555,10 +1584,11 @@ undo it with `git merge --abort` and record the failure.\n\
 On success, record completion with this exact command:\n\
   {scrum} --board {board} item finalize finish {key} --note \"...\" --token {token}\n\n\
 {on_failure}\n\n\
-The finish command merges into the Base Branch, removes the Git worktree, moves the item to Done, \
-deletes the item's merged branch, and closes the implementation workspace/tab/agent last. If you run \
-in that workspace, you are closed with it: make finish your last step and put everything worth \
-keeping in `--note`.",
+{what_finish_does} If you run in that workspace, you are closed with it: make finish your last step \
+and put everything worth keeping in `--note`.\n\n\
+Do not stop before you have run finish or fail, unless you have a question for the human. Go on after \
+the answer: both commands still work. If a command says that there is no pending finalize or that the \
+token does not match, a human went on without you: stop there, and do not merge anything.",
             title = item.title,
             kind = item.kind,
             priority = item.priority,
@@ -1676,8 +1706,9 @@ pub(super) fn git(repo: &Path, args: &[&str]) -> anyhow::Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::AheadState;
+    use crate::domain::{AheadState, AutoReviewStep};
     use crate::service::bundle::tests::identify;
+    use crate::service::moves::tests::new_item;
 
     /// A repository on `main`, and a worktree with one commit for each branch.
     fn repository(branches: &[&str]) -> (tempfile::TempDir, PathBuf) {
@@ -1844,10 +1875,9 @@ mod tests {
         assert!(repo.join("one").exists());
     }
 
-    /// An agent that got only half of it could touch the branch of the item.
-    #[test]
-    fn a_finalizer_that_prepares_is_told_the_same_in_both_languages() {
-        let ahead = MergeAhead {
+    /// S-2, which is Prepared Ahead on top of S-1.
+    fn ahead() -> MergeAhead {
+        MergeAhead {
             id: 7,
             item_id: 2,
             finalize_id: 2,
@@ -1867,7 +1897,167 @@ mod tests {
             note: None,
             needs_rework: false,
             start_tab_id: None,
+        }
+    }
+
+    /// The brief of S-1 on its own branch, or without one.
+    fn brief(
+        on_branch: bool,
+        ahead: Option<&MergeAhead>,
+        checked: Option<&str>,
+        approved: Option<&AutoReview>,
+        returns_unmerged: bool,
+        language: &AgentLanguage,
+    ) -> String {
+        let mut store = Store::open_in_memory().expect("store");
+        let board = store.get_or_create_board("demo", "Demo", None);
+        let board = board.expect("board");
+        let item = store.create_item(board.id, &new_item("work"), None);
+        let target = FinalizeTarget {
+            repo: "/work/repo".into(),
+            source: "/work/repo".into(),
+            worktree: on_branch.then(|| WorktreeEntry {
+                path: "/work/s-1".to_string(),
+                ..WorktreeEntry::default()
+            }),
+            branch: on_branch.then(|| "scrum/demo/s-1".to_string()),
+            base_ref: on_branch.then(|| "main".to_string()),
         };
+        build_finalize_prompt(
+            &board,
+            &item.expect("item"),
+            &target,
+            ahead,
+            checked,
+            "secret",
+            approved,
+            returns_unmerged,
+            language,
+        )
+    }
+
+    /// Rules that are in the brief twice sooner or later say two different things.
+    #[test]
+    fn the_brief_has_each_rule_once_however_the_item_is_merged() {
+        for (language, rules, only_ahead, repeated) in [
+            (
+                AgentLanguage::English,
+                [
+                    "run finish unless they pass.",
+                    "merges into the Base Branch, removes the Git worktree, moves the item to Done",
+                    "Go on within a minute after it has ended.",
+                    "Do not stop before you have run finish or fail, unless you have a question",
+                    "no pending finalize or that the token does not match",
+                    "do not merge anything.",
+                    "Merge locally only. Do not push,",
+                    "Never print or share the token;",
+                ],
+                [
+                    "not prepared ahead any more, stop there",
+                    "only records that this item is ready",
+                ],
+                "Once your tests have passed",
+            ),
+            (
+                AgentLanguage::Chinese,
+                [
+                    "没有通过就不要运行 finish。",
+                    "合并到基础分支、移除 Git worktree、把工作项移到 Done",
+                    "它结束后，你要在一分钟内继续。",
+                    "运行 finish 或 fail 之前不要停下，除非有问题要问人",
+                    "没有待处理的合并（no pending finalize），或者 token 不符",
+                    "也不要再合并。",
+                    "只在本地合并。不要推送、",
+                    "绝不要打印或分享 token；",
+                ],
+                [
+                    "不再提前准备了（not prepared ahead any more），也到此为止",
+                    "只记录这一项已经准备好",
+                ],
+                "测试通过后",
+            ),
+        ] {
+            let ahead = ahead();
+            for (ahead, checked) in [(None, None), (None, Some("abc123")), (Some(&ahead), None)] {
+                let brief = brief(true, ahead, checked, None, false, &language);
+                let count = |part: &str| brief.matches(part).count();
+                for rule in rules {
+                    assert_eq!(count(rule), 1, "{rule}: {brief}");
+                }
+                for rule in only_ahead {
+                    assert_eq!(count(rule), usize::from(ahead.is_some()), "{rule}: {brief}");
+                }
+                assert_eq!(count(repeated), 0, "{brief}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_brief_says_once_what_to_do_if_the_code_has_to_change() {
+        let approved = AutoReview {
+            id: 1,
+            item_id: 1,
+            step: AutoReviewStep::Accepting,
+            requested_at: String::new(),
+            commit: Some("abc123".to_string()),
+            review_id: None,
+            reason: None,
+            stop_cause: None,
+            note: None,
+            opened_at: None,
+            workspace_id: None,
+            tab_id: None,
+        };
+        for (language, only_merge, record) in [
+            (
+                AgentLanguage::English,
+                "Commit nothing but the merge of the Base Branch",
+                "If the tests only pass with a change to the code, record the failure.",
+            ),
+            (
+                AgentLanguage::Chinese,
+                "除了合入基础分支的合并提交，不要提交任何改动",
+                "如果必须改代码测试才能通过，就记录失败。",
+            ),
+        ] {
+            for (approved, returns_unmerged, wanted) in [
+                (None, false, [false, false, false]),
+                (None, true, [false, false, false]),
+                (Some(&approved), false, [true, true, false]),
+                (Some(&approved), true, [true, false, true]),
+            ] {
+                let brief = brief(true, None, None, approved, returns_unmerged, &language);
+                let has =
+                    [only_merge, record, "--needs-rework --note"].map(|part| brief.contains(part));
+                assert_eq!(has, wanted, "{brief}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_brief_of_an_item_without_a_branch_does_not_say_that_finish_merges() {
+        for (language, merges, closes) in [
+            (
+                AgentLanguage::English,
+                "merges into",
+                "moves the item to Done and closes the implementation",
+            ),
+            (
+                AgentLanguage::Chinese,
+                "合并到基础分支",
+                "把工作项移到 Done，最后关闭实现",
+            ),
+        ] {
+            let brief = brief(false, None, None, None, false, &language);
+            assert!(!brief.contains(merges), "{brief}");
+            assert_eq!(brief.matches(closes).count(), 1, "{brief}");
+        }
+    }
+
+    /// An agent that got only half of it could touch the branch of the item.
+    #[test]
+    fn a_finalizer_that_prepares_is_told_the_same_in_both_languages() {
+        let ahead = ahead();
         let step = format!(
             "\ngit -C {} merge -m 'Merge S-1 into s-2' def456\n",
             shell_quote(&ahead.checkout)

@@ -15,9 +15,32 @@ pub(super) struct Finish<'a> {
     pub is_merged_first: bool,
 }
 
+/// What [`Finish`] comes to. The rest of what the agent is told goes by it, so that it does not
+/// say again what is in here.
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct FinishSteps {
+    /// Each one or more lines that begin with a dash.
+    pub steps: Vec<String>,
+    /// Whether one of them runs all checks with `item check`.
+    pub has_item_check: bool,
+    /// See [`Finish::is_merged_first`].
+    pub is_merged_first: bool,
+}
+
+impl FinishSteps {
+    /// The line that asks for tests, or nothing if something else does: [`FEW_TESTS`], or what
+    /// the Rework says about the merge.
+    pub fn run_tests(&self, language: &AgentLanguage) -> &'static str {
+        match language.is_chinese() {
+            _ if self.has_item_check || self.is_merged_first => "",
+            true => RUN_TESTS_ZH,
+            false => RUN_TESTS,
+        }
+    }
+}
+
 impl Finish<'_> {
-    /// The steps, each one or more lines that begin with a dash. `scrum` is the command
-    /// that runs this build, see `own_command`.
+    /// The steps. `scrum` is the command that runs this build, see `own_command`.
     ///
     /// Only `worktree` mode has any. There the reviewer diff and the finalize merge read
     /// the item's branch, so uncommitted work is invisible to both. `shared` and
@@ -36,14 +59,21 @@ impl Finish<'_> {
         board_slug: &str,
         key: &str,
         language: &AgentLanguage,
-    ) -> Vec<String> {
-        if self.mode != WorkspaceMode::Worktree {
-            return Vec::new();
+    ) -> FinishSteps {
+        let is_worktree = self.mode == WorkspaceMode::Worktree;
+        let has_item_check = is_worktree && self.dod.iter().any(|entry| entry.check().is_some());
+        let finish = |steps| FinishSteps {
+            steps,
+            has_item_check,
+            is_merged_first: self.is_merged_first,
+        };
+        if !is_worktree {
+            return finish(Vec::new());
         }
         let zh = language.is_chinese();
         let commit = if zh { COMMIT_ZH } else { COMMIT }.to_string();
-        if self.dod.iter().all(|entry| entry.check().is_none()) {
-            return vec![commit];
+        if !has_item_check {
+            return finish(vec![commit]);
         }
         let check = format!("{scrum} --board {board_slug} item check {key}");
         let mut steps = vec![
@@ -57,7 +87,7 @@ impl Finish<'_> {
             check.push_str(&no_second_merge(base, zh));
         }
         steps.push(check);
-        steps
+        finish(steps)
     }
 }
 
@@ -66,6 +96,10 @@ const COMMIT: &str = "\
 
 const COMMIT_ZH: &str = "\
 - 用清晰的提交信息把已完成的工作提交到该工作项的分支上；审核与终结合并基于提交而非工作区。只暂存属于该工作项的文件。\n";
+
+const RUN_TESTS: &str = "- Run the relevant tests.\n";
+
+const RUN_TESTS_ZH: &str = "- 运行相关测试。\n";
 
 const FEW_TESTS: &str = "\
 - While you work, run only the tests that have to do with your changes. All checks of the Definition of Done run together once, at the end.\n";
@@ -77,12 +111,12 @@ fn merge_step(base: &str, zh: bool) -> String {
     if zh {
         format!(
             "\
-- 提交之后、校验之前，在工作项的检出目录里运行一次 `git merge {base}`，把基础分支合入工作项的分支，这样校验的是合在一起的代码。有冲突就解决并提交，保留双方改动的意图；不要变基。次序是：提交 → 合并一次 → 校验 → 马上报告。\n"
+- 提交之后、校验之前，在工作项的检出目录里运行一次 `git merge {base}`，把基础分支合入工作项的分支，这样校验的是合在一起的代码。有冲突就解决并提交，保留双方改动的意图；不要变基。\n"
         )
     } else {
         format!(
             "\
-- After the commit and before the checks, run `git merge {base}` once in the item's checkout. It brings the Base Branch into the item's branch, so that the checks run on both together. Resolve conflicts so that both sides keep doing what they were meant to, and commit the result; do not rebase. The order is: commit, merge once, check, report right away.\n"
+- After the commit and before the checks, run `git merge {base}` once in the item's checkout. It brings the Base Branch into the item's branch, so that the checks run on both together. Resolve conflicts so that both sides keep doing what they were meant to, and commit the result; do not rebase.\n"
         )
     }
 }
@@ -93,7 +127,7 @@ fn check_step(command: &str, zh: bool) -> String {
             "\
 - 全部提交之后，运行一次下面的命令，代替自己逐条运行完成定义的校验命令：\n  \
 {command}\n  \
-它可能要几分钟，有时还要先排队等这台电脑上的其他校验：给它足够的时间（例如调高工具的超时），等它结束，中途不要停下，否则会丢掉排队的位置。有一条没通过就会停下，后面的不运行。没通过就修好、提交，再运行一次；通过后直接报告完工。结果对应到这个提交，看板不会在同一个提交上再跑一遍。\n"
+它可能要几分钟，有时还要先排队等这台电脑上的其他校验：给它足够的时间（例如调高工具的超时），等它结束，中途不要停下，否则会丢掉排队的位置。有一条没通过就会停下，后面的不运行。没通过就修好、提交，再运行一次。通过后马上报告：结果对应到这个提交，看板不会在同一个提交上再跑一遍。\n"
         )
     } else {
         format!(
@@ -105,26 +139,64 @@ It can take several minutes, and sometimes it first waits for other checks on th
     }
 }
 
-/// What [`check_step`] says in addition if the agent has merged `base` before the checks.
+/// What [`check_step`] says in addition if the agent has merged `base` before the checks. What to
+/// do when one fails or all have passed is said there, and not again.
 fn no_second_merge(base: &str, zh: bool) -> String {
     if zh {
         format!(
             "  \
-没通过时，修好、提交以后直接再运行，不用再合并 `{base}`。只有两种情况再合并一次：失败的原因在 `{base}` 上已经修好，或者工作项写明要等另一项的内容。\n  \
-通过后马上报告。即使 `{base}` 这期间又有了新提交，也不要再合并、再校验：以后合并这个工作项时，本来就会合入最新的提交并测试，有冲突也在那时处理。\n"
+不用第二次合并 `{base}`，没通过时也一样。只有两种情况再合并一次：失败的原因在 `{base}` 上已经修好，或者工作项写明要等另一项的内容。\n  \
+通过后，即使 `{base}` 这期间又有了新提交，也不要再合并、再校验：以后合并这个工作项时，本来就会合入最新的提交并测试，有冲突也在那时处理。\n"
         )
     } else {
         format!(
             "  \
-After a failed check, do not merge `{base}` again: fix it, commit and run the command. Merge once more in two cases only: the cause is already fixed on `{base}`, or the item says that it waits for what another item brings.\n  \
-Once all have passed, do not merge and check again, even if `{base}` has new commits by then: when the item is merged later on, the newest commits are brought in and tested anyway, and conflicts are dealt with then.\n"
+Do not merge `{base}` a second time, not even after a failed check. Merge once more in two cases only: the cause is already fixed on `{base}`, or the item says that it waits for what another item brings.\n  \
+Once they have passed, do not merge and check again, even if `{base}` has new commits by then: when the item is merged later on, the newest commits are brought in and tested anyway, and conflicts are dealt with then.\n"
         )
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
+
+    /// Checks what an agent is told in its brief or after a Rework: nothing of this twice, and
+    /// what belongs to `item check` only if it is to run that.
+    pub fn assert_said_once(told: &str, has_item_check: bool) {
+        let count = |parts: &[&str]| -> usize {
+            let times = parts.iter().map(|part| told.matches(part).count());
+            times.sum()
+        };
+        // At the start of a sentence or inside one.
+        let tests = [
+            "un the relevant tests",
+            "un only the tests",
+            "un the tests",
+            "运行相关测试",
+            "运行和改动有关的测试",
+            "运行测试",
+        ];
+        assert_eq!(count(&tests), 1, "{told}");
+        let after_the_checks: [&[&str]; 3] = [
+            &["item check S-"],
+            &["fix that, commit", "修好、提交"],
+            &["report right away", "马上报告"],
+        ];
+        for parts in after_the_checks {
+            let times = usize::from(has_item_check);
+            assert_eq!(count(parts), times, "{parts:?} in {told}");
+        }
+        for gone in [
+            "直接报告完工",
+            "Implement the item in this repository",
+            "在本仓库中实现该工作项",
+            "a human will review",
+            "由人工审核",
+        ] {
+            assert!(!told.contains(gone), "{gone} in {told}");
+        }
+    }
 
     const LANGUAGES: [AgentLanguage; 2] = [AgentLanguage::English, AgentLanguage::Chinese];
 
@@ -136,7 +208,7 @@ mod tests {
     }
 
     fn steps(finish: &Finish<'_>, language: &AgentLanguage) -> Vec<String> {
-        let steps = finish.steps("'/opt/scrum'", "demo", "S-12", language);
+        let steps = finish.steps("'/opt/scrum'", "demo", "S-12", language).steps;
         for step in &steps {
             assert!(step.starts_with("- ") && step.ends_with('\n'), "{step}");
         }
@@ -194,10 +266,12 @@ mod tests {
                 [
                     "Commit the completed work",
                     "before the checks, run `git merge release` once",
-                    "The order is: commit, merge once, check, report right away.",
+                    "Once everything is committed, run this command once",
                     "item check S-12",
                     "It stops at the first check that fails, and the checks after it do not run.",
-                    "After a failed check, do not merge `release` again: fix it, commit and run",
+                    "If a check fails, fix that, commit and run the command again.",
+                    "Once all have passed, report right away",
+                    "Do not merge `release` a second time, not even after a failed check.",
                     "Merge once more in two cases only",
                     "already fixed on `release`",
                     "waits for what another item brings",
@@ -210,10 +284,12 @@ mod tests {
                 [
                     "把已完成的工作提交到",
                     "校验之前，在工作项的检出目录里运行一次 `git merge release`",
-                    "次序是：提交 → 合并一次 → 校验 → 马上报告。",
+                    "全部提交之后，运行一次下面的命令",
                     "item check S-12",
                     "有一条没通过就会停下，后面的不运行。",
-                    "没通过时，修好、提交以后直接再运行，不用再合并 `release`",
+                    "没通过就修好、提交，再运行一次。",
+                    "通过后马上报告",
+                    "不用第二次合并 `release`，没通过时也一样",
                     "只有两种情况再合并一次",
                     "在 `release` 上已经修好",
                     "要等另一项的内容",
@@ -230,6 +306,7 @@ mod tests {
                 rest = &rest[at + part.len()..];
             }
             assert_eq!(text.matches("`git merge ").count(), 1, "{text}");
+            assert_said_once(text, true);
         }
     }
 

@@ -46,7 +46,8 @@ herdr-scrum item show S-12 --json
   `difficulty` if somebody has set it, a `dispatch` if it is at another machine, and
   `steps` (`{"done": 2, "total": 5}`) if its agent has said how far it is.
 - `item show --json` returns `{ "item": ..., "events": [...] }`; events carry
-  block/unblock notes and the full status history.
+  block/unblock notes and the full status history. For an item in Review, `stages` says how far
+  it is. `arrived_report` says whether its report from another machine still waits, and why.
 - `sprint current --json` returns `{ "sprint": ..., "items": [...],
   "last_sprint": ... }`, with the items as in `item list --json`. `sprint` is `null` when no
   sprint is active.
@@ -67,35 +68,33 @@ says how each board stands: the active `sprint` with its `progress` and `days_le
   `--board <slug>`.
 - If `default_board` is configured, it wins when `--board` is omitted.
 
+If `boards --json` has `joined` for a board, it is the board of another machine:
+
+- Commands that change something fail with `board X can only be changed on its main machine NAME`.
+  Tell the user; do not run `boards leave` or use another board to get around it.
+- Commands that only read get the newest copy first and work as always. Their `note:` on stderr
+  says `up to date`, or `only as of` with the reason in a `warning:`; then say so if you report
+  what they show.
+- If you were started there on an item of that board, the commands of your brief work in your
+  worktree as always.
+- The Base Branch there follows the main machine by itself. If it does not, `hub follow` says
+  why. Leave it to the user to commit, discard or reset something for that.
+
 ## Rules
 
-1. **Done belongs to the human.** Finish work by moving it to `review`, never
-   `done`. Move to `done` only when the user explicitly says they verified or
-   accepted the item. The state machine rejects `in-progress → done`. Where the
-   board has `review.auto_done`, it accepts by itself what a Reviewer has approved;
-   you still do not.
-   The one exception is the **reviewer role**: if your brief says you are the
-   independent reviewer, record a verdict with `item review finish` using the
-   token from that brief. Do not move the item to `done` yourself, even if the
-   board enables `review.auto_done`: the board then accepts what you approve.
-   The **finalizer role** is similar: merge and test only as instructed by its
-   brief, then call `item finalize finish` (or `item finalize fail`). Never move
-   the item to `done` directly.
-2. **Do not run `item start`.** It creates a Herdr tab and starts another
-   coding agent for the item; you are already that agent. Claim work with
-   `item move ... in-progress`. The same applies to `item review start`,
-   `item finalize start` and `item rework`: they spawn or instruct another agent,
-   so run them only when the user explicitly asks. If the user asks you to start several items, pass all
-   keys to one `item start S-1 S-2`; the agents start in parallel. `--queue` has those that
-   cannot start yet start by themselves later. It is as much the user's decision: never queue
-   an item, or take one out with `item unqueue`, on your own. An item whose `queued_start` in
-   `item list --json`, `sprint current --json` or `item show --json` is not `null` is spoken
-   for, so do not claim it; `item list --ready` leaves such items out. The same goes for an
-   item with a `machine` other than this computer: it is to be done there, and `item start`
-   would start an agent there. If a command
-   says that the new agent is Waiting for Approval, tell the user and wait: only they
-   may answer it, for example whether to trust a repository.
-3. **Respect the state machine.** Legal moves:
+1. **Done belongs to the human.** Finish your work by moving the item to `review`, never to
+   `done`. They accept it from there, or the board does by itself after a Reviewer's approval
+   if it has `review.auto_done`. Move an item to `done` only when the user explicitly says that
+   they have verified or accepted it. If your brief makes you the **reviewer** or the
+   **finalizer** of an item, end with the command that it gives for that, `item review finish`
+   or `item finalize finish` (or `fail`), and do not move the item to `done` either.
+2. **The user's decisions wait for their request.** Run the commands in
+   [the table below](#only-when-the-user-asks) only when they ask for it.
+3. **Claim only what `item list --ready --json` lists.** Every other Ready item waits for one
+   that it depends on, or is spoken for: one with a `queued_start` starts by itself, and one
+   with a `dispatch`, or with a `machine` other than this computer, is done there. Do not claim
+   such an item, start it again or take it elsewhere.
+4. **Respect the state machine.** Legal moves:
    - `backlog → ready`, `ready → in-progress`
    - `in-progress → review`, `review → done`
    - `in-progress ↔ blocked`, `review ↔ blocked`
@@ -106,86 +105,58 @@ says how each board stands: the active `sprint` with its `progress` and `days_le
    - `cancelled → backlog` (reopen)
 
    A backlog item must reach `ready` before `in-progress`.
-4. **Blockers go through `item block`.** It records `--reason` in the item's
+5. **Blockers go through `item block`.** It records `--reason` in the item's
    event history. Clear it with `item unblock --note`. Do not use
    `item move ... blocked`, which records no reason.
-5. **Never start, schedule, edit or close a sprint on your own.** These are
-   human decisions. Read the active sprint freely; run `sprint start`,
-   `sprint schedule`, `sprint edit`, `sprint close`, or `plan` without
-   `--dry-run` only when the user explicitly asks. Always show a
-   `plan --dry-run` preview before creating anything.
 6. **Search before creating.** List items and compare titles; do not file
    duplicates.
-7. **Stay non-interactive.** Never run the `board` TUI, `item start`, or an
-   `item edit` without flags (it opens `$EDITOR` and hangs).
+7. **Stay non-interactive.** Never run the `board` TUI, or an `item edit` without flags (it
+   opens `$EDITOR` and hangs).
 8. **Check the exit status.** JSON goes to stdout only; errors go to stderr
    prefixed with `Error:`. Report failures instead of guessing. Cutting the
    output off, as with `| head`, does not stop a command, but the pipe hides its
    exit status. Look at the result instead of running the command again.
-9. **Do not hand-edit links or drive other agents.** `item link`,
-   `item unlink`, and `item prompt` are for the human and the Herdr workflow;
-   leave them alone unless the user explicitly asks you to relay a message. If
-   `item prompt` answers `sent to MACHINE`, the agent gets it there later; do not
-   send it again.
-   `item focus` switches what the user sees in Herdr; run it only when asked to.
-10. **Respect dependencies.** `item move ... in-progress` fails while a blocker
-    is open. Pick work with `item list --ready --json`. Do not pass `--force`
-    unless the user explicitly asks.
-11. **Keep the hierarchy sane.** Use `--parent` / `--clear-parent` only when
-    the user asks; the CLI rejects self-parenting and cycles.
-12. **Cross-board transfers are human decisions.** Do not run
-    `item transfer` unless the user asks; a move archives the source item.
-13. **Archiving is a human decision.** Do not run `item archive`,
-    `item unarchive`, `boards archive`, or `boards unarchive` unless the user
-    asks. Archiving hides work, releases managed tabs, and clears the link.
-    The same goes for `boards delete`, which deletes a board with all its data:
-    run it only when the user asks for that board to be deleted, and pass
-    `--with-backups` only when they want the backups gone too.
-14. **Holding a Sprint Review or Retrospective is up to the human.** Run
-    `retro write` or `sprint review` without `--print` only when the user asks.
-    You may print a draft with `retro write --draft --json`, but the user edits
-    it and chooses which actions enter the Product Backlog.
-15. **What becomes of a follow-up is up to the human.** Leave follow-ups with
-    `--follow-up` when you report or approve (see below), and read them with
-    `follow-up list`. Run `follow-up file` or `follow-up dismiss` only when the user
-    asks, and do not create an item for a follow-up yourself.
 
-16. **The machine of an item is up to the human.** You may propose machines when you
-    split requirements into items. Pass `--machine` or `--clear-machine`, or write `machine`
-    into a plan, only with names that the user has given you or that `item list --json`
-    shows. Do not cancel an assignment to start or claim the item here. `item start --on NAME`
-    assigns the item to that machine and starts an agent on it, so run it only when the user
-    asks for that. The item then stays Ready with a `dispatch` in `item show --json` until its
-    agent is at work there: do not claim it, start it again or take it elsewhere.
-    Run `item take-back` only when the user asks as well: it stops the agent that works on the
-    item on another machine. `saved_progress` in `item show --json` says how far that work is
-    saved here; what has come since may only be there.
+### Only when the user asks
 
-17. **The connection to the hub is up to the human.** `hub status --json` says which machines
-    there are, which are online and which one this computer is; use it to propose machines.
-    Run `hub away NAME`, which hands the unfinished items of a machine over to others, and `hub back
-    NAME` only when the user says that the machine leaves or is back. For the computer that you
-    are on, leave out the name if it has joined the board of another one. `hub away` then waits for
-    two minutes at most: tell the user whether it `can be disconnected now`, and if not, which
-    items are not handed over and what the command says about each.
-    Run `hub connect`, `hub invite`, `hub revoke` and `hub disconnect` only when the user asks
-    (they are refused while items are at another machine: report which, and take none back),
-    and never `hub run`, which launchd or systemd runs. Run `boards share`, `boards unshare`,
-    `boards join` and `boards leave` only when the user asks as well: sharing gives everything
-    on the board to the hub, where whoever runs it can read it, and the commits of the Base
-    Branch as well once another machine has joined.
-    On a computer that has joined the board of another machine, commands that change something
-    fail with `board X can only be changed on its main machine NAME`. Tell the user; do not run
-    `boards leave` or use another board to get around it. Commands that only read get the newest
-    copy first and work as always. Their `note:` on stderr says `up to date`, or `only as of`
-    with the reason in a `warning:`; then say so if you report what they show.
-    If you were started there on an item of that board, the commands of your brief work in your
-    worktree as always: `item show`, `item check`, `item block`, `item unblock` and `item move
-    KEY review`.
-    The Base Branch there follows the main machine by itself. If it does not, `hub follow` says
-    why. Leave it to the user to commit, discard or reset something for that.
-    A connection code is a key: do not write it into an item, a report or a file, and do not
-    run `hub invite` where its output is recorded, but have the user run it.
+Each of these is the user's decision. They ask for it in their own words, or by confirming the
+table that you show them when you
+[split requirements](#split-requirements-and-queue-all-the-work). Until then, at most propose it.
+The same goes for the few others of which `references/cli.md` says that a human decides, such
+as `watch install`.
+
+| Command | What to know about it |
+|---|---|
+| `item start` | starts another coding agent in a Herdr tab. To do an item yourself, [claim it](#claim-an-item) instead. Name several items in one command, `item start S-1 S-2`: their agents start in parallel |
+| `item start --on NAME` | assigns the item to that machine and starts the agent there |
+| `item start --queue`, `item unqueue` | puts items into the start queue, where those that cannot start yet start by themselves later, or takes them out |
+| `item review start`, `item finalize start` | starts another agent as well |
+| `item rework` | starts or instructs another agent, see [Rework](#rework) |
+| `item take-back` | stops the agent that works on the item on another machine. `saved_progress` in `item show --json` says how far that work is saved here; what has come since may only be there |
+| `item prompt` | if it answers `sent to MACHINE`, the agent gets the message there later: do not send it again |
+| `item focus` | switches what the user sees in Herdr |
+| `item link`, `item unlink` | Herdr's workflow takes care of the links |
+| `--machine`, `--clear-machine`, `machine` in a plan | you may propose machines: `hub status --json` says which there are, which are online and which one this computer is. Use only names from there, from `item list --json` or from the user. Do not clear an assignment to do the item here |
+| `--parent`, `--clear-parent` | changes which item an item belongs to |
+| `--force` | overrides a refusal, such as the one for an open dependency |
+| `item transfer` | archives the source item, unless it is a `--copy` |
+| `item archive`, `item unarchive`, `boards archive`, `boards unarchive` | archiving hides work, releases managed tabs and clears the link |
+| `boards delete` | deletes the board with all its data. Add `--with-backups` only if they have explicitly said that the backups go too |
+| `sprint start`, `sprint schedule`, `sprint edit`, `sprint close`, `sprint cancel` | reading with `sprint current` is always fine |
+| `plan` without `--dry-run` | always show them the `--dry-run` preview first |
+| `sprint review` without `--print` | `sprint review --print --json` only reads the Increment |
+| `retro write` | `retro write --draft --json` only prints a draft, which you may do. They edit it and choose which actions enter the Product Backlog |
+| `follow-up file`, `follow-up dismiss` | `follow-up list --json` shows what agents left for later. Do not create an item for one yourself either |
+| `hub away`, `hub back` | only when they say that the machine leaves or is back, see [Send a machine away](#send-a-machine-away) |
+| `hub connect` | a connection code is a key: never write it into an item, a report or a file |
+| `hub invite` | prints such a code: have them run it themselves, because your output is recorded |
+| `hub revoke`, `hub disconnect`, `boards unshare`, `boards leave` | refused while items are at another machine: report which, and take none back |
+| `boards share` | gives everything on the board to the hub, where whoever runs it can read it, and the commits of the Base Branch as well once another machine has joined |
+| `boards join` | shows the board of another machine here, [only to read](#choose-the-board) |
+| `hub run` | never run it, not even then: launchd or systemd does |
+
+If a command says that the new agent is Waiting for Approval, tell the user and wait: only they
+may answer it, for example whether to trust a repository.
 
 ## Workflows
 
@@ -211,6 +182,18 @@ item, prefer its key (`S-12`) over the title.
 herdr-scrum item move S-12 ready          # only when it is in the backlog
 herdr-scrum item move S-12 in-progress
 ```
+
+Without a task brief, look up where to work: `workspace_mode` in `config.toml`, whose path
+`herdr-scrum doctor` prints. `[boards.<slug>]` can have its own, and without any it is `shared`.
+
+- `shared` and `per-item`: work in the main checkout.
+- `worktree`: work in a worktree on the branch `scrum/<slug>/<key>`, in lower case. The checks,
+  the review and the merge look for the work there. Cut it from the Base Branch, which is
+  `[worktree] base_branch` or else the branch of the main checkout, here `main`:
+
+  ```bash
+  git worktree add -b scrum/demo/s-12 ../demo-s-12 main
+  ```
 
 If the scope changes while you work, update the item instead of filing a new
 one:
@@ -580,39 +563,47 @@ it specific and actionable.
 
 ### Finish work
 
-Report the item as your last step, with a summary of what changed, which checks
-passed and what the reviewer should look at:
+If you have a task brief, follow its steps and run its commands as they are written: they name
+the board and the right build. Without a brief:
+
+1. While you work, run only the tests of what you change.
+2. Commit the work, but only the files of this item, because the checkout may have unfinished
+   changes of another one. In `worktree` mode the reviewer and the merge see nothing but
+   commits. In `shared` and `per-item` mode a commit is optional.
+3. Make sure that every acceptance criterion holds, and every entry of the Definition of Done:
+   `dod.entries` in `item show S-12 --json`. For those with a `check`, run
+   `herdr-scrum item check S-12` once in `worktree` mode. It can take minutes, so raise the
+   timeout of your tool: a run that is stopped has no result. If it fails, do what it says and
+   run it again. In `shared` and `per-item` mode, run each `check` command yourself instead:
+   without a commit, a result cannot be recorded for later.
+4. Once everything has passed, report right away, as your last step:
 
 ```bash
 herdr-scrum item move S-12 review --summary "Added a retry; cargo test passes" --json
-herdr-scrum item move S-12 review --summary-file - --json <<'EOF'   # longer text
+
+# A longer text, and something that is left for later:
+herdr-scrum item move S-12 review --json --summary-file - \
+  --follow-up "Uploads above 1 GB are slow because the whole file is read" <<'EOF'
 Added a retry for `upload`.
 cargo test passes. Not covered: uploads over 1 GB.
 EOF
 ```
 
-Add `--follow-up "..."`, once for each, for what is worth handling later but does not
-stand in the way of accepting the item, such as a known limitation or an improvement you
-noticed:
+This **Completion Report** goes to the reviewer: say what changed, which checks passed and what
+to look at. Once it is saved you are done; do not wait for checks or a review that the board
+starts by itself.
 
-```bash
-herdr-scrum item move S-12 review --summary "Added a retry; cargo test passes" \
-  --follow-up "Uploads above 1 GB are slow because the whole file is read" --json
-```
+Add `--follow-up`, once for each, for what is worth handling later but does not stand in the way
+of accepting the item, such as a known limitation or an improvement you noticed. The human
+decides later from that text alone whether it becomes an item, so make it understandable by
+itself. What the item itself asks for is not a follow-up: do it, or say in the summary that it is
+missing.
 
-The human decides later from that text alone whether it becomes an item, so make it
-understandable by itself. Leave the option out if there is nothing. What the item itself
-asks for is not a follow-up: do it, or say in the summary that it is missing.
-
-This **Completion Report** is stored on the board and given to the reviewer. If
-your brief spells the command out, run it as written: it names the board and the
-right build. Do not move the item to `done`: the human accepts it from Review, or the
-board does after a Reviewer's approval if it has `review.auto_done`.
-
-Never just stop. An item whose agent stops without a report also lands in Review,
-but marked as having no Completion Report. If you need an answer, use `item block`
-first (see above). If the item is already in Review because you stopped to ask,
-the same command adds the report.
+Never just stop. An item whose agent stops without a report also lands in Review, but marked as
+having no Completion Report. If you need an answer, [use `item block`](#report-and-clear-a-blocker)
+first. If the item is already in Review because you stopped to ask, the same command adds the
+report. After a Rework, a report without a new commit is not reviewed again: if you disagree with
+the reason, say so with `item block`.
 
 Ending your turn until a command in the background is through does not count as stopping if you
 run the command like this (`item check` does not need it):
@@ -626,160 +617,16 @@ down. After the command has ended you have a minute to go on, and the board wait
 hour at most. Write shell syntax as `-- sh -c '...'`, and do not run anything like this that does
 not end by itself, such as a server.
 
-If your brief lists a **Definition of Done**, every entry must hold before you
-move to Review. All its checks together keep the machine busy for minutes, so they run
-**once per item**, at the end. In `worktree` mode:
+An item that another machine has dispatched to this computer is reported with the same command;
+"Reports from other machines" in `references/cli.md` says what is different.
 
-1. While you work, run only the tests of what you change.
-2. Commit. If your brief says so, merge the Base Branch as well (`git merge main`) and
-   resolve conflicts. Do that once, before the checks.
-3. Run `herdr-scrum item check S-12` once instead of the listed check commands. It runs
-   them in the item's checkout and records the results for its commit. It stops at the
-   first check that fails; the checks after it do not run (`--all` runs them all). Raise the
-   timeout of your tool: a run that is stopped has no result. If it says `waiting for other
-   checks on this computer: 2 ahead`, let it wait: a run that is stopped loses its place.
-4. If it exits with an error, fix that, commit and run it again, without another merge.
-   Merge the Base Branch once more in two cases only: the cause is already fixed there, or
-   the item says that it waits for what another item brings. If it warns that the
-   results do not count, commit and run it again as well. If the error says that the checks
-   `have no result`, somebody has moved or reported the item meanwhile: do what it says
-   instead. If it says that the item's branch `has no worktree here`, you have left that
-   branch: go back to it. If it says that its worktree is on another branch or a detached
-   HEAD, run the `git -C ... switch ...` command it gives. If a deleted worktree was created
-   again and the warning says so, what was not committed is gone.
-5. Once it passes without a warning, report right away. Do not merge and check again, even
-   if the Base Branch has new commits by then: the Finalizer merges the newest ones and
-   tests the result anyway, and a conflict is dealt with then.
+### Follow a task brief (review, finalize, earlier work)
 
-In `shared` and `per-item` mode, run each listed check command yourself instead: without a
-commit, a result cannot be recorded for later.
-
-If the item was dispatched to this computer from the board's main machine, follow the steps for
-`worktree` mode, whatever the mode is, and report with `--summary` in the same way. The report
-is refused while something is not committed. It says `the Completion Report goes to NAME`: the
-commits, the results of the checks and the follow-ups go there by themselves, also if the hub
-cannot be reached at the moment, so do not push, copy or wait for anything. The item is
-reviewed and merged there.
-
-On the main machine, `item check S-12` fails with `S-12 is being worked on at NAME, so its
-checks run there` until that report has arrived. Do not run the checks in the main checkout
-instead: the work is not in it.
-
-What has passed on your commit does not run again. On some boards the rest runs as soon as
-you report: the command then prints `running the DoD checks in tab ...` or `the next sync
-starts the DoD checks`. Either way your report is saved and you are done; do not wait for
-them. On such a board a Reviewer follows by itself, and you get a message with the reason
-if the item is returned to you.
-
-After a Rework, a report without a new commit is not reviewed again; if you disagree with
-the reason, say so with `item block`. If you are asked to fix a failed check, read
-`item show S-12` (`check_failure` in `--json`), fix it, and go through the steps above
-again.
-
-In `worktree` mode, commit the work on the item's branch before moving it to
-Review: the reviewer diff and the finalize merge only see commits, and
-uncommitted changes trigger a warning on the move (but are not blocked). In
-`shared` and `per-item` mode the reviewer reads the working tree and finalize
-only cleans up, so a commit is optional; if you commit anyway, stage only this
-item's files, because the checkout may contain another item's in-flight
-changes.
-
-### Review an item (reviewer role)
-
-If the task brief says you are the independent reviewer, your only write
-action is the verdict command at the end of the brief. Run your tests with the first of these
-commands, and copy each from the brief, because another `herdr-scrum` on the machine may be an
-older build:
-
-```bash
-herdr-scrum --board <board> item review test S-12 --token <token> -- cargo test
-herdr-scrum --board <board> item review finish S-12 --verdict approved \
-  --note "tests pass" --token <token> \
-  --criteria-json '[{"index":1,"met":true,"note":"tested by hand"},{"index":2,"met":true}]'
-herdr-scrum --board <board> item review finish S-12 --verdict rejected \
-  --note "missing timeout regression test" --token <token> \
-  --criteria-json '[{"index":1,"met":true},{"index":2,"met":false,"note":"nothing tests the timeout"}]'
-```
-
-Run every test and build command with `item review test`, in the foreground or in the
-background. It has the output and the exit code of the command. The board then knows that you
-wait for it, even if you end your turn until it is through. Without it, the board takes you
-for stopped, ends the automatic review and leaves the item to the human. After the test has
-ended you have a minute to go on. Do not run anything like this that does not end by itself,
-such as a development server, and write shell syntax as `-- sh -c '...'`.
-
-Judge every **acceptance criterion** on its own. The brief numbers them; name each by
-that `index` (or by its `text`) in `--criteria-json`, and put your evidence, or what
-is missing, in `note`. An approval is refused while a criterion is unmet or has no
-verdict: reject instead. Leave the option out if the item has no criteria.
-
-When the brief lists a **Definition of Done**, judge every entry and pass the results
-with `--dod-json`. An approval must cover every entry, and you must not approve while
-any entry is unmet. Run the check commands yourself, unless your brief says that they
-have passed on the commit you review:
-
-- Then do not run them again. Read the code, run the tests that belong to the acceptance
-  criteria and try the change out instead. Run one again only if you suspect that its
-  result depends on the environment.
-- Leave the passed entries out of `--dod-json`; the board fills them in. Report only the
-  entries without a check, which are still yours to judge.
-- If a passed entry is unmet all the same, for example because no test covers the change,
-  report it with `"met":false`. Your verdict counts.
-
-Without such a result, report them all:
-
-```bash
-herdr-scrum --board <board> item review finish S-12 --verdict approved \
-  --note "all green" --token <token> \
-  --criteria-json '[{"index":1,"met":true},{"index":2,"met":true}]' \
-  --dod-json '[{"text":"Tests pass","met":true,"note":"cargo test ok"},{"text":"CHANGELOG updated","met":true}]'
-```
-
-Each entry names the DoD item by `text` (case-insensitive) or 1-based `index`,
-and carries `met` plus an optional `note`.
-
-Rules for the reviewer role:
-
-- **Read-only.** Do not modify code, commit, push, or move the item.
-- Inspect the actual change with the commands in your brief. In `worktree` mode
-  that is `git diff <base>...<branch>`, where `<base>` is the item's Base Branch.
-  Then run the relevant tests or build commands, except those that your brief says have
-  passed on this commit.
-- Check every acceptance criterion.
-- Reject only for what is worth another round of work: a criterion or Definition of Done
-  entry that is not met in situations that really occur; a defect that causes wrong
-  results, a crash, lost data or a security problem; existing behaviour that the change
-  broke; missing evidence (say what is missing); in `worktree` mode, an implementation that
-  depends on uncommitted changes. The same bar decides whether a criterion is met, and
-  whether a limitation in the Completion Report matters.
-- Approve in spite of anything smaller, such as a rare combination of circumstances,
-  wording or style. If it is worth handling later, add it to the approval with
-  `--follow-up "..."`, once for each. A human decides whether it becomes an item of its
-  own, so make each one understandable by itself. Do not repeat the follow-ups that your
-  brief lists. A rejection takes none, and no suggestions in its `--note` either.
-- If your brief says that a conflict with the Base Branch is no reason to reject, do not
-  reject for one, nor because the branch is behind, and do not try the merge: the Finalizer
-  does that after the acceptance.
-- If the brief lists why the item was returned before, check those reasons first. Reject if
-  one that a human gave is not resolved. Then check whether the Rework broke anything else.
-  Raise an older problem that the list does not name only if it reaches the bar.
-- Record exactly one verdict. An approval keeps the item in Review for a human,
-  unless your brief says that it is accepted without one: then nobody looks at the work
-  after you, and it goes into the Base Branch. Approve only what you would merge
-  yourself, and leave the checkout as you found it, because uncommitted changes stop the
-  acceptance. A rejection also keeps it in
-  Review for a human to act on, unless your brief says that Automatic Review returns
-  the item: then the implementing agent gets your `--note` and everything you marked
-  as unmet word for word, so name every problem, where it is, and what would resolve
-  it.
-- Do not return or accept the item yourself, whatever the command prints. `the next
-  sync returns it for Rework` and `the next sync accepts it` mean that nothing is left
-  for you to do.
-- If you cannot complete the review, run the `item review cancel` command from your
-  brief. Never just stop, except while an `item review test` runs: the board waits for your
-  verdict.
-- If `item review finish` fails because the item has no pending review, or your token
-  does not match, a human went on without your verdict. Nothing is left for you to do.
+If your task brief says that you are the independent reviewer or the finalizer, or that an agent
+has already done a part of the item, do what it says: it has all the rules for that, and they are
+not repeated here. Copy the commands from it, because another `herdr-scrum` on the machine may be
+an older build. As a reviewer or finalizer, never accept, return or move the item yourself,
+whatever a command prints.
 
 Requesting a review is a human (or orchestrator) action:
 
@@ -794,13 +641,17 @@ herdr-scrum item review show S-12 --json                      # rounds and verdi
 instead while the default one is short of its quota; with `--agent` or `--agent-arg`, the chosen
 agent does.
 
-### Earlier work
+If the board configures `[finalize] agent`, accepting an item starts a finalizer, which merges it
+before it is Done. Humans can inspect or bypass that. An item with the `state` `queued` waits in
+the merge queue: it needs nobody, and its turn comes by itself.
 
-If your brief says that an agent has already done a part of the item, do not start over. Look at
-that first, with the `git log`, `git status` and `git diff` commands from the brief: the commits
-are on your branch, and what was not committed is in your worktree. If the brief also names a
-reference with other work, such as `refs/scrum/kept/s-12-0b0e5c1a`, take over what is still
-needed from it, and mention in your summary what you left out.
+```bash
+herdr-scrum item finalize show S-12 --json
+herdr-scrum item finalize cancel S-12     # also takes a queued item out of the queue
+herdr-scrum item move S-12 done --force   # skip merge/cleanup
+```
+
+The details are in `references/cli.md`, under "Agent review" and "Done finalize gate".
 
 ### Rework
 
@@ -842,142 +693,28 @@ An item that was done on another machine goes back there. The command does not w
 with a `dispatch_failed` event that says why: report that, and do not return it again by
 yourself.
 
-### Finalize an item (finalizer role)
+### Send a machine away
 
-When the board configures `[finalize] agent`, a Review → Done move starts you
-instead of moving the item. A board merges one item at a time: while you are at work,
-other accepted items wait in the merge queue, and your `finish` or `fail` starts the next
-one. Your brief names the item's worktree and branch, its Base Branch, and the exact
-commands to call. Use that Base Branch even if the
-configuration names another one by now: the work was cut from it.
-
-Work only in the item's worktree: merge the Base Branch into the item's branch
-(never push, never force) and run the relevant checks there. If your brief names a
-commit that has passed every check and `HEAD` is still that commit after the merge, do
-not test it again: run `finish` right away. Do not check out,
-merge into or move the Base Branch, and leave the main checkout alone; `finish`
-does that part. Then record the outcome. Copy the commands from your brief, because
-another `herdr-scrum` on the machine may be an older build:
+When the user says that a machine leaves, `hub away` hands its unfinished items over to others:
 
 ```bash
-herdr-scrum --board <board> item finalize test S-12 --token <token> -- cargo test
-herdr-scrum --board <board> item finalize finish S-12 \
-  --note "tests pass together with main" --token <token>
-herdr-scrum --board <board> item finalize fail S-12 \
-  --note "no permission to write to the worktree" --token <token>
+herdr-scrum hub away mini   # another machine, from the main one
+herdr-scrum hub away        # this computer, if it has joined the board of another machine
+herdr-scrum hub back mini   # it is back; without the name for this computer
 ```
 
-Run every test and build command with `item finalize test`, in the foreground or in the
-background. It has the output and the exit code of the command. The board then knows that you
-wait for it, even if you end your turn until it is through. Without it, the board takes you
-for stopped, tells the human and starts to merge the next item. After the test has ended you
-have a minute to go on. Do not run anything like this that does not end by itself, such as a
-development server, and write shell syntax as `-- sh -c '...'`.
-
-If your brief also has a command with `--needs-rework`, use that one when the item cannot
-be merged without a change to its code: the tests fail on it together with the Base
-Branch, or it is not obvious how to resolve a conflict. The board then returns the item
-to its agent, which gets your `--note` as the reason. Say which tests fail or what
-conflicts, what you think the cause is, and whether the merge is still on the branch.
-Conclude or undo an unfinished merge first, and make the command your last step. Leave
-the flag out for everything that no change to this item would solve, such as a problem
-with the environment or tests that also fail on the Base Branch alone.
-
-Never run `finish` unless the checks passed, now or earlier on this very commit: it merges the item's branch into the
-Base Branch, removes the worktree, moves the item to Done, deletes the merged
-branch, and closes the implementation workspace/tab/agent last. If you run in that
-workspace, you are closed with it: make `finish` your last step and put everything
-worth keeping in `--note`.
-
-If `finish` asks you to retry, usually because the Base Branch has new commits,
-nothing has changed: merge and test again as it says, then run `finish` again
-with the same token. Any other error ends the round with the reason recorded, for
-example uncommitted changes in the worktree or files in the main checkout that
-would be overwritten. Do not work around it; the item stays in Review for the
-human.
-
-Your brief may say that you prepare the item **ahead**: the item before it is still being
-merged. Then you work in a checkout made for that, on no branch, and merge the commit that the
-brief names instead of the Base Branch. Leave the item's own branch and worktree alone: the
-commits of the other item must not get there. `finish` and `fail` work the same. As long as the
-other item is not merged, `finish` only records that yours is ready; it is merged by itself later,
-and there is nothing left for you to do. A `fail` only counts once the other item is merged. If a
-command says that the item is not prepared ahead any more, stop there.
-
-Do not end your turn without `finish` or `fail`, except to ask the human a question or while
-an `item finalize test` runs.
-The board then tells them that you need them. After the answer go on as before: both
-commands still work with the same token. If one of them says that there is no pending
-finalize or that the token does not match, the human went on without you. Then there is
-nothing left to do; do not merge anything.
-
-Humans can inspect or bypass the gate. An item in the merge queue has the `state` `queued`
-and the number of items before it in `ahead`; it needs nobody, and its turn comes by itself.
-With `prepared_ahead` it is already being tested on top of the item before it, which `after` names:
-
-```bash
-herdr-scrum item finalize show S-12 --json
-herdr-scrum item finalize cancel S-12     # also takes a queued item out of the queue
-herdr-scrum item move S-12 done --force   # skip merge/cleanup
-```
-
-### Standup
-
-```bash
-herdr-scrum standup --json
-herdr-scrum standup --since 48h            # Markdown
-herdr-scrum standup --json --out standup.md
-```
-
-The report groups items that reached Review/Done in the window, items in
-progress, and blockers. `--since` accepts `24h`, `7d`, `90m`, or an RFC3339
-timestamp.
-
-### Export
-
-```bash
-herdr-scrum export --format md
-herdr-scrum export --format json --out board.json
-```
-
-Use `export` for a whole-board snapshot; use `item list --json` for a compact
-machine-readable view.
+For this computer, the command waits for two minutes at most. Then tell the user whether it
+`can be disconnected now`, and if not, which items are not handed over and what the command says
+about each.
 
 ## Quick reference
 
+What the sections above do not mention:
+
 | Goal | Command |
 |---|---|
-| List boards and how each stands | `boards --json` |
-| Active sprint + its items | `sprint current --json` |
-| All items | `item list --json` |
-| One item + history | `item show S-12 --json` |
-| Create | `item new "title" --kind task --points 3 --difficulty medium --json` |
-| Preview a sprint plan | `plan --from plan.json --dry-run --json` |
-| Which machines there are | `hub status --json` |
-| Start confirmed items, now or as soon as they can | `item start S-1 S-2 --queue --json` |
-| Create sprint + items | `plan --from plan.json --doc doc.md --json` |
-| Claim | `item move S-12 in-progress --json` |
-| Say how far you are | `item steps S-12 2/5` |
-| Block / unblock | `item block S-12 --reason "..."` / `item unblock S-12 --note "..."` |
-| Finish | `item move S-12 review --summary "..." --json` (`--follow-up "..."` for what is left for later) |
-| What agents left for later | `follow-up list --json` |
-| How far is an item in Review? | `item show S-12 --json` → `stages` |
-| Run the DoD checks, once before you finish | `item check S-12 --json` |
-| Wait for another command in the background | `item test S-12 -- ./measure.sh` |
-| Is a report from another machine waiting, and why? | `item show S-12 --json` → `arrived_report` |
-| Request a review | `item review start S-12 --json` |
-| Return for Rework | `item rework S-12 "reason" --json` |
-| Was it returned, and why? | `item show S-12 --json` → `rework` (`at`, `by`, `kind`, `reason`, `count`) |
-| Test for a review (reviewer) | `item review test S-12 --token ... -- cargo test` |
-| Record a review verdict | `item review finish S-12 --verdict approved --token ...` |
-| Inspect finalize | `item finalize show S-12 --json` |
-| Test a merge (finalizer) | `item finalize test S-12 --token ... -- cargo test` |
-| Record a finalize | `item finalize finish S-12 --token ...` |
-| Standup | `standup --json` |
-| Read the Increment | `sprint review --print --json` |
-| Draft a Retrospective (writes nothing) | `retro write --draft --json` |
-| Does the background timer work? | `watch status --json` |
-| Diagnostics | `doctor` |
+| Standup: what reached Review or Done, what is in progress, what is blocked | `standup --since 24h --json` |
+| Snapshot of the whole board | `export --format md --out board.md` (or `json`, `csv`, `html`) |
 | Which commit is this build from? | `--version` |
 
 ## More detail

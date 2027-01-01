@@ -613,11 +613,13 @@ fn the_brief_and_a_rework_say_how_to_run_them_once() {
         assert!(text.contains(stops), "{text}");
         assert!(!text.contains(merge), "nobody tests the merge: {text}");
         assert!(!text.contains(once), "{text}");
+        assert!(!text.contains("test -f ok"), "{text}");
         for mode in ["shared", "per-item"] {
             configure(settings(mode, language, finalizer));
             let text = brief();
             assert!(!text.contains(check) && !text.contains(few_tests), "{text}");
             assert!(!text.contains(merge) && !text.contains(once), "{text}");
+            assert!(text.contains("test -f ok"), "{text}");
         }
 
         configure(settings("worktree", language, finalizer));

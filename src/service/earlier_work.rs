@@ -345,13 +345,14 @@ impl EarlierWork {
                 format!(
                     "这个工作项还有另一份内容，不在这个 worktree 里，保存在 `{other}`。\
                      用 `git log {base}..{other}` 和 `git diff HEAD {other}` 查看，\
-                     还需要的就拿过来。\n\n"
+                     还需要的就拿过来，没有拿过来的写进完工总结。\n\n"
                 )
             } else {
                 format!(
                     "There is other work on this item, which is not in this worktree. It is kept \
-                     at `{other}`: see `git log {base}..{other}` and `git diff HEAD {other}`, and \
-                     take over what is still needed.\n\n"
+                     at `{other}`: see `git log {base}..{other}` and `git diff HEAD {other}`, \
+                     take over what is still needed, and say in your summary what you left \
+                     out.\n\n"
                 )
             });
         }
@@ -582,6 +583,27 @@ mod tests {
 
     const BRANCH: &str = "scrum/demo/s-1";
     const SAVED: &str = "refs/scrum/saved/s-1";
+
+    #[test]
+    fn the_brief_has_the_agent_say_what_it_leaves_out_of_other_work() {
+        for (language, rule) in [
+            (
+                AgentLanguage::English,
+                "take over what is still needed, and say in your summary what you left out.",
+            ),
+            (
+                AgentLanguage::Chinese,
+                "还需要的就拿过来，没有拿过来的写进完工总结。",
+            ),
+        ] {
+            let mut earlier = EarlierWork::for_brief(None);
+            let without = earlier.brief_section("main", &language);
+            assert!(!without.contains(rule), "{without}");
+            earlier.other = Some("refs/scrum/kept/s-7-abc".to_string());
+            let section = earlier.brief_section("main", &language);
+            assert!(section.contains(rule), "{section}");
+        }
+    }
 
     /// A computer with the item S-1, whose branch has the commit `one` and is checked out in
     /// `worktree`.
