@@ -62,6 +62,8 @@ pub struct FinalizeOptions {
     pub dry_run: bool,
     /// Language for the brief and the finalizer's replies.
     pub language: AgentLanguage,
+    /// How long the board waits for a command that the finalizer runs in the background.
+    pub agent_test_max_mins: u64,
     /// The Automatic Review that accepts the item; `None` for a human.
     pub auto_review: Option<i64>,
     /// What the branch of the item was at when the human decided, if that was a while ago: see
@@ -99,6 +101,7 @@ impl FinalizeOptions {
             is_chosen,
             dry_run: false,
             language: config.agent_language(),
+            agent_test_max_mins: config.agent_test_max_mins(),
             auto_review: None,
             accepted: None,
             returns_unmerged: auto_review::is_on(config, board),
@@ -545,6 +548,7 @@ impl Plan {
             approved.as_ref(),
             options.returns_unmerged,
             &options.language,
+            options.agent_test_max_mins,
         );
         Ok(Self {
             agent,
@@ -1879,6 +1883,7 @@ fn build_finalize_prompt(
     approved: Option<&AutoReview>,
     returns_unmerged: bool,
     language: &AgentLanguage,
+    agent_test_max_mins: u64,
 ) -> String {
     let none = if language.is_chinese() {
         "（无）"
@@ -2037,7 +2042,12 @@ change to the code, record the failure.\n"
         "{scrum} --board {} item finalize test {key} --token {token} --",
         board.slug
     );
-    let how_to_test = brief_rule(Tester::Finalizer, &test_command, language);
+    let how_to_test = brief_rule(
+        Tester::Finalizer,
+        &test_command,
+        language,
+        agent_test_max_mins,
+    );
     let fail = format!("{scrum} --board {} item finalize fail {key}", board.slug);
     // The plain command comes last: it is the one for everything else.
     // An agent that gets the item back works where its branch is checked out.
@@ -2214,7 +2224,7 @@ pub fn branch_is_merged(repo: &Path, head: &str, base: &str) -> anyhow::Result<b
 }
 
 /// The short name of the local branch that `base` names, if it names one.
-fn local_branch(repo: &Path, base: &str) -> Option<String> {
+pub(super) fn local_branch(repo: &Path, base: &str) -> Option<String> {
     let branch = base.strip_prefix("refs/heads/").unwrap_or(base);
     local_branch_exists(repo, branch).then(|| branch.to_string())
 }
@@ -2819,6 +2829,7 @@ mod tests {
             approved,
             returns_unmerged,
             language,
+            crate::config::DEFAULT_AGENT_TEST_MAX_MINS,
         )
     }
 
@@ -2839,6 +2850,7 @@ mod tests {
         approved: Option<&AutoReview>,
         returns_unmerged: bool,
         language: &AgentLanguage,
+        agent_test_max_mins: u64,
     ) -> String {
         let mut store = Store::open_in_memory().expect("store");
         let board = store.get_or_create_board("demo", "Demo", None);
@@ -2854,6 +2866,7 @@ mod tests {
             approved,
             returns_unmerged,
             language,
+            agent_test_max_mins,
         )
     }
 
@@ -3000,7 +3013,15 @@ mod tests {
                 ["finish 命令会合并", "- 合并后运行相关测试"],
             ),
         ] {
-            let brief = brief_for(&target(true, None), None, None, None, false, &language);
+            let brief = brief_for(
+                &target(true, None),
+                None,
+                None,
+                None,
+                false,
+                &language,
+                crate::config::DEFAULT_AGENT_TEST_MAX_MINS,
+            );
             for part in [merged, finishes] {
                 assert_eq!(brief.matches(part).count(), 1, "{part}: {brief}");
             }
@@ -3136,7 +3157,15 @@ mod tests {
         for base in SPECIAL {
             for language in [AgentLanguage::English, AgentLanguage::Chinese] {
                 for checked in [None, Some("abc1234")] {
-                    let brief = brief_for(&target(base), None, checked, None, false, &language);
+                    let brief = brief_for(
+                        &target(base),
+                        None,
+                        checked,
+                        None,
+                        false,
+                        &language,
+                        crate::config::DEFAULT_AGENT_TEST_MAX_MINS,
+                    );
                     let commands: Vec<&str> = brief
                         .lines()
                         .map(str::trim)

@@ -2807,6 +2807,12 @@ translations! {
             "基础分支 {} 不是本地分支（它可能是远程跟踪分支或标签），无法把工作合并进去；\
              请把 [worktree] base_branch 设为要合并进的本地分支：{}"
         }
+        "base branch {} is not a local branch (it may be a remote-tracking branch or a tag), \
+         so another machine cannot follow it; set [worktree] base_branch to the local branch \
+         to follow: {}" => {
+            "基础分支 {} 不是本地分支（它可能是远程跟踪分支或标签），另一台机器无法跟随它；\
+             请把 [worktree] base_branch 设为要跟随的本地分支：{}"
+        }
         "{} was started from {}, which no longer exists; restore that branch, \
          or remove the item's worktree and its branch {} to start over" => {
             "{} 启动时的基础分支 {} 已不存在；请恢复该分支，\

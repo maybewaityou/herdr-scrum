@@ -1005,6 +1005,65 @@ fn other_commits_on_the_base_branch_still_count_when_the_finalizer_stopped() {
     assert_eq!(void, ["main has new commits"]);
 }
 
+/// The Base Branch can be a remote-tracking branch or a tag: the next item is prepared ahead
+/// and what was prepared counts when its turn comes.
+#[test]
+fn the_next_item_is_prepared_ahead_with_a_remote_branch_or_tag() {
+    for (base, reference) in [
+        ("origin/main", "refs/remotes/origin/main"),
+        ("v1", "refs/tags/v1"),
+    ] {
+        let config = format!("{AHEAD}[boards.demo.worktree]\nbase_branch = \"{base}\"\n");
+        let queue = Queue::new(2, &config);
+        // Both items are at the same commit, which the Base Branch is at as well.
+        git(
+            &queue.checkout(2),
+            &["reset", "--quiet", "--hard", "scrum/demo/s-1"],
+        );
+        let work = git(&queue.board.project, &["rev-parse", "scrum/demo/s-1"]);
+        git(&queue.board.project, &["update-ref", reference, &work]);
+        queue.accept(1);
+        queue.accept(2);
+        assert_eq!(queue.states(), ["pending", "queued"], "{base}");
+        queue.agents(&[(1, "working")]);
+        let ahead = Ahead { queue, items: 2 };
+        assert_eq!(ahead.queue.round(2)["base_ref"], base);
+
+        ahead.test(1);
+        assert_eq!(ahead.state(2), "starting", "{base}");
+        let command = ahead.queue.board.tab_commands().pop().expect("a tab");
+        let wanted = " item finalize prepare S-2 --id ";
+        assert!(command.contains(wanted), "{base}: {command}");
+        let transcript = ahead.start(2);
+        assert!(
+            transcript.contains("preparing S-2 ahead, on top of S-1 at "),
+            "{base}: {transcript}"
+        );
+        assert_eq!(ahead.state(2), "preparing", "{base}");
+        ahead.merge_the_one_before(2);
+        ahead.report(2, "finish");
+        assert_eq!(ahead.state(2), "ready", "{base}");
+
+        ahead.finish(1);
+        let transcript = ahead.turn(2);
+        assert!(
+            transcript.contains("S-2 was prepared ahead: merged and moved to Done"),
+            "{base}: {transcript}"
+        );
+        assert_eq!(
+            ahead.queue.states()[..2],
+            ["completed", "completed"],
+            "{base}"
+        );
+        assert_eq!(ahead.queue.status(2), "done", "{base}");
+        assert_eq!(
+            ahead.queue.events(2, "prepared_ahead_void"),
+            [""; 0],
+            "{base}"
+        );
+    }
+}
+
 /// Stand-ins for `rm`, which only do something else with the files of a checkout.
 impl Ahead {
     fn path(&self, name: &str) -> PathBuf {

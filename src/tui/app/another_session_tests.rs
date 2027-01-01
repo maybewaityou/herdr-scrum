@@ -463,7 +463,10 @@ fn an_item_that_came_to_review_with_the_end_of_its_session_shows_no_status() {
     app.store
         .backdate_item(board, "S-1", "2026-01-01T00:00:00Z")
         .expect("backdate");
-    let moved = app.store.apply_gone_session(board, &socket).expect("sync");
+    let moved = app
+        .store
+        .apply_gone_session(board, &socket, crate::domain::DEFAULT_TEST_LIMIT)
+        .expect("sync");
     assert_eq!(moved[0].to, Status::Review);
 
     app.reload();

@@ -18,7 +18,11 @@ use crate::own_checks::{
 
 /// S-1 in progress. Its agent was started a while ago and is at work.
 fn at_work() -> Board {
-    let board = Board::new("");
+    at_work_with("")
+}
+
+fn at_work_with(config: &str) -> Board {
+    let board = Board::new(config);
     agent_is(&board, "working");
     board
 }
@@ -263,4 +267,49 @@ fn the_brief_says_how_to_wait_for_a_command() {
         let rule = rule.lines().rev().nth(1).expect("the line before");
         assert!(rule.contains(before), "{brief}");
     }
+}
+
+/// The board waits as long as `[agent_tests] max_mins` says, shorter or longer than an hour.
+#[test]
+fn the_board_waits_for_a_command_as_long_as_the_setting_says() {
+    for (max_mins, until_running, until_stopped) in [(120, 90, 120), (5, 4, 5)] {
+        let board = at_work_with(&format!("[agent_tests]\nmax_mins = {max_mins}\n"));
+        let mut test = slow_test(&board);
+        agent_is(&board, "idle");
+        assert_goes_on(&board);
+        board.age("finalizer_test", "started_at", until_running * 60);
+        assert_eq!(agent_status(&board), "working");
+        agent_is(&board, "idle");
+        assert_goes_on(&board);
+        board.age(
+            "finalizer_test",
+            "started_at",
+            (until_stopped - until_running) * 60,
+        );
+        assert_eq!(agent_status(&board), "idle");
+        agent_is(&board, "idle");
+        assert_stopped(&board);
+        let_it_end(&board);
+        test.wait().expect("wait");
+    }
+}
+
+/// A command that already runs follows the setting that the board reads now, without a restart.
+#[test]
+fn a_command_that_already_runs_follows_the_current_setting() {
+    let board = at_work();
+    let mut test = slow_test(&board);
+    agent_is(&board, "idle");
+    assert_goes_on(&board);
+    board.age("finalizer_test", "started_at", 90 * 60);
+    board.configure("[agent_tests]\nmax_mins = 120\n");
+    assert_eq!(agent_status(&board), "working");
+    agent_is(&board, "idle");
+    assert_goes_on(&board);
+    board.configure("[agent_tests]\nmax_mins = 60\n");
+    assert_eq!(agent_status(&board), "idle");
+    agent_is(&board, "idle");
+    assert_stopped(&board);
+    let_it_end(&board);
+    test.wait().expect("wait");
 }

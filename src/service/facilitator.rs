@@ -592,7 +592,7 @@ fn standup_digest(
     )?;
     let events = store.events_for_board(board.id)?;
     let cutoff = now.checked_sub(jiff::SignedDuration::from_hours(24))?;
-    let agent_status = agent_statuses(store, board, agents)?;
+    let agent_status = agent_statuses(store, board, agents, config)?;
     let machines = machines_elsewhere(store, board.id)?;
     let mut report = build_standup_report(&items, &events, &agent_status, &machines, now, cutoff);
     attach_sprint_goal(&mut report, sprint, &items, &agent_status, &machines);

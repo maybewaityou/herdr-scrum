@@ -57,6 +57,7 @@ of the computer that you are looking at.
 | `[review]` `auto_done` | acceptance without you | [Automatic Acceptance](review-and-merge.md#automatic-acceptance) |
 | `[finalize]` `agent`, `merge_args` | tests, merge and cleanup of accepted items | [Accept and merge](review-and-merge.md#accept-and-merge) |
 | `[finalize]` `prepare_ahead` | whether the next merge is prepared while one is under way (default: `false`) | [Prepare the next merge ahead](review-and-merge.md#prepare-the-next-merge-ahead) |
+| `[agent_tests]` `max_mins` | how long the board waits for a command that an agent runs in the background with `item test`, `item review test` or `item finalize test`, 1 to 1440 minutes (default 60); the setting of the machine that runs it counts | [Commands that an agent waits for](working-with-agents.md#item-test) |
 | `[dod]` `items`, `enforce`, `timeout_secs` | what every Done item has to meet | [Definition of Done](review-and-merge.md#definition-of-done) |
 | `[dod]` `max_running` | how many items this computer checks at the same time, of all boards together (default: no limit) | [Check Queue](review-and-merge.md#check-queue) |
 | `[dor]` `require_acceptance`, `require_points`, `require_description`, `require_dependencies_done`, `max_points`, `enforce` | what every Ready item has to have | [Definition of Ready](sprints.md#definition-of-ready-and-refinement) |

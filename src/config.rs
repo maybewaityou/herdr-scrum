@@ -410,6 +410,10 @@ pub struct Config {
     /// Merge and cleanup policy applied when an item moves Review -> Done.
     /// Read it through [`Config::finalize_for`].
     pub finalize: FinalizeConfig,
+    /// How long the board waits for commands that agents run in the background with `item test`,
+    /// `item review test` and `item finalize test`. Read it through
+    /// [`Config::agent_test_limit`].
+    pub agent_tests: AgentTestsConfig,
     /// Soft WIP limits shown as warnings; they never block a move. Only the Start Queue
     /// keeps to the one for In Progress.
     pub wip_limits: WipLimitsConfig,
@@ -1242,6 +1246,58 @@ pub struct FinalizeConfig {
     pub prepare_ahead: Option<bool>,
 }
 
+/// How long the board waits for one command that an agent runs in the background with `item
+/// test`, `item review test` or `item finalize test`.
+///
+/// ```toml
+/// [agent_tests]
+/// max_mins = 90
+/// ```
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+pub struct AgentTestsConfig {
+    /// Minutes the board waits for one command (1..=1440, default 60).
+    #[serde(deserialize_with = "agent_test_max_mins")]
+    pub max_mins: Option<u64>,
+}
+
+/// The default number of minutes that the board waits for one test.
+pub const DEFAULT_AGENT_TEST_MAX_MINS: u64 = 60;
+
+/// The longest number of minutes that the board can wait for one test: one day.
+pub const LONGEST_AGENT_TEST_MAX_MINS: u64 = 24 * 60;
+
+impl AgentTestsConfig {
+    /// The minutes in effect, also for a value constructed without parsing.
+    pub fn max_mins(&self) -> u64 {
+        self.max_mins
+            .unwrap_or(DEFAULT_AGENT_TEST_MAX_MINS)
+            .clamp(1, LONGEST_AGENT_TEST_MAX_MINS)
+    }
+
+    /// How long a test counts before the board takes the agent for stopped.
+    pub fn limit(&self) -> SignedDuration {
+        SignedDuration::from_mins(self.max_mins() as i64)
+    }
+
+    /// Whether the human has chosen another time than the default.
+    pub fn is_set(&self) -> bool {
+        self.limit() != crate::domain::DEFAULT_TEST_LIMIT
+    }
+}
+
+fn agent_test_max_mins<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<u64>, D::Error> {
+    let mins = i64::deserialize(deserializer)?;
+    if !(1..=LONGEST_AGENT_TEST_MAX_MINS as i64).contains(&mins) {
+        return Err(D::Error::custom(format!(
+            "[agent_tests] max_mins must be 1 to {LONGEST_AGENT_TEST_MAX_MINS}, not {mins}"
+        )));
+    }
+    Ok(Some(mins as u64))
+}
+
 /// The finalize policy in effect for one board.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FinalizeSettings {
@@ -1770,6 +1826,16 @@ impl Config {
     /// Language used for built-in agent briefs and expected agent replies.
     pub fn agent_language(&self) -> AgentLanguage {
         AgentLanguage::parse(self.agent_language.as_deref())
+    }
+
+    /// How long the board waits for one command that an agent runs in the background.
+    pub fn agent_test_limit(&self) -> SignedDuration {
+        self.agent_tests.limit()
+    }
+
+    /// The minutes of [`Config::agent_test_limit`].
+    pub fn agent_test_max_mins(&self) -> u64 {
+        self.agent_tests.max_mins()
     }
 
     /// Definition of Done for a board: its `[boards.<slug>.dod]` override,
@@ -2429,6 +2495,44 @@ mod tests {
         item.points = Some(3);
         assert!(dor.problems_for(&item, 0).is_empty());
         assert!(!Config::default().dor.is_active());
+    }
+
+    #[test]
+    fn agent_test_limit_defaults_to_an_hour_and_parses() {
+        let defaults = Config::default();
+        assert_eq!(defaults.agent_tests.max_mins(), 60);
+        assert_eq!(defaults.agent_test_limit(), SignedDuration::from_mins(60));
+        assert!(!defaults.agent_tests.is_set());
+
+        let config: Config = toml::from_str("[agent_tests]\nmax_mins = 90\n").expect("config");
+        assert_eq!(config.agent_tests.max_mins(), 90);
+        assert_eq!(config.agent_test_limit(), SignedDuration::from_mins(90));
+        assert!(config.agent_tests.is_set());
+
+        for mins in [1, 1440] {
+            let toml = format!("[agent_tests]\nmax_mins = {mins}\n");
+            let config: Config = toml::from_str(&toml).expect("config");
+            assert_eq!(config.agent_tests.max_mins(), mins);
+        }
+    }
+
+    #[test]
+    fn an_agent_test_limit_out_of_range_names_the_allowed_range() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        for given in ["0", "1441", "-1"] {
+            let toml = format!("[agent_tests]\nmax_mins = {given}\n");
+            std::fs::write(&path, &toml).expect("write");
+            let error = Config::load_from(&path).expect_err("a wrong value");
+            let ConfigError::Parse { source, .. } = &error else {
+                panic!("{error}");
+            };
+            assert_eq!(
+                source.message(),
+                format!("[agent_tests] max_mins must be 1 to 1440, not {given}"),
+                "{given}: {error}"
+            );
+        }
     }
 
     #[test]
