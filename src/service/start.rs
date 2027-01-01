@@ -729,14 +729,16 @@ fn launch(
         name: &agent_name,
         target: &target,
     };
-    // A human may have taken it out of the queue, or assigned it, while the agent booted.
+    // A human may have taken it out of the queue, moved it or assigned it, while the agent
+    // booted.
     let still_wanted = || match occasion {
         // One in the queue cannot be assigned to another Machine.
         Occasion::Turn(turn) => guard_turn(store, board, &item, turn),
         Occasion::ByHand | Occasion::Rework(_) => {
-            let now = store.get_item(board.id, &item.key)?;
-            now.as_ref()
-                .map_or(Ok(()), |now| guard_assignment(store, now))
+            let now = store
+                .get_item(board.id, &item.key)?
+                .ok_or_else(|| StoreError::ItemNotFound(item.key.clone()))?;
+            guard_launch(store, board, &now, occasion, options.force)
         }
     };
     let booted = boot.start().and_then(|()| still_wanted());
