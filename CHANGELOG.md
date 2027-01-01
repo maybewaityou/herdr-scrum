@@ -8,6 +8,20 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Facilitator: `[facilitator] aging_after_hours` (default 48, `0` turns it off, and a board can
+  override it) reminds the human once per visit when an item has stayed In Progress or in Review
+  for too long, with the same time in status as `report aging`. It stays quiet while a review,
+  checks or merge is underway or queued for the item, names the item, its status, how long it
+  has lasted and the machine (by alias in notifications), and changes neither status nor order.
+- A sprint plan can write what its items depend on. An item may have a short `id` that only
+  the plan knows, and `depends_on` lists what it waits for: ids in the plan or keys of items
+  already on the board, such as `["csv", "S-20"]`. An item reused with `existing_key` keeps
+  its dependencies and can be named by its key. A repeated `id`, an unknown name, a
+  self-dependency or a cycle rejects the whole plan and names the item, and nothing is
+  written; dependencies are written with the items in the same transaction and checked like
+  `item depend`. The text and JSON dry run, the applied `--json` and the board's plan preview
+  show them, and the sprint planner prompt knows the fields. A plan without them behaves and
+  prints as before.
 - You can choose the colour of a machine on the board with `color` in `[machines.NAME]`, such as
   `color = "violet"`: one of the six names `cyan`, `sky`, `blue`, `violet`, `lavender` and `pink`,
   which suit every theme, or `#rrggbb`, which the dark and the light theme show as it is and `mono`
@@ -69,6 +83,16 @@ intends to follow [Semantic Versioning](https://semver.org/).
   leaves no partial file behind, and a retry uses the name that it would have had.
 - When `hub status` finds the hub answering, the live connection tries a refused event stream
   again at once instead of waiting for its next pause of up to an hour.
+- If the disk has too little room for the new files of a Base Branch, `hub follow` does not write
+  them to `.git/objects` again every minute only to find that out. It notes how much is needed in
+  `scrum-follow-room` in the Git directory, and tries again once there is that much, when the main
+  machine has new commits, or after an hour. The reason now says how much has to be free in all.
+- Files that you delete or empty after `hub follow` was interrupted stay like that in three more
+  cases: if an attempt that was interrupted as well had already put them back, if the disk keeps
+  only whole seconds or no date at all (HFS+, FAT and exFAT), and if the file is empty in the new
+  commit too.
+- When Git fails to move the Base Branch and is then stuck a second time, the old files are back
+  after 2 seconds, as documented. Until now they could wait for Git to end, for more than a minute.
 
 ## [0.4.0] - 2027-01-01
 

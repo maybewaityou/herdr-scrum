@@ -1,11 +1,12 @@
 //! Accepting a sprint plan: saving its requirements document and writing the sprint,
-//! items, Sprint Goal items and document link together.
+//! items, dependencies, Sprint Goal items and document link together.
 
 use std::path::{Path, PathBuf};
 
 use crate::domain::{Board, Item, Sprint};
 use crate::store::{SprintPlanWrite, Store};
 
+use super::plan_dependencies::resolve_plan_dependencies;
 use super::planner::{SprintPlan, requirements_dir, save_requirements_doc};
 
 /// Whether a plan starts a sprint of its own or adds to the active one.
@@ -41,6 +42,7 @@ pub fn accept_plan(
     name: &str,
     document_root: Option<&Path>,
 ) -> anyhow::Result<AcceptedPlan> {
+    let dependencies = resolve_plan_dependencies(store, board, plan)?;
     let written: Option<(PathBuf, PathBuf, Vec<PathBuf>)> =
         match (document_root, plan.requirements.as_deref()) {
             (Some(root), Some(document)) => {
@@ -77,6 +79,7 @@ pub fn accept_plan(
         goal: plan.goal.as_deref(),
         items: &new_items,
         reused: &reused,
+        dependencies: &dependencies,
         goal_keys: &goal_keys,
         requirements_path: requirements_path.as_deref(),
     };
@@ -214,6 +217,52 @@ mod tests {
             !repo.path().join("docs").exists(),
             "the directory made for it is removed again"
         );
+    }
+
+    #[test]
+    fn a_plan_with_a_bad_dependency_writes_nothing_at_all() {
+        let repo = tempfile::tempdir().expect("repo");
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join("scrum.db");
+        let mut store = Store::open(&path).expect("store");
+        let root = repo.path();
+        let board = store
+            .get_or_create_board("demo", "Demo", Some(root))
+            .expect("board");
+        let plan = crate::service::parse_plan(
+            r##"{"goal":"ship","days":7,"requirements":"# Spec","items":[
+                {"title":"one","id":"a","depends_on":["b"]},
+                {"title":"two","id":"b","depends_on":["a"]}
+            ]}"##,
+            14,
+        )
+        .expect("plan");
+
+        let error = accept_plan(
+            &mut store,
+            &board,
+            &plan,
+            PlanTarget::New,
+            "sprint-test",
+            Some(root),
+        )
+        .expect_err("cycle");
+
+        assert!(format!("{error:#}").contains("cycle"), "{error:#}");
+        assert!(format!("{error:#}").contains("item 2"), "{error:#}");
+        assert!(store.current_sprint(board.id).expect("sprint").is_none());
+        let items = store
+            .list_items(
+                board.id,
+                ItemFilter {
+                    status: None,
+                    sprint: SprintFilter::All,
+                    include_archived: false,
+                },
+            )
+            .expect("items");
+        assert!(items.is_empty());
+        assert!(!repo.path().join("docs").exists());
     }
 
     #[test]

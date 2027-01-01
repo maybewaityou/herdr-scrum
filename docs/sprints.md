@@ -125,7 +125,9 @@ file instead of a chat:
       "labels": ["api"],
       "description": "What to do",
       "acceptance": "- How to verify it\n- One list item per criterion",
-      "existing_key": null
+      "existing_key": null,
+      "id": "api",
+      "depends_on": []
     }
   ]
 }
@@ -144,6 +146,15 @@ file instead of a chat:
   `item show --json` does, so a reused item that
   [waits in Review](working-with-agents.md#when-an-agent-waits-for-you-in-review) is `blocked`
   with `waiting`.
+- `"id"` gives an item a short name that only this plan knows, and `"depends_on"` lists what
+  the item waits for: the `"id"` of an item in the plan or the key of an item on the board,
+  for example `["csv", "S-20"]`. An item with `"existing_key"` can also be named by its key.
+  A repeated `"id"`, an unknown name, a self-dependency or a cycle rejects the whole plan,
+  and the error names the item.
+- Dependencies are written with the sprint and its items in one transaction, so when one
+  of them is wrong nothing is written. An item with `"existing_key"` keeps its existing
+  dependencies and only gains new ones. A plan without these two fields behaves and prints
+  as before.
 - Set `"machine": "mini"` to assign an item to a [machine](commands.md#machines), also one
   that is reused. Without it, a new item has no machine and a reused one keeps its own.
 - `"kind"` is one of the [kinds](commands.md#kind) that `--kind` takes, and `task` if you leave
@@ -154,10 +165,13 @@ file instead of a chat:
   [hard](machines.md#which-machines-get-new-items) for its machine, it is still saved; the
   preview, the applied plan and `warnings` of `--json` warn.
 - `--dry-run` validates and prints the preview without writing anything,
-  including which items would be reused.
+  including which items would be reused and what each item waits for.
+- The dry run, in text or with `--json`, and the board's plan preview show each item's
+  `"id"` and dependencies. Applying with `--json` adds `depends_on` to items that wait for
+  something, resolved to their keys.
 - Without `--dry-run`, the document is written first, then the sprint and its
-  items, its Sprint Goal items and the document link are written in one SQLite
-  transaction. If the document cannot be saved, nothing is written to the board
+  items, its dependencies, its Sprint Goal items and the document link are written in one
+  SQLite transaction. If the document cannot be saved, nothing is written to the board
   and the directories that had to be made for it are removed again if they are
   still empty; directories that were there before stay. If writing the board
   fails, nothing stays and the document is removed again, together with
