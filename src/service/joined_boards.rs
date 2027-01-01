@@ -594,7 +594,9 @@ pub fn leave(
     }
     guard_nothing_here(store, &refused, Some(joined))?;
     let cleaned = guard_agents_stopped(store, config, &refused, Some(joined))?;
-    match hub.leave_board(&joined.hub_id) {
+    // Stopping the agents may have taken longer than one request to the Hub may. Its time
+    // begins again here, so that it is not said to have not answered although it was not asked.
+    match hub.within(hub::limit()).leave_board(&joined.hub_id) {
         Ok(()) => {}
         // The Hub has done so when this computer was revoked.
         Err(error @ HubError::Revoked) => record_stop(store, Some(&link), &error),
