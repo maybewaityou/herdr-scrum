@@ -1,8 +1,10 @@
 //! Errors in the words of the board.
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
-use super::i18n::{lasted_label, status_label, tr, translate};
+use super::i18n::{fill, lasted_label, status_label, tr, translate};
+use super::push::commit_count;
 use super::status_text::{StatusText, status_text};
 use super::translate_in;
 use crate::config::ConfigError;
@@ -11,6 +13,7 @@ use crate::domain::{
     AliasProblem, Difficulty, MAX_ALIAS_WIDTH, Message, Status, TransitionError, Waiting,
 };
 use crate::service::machine_look::LookRefusal;
+use crate::service::push::{NotPushed, PASSWORD};
 use crate::service::{GivenUp, NotStartable, Refusal};
 use crate::store::StoreError;
 use crate::tui::app::{BoardView, KeyAction, Keymap, Lasted};
@@ -57,6 +60,9 @@ pub fn explain_in(view: &BoardView, error: &anyhow::Error, keymap: &Keymap) -> S
     if let Some(GivenUp(why)) = error.downcast_ref() {
         return translate_in(view, why);
     }
+    if let Some(why) = error.downcast_ref() {
+        return not_pushed(why).to_string();
+    }
     if let Some(refusal) = error.downcast_ref::<LookRefusal>() {
         return look_refused(refusal).to_string();
     }
@@ -81,6 +87,96 @@ pub fn explain_in(view: &BoardView, error: &anyhow::Error, keymap: &Keymap) -> S
     match by_store.and_then(|error| refused_by_store(view, error, keymap)) {
         Some(text) => text.to_string(),
         None => format!("{error:#}"),
+    }
+}
+
+/// Why there was no push, for the question on the board: it can be asked again there, and shows what
+/// Git has written below this.
+fn not_pushed(why: &NotPushed) -> StatusText {
+    match why {
+        NotPushed::NoRemote { branch, command } => status_text!(
+            "The settings of Git do not say where {} is pushed to. This sets it:\n  {}",
+            branch,
+            command
+        ),
+        NotPushed::NoAnswer {
+            branch,
+            remote,
+            said,
+        } => status_text!(
+            "{} cannot be asked where {} is. Git says:\n{}\n\n{}",
+            remote,
+            branch,
+            said,
+            tr(PASSWORD)
+        ),
+        NotPushed::NoAnswerInTime {
+            remote,
+            limit,
+            command,
+        } => status_text!(
+            "{} did not answer within {}. See whether it can be reached, for example with `{}`, \
+             then try again.\n\n{}",
+            remote,
+            time_limit(*limit),
+            command,
+            tr(PASSWORD)
+        ),
+        NotPushed::Behind {
+            branch,
+            remote,
+            there,
+            commits,
+            command,
+        } => status_text!(
+            "{} on {} has {} that {} lacks, and a push never takes commits away. Merge them first, \
+             then try again:\n  {}",
+            there,
+            remote,
+            commit_count(*commits),
+            branch,
+            command
+        ),
+        NotPushed::Moving { branch, remote } => status_text!(
+            "{} on {} is being changed at the moment; try again.",
+            branch,
+            remote
+        ),
+        NotPushed::AnotherPlace { branch, place } => status_text!(
+            "The settings of Git do not push {} to {} any more. Try again to see where it goes now.",
+            branch,
+            place
+        ),
+        NotPushed::UnderWay { place } => {
+            status_text!("Another push of this board to {} is under way.", place)
+        }
+        NotPushed::Interrupted { place } => status_text!(
+            "The push to {} was ended before it was done. Try again to see whether anything has \
+             arrived.",
+            place
+        ),
+        NotPushed::Refused {
+            branch,
+            remote,
+            how,
+        } => status_text!(
+            "Nothing has arrived in {} on {}; what Git wrote says why ({}).\n\n{}",
+            branch,
+            remote,
+            how,
+            tr(PASSWORD)
+        ),
+        NotPushed::TookTooLong {
+            branch,
+            remote,
+            limit,
+        } => status_text!(
+            "The push to {} on {} took longer than {} and was ended; the time of a `pre-push` hook \
+             counts as well. Try again to see whether anything has arrived.",
+            branch,
+            remote,
+            time_limit(*limit)
+        ),
     }
 }
 
@@ -116,6 +212,15 @@ fn look_refused(refusal: &LookRefusal) -> StatusText {
             "{} is no colour; a number needs six digits, such as #208090",
             text
         ),
+    }
+}
+
+fn time_limit(limit: Duration) -> String {
+    match limit.as_secs() {
+        seconds if seconds > 0 && seconds % 60 == 0 => {
+            fill("{} min", &[(seconds / 60).to_string()])
+        }
+        seconds => fill("{} s", &[seconds.to_string()]),
     }
 }
 

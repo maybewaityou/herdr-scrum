@@ -65,6 +65,7 @@ mod mouse;
 #[cfg(test)]
 mod order_tests;
 mod planner;
+mod push;
 #[cfg(test)]
 mod refusal_tests;
 mod reports;
@@ -102,6 +103,7 @@ pub use self::machine_form::{MachineField, MachineForm};
 pub use self::machines::MachineBranch;
 pub use self::machines::{MachineChoice, MachinePicker};
 pub use self::motion::{CardPlace, Gliding, ShownCards, light_phase};
+pub use self::push::{PushDialog, PushField, PushShows};
 pub use self::take_back::TakeBackDialog;
 pub use self::targets::{FormField, Target};
 #[cfg(test)]
@@ -119,6 +121,7 @@ use self::forms::TextEditRequest;
 use self::item_moves::UndoMove;
 use self::joined::{Joined, ListedCopies};
 use self::mouse::{Click, Scroll};
+use self::push::Pushing;
 use self::rework::ReworkDraft;
 use self::view::RetroWork;
 
@@ -291,6 +294,7 @@ pub struct App {
     joined: Option<Box<Joined>>,
     listed_copies: ListedCopies,
     counting: Counting,
+    pushing: Pushing,
     /// Board id -> a board that was open here before, as the human left it. Only the
     /// one that is open has any. See [`boards`].
     left: HashMap<i64, App>,
@@ -371,6 +375,7 @@ impl App {
             joined: None,
             listed_copies: ListedCopies::default(),
             counting: Counting::default(),
+            pushing: Pushing::default(),
             left: HashMap::new(),
             is_left: false,
             has_arrived: false,
@@ -468,6 +473,7 @@ impl App {
         let progress = sprint.map(|sprint| self.store.sprint_progress(sprint));
         self.view.progress = progress.transpose()?;
         self.count_changes();
+        self.refresh_push();
         Ok(())
     }
 

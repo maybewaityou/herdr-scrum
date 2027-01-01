@@ -41,6 +41,7 @@ pub(super) fn content(view: &BoardView, modal: Modal) -> Content {
         Modal::Flow => Text(view.flow.as_ref().unwrap().scroll.get()),
         Modal::Away => Text(view.away.as_ref().unwrap().scroll.get()),
         Modal::ReworkForm => Text(view.rework_form.as_ref().unwrap().scroll.get()),
+        Modal::Push => Text(view.push_dialog.as_ref().unwrap().scroll.get()),
         Modal::FollowUps => List(
             view.selected_follow_up().unwrap(),
             view.listed_follow_ups().len(),

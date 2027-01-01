@@ -11,6 +11,7 @@ use anyhow::Context;
 use crossterm::event::KeyCode;
 
 use super::changes::Counting;
+use super::push::Pushing;
 use super::view::{BoardList, BoardView, ListedBoard};
 use super::{App, KeyAction};
 use crate::store::{Store, StoreError};
@@ -196,6 +197,7 @@ impl App {
         (self.start_tx, self.start_rx) = mpsc::channel();
         (self.planner_tx, self.planner_rx) = mpsc::channel();
         self.counting = Counting::default();
+        self.pushing = Pushing::default();
         self.has_lost_board = true;
         true
     }
@@ -239,6 +241,7 @@ impl App {
         for app in self.left.values_mut() {
             any |= app.poll_start_results();
             any |= app.poll_planner_results();
+            any |= app.poll_push();
         }
         if any {
             // Best effort: the next reload says what is wrong.

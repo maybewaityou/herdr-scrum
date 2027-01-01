@@ -162,7 +162,7 @@ written to `docs/`. Unknown locales fall back to English.
 `clear_filter`, `reload`, `help`, `quit`, `sprint_start`, `sprint_edit`, `sprint_close`,
 `sprint_history`, `sprint_review`, `retro`, `standup`, `planner`, `toggle_cancelled`,
 `toggle_archived`, `toggle_details`, `toggle_expand`, `burndown`, `cfd`, `flow`, `swimlane`,
-`your_turn`, `depend`, `assign`, `follow_ups`, `boards`, `edit_config`. Arrows, Enter, Esc,
+`your_turn`, `depend`, `assign`, `follow_ups`, `boards`, `edit_config`, `push`. Arrows, Enter, Esc,
 Ctrl-* and the detail scroll keys stay fixed.
 
 `quit` (`q`) steps back wherever you are not typing: on the board it clears the marks, the
@@ -187,9 +187,10 @@ entries does not matter.
 
 Some actions came with version 0.4.0: `diff` (`D`), `rework` (`w`), `retro` (`T`),
 `toggle_details` (`i`), `toggle_expand` (`z`), `your_turn` (`y`), `boards` (`o`), `depend` (`a`),
-`follow_ups` (`O`), `assign` (`M`) and `edit_config` (`,`). `flow` (`Q`) follows the same rule. If you bind another action to one of these keys, it is
-yours, also after an update that brings such an action. The later action then has no key until
-you give it one; the help (`?`) shows it with `no key` and the name to set.
+`follow_ups` (`O`), `assign` (`M`) and `edit_config` (`,`). `flow` (`Q`) and `push` (`>`) came
+after it. If you bind another action to one of these keys, it is yours, also after an update that
+brings such an action. The later action then has no key until you give it one; the help (`?`)
+shows it with `no key` and the name to set.
 
 ```toml
 [keys]
@@ -202,6 +203,7 @@ assign = "M"
 start = "s"
 review = "v"
 done = "d"
+push = ">"
 filter = "/"
 reload = "r"
 edit_config = ","
