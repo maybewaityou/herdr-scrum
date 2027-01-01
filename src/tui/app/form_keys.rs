@@ -59,7 +59,7 @@ impl App {
         match code {
             KeyCode::Char('y') | KeyCode::Char('Y') => {
                 self.view.pending_archive = None;
-                self.apply_archive(pending.keys);
+                self.apply_archive(pending.keys, pending.restoring);
             }
             KeyCode::Char('n') | KeyCode::Char('N') => {
                 self.view.pending_archive = None;

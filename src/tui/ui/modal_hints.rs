@@ -552,6 +552,7 @@ pub(super) mod tests {
                 view.pending_archive = Some(PendingArchive {
                     keys: vec![key()],
                     active: vec![(key(), Status::Review)],
+                    restoring: Vec::new(),
                 });
                 "y Archive  • n/q/Esc No"
             }

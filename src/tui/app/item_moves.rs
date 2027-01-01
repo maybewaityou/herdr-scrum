@@ -9,8 +9,8 @@ use crate::service::dod::why_uncheckable;
 use crate::service::finalize::why_unmergeable;
 use crate::service::moves;
 use crate::service::{
-    ArchiveAction, ArchiveOutcome, ArchiveResult, MoveOptions, MoveOutcome, Refusal, archive_items,
-    move_many, move_one,
+    ArchiveAction, ArchiveOutcome, ArchiveResult, LeftOpen, MoveOptions, MoveOutcome, Refusal,
+    archive_items, move_many, move_one,
 };
 use crate::store::{ReorderTarget, StoreError};
 use crate::tui::ui::{self, StatusText, status_text};
@@ -262,25 +262,81 @@ impl App {
             .filter(|item| item.archived_at.is_none() && item.status.is_in_flight())
             .map(|item| (item.key.clone(), item.column()))
             .collect();
+        let restoring: Vec<String> = keys
+            .iter()
+            .filter(|key| {
+                self.view
+                    .items
+                    .iter()
+                    .any(|item| &item.key == *key && item.archived_at.is_some())
+            })
+            .cloned()
+            .collect();
         if active.is_empty() {
-            self.apply_archive(keys);
+            self.apply_archive(keys, restoring);
         } else {
-            self.view.pending_archive = Some(PendingArchive { keys, active });
+            self.view.pending_archive = Some(PendingArchive {
+                keys,
+                active,
+                restoring,
+            });
         }
     }
 
-    pub(super) fn apply_archive(&mut self, keys: Vec<String>) {
+    pub(super) fn apply_archive(&mut self, keys: Vec<String>, restoring: Vec<String>) {
         let herdr = Herdr::new();
         let mode = self.workspace_mode();
-        let outcome = archive_items(
-            &herdr,
-            &mut self.store,
-            &self.board,
-            &keys,
-            ArchiveAction::Toggle,
-            mode,
-        );
-        let ArchiveOutcome { results, left_open } = outcome;
+        let mut groups = [
+            (ArchiveAction::Toggle, Vec::new()),
+            (ArchiveAction::Archive, Vec::new()),
+            (ArchiveAction::Restore, Vec::new()),
+        ];
+        for key in &keys {
+            let archived = self
+                .store
+                .get_item(self.board.id, key)
+                .ok()
+                .flatten()
+                .is_some_and(|item| item.archived_at.is_some());
+            let restoring = restoring.contains(key);
+            // Where the item is still as it was when the human chose, a toggle does what was
+            // meant. One that changed meanwhile goes the way that was meant all the same.
+            let group = match (archived, restoring) {
+                (archived, restoring) if archived == restoring => &mut groups[0],
+                (_, true) => &mut groups[2],
+                (_, false) => &mut groups[1],
+            };
+            group.1.push(key.clone());
+        }
+        let mut results = Vec::new();
+        let mut left_open = LeftOpen::default();
+        for (action, subset) in groups {
+            if subset.is_empty() {
+                continue;
+            }
+            let outcome =
+                archive_items(&herdr, &mut self.store, &self.board, &subset, action, mode);
+            let ArchiveOutcome {
+                results: part,
+                left_open: part_left_open,
+            } = outcome;
+            results.extend(part);
+            left_open.append(part_left_open);
+        }
+        fn key_of(result: &ArchiveResult) -> &str {
+            match result {
+                ArchiveResult::Archived { item, .. } | ArchiveResult::Restored { item, .. } => {
+                    item.key.as_str()
+                }
+                ArchiveResult::Failed { key, .. } => key.as_str(),
+            }
+        }
+        results.sort_by_key(|result| {
+            keys.iter()
+                .position(|key| key == key_of(result))
+                .unwrap_or(usize::MAX)
+        });
+        let ArchiveOutcome { results, left_open } = ArchiveOutcome { results, left_open };
         let mut archived = 0;
         let mut restored = 0;
         let mut restored_from_closed = 0;
@@ -1361,6 +1417,34 @@ mod tests {
                 .iter()
                 .all(|item| item.key != "S-1")
         );
+    }
+
+    #[test]
+    fn confirming_an_archive_keeps_an_item_archived_meanwhile() {
+        let mut app = test_app();
+        app.store
+            .create_item(app.board.id, &sample_new_item("work"), None)
+            .expect("item");
+        app.store
+            .move_item(app.board.id, "S-1", Status::Ready)
+            .expect("ready");
+        load_all_items(&mut app);
+        app.select_item("S-1");
+        app.handle_key(KeyCode::Char(' '), KeyModifiers::NONE);
+        app.handle_key(KeyCode::Char('A'), KeyModifiers::NONE);
+        let pending = app.view.pending_archive.clone().expect("confirmation");
+        assert_eq!(pending.keys, ["S-1"]);
+
+        // Another process archives the item while the question is open.
+        app.store
+            .archive_item(app.board.id, "S-1")
+            .expect("archive");
+        app.reload();
+        app.handle_key(KeyCode::Char('y'), KeyModifiers::NONE);
+
+        let item = app.store.get_item(app.board.id, "S-1").unwrap().unwrap();
+        assert!(item.archived_at.is_some(), "it stays archived");
+        assert!(!app.view.status.contains("restored"), "{}", app.view.status);
     }
 
     #[test]

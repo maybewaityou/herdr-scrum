@@ -35,6 +35,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Confirming the archive of marked items no longer restores an item that another process
+  archived while the question was open: the item stays archived. Marked items that were
+  archived already are still restored as before.
 - With marked items, `m` and `s` now act on the marked items whatever card is selected, also
   when the selected card is archived.
 - Switching the sprint view with `V` now drops the marks of items that are not in the new view,
