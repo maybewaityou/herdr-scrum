@@ -819,7 +819,9 @@ pub const EDITOR_GRACE_MS: &str = "1000";
 /// hour still passes it.
 pub const LONG_SETTLE_GRACE_MS: &str = "30000";
 /// How often to look for a copy, so that a join or a command does not wait out a longer pause.
-pub const POLL_MS: &str = "20";
+/// It is the pace of a release build: a test that runs a command again and again while the main
+/// machine is busy does not use up the Hub's 600 calls of a minute for this computer.
+pub const POLL_MS: &str = "250";
 /// How many times faster the animations of the board are, so that a test that waits for a light
 /// or a glide does not wait seconds.
 pub const ANIMATION_DIVISOR: &str = "10";
