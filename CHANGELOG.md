@@ -8,6 +8,16 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Accepting an item no longer deletes a checkout of your own. If the item's worktree was gone or on a
+  detached HEAD and you had its branch checked out in another directory, that directory was merged
+  from and then removed, with the files in it that Git ignores. Now the item stays in Review, and the
+  refusal has the command that gets the branch back into the item's worktree and leaves your files
+  alone. The same goes for the main checkout, in which the Finalizer used to work if it was on the
+  item's branch, and for the clean-up of an item on another machine. The database records for this
+  which worktree the board has created (schema v77).
+- An item that was started on a branch is no longer Done without a check while the directory of its
+  repository is not there, for example because a disk is not mounted. It stays in Review, and the
+  refusal names the directory. `item move ... done --force` still skips both.
 - A temporary file that a killed `backup --out` left beside its target is deleted by the next
   write to the same target once it is ten minutes old; other files and newer temporary files
   stay.

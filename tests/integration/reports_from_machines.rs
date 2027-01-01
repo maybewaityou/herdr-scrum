@@ -117,7 +117,7 @@ impl Machines {
 
     /// Where the agent works on `mini`.
     pub fn worktree(&self, at: usize) -> PathBuf {
-        self.mini.path(&format!("s-{at}"))
+        self.mini.path(&format!("scrum-demo-s-{at}"))
     }
 
     pub fn commit(&self, at: usize, file: &str) -> String {

@@ -608,7 +608,7 @@ mini shows the agent of S-12 now; select that machine in the sidebar of Herdr
 
 工作项在主机上 Done 或取消以后,另一台机器得知后会自己清理:结束 Agent、移除 worktree、删除分支。
 
-主机没有的内容会留在那里:有未提交改动的 worktree,以及有提交没有报告过的分支。那台电脑上的工作项历史会写明留下了什么和原因;那里开启了[通知](facilitator-and-notifications.zh-CN.md#通知)时,你也会收到通知。
+主机没有的内容会留在那里:有未提交改动的 worktree,以及有提交没有报告过的分支。[不是看板建的检出](review-and-merge.zh-CN.md#own-worktree)也会留下。那台电脑上的工作项历史会写明留下了什么和原因;那里开启了[通知](facilitator-and-notifications.zh-CN.md#通知)时,你也会收到通知。
 
 如果你在那之前离开看板或结束连接,或者那时没能停下 Agent,`boards leave` 和 `hub disconnect` 会先清理这个工作项,见下面的**结束连接之前**。
 
