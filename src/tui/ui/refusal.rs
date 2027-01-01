@@ -639,6 +639,17 @@ fn refused(view: &BoardView, refusal: &Refusal, cause: &str, keymap: &Keymap) ->
             key,
             cause
         ),
+        Refusal::AgentNotRunning { key, agent } => status_text!(
+            "{}'s linked agent {} is not running; nothing was sent",
+            key,
+            agent
+        ),
+        Refusal::AgentTakenOver { key, agent, other } => status_text!(
+            "{}'s linked agent {} is not running; {} is another agent, so nothing was sent to it",
+            key,
+            agent,
+            other
+        ),
         Refusal::OwnReviewer { key, agent } => status_text!(
             "{} cannot be reviewed by its own implementing agent {}",
             key,
@@ -1028,6 +1039,23 @@ mod tests {
                 "S-1 stays in Review: dev is Waiting for Approval; \
                  answer it first (f), then return the item again",
                 "S-1 留在“评审”：dev 正在等待你确认；请先回答它（按 f），再重新退回工作项",
+            ),
+            (
+                Refusal::AgentNotRunning {
+                    key: key(),
+                    agent: agent(),
+                },
+                "S-1's linked agent dev is not running; nothing was sent",
+                "S-1 关联的 Agent dev 没有在运行；什么也没有发出",
+            ),
+            (
+                Refusal::AgentTakenOver {
+                    key: key(),
+                    agent: agent(),
+                    other: agent(),
+                },
+                "S-1's linked agent dev is not running; dev is another agent, so nothing was sent to it",
+                "S-1 关联的 Agent dev 没有在运行；dev 是另一个 Agent，所以没有发给它",
             ),
             (
                 Refusal::OwnReviewer {

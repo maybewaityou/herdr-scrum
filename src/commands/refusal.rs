@@ -236,6 +236,8 @@ fn explained(error: &anyhow::Error) -> Option<String> {
         | Refusal::FinalizeOutsideReview { .. }
         | Refusal::AgentWaiting { .. }
         | Refusal::AgentUnknown { .. }
+        | Refusal::AgentNotRunning { .. }
+        | Refusal::AgentTakenOver { .. }
         | Refusal::OwnReviewer { .. }
         | Refusal::NoFreeAgentName { .. }
         | Refusal::ReviewCancelled { .. }

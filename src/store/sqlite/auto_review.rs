@@ -1973,6 +1973,7 @@ mod tests {
                     pane_id: "w12:p2",
                     agent_name: "scrum-s-1-2",
                     kind: "codex",
+                    agent_session: None,
                 };
                 let before = store.get_item(board.id, &item.key).unwrap().unwrap();
                 let late = store.rework_item(board.id, &item.key, rework, Some(agent));

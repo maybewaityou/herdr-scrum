@@ -4,9 +4,19 @@ use std::fs;
 use std::io::Write;
 use std::process::Stdio;
 
+use serde_json::{Value, json};
+
 use crate::common::{
-    fake_herdr, herdr_scrum, scrum, scrum_json, scrum_json_with_fake, scrum_with_fake,
+    fake_herdr, herdr_scrum, list_agent, list_agents_as, scrum, scrum_json, scrum_json_with_fake,
+    scrum_with_fake,
 };
+
+fn agent(name: &str, pane: &str, session: &str) -> Value {
+    json!({
+        "agent": "claude", "name": name, "pane_id": pane, "agent_status": "idle",
+        "agent_session": { "value": session },
+    })
+}
 
 #[test]
 fn m7_prompt_requires_a_linked_agent() {
@@ -66,6 +76,17 @@ fn m7_prompt_reaches_the_linked_agent_and_records_an_event() {
         None,
         &["item", "start", "S-1", "--agent", "claude", "--json"],
     );
+    let shown = scrum_json_with_fake(
+        &state,
+        &config,
+        &project,
+        &herdr,
+        &log,
+        None,
+        &["item", "show", "S-1", "--json"],
+    );
+    let pane = shown["item"]["pane_id"].as_str().expect("pane");
+    list_agent(&log, "scrum-demo-project-s-1", pane, "idle");
 
     let sent = scrum_json_with_fake(
         &state,
@@ -134,6 +155,7 @@ fn a_message_that_did_not_arrive_is_not_repeated_in_the_error() {
     ] {
         assert!(run(args).status.success(), "{args:?}");
     }
+    list_agent(&log, "dev", "w1:p1", "idle");
     let herdr_state = format!("{}.state", log.display());
     fs::write(format!("{herdr_state}/prompt_blocked"), "").expect("block the agent");
 
@@ -176,6 +198,17 @@ fn m7_prompt_reads_stdin_and_rejects_two_message_sources() {
         None,
         &["item", "start", "S-1", "--agent", "claude", "--json"],
     );
+    let shown = scrum_json_with_fake(
+        &state,
+        &config,
+        &project,
+        &herdr,
+        &log,
+        None,
+        &["item", "show", "S-1", "--json"],
+    );
+    let pane = shown["item"]["pane_id"].as_str().expect("pane");
+    list_agent(&log, "scrum-demo-project-s-1", pane, "idle");
 
     let mut child = herdr_scrum()
         .args(["item", "prompt", "S-1", "--from-file", "-", "--json"])
@@ -215,4 +248,140 @@ fn m7_prompt_reads_stdin_and_rejects_two_message_sources() {
     assert!(!both.status.success(), "two sources must fail");
     let stderr = String::from_utf8_lossy(&both.stderr);
     assert!(stderr.contains("not both"), "stderr: {stderr}");
+}
+
+/// The name is given by hand, and another agent of the same name must not get the message.
+#[test]
+fn a_prompt_does_not_go_to_another_agent_with_the_same_name() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    let (herdr, log) = fake_herdr(temp.path());
+    let run = |args: &[&str]| scrum_with_fake(&state, &config, &project, &herdr, &log, None, args);
+    assert!(run(&["item", "new", "prompt me"]).status.success());
+    list_agents_as(&log, vec![agent("claude", "w1:p1", "old")]);
+    assert!(
+        run(&[
+            "item", "link", "S-1", "--pane", "w1:p1", "--agent", "claude"
+        ])
+        .status
+        .success()
+    );
+    list_agents_as(&log, vec![agent("claude", "w1:p2", "new")]);
+
+    let output = run(&["item", "prompt", "S-1", "hello"]);
+
+    assert!(
+        !output.status.success(),
+        "the other agent must not get the message: {output:?}"
+    );
+    let log_text = fs::read_to_string(&log).expect("read herdr log");
+    assert!(
+        !log_text.contains("agent prompt claude hello"),
+        "log: {log_text}"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("another agent"),
+        "the reason must say what happened: {stderr}"
+    );
+}
+
+/// The agent is the same when its session is the same, whatever it is called now.
+#[test]
+fn a_prompt_reaches_the_same_agent_after_it_is_renamed() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    let (herdr, log) = fake_herdr(temp.path());
+    let run = |args: &[&str]| scrum_with_fake(&state, &config, &project, &herdr, &log, None, args);
+    assert!(run(&["item", "new", "prompt me"]).status.success());
+    list_agents_as(&log, vec![agent("claude", "w1:p1", "old")]);
+    assert!(
+        run(&[
+            "item", "link", "S-1", "--pane", "w1:p1", "--agent", "claude"
+        ])
+        .status
+        .success()
+    );
+    list_agents_as(&log, vec![agent("helper", "w1:p1", "old")]);
+
+    let output = run(&["item", "prompt", "S-1", "hello"]);
+
+    assert!(output.status.success(), "{output:?}");
+    let log_text = fs::read_to_string(&log).expect("read herdr log");
+    assert!(
+        log_text.contains("agent prompt helper hello"),
+        "log: {log_text}"
+    );
+}
+
+/// A moved tab leaves the pane and the session, which still show that it is the same agent.
+#[test]
+fn a_prompt_reaches_the_same_agent_after_it_moved_to_another_tab() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    let (herdr, log) = fake_herdr(temp.path());
+    let run = |args: &[&str]| scrum_with_fake(&state, &config, &project, &herdr, &log, None, args);
+    assert!(run(&["item", "new", "prompt me"]).status.success());
+    list_agents_as(&log, vec![agent("claude", "w1:p1", "old")]);
+    assert!(
+        run(&[
+            "item", "link", "S-1", "--pane", "w1:p1", "--tab", "w1:t1", "--agent", "claude"
+        ])
+        .status
+        .success()
+    );
+    let mut moved = agent("claude", "w1:p1", "old");
+    moved["tab_id"] = json!("w1:t2");
+    list_agents_as(&log, vec![moved]);
+
+    let output = run(&["item", "prompt", "S-1", "hello"]);
+
+    assert!(output.status.success(), "{output:?}");
+    let log_text = fs::read_to_string(&log).expect("read herdr log");
+    assert!(
+        log_text.contains("agent prompt claude hello"),
+        "log: {log_text}"
+    );
+}
+
+/// Nothing is sent to whoever has the name when no agent can be confirmed.
+#[test]
+fn a_prompt_to_an_agent_that_is_gone_says_so() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    let (herdr, log) = fake_herdr(temp.path());
+    let run = |args: &[&str]| scrum_with_fake(&state, &config, &project, &herdr, &log, None, args);
+    assert!(run(&["item", "new", "prompt me"]).status.success());
+    list_agents_as(&log, vec![agent("claude", "w1:p1", "old")]);
+    assert!(
+        run(&[
+            "item", "link", "S-1", "--pane", "w1:p1", "--agent", "claude"
+        ])
+        .status
+        .success()
+    );
+    list_agents_as(&log, vec![]);
+
+    let output = run(&["item", "prompt", "S-1", "hello"]);
+
+    assert!(!output.status.success(), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("is not running; nothing was sent"),
+        "stderr: {stderr}"
+    );
+    let log_text = fs::read_to_string(&log).expect("read herdr log");
+    assert!(!log_text.contains("agent prompt"), "log: {log_text}");
 }

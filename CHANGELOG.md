@@ -19,6 +19,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `item prompt` and `item rework` no longer send a message to another agent that has taken the
+  name or pane of the item's agent. An agent counts as the same when it is in the item's pane or
+  has the recorded agent session, so a renamed agent, one in another tab, and one whose session
+  Herdr restored after a restart still get it. If nothing confirms it, `item prompt` sends
+  nothing and says why, and `item rework` starts a new agent and says why.
 - A card whose marks have no room behind its key shows the whole key alone. It ended in `…` right
   behind the key, as at 80 columns with Cancelled and Archived shown, which looked like a longer key
   that was cut.

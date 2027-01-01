@@ -179,8 +179,8 @@ token 不会出现在 `--json` 或 `item review show` 中;工作项离开 Review
 
 `item rework KEY "原因"` 一步把工作项从 Review 退回:移动到 In Progress、把原因告诉实现 Agent,并把完整原因作为 `rework_requested` 事件写入历史。`--from-file FILE` 从文件读取原因,`-` 表示标准输入。
 
-- 工作项的 Agent 还在运行时,直接把原因发给它。
-- Agent 已退出时,在原来工作的地方启动新 Agent;`worktree` 模式下就是同一个 worktree。它的任务简报附上历次退回原因。`--agent` 与 `--agent-arg` 的用法与 `item start` 相同。
+- 工作项的 Agent 还在运行,而且能确认是同一个(见[给 Agent 发消息](working-with-agents.zh-CN.md#给-agent-发消息))时,直接把原因发给它。
+- Agent 已退出,或者另一个 Agent 用了它的名字或窗格、无法确认是同一个时,在原来工作的地方启动新 Agent;`worktree` 模式下就是同一个 worktree。它的任务简报附上历次退回原因。`--agent` 与 `--agent-arg` 的用法与 `item start` 相同。如果是另一个 Agent 用了它的名字或窗格,命令和看板会说明为什么改由新启动的 Agent 接收退回原因。
 - Agent 停在审批或提问上(Waiting for Approval)时什么都不做:请先处理它,再重新退回。另起一个 Agent 会同时改动相同的文件。
 
 在[另一台机器](machines.zh-CN.md#退回返工)上做的工作项会回到那台机器,由那台电脑做同样的事。

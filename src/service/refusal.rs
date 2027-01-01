@@ -235,6 +235,21 @@ pub enum Refusal {
     #[error("{key} stays in Review: cannot tell whether its agent is still running")]
     AgentUnknown { key: String },
 
+    /// Its agent is not running, or nothing confirms that the one that runs is the same.
+    #[error("{key}'s linked agent {agent} is not running; nothing was sent")]
+    AgentNotRunning { key: String, agent: String },
+
+    /// Another agent has the name or pane of the linked one, and cannot be taken for it.
+    #[error(
+        "{key}'s linked agent {agent} is not running; {other} is another agent, so nothing was \
+         sent to it"
+    )]
+    AgentTakenOver {
+        key: String,
+        agent: String,
+        other: String,
+    },
+
     #[error("{key} cannot be reviewed by its own implementing agent {agent}")]
     OwnReviewer { key: String, agent: String },
 

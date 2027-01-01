@@ -766,7 +766,11 @@ fn launch(
             guard_launch(store, board, &now, occasion, options.force)
         }
     };
-    let booted = boot.start().and_then(|()| still_wanted());
+    let mut session = None;
+    let booted = boot.start().and_then(|started| {
+        session = started;
+        still_wanted()
+    });
     let briefed = booted.and_then(|()| match boot.brief(&prompt) {
         // An agent on a Ready item can be briefed by hand, if somebody is there. A Rework
         // is nothing but its reasons, so without them the item stays where it was.
@@ -784,12 +788,14 @@ fn launch(
         }
     };
 
+    let session = session.or_else(|| super::herdr_runs::session_in_pane(&herdr, &target.pane_id));
     let agent = NewAgentLink {
         workspace_id: &target.workspace_id,
         tab_id: target.tab_id.as_deref(),
         pane_id: &target.pane_id,
         agent_name: &agent_name,
         kind: &options.agent_kind,
+        agent_session: session.as_deref(),
     };
     let linked = match occasion {
         Occasion::Rework(rework) => store.rework_item(board.id, &item.key, rework, Some(agent)),
@@ -955,7 +961,7 @@ fn unlink_stale(
         // Over there it may even be alive. It is not asked, and its tab stays.
         left_open.add(herdr, item, &socket);
     } else {
-        if linked_agent_alive(herdr, item) {
+        if linked_agent_alive(store, herdr, item) {
             let or_none = |name: &Option<String>| name.clone().unwrap_or_else(|| "-".to_string());
             return Err(Refusal::AlreadyLinked {
                 key: item.key.clone(),
@@ -1348,7 +1354,7 @@ pub fn request_review(
         return Err(Refusal::ReviewCancelled { key }.into());
     }
 
-    if let Err(error) = started.and_then(|()| boot.brief(&prompt)) {
+    if let Err(error) = started.and_then(|_| boot.brief(&prompt)) {
         if is_waiting(&error) {
             // The tab of a finished round is closed.
             let _ = store.clear_review_tab(round.id);
@@ -2557,17 +2563,22 @@ fn is_own_base_branch(error: &anyhow::Error) -> bool {
     matches!(error.downcast_ref(), Some(Refusal::OwnBaseBranch { .. }))
 }
 
-fn linked_agent_alive(herdr: &Herdr, item: &Item) -> bool {
-    let Ok(list) = herdr.agents() else {
-        return true;
-    };
-    list.agents.iter().any(|agent| is_agent_of(agent, item))
+fn linked_agent_alive(store: &mut Store, herdr: &Herdr, item: &Item) -> bool {
+    match super::herdr_runs::running_agent(store, herdr, item) {
+        Ok(look) => look.same.is_some(),
+        Err(_) => true,
+    }
 }
 
 /// Whether this is the agent that `item` is linked to.
+///
+/// A pane on record is the better match: an agent can be renamed, while another agent can take
+/// its name later.
 pub(super) fn is_agent_of(agent: &Agent, item: &Item) -> bool {
-    (item.pane_id.is_some() && agent.pane_id == item.pane_id)
-        || (item.agent_name.is_some() && agent.name == item.agent_name)
+    match item.pane_id.as_deref() {
+        Some(pane) => agent.pane_id.as_deref() == Some(pane),
+        None => item.agent_name.is_some() && agent.name == item.agent_name,
+    }
 }
 
 pub(crate) fn unique_agent_name(base: &str, herdr: &Herdr) -> anyhow::Result<String> {
