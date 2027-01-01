@@ -214,7 +214,11 @@ complete the acceptance criteria, estimate the points, judge the
 stderr, so you can still answer it with `| tee proposal.txt`; without a
 terminal nothing is asked or written. Accepted acceptance criteria, points and difficulty
 replace the item's, a suggested description only fills a missing one, and split
-items are created in the backlog as children of the refined item. `--from FILE`
+items are created in the backlog as children of the refined item. Everything else stays as it
+is on the board, also what has changed while the planner was at work. If the acceptance
+criteria, the points or the difficulty have changed in that time and the proposal would replace
+them, it is refused and the message names them; run `item refine` again to refine the item as
+it is now. A proposal is written as a whole or not at all. `--from FILE`
 applies a hand-written refinement JSON without calling the planner.
 
 `item estimate KEY [--runs 3]` asks several independent planner sessions for
@@ -234,8 +238,9 @@ points; you pick the number with `item edit KEY --points N`.
   records no velocity, so forecasts and `report velocity` ignore it.
 - **Scope changes**: joining or leaving a sprint is logged as
   `added_to_sprint` / `removed_from_sprint` events. Closing a sprint freezes
-  the points added or removed after its first day (`scope_added_points`,
-  `scope_removed_points`); `sprint close` prints them and `report velocity`
+  the points added or removed after its first day, counted by local date
+  (`scope_added_points`, `scope_removed_points`); sprints already closed keep
+  the numbers recorded then. `sprint close` prints them and `report velocity`
   shows a *Scope change* column next to *Committed* (the final scope).
   Burndowns gain a scope column and a burnup chart (`report burndown`; the TUI
   `B` chart adds a scope line), so added work is not mistaken for slow work.

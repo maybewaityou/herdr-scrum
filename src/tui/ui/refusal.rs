@@ -169,6 +169,7 @@ fn refused_by_store(error: &StoreError, keymap: &Keymap) -> Option<StatusText> {
         | StoreError::NewerCopy(_)
         | StoreError::MessageTooLong { .. }
         | StoreError::BoardSlugExists(_)
+        | StoreError::InvalidBoardSlug(_)
         | StoreError::BoardArchived(_)
         | StoreError::EmptyBoardName
         | StoreError::ActiveProductGoalExists(_)
@@ -176,6 +177,7 @@ fn refused_by_store(error: &StoreError, keymap: &Keymap) -> Option<StatusText> {
         // Backups.
         StoreError::UnsupportedBackupVersion(_)
         | StoreError::DuplicateItemKey(_)
+        | StoreError::InvalidItemKey(_)
         | StoreError::UnknownSprintReference { .. }
         | StoreError::UnknownEventItem(_)
         | StoreError::MultipleActiveSprints
@@ -188,6 +190,7 @@ fn refused_by_store(error: &StoreError, keymap: &Keymap) -> Option<StatusText> {
         | StoreError::DuplicateDependency(..) => return None,
         // Other changes to an item.
         StoreError::Domain(_)
+        | StoreError::ChangedMeanwhile(_)
         | StoreError::FollowUpNotFound(_)
         | StoreError::FollowUpFiled { .. }
         | StoreError::ItemNotBlocked(_)

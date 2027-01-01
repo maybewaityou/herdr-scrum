@@ -8,6 +8,17 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- The history says what an edit of an item has changed: `changed: points, acceptance`, or `changed
+  by an agent: acceptance` if it came from the pane of an agent that works for a board. If the
+  description or the acceptance criteria have changed, it keeps the text from before, which
+  `item show --json` has in `edit.before` of the event, next to `edit.by_human`. Until now it only
+  said `fields updated`. Backups have this too, and edits from before the update stay as they are.
+- If the acceptance criteria or the description of an item have changed since the work on it began,
+  the review brief also has the earlier text and says who changed it and when. The Reviewer judges
+  whether the change is justified. If an agent has made a requirement weaker without a reason that
+  can be verified, the Reviewer goes by the earlier text. So with `review.auto_done`, an agent
+  cannot lower its own bar without anybody noticing. Who may edit or accept an item stays the same,
+  and so does the brief of an item whose texts have not changed.
 - `[extra_agent_args.<kind>]` in the configuration has more arguments for one kind of agent, by
   what the agent is for: `easy`, `medium` and `hard` for work on an item of this difficulty,
   `review` for Reviewers and `finalize` for Finalizers. So easy items can do with a lower reasoning
@@ -693,6 +704,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- In the review brief, each line of the Completion Report has a `>` in front, and a line says where
+  the report ends. What looks like a heading or an instruction in there no longer passes for a part
+  of the brief.
 - The briefs of Reviewers and Finalizers have all their rules, each of them once, and the skill
   only points there instead of repeating them. New in the briefs: go on within a minute after a
   test has ended; stop if a command says that nothing is pending any more or that the token does
@@ -1053,6 +1067,31 @@ intends to follow [Semantic Versioning](https://semver.org/).
   branch of the item by then, with the files in it that Git ignores and without a warning. It also
   removed one of another branch in the directory where the worktree of the item had been. Both stay
   now, and a warning names them.
+- Saving an item in your editor no longer undoes what others have changed in the meantime. Only
+  the fields that you have changed are saved, so the points that an agent sets while you write a
+  title stay. Until now all fields went back to what they were when the editor opened, and the
+  history only said `fields updated`. If a field that you have changed has got another value on the
+  board as well, nothing is saved: the message names the field, your text is kept, and the next
+  edit goes on from it, so that you can decide. `item edit` with flags only writes the fields that
+  they name.
+- `item refine` keeps what has changed on the board while the planner was at work or the question
+  was open, such as the title and the priority; split items get the new priority and labels. If the
+  acceptance criteria, the points or the difficulty have changed in that time and the proposal
+  would replace them, it is refused and says so. The item and its split items are written together
+  or not at all, so after a failure none of them are left over, and the next try creates none twice.
+- `boards join` refused a board whose slug the hub reported with anything but what herdr-scrum
+  makes (lowercase letters, digits and single hyphens in between). It stored that text and wrote
+  it into the commands that agents run. The join is now refused with the slug named, and nothing
+  of the board is left on this computer. Boards already in the database work as before.
+- `restore` and `restore --dry-run` now refuse an `--as-slug` that is not a slug of that shape,
+  and a backup whose item keys are not `S-` followed by digits, naming the value and writing
+  nothing. Item keys follow the same rule as dispatch messages. Backups and boards of the usual
+  shape restore and join as before.
+- Scope changes at sprint close are now counted by local date instead of the UTC date of the
+  event: an item added on the evening of the first day no longer counts as a change west of
+  UTC, and one added early on the second day no longer slips through east of UTC. Removals
+  follow the same rule. Sprints that are already closed keep the numbers recorded when they
+  closed.
 - The WIP limit `[wip_limits] in_progress` is counted the same way everywhere now: the items
   In Progress on a machine, plus those that will be in a moment. On this computer those are the
   items whose agent the start queue is starting; on another machine, the items dispatched there

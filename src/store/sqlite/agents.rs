@@ -232,6 +232,28 @@ pub(super) fn is_own_agent(item: &Item, caller_pane: Option<&str>) -> bool {
     caller_pane.is_some() && caller_pane == item.pane_id.as_deref()
 }
 
+/// Whether a request that comes from `caller_pane` is one of an agent that works for a board, on
+/// whatever item: a Developer Agent, or the Reviewer or the Finalizer of a round that goes on.
+pub(super) fn is_any_agent(
+    conn: &Connection,
+    caller_pane: Option<&str>,
+) -> Result<bool, StoreError> {
+    let Some(pane) = caller_pane else {
+        return Ok(false);
+    };
+    let linked = on_this_server();
+    let reviews = round_on_this_server("r.herdr_socket");
+    let merges = round_on_this_server("f.herdr_socket");
+    let known = format!(
+        "SELECT EXISTS (SELECT 1 FROM item i WHERE i.pane_id = ?1 AND {linked})
+             OR EXISTS (SELECT 1 FROM item_review r JOIN item i ON i.id = r.item_id
+                        WHERE r.reviewer_pane = ?1 AND r.state = 'pending' AND {reviews})
+             OR EXISTS (SELECT 1 FROM item_finalize f JOIN item i ON i.id = f.item_id
+                        WHERE f.pane_id = ?1 AND f.state = 'pending' AND {merges})"
+    );
+    Ok(conn.query_row(&known, params![pane, this_server()], |row| row.get(0))?)
+}
+
 /// Whether a request that comes from `caller_pane` shows that the item is no longer Waiting for
 /// Approval: its own agent has got as far as running the command. See [`end_approval_wait`].
 pub(super) fn has_got_approval(item: &Item, caller_pane: Option<&str>) -> bool {

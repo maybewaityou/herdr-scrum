@@ -10,8 +10,9 @@ use super::relations::ItemDependency;
 use super::started_here::forget_old_name;
 use super::{Store, now_rfc3339};
 use crate::domain::{
-    AgentRole, BlockedBy, Board, Difficulty, EventKind, FollowUp, FollowUpState, GoalOutcome, Item,
-    ItemEvent, ProductGoal, ProductGoalState, Sprint, SprintState, Status, WaitsInHistory,
+    AgentRole, BlockedBy, Board, Difficulty, EditDetail, EventKind, FollowUp, FollowUpState,
+    GoalOutcome, Item, ItemEvent, ProductGoal, ProductGoalState, Sprint, SprintState, Status,
+    WaitsInHistory, is_valid_board_slug, is_valid_item_key,
 };
 use crate::store::migrations::BY_HUMAN_BEFORE_V29;
 
@@ -45,6 +46,9 @@ impl Store {
     /// `restore` runs this for `--dry-run` and again before opening its
     /// transaction, so an invalid file never leaves a partial board behind.
     pub fn validate_restore(&self, payload: &RestorePayload) -> Result<(), StoreError> {
+        if !is_valid_board_slug(&payload.board_slug) {
+            return Err(StoreError::InvalidBoardSlug(payload.board_slug.clone()));
+        }
         if self.board_by_slug(&payload.board_slug)?.is_some() {
             return Err(StoreError::BoardSlugExists(payload.board_slug.clone()));
         }
@@ -66,6 +70,9 @@ impl Store {
 
         let mut item_keys = HashSet::with_capacity(payload.items.len());
         for item in &payload.items {
+            if !is_valid_item_key(&item.key) {
+                return Err(StoreError::InvalidItemKey(item.key.clone()));
+            }
             if !item_keys.insert(item.key.clone()) {
                 return Err(StoreError::DuplicateItemKey(item.key.clone()));
             }
@@ -283,7 +290,8 @@ impl Store {
                         .as_ref()
                         .filter(|detail| detail.kind.is_some() || detail.agent_kind.is_some())
                         .map(serde_json::to_string)
-                        .transpose()?;
+                        .transpose()?
+                        .or_else(|| event.edit.as_ref().map(EditDetail::payload));
                     tx.execute(
                         "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note,
                                                  payload_json, announced_at, by_human)

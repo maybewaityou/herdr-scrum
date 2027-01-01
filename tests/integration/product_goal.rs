@@ -2,7 +2,7 @@
 
 use std::fs;
 
-use crate::common::{fake_planner, scrum, scrum_json, write_config};
+use crate::common::{fake_planner, scrum, scrum_json, write_config, write_script};
 
 #[test]
 fn product_goal_has_one_active_goal_and_keeps_history() {
@@ -223,6 +223,54 @@ fn definition_of_ready_gates_backlog_to_ready_and_refine_fixes_it() {
         ],
     );
     assert_eq!(from_file["item"]["points"], 2);
+}
+
+/// The planner takes minutes, and others go on working on the board.
+#[test]
+fn a_refinement_keeps_what_has_changed_while_the_planner_was_at_work() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let (state, config) = (temp.path().join("state"), temp.path().join("config"));
+    let project = temp.path().join("demo");
+    fs::create_dir(&project).expect("project dir");
+    let reply = r#"{"acceptance":"- exports a CSV","points":13,"split":[{"title":"Writer"}]}"#;
+    write_config(&config, &fake_planner(temp.path(), reply));
+    let run = |args: &[&str]| scrum_json(&state, &config, &project, &[args, &["--json"]].concat());
+    run(&["item", "new", "Export data", "--priority", "3"]);
+    let meanwhile = |args: &str| {
+        let program = env!("CARGO_BIN_EXE_herdr-scrum");
+        let reply = temp.path().join("fake-planner-reply.json");
+        let script = format!(
+            "#!/bin/sh\n'{program}' item edit S-1 {args} > /dev/null || exit 9\ncat '{}'\n",
+            reply.display()
+        );
+        write_script(temp.path().join("fake-planner"), script);
+    };
+
+    meanwhile("--accept '- asks first'");
+    let refine = ["item", "refine", "S-1", "--apply"];
+    let refused = scrum(&state, &config, &project, &refine);
+    assert!(!refused.status.success(), "{refused:?}");
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    for part in [
+        "S-1 was not refined, and nothing was written\n",
+        "changed on the board in the meantime: acceptance\n",
+    ] {
+        assert!(stderr.contains(part), "{part}: {stderr}");
+    }
+    let item = run(&["item", "show", "S-1"])["item"].clone();
+    assert_eq!(item["acceptance"], "- asks first");
+    assert!(item["points"].is_null(), "{item}");
+    assert_eq!(run(&["item", "list"]).as_array().unwrap().len(), 1);
+
+    // The next one is about the criteria that are there now.
+    meanwhile("--title 'Export all data' --priority 1");
+    let applied = run(&refine);
+    let item = &applied["item"];
+    assert_eq!(item["title"], "Export all data");
+    assert_eq!(item["priority"], 1);
+    assert_eq!(item["acceptance"], "- exports a CSV");
+    assert_eq!(item["points"], 13);
+    assert_eq!(applied["children"][0]["priority"], 1);
 }
 
 #[test]

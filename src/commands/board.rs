@@ -284,7 +284,7 @@ fn do_what_was_asked_for(
     }
     if let Some(item_key) = app.take_edit_request() {
         let result = with_the_terminal(terminal, app, input, mouse, |app| {
-            edit_item_interactive(&mut app.store, &app.board, &app.config, &item_key)
+            edit_item_interactive(&mut app.store, &app.board, &app.config, &item_key, None)
         })?;
         match result {
             Ok(edited) => app.edited(&edited),

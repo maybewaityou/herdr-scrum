@@ -249,6 +249,20 @@ mod tests {
         assert_eq!(slugify("MeePwn's Wiki"), "meepwn-s-wiki");
         assert_eq!(slugify("  "), "default");
         assert_eq!(slugify("记账本"), "default");
+        for name in [
+            "herdr-scrum",
+            "MeePwn's Wiki",
+            "  ",
+            "记账本",
+            "A B_C.D",
+            "123",
+        ] {
+            assert!(
+                crate::domain::is_valid_board_slug(&slugify(name)),
+                "{name}: {}",
+                slugify(name)
+            );
+        }
     }
 
     #[test]

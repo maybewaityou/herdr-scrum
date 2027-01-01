@@ -127,7 +127,7 @@ enforce = "warn"                     # off | warn(默认)| block
 
 未配置时没有任何规则(`[boards.<slug>.dor]` 可按看板覆盖)。不满足规则的 Backlog/Ready 项在 TUI 卡片上显示 `⚠ not ready`,详情面板列出缺失项;`item show`(`--json` 中的 `"dor"`)会报告,`item list --not-ready` 可列出它们。Backlog → Ready 时按 `enforce` 警告或拒绝;在 CLI 中可用 `--force` 绕过并记录 `dor_bypassed` 事件。
 
-`item refine KEY` 调用冲刺规划器的无头后端(只读),补全验收标准、估点、判断[难度](commands.zh-CN.md#难度),并在工作项过大时给出拆分方案。它会先展示建议并在写入前询问(`--apply` 直接写入;`--json` 输出供审阅,加上 `--apply` 时其中的 `item` 与 `item show --json` 的输出相同)。问题写到 stderr,所以接上 `| tee proposal.txt` 时仍然可以回答;没有终端时不询问,也不写入。采纳后验收标准、点数与难度会替换原值,建议的描述只在原描述为空时填入,拆出的子项以该项为 `parent` 创建在 Backlog 中。`--from FILE` 可直接应用手写的细化 JSON,不调用规划器。
+`item refine KEY` 调用冲刺规划器的无头后端(只读),补全验收标准、估点、判断[难度](commands.zh-CN.md#难度),并在工作项过大时给出拆分方案。它会先展示建议并在写入前询问(`--apply` 直接写入;`--json` 输出供审阅,加上 `--apply` 时其中的 `item` 与 `item show --json` 的输出相同)。问题写到 stderr,所以接上 `| tee proposal.txt` 时仍然可以回答;没有终端时不询问,也不写入。采纳后验收标准、点数与难度会替换原值,建议的描述只在原描述为空时填入,拆出的子项以该项为 `parent` 创建在 Backlog 中。其余内容以看板上的为准,规划器工作期间的改动也会保留。如果这期间验收标准、点数或难度被改过,而建议会替换它们,就会拒绝写入并写明是哪些;再运行一次 `item refine`,会按现在的内容细化。建议要么全部写入,要么完全不写。`--from FILE` 可直接应用手写的细化 JSON,不调用规划器。
 
 `item estimate KEY [--runs 3]` 让多个相互独立的规划器会话给出斐波那契估点,展示每个结果、范围与中位数,并在分歧超过一个台阶时提示。它从不写入点数;由你用 `item edit KEY --points N` 决定。
 
@@ -135,7 +135,7 @@ enforce = "warn"                     # off | warn(默认)| block
 
 - **关闭**:`sprint close` 会把未完成的冲刺工作项返回 Backlog,并记录速率。已归档的未完成项保持归档(保留原冲刺与状态),并在关闭摘要中单独报告,不会被重新打开。在另一台机器上的工作项会被[收回](machines.zh-CN.md#收回工作项),取消冲刺时也一样。
 - **取消冲刺**:`sprint cancel --reason "..."` 在冲刺目标失效时提前结束当前冲刺。未完成项回到 Backlog(记录 `sprint_cancelled` 事件),已完成项保留在该冲刺中;被取消的冲刺不记录速率,预测与 `report velocity` 都会忽略它。
-- **范围变更**:加入或移出冲刺会记录 `added_to_sprint` / `removed_from_sprint` 事件。关闭冲刺时会冻结第一天之后新增或移出的点数(`scope_added_points`、`scope_removed_points`);`sprint close` 会打印它们,`report velocity` 在 *Committed*(最终范围)旁增加 *Scope change* 列。燃尽报告增加范围列与燃起图(`report burndown`;TUI 的 `B` 图表增加范围线),避免把新增工作误读为交付变慢。
+- **范围变更**:加入或移出冲刺会记录 `added_to_sprint` / `removed_from_sprint` 事件。关闭冲刺时会按本地日期冻结第一天之后新增或移出的点数(`scope_added_points`、`scope_removed_points`);已关闭的冲刺保留当时记下的数字。`sprint close` 会打印它们,`report velocity` 在 *Committed*(最终范围)旁增加 *Scope change* 列。燃尽报告增加范围列与燃起图(`report burndown`;TUI 的 `B` 图表增加范围线),避免把新增工作误读为交付变慢。
 - **时间盒**:超过结束日期的活跃冲刺会在 TUI 标题栏(`已超期 N 天 · 按 X 关闭`)与 `sync` 中提示(`sync --watch` 每小时重复一次;后台定时任务写入它的日志)。[Facilitator](facilitator-and-notifications.zh-CN.md#facilitator推动者) 每天通知你一次。配置
 
   ```toml
