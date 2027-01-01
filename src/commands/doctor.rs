@@ -278,12 +278,21 @@ fn report_automatic_review(config: &config::Config) {
     // No board has an empty slug, so that gives the settings all of them share.
     boards.insert(0, ("review".to_string(), ""));
 
+    let without_checks = boards_without_checks(config);
+
     for (name, slug) in boards {
         let review = config.review_for(slug);
         let mut settings = Vec::new();
         if review.auto {
             settings.push(format!("auto = true, max_rework = {}", review.max_rework));
-            if !config.dod_for(slug).gate_active() {
+            if slug.is_empty() {
+                if !without_checks.is_empty() {
+                    settings.push(format!(
+                        "no DoD checks to run before the Reviewer for {}",
+                        without_checks.join(", ")
+                    ));
+                }
+            } else if !config.dod_for(slug).gate_active() {
                 settings.push("no DoD checks to run before the Reviewer".to_string());
             }
         }
@@ -299,6 +308,32 @@ fn report_automatic_review(config: &config::Config) {
             println!("[{name}]: OK ({})", settings.join(", "));
         }
     }
+}
+
+/// The boards that are here, not archived, run Automatic Review and have no Definition of Done
+/// checks to run before the Reviewer. A board joined from another Machine does not count: this
+/// computer does not review there. A database that cannot be read is reported on its own line.
+fn boards_without_checks(config: &config::Config) -> Vec<String> {
+    let Ok(store) = Store::open_default_for_reading() else {
+        return Vec::new();
+    };
+    let Ok(boards) = store.list_boards() else {
+        return Vec::new();
+    };
+    let Ok(joined) = store.joined_boards() else {
+        return Vec::new();
+    };
+    let mut slugs: Vec<String> = boards
+        .iter()
+        .filter(|board| board.archived_at.is_none())
+        .filter(|board| !joined.iter().any(|other| other.board_id == board.id))
+        .filter(|board| {
+            config.review_for(&board.slug).auto && !config.dod_for(&board.slug).gate_active()
+        })
+        .map(|board| board.slug.clone())
+        .collect();
+    slugs.sort();
+    slugs
 }
 
 /// Who reviews next where a fallback is set. Each kind of agent is asked for its quota once.
@@ -448,8 +483,13 @@ fn report_facilitator(config: &config::Config) {
         .standup_at
         .map(|at| format!("standup at {}", at.strftime("%H:%M")))
         .unwrap_or_else(|| "no standup digest".to_string());
+    let aging = match global.aging_after {
+        Some(after) => format!("aging after {}h", after.as_hours()),
+        None => "no aging reminder".to_string(),
+    };
     println!(
-        "facilitator: on{} ({standup}; waiting for approval after {}m; impediments after {}h)",
+        "facilitator: on{} ({standup}; waiting for approval after {}m; impediments after {}h; \
+         {aging})",
         if global.enabled {
             String::new()
         } else {

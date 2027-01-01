@@ -25,7 +25,7 @@ use super::messages::{Exchange, announce_shared};
 use super::repo_board::missing_repo;
 use super::take_back::guard_nothing_elsewhere;
 use super::worktree::configured_or_current_branch;
-use super::{shown_agents, shown_aliases, shown_queue};
+use super::{shown_agents, shown_aliases, shown_colors, shown_queue};
 use crate::config::Config;
 use crate::domain::{Board, FailureKind, SharedBoard, copy_interval};
 use crate::hub::{COPY_FORMAT, Hub, HubError, ListedBoard, Signed, sha256};
@@ -208,6 +208,7 @@ pub(super) fn hand_over_copies(
             continue;
         };
         let mut done = shown_aliases::show(store, exchange.config)
+            .and_then(|()| shown_colors::show(store, exchange.config))
             .map_err(anyhow::Error::from)
             .and_then(|()| {
                 shown_queue::show(store, exchange.config, id).map_err(anyhow::Error::from)

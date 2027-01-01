@@ -325,6 +325,24 @@ pub enum Refusal {
         restore: String,
     },
 
+    /// It has to be merged, but its branch is checked out by somebody else, and not in the worktree
+    /// that the board has created. Nothing is merged in there or removed.
+    #[error("{}", Self::checked_out_by_others(.key, .branch, .base, .place, .restore))]
+    CheckedOutByOthers {
+        key: String,
+        branch: String,
+        /// The Base Branch, which lacks commits of `branch`.
+        base: String,
+        /// The directory of a human, or the main checkout.
+        place: String,
+        /// The command that gets the branch from there into the worktree of the board.
+        restore: String,
+    },
+
+    /// Nobody can tell whether the work on it is merged.
+    #[error("{}", Self::repository_away(.key, .repo))]
+    RepositoryAway { key: String, repo: String },
+
     /// The main checkout holds something else than the work on it.
     #[error(
         "{key} has no worktree on this machine, so there is nothing to check or to report here"
@@ -420,6 +438,22 @@ impl Refusal {
     fn nothing_to_merge_from(key: &str, branch: &str, base: &str, restore: &str) -> Message {
         let values = [key, branch, base, restore].map(ToString::to_string);
         Message::new(ItemFinalize::NOTHING_TO_MERGE_FROM, values)
+    }
+
+    fn checked_out_by_others(
+        key: &str,
+        branch: &str,
+        base: &str,
+        place: &str,
+        restore: &str,
+    ) -> Message {
+        let values = [key, branch, base, place, restore].map(ToString::to_string);
+        Message::new(ItemFinalize::CHECKED_OUT_BY_OTHERS, values)
+    }
+
+    fn repository_away(key: &str, repo: &str) -> Message {
+        let values = [key, repo].map(ToString::to_string);
+        Message::new(ItemFinalize::REPOSITORY_AWAY, values)
     }
 
     /// Git keeps the worktree of the item `key` locked at `path`. The `reason` may be empty.

@@ -899,6 +899,7 @@ pub fn main_machine_link(
         name: joined.main_machine.clone(),
         can_invite: false,
         stopped: None,
+        stopped_version: None,
         ..link
     }))
 }

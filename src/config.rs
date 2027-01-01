@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use toml::de::{DeTable, DeValue};
 
 use crate::domain::{
-    AliasProblem, Board, Difficulty, Item, Message, guard_own_alias, machine_alias,
+    Board, Difficulty, Item, MachineColor, Message, guard_own_alias, machine_alias,
 };
 
 pub const PLUGIN_ID: &str = "maybewaityou.scrum";
@@ -553,11 +553,15 @@ pub struct FacilitatorConfig {
     pub approval_after_mins: Option<u64>,
     /// Escalate an Impediment after this many hours (default 4).
     pub impediment_after_hours: Option<u64>,
+    /// Remind once when an item stays In Progress or in Review for this many hours
+    /// (default 48); `0` disables the reminder.
+    pub aging_after_hours: Option<u64>,
 }
 
 const DEFAULT_STANDUP_AT: jiff::civil::Time = jiff::civil::time(9, 0, 0, 0);
 const DEFAULT_APPROVAL_AFTER_MINS: u64 = 10;
 const DEFAULT_IMPEDIMENT_AFTER_HOURS: u64 = 4;
+const DEFAULT_AGING_AFTER_HOURS: u64 = 48;
 
 impl FacilitatorConfig {
     /// `self` with every unset field taken from `base`.
@@ -567,6 +571,7 @@ impl FacilitatorConfig {
             standup_at: self.standup_at.clone().or_else(|| base.standup_at.clone()),
             approval_after_mins: self.approval_after_mins.or(base.approval_after_mins),
             impediment_after_hours: self.impediment_after_hours.or(base.impediment_after_hours),
+            aging_after_hours: self.aging_after_hours.or(base.aging_after_hours),
         }
     }
 
@@ -622,6 +627,13 @@ impl FacilitatorConfig {
                     .unwrap_or(DEFAULT_IMPEDIMENT_AFTER_HOURS)
                     .min(30 * 24) as i64,
             ),
+            aging_after: match self.aging_after_hours {
+                Some(0) => None,
+                Some(hours) => Some(jiff::SignedDuration::from_hours(hours.min(30 * 24) as i64)),
+                None => Some(jiff::SignedDuration::from_hours(
+                    DEFAULT_AGING_AFTER_HOURS as i64,
+                )),
+            },
         }
     }
 }
@@ -634,6 +646,9 @@ pub struct FacilitatorSettings {
     pub standup_at: Option<jiff::civil::Time>,
     pub approval_after: jiff::SignedDuration,
     pub impediment_after: jiff::SignedDuration,
+    /// How long an item may stay In Progress or in Review before the human is reminded
+    /// once; `None` when disabled (0 hours).
+    pub aging_after: Option<jiff::SignedDuration>,
 }
 
 /// The Definition of Ready: what an item needs before it may enter Ready.
@@ -937,6 +952,9 @@ pub struct MachineConfig {
     /// How the Machine is shown to the human on the board, if it is not its name. It is as
     /// [`machine_alias`] and [`guard_own_alias`] want it.
     pub alias: Option<String>,
+    /// The colour of the Machine on the board, if it is not the one that the board gives it. It is
+    /// as [`MachineColor`] writes it.
+    pub color: Option<String>,
 }
 
 impl Default for MachineConfig {
@@ -947,6 +965,7 @@ impl Default for MachineConfig {
             hand_over_after_mins: None,
             max_difficulty: None,
             alias: None,
+            color: None,
         }
     }
 }
@@ -987,7 +1006,8 @@ fn difficulty_limit<'de, D: Deserializer<'de>>(
     Ok(Some(limit))
 }
 
-fn wrong_alias<E: Error>(name: &str, problem: &AliasProblem) -> E {
+/// For the alias or the colour of the Machine `name`.
+fn wrong_look<E: Error>(name: &str, problem: &impl std::fmt::Display) -> E {
     E::custom(format!("[machines.{name}] {problem}"))
 }
 
@@ -1011,7 +1031,11 @@ fn machine_settings<'de, D: Deserializer<'de>>(
             )));
         }
         if let Some(alias) = &mut machine.alias {
-            *alias = machine_alias(alias).map_err(|problem| wrong_alias(name, &problem))?;
+            *alias = machine_alias(alias).map_err(|problem| wrong_look(name, &problem))?;
+        }
+        if let Some(color) = &mut machine.color {
+            let chosen: MachineColor = color.parse().map_err(|error| wrong_look(name, &error))?;
+            *color = chosen.to_string();
         }
     }
     let machines = settings.iter();
@@ -1020,7 +1044,7 @@ fn machine_settings<'de, D: Deserializer<'de>>(
     for (name, alias) in &machines {
         if let Some(alias) = alias {
             guard_own_alias(name, alias, &machines)
-                .map_err(|problem| wrong_alias(name, &problem))?;
+                .map_err(|problem| wrong_look(name, &problem))?;
         }
     }
     Ok(settings)
@@ -1532,6 +1556,15 @@ impl Config {
             Some((name.clone(), machine.alias.clone()?))
         };
         aliases.filter_map(alias).collect()
+    }
+
+    /// The colours that the human has chosen for Machines, by their names.
+    pub fn machine_colors(&self) -> BTreeMap<String, String> {
+        let colors = self.machines.iter();
+        let color = |(name, machine): (&String, &MachineConfig)| {
+            Some((name.clone(), machine.color.clone()?))
+        };
+        colors.filter_map(color).collect()
     }
 
     /// Whether the human has written down a priority for any Machine, also the usual one.
@@ -2117,6 +2150,10 @@ mod tests {
             settings.impediment_after,
             jiff::SignedDuration::from_hours(4)
         );
+        assert_eq!(
+            settings.aging_after,
+            Some(jiff::SignedDuration::from_hours(48))
+        );
         assert!(Config::default().facilitator.problems().is_empty());
     }
 
@@ -2132,9 +2169,11 @@ mod tests {
             [boards.docs.facilitator]
             standup_at = "off"
             impediment_after_hours = 1
+            aging_after_hours = 0
 
             [boards.quiet.facilitator]
             enabled = false
+            aging_after_hours = 12
             "#,
         )
         .expect("config");
@@ -2143,14 +2182,23 @@ mod tests {
         assert!(global.enabled);
         assert_eq!(global.standup_at, Some(jiff::civil::time(8, 45, 0, 0)));
         assert_eq!(global.approval_after, jiff::SignedDuration::from_mins(5));
+        assert_eq!(
+            global.aging_after,
+            Some(jiff::SignedDuration::from_hours(48))
+        );
 
         let docs = config.facilitator_for("docs");
         assert!(docs.enabled, "an override that omits `enabled` inherits it");
         assert_eq!(docs.standup_at, None, "\"off\" disables the daily standup");
         assert_eq!(docs.approval_after, jiff::SignedDuration::from_mins(5));
         assert_eq!(docs.impediment_after, jiff::SignedDuration::from_hours(1));
+        assert_eq!(docs.aging_after, None, "0 turns the aging reminder off");
 
         assert!(!config.facilitator_for("quiet").enabled);
+        assert_eq!(
+            config.facilitator_for("quiet").aging_after,
+            Some(jiff::SignedDuration::from_hours(12))
+        );
     }
 
     #[test]
@@ -2174,6 +2222,17 @@ mod tests {
         assert_eq!(
             settings.impediment_after,
             jiff::SignedDuration::from_hours(4)
+        );
+        assert_eq!(
+            settings.aging_after,
+            Some(jiff::SignedDuration::from_hours(48))
+        );
+        assert!(
+            config
+                .facilitator
+                .problems()
+                .iter()
+                .all(|it| !it.contains("aging"))
         );
     }
 
@@ -3195,6 +3254,38 @@ mod tests {
     }
 
     #[test]
+    fn a_machine_can_have_a_color_on_the_board() {
+        let toml = "[machines.next-m6]\nalias = \"M6\"\ncolor = \"Violet\"\n\
+                    [machines.air]\ncolor = \"#A98bfb\"\n[machines.mini]\n\
+                    [machines.vps]\ncolor = \"violet\"\n";
+        let config: Config = toml::from_str(toml).expect("config");
+        let colors = [("air", "#a98bfb"), ("next-m6", "violet"), ("vps", "violet")];
+        let colors = colors.map(|(name, color)| (name.to_string(), color.to_string()));
+        assert_eq!(config.machine_colors(), colors.into());
+        assert_eq!(config.machine("mini").color, None);
+    }
+
+    #[test]
+    fn a_wrong_color_says_which_machine_and_what_it_can_be() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        for wrong in ["", "red", "#fff", "a98bfb"] {
+            let toml =
+                format!("[machines.air]\ncolor = \"sky\"\n[machines.vps]\ncolor = \"{wrong}\"\n");
+            std::fs::write(&path, &toml).expect("write");
+            let error = Config::load_from(&path).expect_err("a wrong colour");
+            let ConfigError::Parse { source, .. } = &error else {
+                panic!("{error}");
+            };
+            let expected = format!(
+                "[machines.vps] color must be one of cyan, sky, blue, violet, lavender, pink, or \
+                 like \"#a98bfb\", not \"{wrong}\""
+            );
+            assert_eq!(source.message(), expected, "{error}");
+        }
+    }
+
+    #[test]
     fn a_wrong_setting_of_a_machine_says_which_one_it_is() {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("config.toml");
@@ -3216,7 +3307,7 @@ mod tests {
             (
                 "[machines.vps]\nasign = false\n".to_string(),
                 "unknown field `asign`, expected one of `priority`, `assign`, \
-                 `hand_over_after_mins`, `max_difficulty`, `alias`"
+                 `hand_over_after_mins`, `max_difficulty`, `alias`, `color`"
                     .to_string(),
             ),
         ] {

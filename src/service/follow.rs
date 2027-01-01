@@ -13,7 +13,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, anyhow};
 
@@ -40,7 +40,7 @@ use locks::{LockFile, LockPaths, LockRecord};
 const ATTEMPTS: usize = 10;
 const PAUSE: Duration = Duration::from_millis(200);
 
-/// How long to wait for a Git that is to lock the branch once more, before old files are written.
+/// How long to try in all to have Git lock the branch once more, before old files are written.
 /// The one before it has just failed and may have been stuck for longer already. It is better to
 /// put the files back without the lock than to leave them for as long again.
 const AGAIN: Duration = Duration::from_secs(2);
@@ -214,6 +214,7 @@ pub fn fast_forward(repo: &Path, branch: &str) -> anyhow::Result<FastForward> {
             }
         };
         let directories = step.directories().map_err(write_failed)?;
+        room::check_again(&step, &directories).map_err(write_failed)?;
         step.rehearse(&directories)
             .map_err(|error| write_failed(room::explain(error, &step, &directories)))?;
         room::check(&step, &directories).map_err(write_failed)?;
@@ -651,6 +652,13 @@ impl Step {
     /// Fails if the branch is not at the old commit any more, or if Git is stuck for longer than
     /// `limit`.
     fn hold_branch(&self, limit: Duration) -> anyhow::Result<Hold> {
+        let mut hold = self.begin_to_hold(limit)?;
+        hold.branch.wait_for_the_locks()?;
+        Ok(hold)
+    }
+
+    /// The same without waiting for Git, see [`HeldBranch::begin`].
+    fn begin_to_hold(&self, limit: Duration) -> anyhow::Result<Hold> {
         // In a checkout that is on the branch, Git also writes the log of its HEAD, and
         // nobody can switch it to another branch until then.
         let place = self.checkouts.first().unwrap_or(&self.repo);
@@ -664,7 +672,7 @@ impl Step {
         let common = git_directory(&self.repo, "--git-common-dir")?;
         let paths = self.lock_paths(&common);
         let record = LockRecord::begin(&common, paths.clone(), &self.new)?;
-        let branch = HeldBranch::take(limit, update, &self.reference, [&self.old, &self.new])?;
+        let branch = HeldBranch::begin(limit, update, &self.reference, [&self.old, &self.new])?;
         Ok(Hold {
             branch,
             paths,
@@ -678,8 +686,8 @@ impl Step {
     /// Git may have moved the branch and then not said so. And nobody holds it any more, so by
     /// now somebody else may have moved it as well. Only where it was do the old files fit:
     /// anywhere else they would look like changes of the human. So it is held once more while
-    /// they are written. If that is not possible within a few seconds, they are written all the
-    /// same, unless the branch has moved by then.
+    /// they are written. If that is not possible within [`AGAIN`], they are written all the same,
+    /// unless the branch has moved by then.
     fn settle(
         &self,
         begun: &[Begun<'_>],
@@ -691,20 +699,24 @@ impl Step {
         let has_new = |at: &str| branch_is_merged(&self.repo, &self.new, at).unwrap_or(false);
         let mut at = find();
         let mut held = None;
+        let deadline = Instant::now() + limit().min(AGAIN);
         // Without new files, there is nothing to put back.
-        let mut attempts = if begun.is_empty() { 0 } else { ATTEMPTS };
-        while attempts > 0 && at.as_ref().is_ok_and(|at| *at == self.old) {
-            match self.hold_branch(limit().min(AGAIN)) {
-                Ok(hold) => {
-                    held = Some(hold);
-                    break;
+        while !begun.is_empty() && held.is_none() && at.as_ref().is_ok_and(|at| *at == self.old) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            let hold = self.begin_to_hold(left).and_then(|mut hold| {
+                match hold.branch.wait_for_the_locks() {
+                    // It is stuck. To end it can take a minute, and the files come first.
+                    Err(error) if !error.is::<NoAnswer>() => Err(error),
+                    _ => Ok(hold),
                 }
-                Err(error) if error.is::<NoAnswer>() => attempts = 0,
+            });
+            match hold {
+                Ok(hold) => held = Some(hold),
                 // Somebody is moving it just now.
-                Err(_) => {
-                    attempts -= 1;
-                    thread::sleep(PAUSE);
-                }
+                Err(_) => thread::sleep(PAUSE),
             }
             at = find();
         }
@@ -757,6 +769,7 @@ impl Step {
         let mut has_changed = false;
         let mut left = Vec::new();
         for (index, Begun { files, record }) in begun.iter().enumerate() {
+            record.note_failed();
             let checkout = files.checkout();
             let is_finished = index < finished;
             let result = if is_finished && self.put_back_index(checkout, record).is_err() {
@@ -766,7 +779,7 @@ impl Step {
                     left: files.paths(),
                 }
             } else {
-                self.put_back_files(files, &directories[index])
+                self.put_back_files(files, &directories[index], record)
             };
             has_changed |= result.has_changed;
             if !result.left.is_empty() {
@@ -789,8 +802,16 @@ impl Step {
         Failure::Left(error.context(FilesLeft(left.join("; "))))
     }
 
-    fn put_back_files(&self, files: &OldFiles<'_>, directory: &Temporary) -> PutBack {
-        files.put_back(|paths, to| self.write_old(files.checkout(), directory, paths, to))
+    fn put_back_files(
+        &self,
+        files: &OldFiles<'_>,
+        directory: &Temporary,
+        record: &Record,
+    ) -> PutBack {
+        files.put_back(
+            |paths, to| self.write_old(files.checkout(), directory, paths, to),
+            |path| record.note_back(path),
+        )
     }
 
     /// Only the index. Git refuses if the human has staged one of the files in the meantime, and
@@ -968,6 +989,7 @@ fn note_of_interruption(git_dir: &Path, old: &str) -> PathBuf {
 /// where the branch is now. A note for `at` stays only if its files still differ, so that it
 /// still says what needs the human.
 fn remove_other_notes(checkout: &Path, git_dir: &Path, at: &str) {
+    room::forget(git_dir);
     let entries = fs::read_dir(git_dir).into_iter().flatten().flatten();
     for entry in entries {
         let name = entry.file_name();
@@ -2099,6 +2121,29 @@ mod tests {
         let text = format!("{error:#}");
         assert!(text.contains("it broke"), "{text}");
         text
+    }
+
+    /// To end it can take a minute. This takes more than two seconds: for as long, it waits for an
+    /// answer.
+    #[test]
+    fn a_git_that_is_stuck_once_more_is_ended_when_the_old_files_are_back() {
+        let machines = Machines::new();
+        machines.merge_there();
+        let before = state(&machines.here);
+        let found = machines.file("found");
+        let stuck = format!(
+            "trap 'cat first >\"{}\"; exit 1' TERM; while {}; do sleep 0.05; done",
+            found.display(),
+            while_test_runs(machines.dir.path())
+        );
+
+        follow_without_a_second_hold(&machines, &stuck);
+
+        assert_eq!(
+            fs::read_to_string(found).expect("it was told to end"),
+            "first".repeat(100)
+        );
+        assert_eq!(state(&machines.here), before);
     }
 
     /// This takes more than two seconds: for as long, it waits for whoever has the branch.
