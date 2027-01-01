@@ -207,7 +207,16 @@ mod tests {
         let check = |app: &mut App| {
             let (board, config) = (app.board.clone(), app.config.clone());
             let mut out = Vec::new();
-            let checked = check_item(&mut app.store, &board, &config, "S-1", None, None, &mut out);
+            let checked = check_item(
+                &mut app.store,
+                &board,
+                &config,
+                "S-1",
+                None,
+                false,
+                None,
+                &mut out,
+            );
             assert!(matches!(checked.expect("check"), CheckRun::Finished { .. }));
         };
         check(&mut app);

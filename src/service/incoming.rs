@@ -575,7 +575,7 @@ esac
             let round = self.store.current_check(self.item().id).expect("query");
             let id = round.map(|round| round.id);
             let (store, board, config) = (&mut self.store, &self.board, &self.config);
-            let run = check_item(store, board, config, "S-1", id, None, &mut sink());
+            let run = check_item(store, board, config, "S-1", id, false, None, &mut sink());
             let run = run.expect("checks");
             assert!(matches!(run, CheckRun::Finished { .. }), "{run:?}");
             drop(run);

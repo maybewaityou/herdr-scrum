@@ -585,10 +585,14 @@ fn the_brief_and_a_rework_say_how_to_run_them_once() {
             "en" => "do not merge and check again, even if `main` has new commits",
             _ => "即使 `main` 这期间又有了新提交，也不要再合并、再校验",
         };
+        let stops = match language {
+            "en" => "It stops at the first check that fails, and the checks after it do not run.",
+            _ => "有一条没通过就会停下，后面的不运行。",
+        };
         // The merge comes first, then the checks, and then the report.
         let assert_once = |text: &str| {
             assert_eq!(text.matches(merge).count(), 1, "{text}");
-            let parts = [merge, check, once, "item move S-1 review"];
+            let parts = [merge, check, stops, once, "item move S-1 review"];
             let places =
                 parts.map(|part| text.find(part).unwrap_or_else(|| panic!("{part}: {text}")));
             assert!(places.is_sorted(), "{places:?} in {text}");
@@ -602,6 +606,7 @@ fn the_brief_and_a_rework_say_how_to_run_them_once() {
         configure(settings("worktree", language, ""));
         let text = brief();
         assert!(text.contains(check) && text.contains(few_tests), "{text}");
+        assert!(text.contains(stops), "{text}");
         assert!(!text.contains(merge), "nobody tests the merge: {text}");
         assert!(!text.contains(once), "{text}");
         for mode in ["shared", "per-item"] {
@@ -623,4 +628,216 @@ fn the_brief_and_a_rework_say_how_to_run_them_once() {
         assert!(told.contains("no tests"), "{told}");
         assert_once(&told);
     }
+}
+
+/// The first check fails until `ok` exists; the other two pass.
+const FIRST_FAILS: &str = r#"
+[dod]
+items = [
+  { text = "lint clean", check = "echo lint >> ../ran; echo 'the cause' >&2; test -f ok" },
+  { text = "tests pass", check = "echo test >> ../ran" },
+  { text = "build", check = "echo build >> ../ran" },
+  { text = "docs updated" },
+]
+"#;
+
+/// Two checks that fail, and a manual entry.
+const BOTH_FAIL: &str = r#"
+[dod]
+enforce = "block"
+items = [
+  { text = "lint clean", check = "echo lint >> ../ran; echo 'lint failed' >&2; exit 1" },
+  { text = "tests pass", check = "echo test >> ../ran; echo 'tests failed' >&2; exit 2" },
+  { text = "docs updated" },
+]
+"#;
+
+#[test]
+fn a_failed_check_stops_the_rest_until_all_are_asked_for() {
+    let board = Board::new(&format!("{AUTO}{FIRST_FAILS}"));
+    let output = board.run(&["item", "check", "S-1"]);
+    assert!(!output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert_eq!(
+        board.ran(),
+        "lint",
+        "the checks after the failure did not run"
+    );
+    assert!(stdout.contains("[1/3] lint clean"), "{stdout}");
+    assert!(stdout.contains("✗ failed with exit code 1"), "{stdout}");
+    for part in [
+        "not run because `lint clean` failed:",
+        "  - tests pass",
+        "  - build",
+        "run `item check S-1 --all` to run all checks",
+    ] {
+        assert!(stdout.contains(part), "{part} in {stdout}");
+    }
+    assert!(!stdout.contains("[2/3]"), "{stdout}");
+    let last = stdout
+        .lines()
+        .rev()
+        .find(|line| !line.trim().is_empty())
+        .expect("a summary");
+    assert!(
+        last.starts_with("S-1: 0/3 DoD checks passed on commit "),
+        "{last}"
+    );
+    assert!(
+        stderr.contains("S-1 fails 1 of 3 DoD checks; fix that, commit, and run"),
+        "{stderr}"
+    );
+
+    let shown = board.show();
+    assert_eq!(shown["item"]["status"], "in_progress");
+    assert_eq!(shown["check_round"]["state"], "failed");
+    assert_eq!(shown["dod"]["entries"][0]["check_passed"], false);
+    for entry in [1, 2, 3] {
+        assert!(
+            shown["dod"]["entries"][entry]["check_passed"].is_null(),
+            "{}",
+            shown["dod"]
+        );
+    }
+    let text = board.ok(&["item", "show", "S-1"]);
+    for part in [
+        "[!] lint clean",
+        "[ ] tests pass",
+        "[ ] build",
+        "[ ] docs updated",
+    ] {
+        assert!(text.contains(part), "{part} in {text}");
+    }
+    let line = text
+        .lines()
+        .find(|line| line.contains("tests pass"))
+        .expect("the entry");
+    assert!(!line.contains('('), "{line}");
+}
+
+#[test]
+fn json_lists_the_checks_that_did_not_run() {
+    let board = Board::new(FIRST_FAILS);
+    let output = board.run(&["item", "check", "S-1", "--json"]);
+    assert!(!output.status.success());
+    let result: Value = serde_json::from_slice(&output.stdout).expect("valid json");
+    assert_eq!(result["passed"], false);
+    let results = result["results"].as_array().expect("results");
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0]["text"], "lint clean");
+    assert_eq!(results[0]["passed"], false);
+    let not_run = result["not_run"].as_array().expect("not_run");
+    assert_eq!(not_run.len(), 2);
+    assert_eq!(not_run[0]["text"], "tests pass");
+    assert_eq!(not_run[0]["command"], "echo test >> ../ran");
+    assert_eq!(not_run[1]["text"], "build");
+    assert_eq!(board.ran(), "lint");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("not run because `lint clean` failed:"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("run `item check S-1 --all` to run all checks"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn all_runs_every_check_even_after_a_failure_and_a_new_commit_runs_them_again() {
+    let board = Board::new(&format!("{AUTO}{FIRST_FAILS}"));
+    let output = board.run(&["item", "check", "S-1", "--all"]);
+    assert!(!output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    assert_eq!(board.ran(), "lint test build", "every check ran");
+    assert!(stdout.contains("[2/3] tests pass"), "{stdout}");
+    assert!(stdout.contains("[3/3] build"), "{stdout}");
+    assert!(stdout.contains("2/3 DoD checks passed"), "{stdout}");
+    assert!(!stdout.contains("not run"), "{stdout}");
+    let shown = board.show();
+    assert_eq!(shown["dod"]["entries"][0]["check_passed"], false);
+    assert_eq!(shown["dod"]["entries"][1]["check_passed"], true);
+    assert_eq!(shown["dod"]["entries"][2]["check_passed"], true);
+    assert!(shown["dod"]["entries"][3]["check_passed"].is_null());
+
+    // After a fix, the new commit runs all checks again, and once they have passed the
+    // report does not run them a second time.
+    let commit = board.commit("ok");
+    let output = board.run(&["item", "check", "S-1"]);
+    let stdout = succeeded(output);
+    assert!(
+        stdout.contains(&format!("3/3 DoD checks passed on commit {}", &commit[..7])),
+        "{stdout}"
+    );
+    assert_eq!(board.ran(), "lint test build lint test build");
+    let written = board.report();
+    assert!(written.contains("have already passed"), "{written}");
+    let tabs = board.tab_commands();
+    assert!(
+        tabs.iter().all(|command| !command.contains("item check")),
+        "{tabs:?}"
+    );
+    assert_eq!(board.ran(), "lint test build lint test build");
+}
+
+#[test]
+fn automatic_review_runs_every_check_and_reports_all_failures() {
+    let board = Board::new(&format!("{AUTO}{BOTH_FAIL}"));
+    list_agent(&board.log, "dev", PANE, "done");
+    let reported = board.report();
+    assert!(
+        reported.contains("running the DoD checks in tab"),
+        "{reported}"
+    );
+    let transcript = succeeded(board.run_tab());
+    assert_eq!(
+        board.ran(),
+        "lint test",
+        "both checks ran, although the first failed"
+    );
+    assert!(
+        transcript.contains("✗ failed with exit code 1"),
+        "{transcript}"
+    );
+    assert!(
+        transcript.contains("✗ failed with exit code 2"),
+        "{transcript}"
+    );
+    assert!(transcript.contains("0/2 DoD checks passed"), "{transcript}");
+    assert!(!transcript.contains("not run"), "{transcript}");
+    let shown = board.show();
+    assert_eq!(shown["item"]["status"], "in_progress");
+    assert_eq!(shown["rework"]["kind"], "checks");
+    let reason = shown["rework"]["reason"].as_str().expect("reason");
+    for part in ["lint clean", "tests pass", "lint failed", "tests failed"] {
+        assert!(reason.contains(part), "{part} in {reason}");
+    }
+    let told = board.prompts("dev").pop().expect("the agent is told");
+    for part in ["lint clean", "tests pass", "lint failed", "tests failed"] {
+        assert!(told.contains(part), "{part} in {told}");
+    }
+}
+
+#[test]
+fn acceptance_runs_every_check_and_gives_all_failures() {
+    let board = Board::new(BOTH_FAIL);
+    board.report();
+    let error = board.fails(&["item", "move", "S-1", "done"]);
+    assert_eq!(
+        board.ran(),
+        "lint test",
+        "both checks ran, although the first failed"
+    );
+    assert!(
+        error.contains("S-1 does not meet the Definition of Done:"),
+        "{error}"
+    );
+    for part in ["lint clean", "tests pass", "lint failed", "tests failed"] {
+        assert!(error.contains(part), "{part} in {error}");
+    }
+    let shown = board.show();
+    assert_eq!(shown["item"]["status"], "review");
+    assert_eq!(shown["dod"]["entries"][0]["check_passed"], false);
+    assert_eq!(shown["dod"]["entries"][1]["check_passed"], false);
 }

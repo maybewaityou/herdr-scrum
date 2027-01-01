@@ -849,6 +849,10 @@ pub struct ItemCheckArgs {
     #[arg(long, hide = true, value_name = "ID")]
     pub round: Option<i64>,
 
+    /// Run every check even after one fails, so that one run shows all failures
+    #[arg(long)]
+    pub all: bool,
+
     /// Print the results as JSON; the output of the checks goes to stderr
     #[arg(long)]
     pub json: bool,

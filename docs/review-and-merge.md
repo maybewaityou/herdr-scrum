@@ -616,6 +616,15 @@ Good to know:
 <a id="item-check"></a>`item check S-1` runs the checks of an item that is In Progress or
 in Review in your own terminal, also with `auto` off, and exits with an error if one fails:
 
+- It stops at the first check that fails, also when it times out or cannot run; the checks
+  after it do not run. The output names the checks that did not run and the one that stopped
+  them, and gives the command with `--all`, which runs every check so that one run shows all
+  failures. A check that did not run has no result: it counts neither as passed nor as
+  failed; `item show` and the details show it as unverified `[ ]`, and `item show --json` has
+  `check_passed: null`. `item check --json` lists the checks that did not run in `not_run`.
+- What the board itself runs always goes through every check, so that the item goes back to
+  its agent with all the reasons at once: the checks of Automatic Review (`item check KEY
+  --round ID`) and those that accepting an item still does.
 - In `worktree` mode the [task brief](working-with-agents.md#the-task-brief) has the agent
   run it once, on its last commit. When the agent then reports, only the checks that have
   not passed on that commit run. If all have, a Reviewer follows at once.

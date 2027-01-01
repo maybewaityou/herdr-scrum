@@ -1150,6 +1150,7 @@ fn check(args: ItemCheckArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         config,
         key,
         args.round,
+        args.all,
         caller.as_deref(),
         &mut out,
     );
@@ -1163,6 +1164,7 @@ fn check(args: ItemCheckArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     };
     let CheckRun::Finished {
         results,
+        not_run,
         void,
         warning,
         alive,
@@ -1176,6 +1178,7 @@ fn check(args: ItemCheckArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     }
 
     let failed = results.iter().filter(|result| !result.passed).count();
+    let total = results.len() + not_run.len();
     let commit = results.iter().find_map(|result| result.commit.as_deref());
     if args.json {
         let payload = serde_json::json!({
@@ -1183,13 +1186,14 @@ fn check(args: ItemCheckArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             "passed": failed == 0,
             "commit": commit,
             "results": results,
+            "not_run": not_run,
         });
         println!("{}", serde_json::to_string_pretty(&payload)?);
     } else {
         println!(
             "\n{key}: {}/{} DoD checks passed{}",
             results.len() - failed,
-            results.len(),
+            total,
             commit
                 .map(|commit| format!(" on commit {}", short_commit(commit)))
                 .unwrap_or_default()
@@ -1218,22 +1222,17 @@ fn check(args: ItemCheckArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let item = store.get_item(board.id, key)?;
     if item.is_some_and(|item| item.status != Status::Review) {
         return Err(anyhow!(
-            "{key} fails {failed} of {} DoD checks; fix that, commit, and run \
-             `item check {key}` again",
-            results.len()
+            "{key} fails {failed} of {total} DoD checks; fix that, commit, and run \
+             `item check {key}` again"
         ));
     }
     // Automatic Review may have waited for these very results.
     if !progress.notices.is_empty() {
-        return Err(anyhow!(
-            "{key} fails {failed} of {} DoD checks",
-            results.len()
-        ));
+        return Err(anyhow!("{key} fails {failed} of {total} DoD checks"));
     }
     Err(anyhow!(
-        "{key} fails {failed} of {} DoD checks and stays in Review; \
-         `item rework {key} REASON` returns it to its agent",
-        results.len()
+        "{key} fails {failed} of {total} DoD checks and stays in Review; \
+         `item rework {key} REASON` returns it to its agent"
     ))
 }
 
