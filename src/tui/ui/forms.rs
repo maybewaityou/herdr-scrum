@@ -235,12 +235,15 @@ pub(super) fn draw_start_form(frame: &mut Frame, view: &BoardView, form: &StartF
     const FIELDS: u16 = 4;
     // What the items wait for needs more room than the fields.
     let has_machine = form.plan.iter().any(|planned| planned.has_machine());
-    let margin = if form.plan.len() > 1 || form.only_queues() || has_machine {
-        4
+    let width = if form.plan.len() > 1 || form.only_queues() || has_machine {
+        area.width.saturating_sub(4).min(70)
     } else {
-        40
+        // Usually narrow, beside the board, but a narrow window gets the room it has.
+        area.width
+            .saturating_sub(40)
+            .max(area.width.min(40))
+            .min(70)
     };
-    let width = area.width.saturating_sub(margin).min(70);
     let plan = start_plan_lines(
         view,
         form,
@@ -1302,5 +1305,40 @@ mod tests {
             .collect();
         assert!(contents.contains("Edit sprint"));
         assert!(contents.contains("Save sprint"));
+    }
+    /// A form that holds no more than its fields must still be there in a narrow window:
+    /// it shows what the keys are for and the button that confirms it.
+    #[test]
+    fn the_start_form_for_one_item_fits_in_a_narrow_window() {
+        TEST_LOCALE.set(Some(Locale::En));
+        let mut view = sample_view();
+        view.start_form = Some(StartForm {
+            item_keys: vec!["S-1".to_string()],
+            agent_kind: "claude".to_string(),
+            fallback: None,
+            dry_run: false,
+            field: StartField::Agent,
+            mode: StartMode::Start,
+            plan: vec![planned("S-1", starting(1))],
+        });
+        for width in [40, 50, 80] {
+            let cells = screen_cells(width, 12, |frame| draw(frame, &view));
+            let shown: String = cells
+                .iter()
+                .map(|row| row.concat())
+                .collect::<Vec<_>>()
+                .join("\n");
+            for text in ["Start S-1", "claude", "Dry run", "[ Start ]"] {
+                assert!(
+                    shown.contains(text),
+                    "{width} columns: {text} missing:\n{shown}"
+                );
+            }
+            assert!(
+                cells.iter().any(|row| row.concat().contains('╭')),
+                "{width} columns: the form has no frame"
+            );
+        }
+        TEST_LOCALE.set(None);
     }
 }
