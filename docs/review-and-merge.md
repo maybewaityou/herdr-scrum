@@ -409,6 +409,11 @@ The Base Branch only moves in that command, after the tests:
   fast-forwarded. If that would overwrite uncommitted or ignored files, nothing
   moves, they stay as they are and the finalize fails. Checkouts on other
   branches are not touched.
+- If `finish` is interrupted after it has moved the Base Branch, for example because the
+  computer goes off, the merge stays. Have the finalizer run `finish` again, or accept the item
+  again: nothing is merged twice, and the rest is done, also if the worktree is gone already or
+  you have unlinked the item. If its branch is checked out in another directory by then, that
+  checkout stays with all its files, and so does the branch.
 
 The finalizer runs after your acceptance, or after an approval that `auto_done` accepts. It
 never decides that itself; it only performs the tests, merge and cleanup that follow.
