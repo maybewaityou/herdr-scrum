@@ -204,13 +204,16 @@ Talk with the user to turn rough requirements into exactly one sprint plan.
 
     prompt.push_str("\n## Existing backlog\n");
     if backlog.is_empty() {
-        prompt.push_str("The product backlog is empty; every item will be new.\n");
+        prompt.push_str(
+            "The product backlog is empty; every item will be new, and `existing_key` must\n\
+             be `null`.\n",
+        );
     } else {
         prompt.push_str(
             "Reuse an existing item by setting `existing_key` to its key instead of\n\
              creating a duplicate. It keeps its difficulty if you leave `difficulty` `null`; set\n\
-             it if the item has none (`-`) or the user wants another one. Only these keys are\n\
-             valid (key | kind | priority | points | difficulty | title):\n",
+             it if the item has none (`-`) or the user wants another one. Never invent a key;\n\
+             only these keys are valid (key | kind | priority | points | difficulty | title):\n",
         );
         for item in backlog.iter().take(MAX_ITEMS) {
             let points = item
@@ -290,7 +293,8 @@ but the JSON contract at the end always wins.
 Adaptation for this headless planner:
 - You have no tools and cannot read or write files or dispatch sub-agents.
   Rely on the conversation and the board/repository metadata above.
-- Do not tell the user you saved a file; the app saves it when they accept
+- Do not tell the user you saved a file; the app saves `requirements` to
+  `{REQUIREMENTS_DIR}/<sprint-name>.md` in the repository when they accept
   the plan.
 - Keep the document self-contained and written for a coding agent that has not
   seen this conversation.
@@ -325,19 +329,11 @@ When the user asks for the final plan, reply with ONLY a JSON object. No markdow
   ]
 }}
 
-To pull an existing backlog item into the sprint, set `existing_key` to its key
-(for example `"S-3"`); leave it `null` for new items. Never invent a key.
 Write `acceptance` as a Markdown list with one `- ` item per criterion, even if there
 is only one: a reviewer judges every list item on its own.
 Set `goal_item` to true for items that directly deliver the sprint goal and
 false for supporting or unrelated work, so goal progress can be tracked."#
     ));
-
-    if workflow.is_some() {
-        prompt.push_str(&format!(
-            "\n\nThe app writes `requirements` to `{REQUIREMENTS_DIR}/<sprint-name>.md` in the repository."
-        ));
-    }
 
     prompt
 }
@@ -1363,12 +1359,46 @@ mod tests {
         assert!(prompt.contains("Existing backlog"));
         assert!(prompt.contains("## Product Goal\nBe the fastest notes app"));
         assert!(prompt.contains("S-1 | task | P2 | 3 | - | Old backlog item"));
+        assert_eq!(
+            prompt.matches("Reuse an existing item").count(),
+            1,
+            "{prompt}"
+        );
+        assert_eq!(prompt.matches("`existing_key`").count(), 1, "{prompt}");
+        assert_eq!(prompt.matches("Never invent a key").count(), 1, "{prompt}");
+        assert!(!prompt.contains("To pull an existing backlog item"));
         let mut hard = backlog[0].clone();
         hard.difficulty = Some(Difficulty::Hard);
         let today = jiff::civil::date(2026, 12, 10);
         let prompt = system_prompt_with_skills(&board, today, None, &[hard], None);
         assert!(prompt.contains("S-1 | task | P2 | 3 | hard | Old backlog item"));
         assert!(prompt.contains("existing_key"));
+    }
+
+    #[test]
+    fn system_prompt_leaves_existing_key_null_when_the_backlog_is_empty() {
+        let board = Board {
+            id: 1,
+            slug: "demo".to_string(),
+            name: "Demo".to_string(),
+            repo_root: Some("/tmp/demo".to_string()),
+            workspace_id: None,
+            created_at: "2026-12-10T00:00:00Z".to_string(),
+            archived_at: None,
+        };
+        let prompt =
+            system_prompt_with_skills(&board, jiff::civil::date(2026, 12, 10), None, &[], None);
+        assert!(
+            prompt.contains("`existing_key` must\nbe `null`"),
+            "{prompt}"
+        );
+        assert_eq!(prompt.matches("`existing_key`").count(), 1, "{prompt}");
+        assert!(!prompt.contains("Never invent a key"), "{prompt}");
+        assert!(!prompt.contains("Reuse an existing item"), "{prompt}");
+        assert!(
+            !prompt.contains("To pull an existing backlog item"),
+            "{prompt}"
+        );
     }
 
     #[test]
@@ -1411,6 +1441,11 @@ mod tests {
         // A reviewer judges every list item, so a plan must come with lists.
         assert!(prompt.contains(r#""acceptance": "- how to verify it\n- one list item"#));
         assert!(prompt.contains("one `- ` item per criterion"));
+        assert!(prompt.contains("\"existing_key\": null,"));
+        // No skill workflow, so the app's saving of `requirements` is not mentioned.
+        assert!(!prompt.contains("saved a file"), "{prompt}");
+        assert!(!prompt.contains("app saves"), "{prompt}");
+        assert!(!prompt.contains("docs/requirements"), "{prompt}");
     }
 
     #[test]
@@ -1498,7 +1533,14 @@ mod tests {
         assert!(prompt.contains("Matt Pocock skills"));
         assert!(prompt.contains("Ask one frontier per round."));
         assert!(prompt.contains("\"requirements\""));
-        assert!(prompt.contains("docs/requirements/<sprint-name>.md"));
+        assert_eq!(prompt.matches("saved a file").count(), 1, "{prompt}");
+        assert_eq!(prompt.matches("app saves").count(), 1, "{prompt}");
+        assert_eq!(
+            prompt.matches("docs/requirements/<sprint-name>.md").count(),
+            1,
+            "{prompt}"
+        );
+        assert!(!prompt.contains("The app writes"), "{prompt}");
     }
 
     #[test]
