@@ -27,17 +27,20 @@
    herdr plugin install maybewaityou/herdr-scrum --ref v0.4.0 --yes
    ```
 
-3. 用备份替换数据库。`scrum.db-wal` 和 `scrum.db-shm` 属于升级后的数据库,必须一起移走:
+3. 用备份替换数据库。`scrum.db-wal` 和 `scrum.db-shm` 属于升级后的数据库,必须一起移走。把第二行改成你的备份的文件名,再把所有行作为一条命令运行。哪一行失败就停在哪一行,所以只有升级后的数据库已经移走,才会复制备份:
 
    ```bash
-   cd ~/.local/state/herdr/plugins/maybewaityou.scrum
-   mkdir upgraded && mv scrum.db* upgraded/
-   cp scrum-v73-20270102-153000.db scrum.db
+   cd ~/.local/state/herdr/plugins/maybewaityou.scrum &&
+     backup=scrum-v73-20270102-153000.db &&
+     ls "$backup" &&
+     upgraded=$(mktemp -d upgraded-XXXXXX) &&
+     mv scrum.db* "$upgraded/" &&
+     cp "$backup" scrum.db
    ```
 
 4. 从 [`config.toml`](configuration.zh-CN.md) 里删掉旧版本不认识的设置。只要还有一项,每条命令都会警告并指出是哪一项,而且整个文件都不生效。请在打开看板或运行 `herdr-scrum watch install` 之前做这一步:0.4.0 及更早的版本不会等文件改好,而是按内置的默认设置继续,后台也一样。
 
-升级之后的改动只保存在 `upgraded/` 里,不再需要时删除它。
+升级之后的改动只保存在新建的目录里,例如 `upgraded-k3Xw9q`。每运行一次这条命令,都会另建一个目录,不动以前的。不再需要里面的内容时,再删除它们。
 
 ## 卸载
 

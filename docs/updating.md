@@ -52,12 +52,17 @@ To go back, for example to 0.4.0 with schema v73:
    ```
 
 3. Put the backup in place of the database. `scrum.db-wal` and `scrum.db-shm`
-   belong to the upgraded database and have to go with it:
+   belong to the upgraded database and have to go with it. Put the name of your backup
+   in the second line and run all lines as one command. It stops at the first one that
+   fails, so the backup is only copied once the upgraded database is out of its way:
 
    ```bash
-   cd ~/.local/state/herdr/plugins/maybewaityou.scrum
-   mkdir upgraded && mv scrum.db* upgraded/
-   cp scrum-v73-20270102-153000.db scrum.db
+   cd ~/.local/state/herdr/plugins/maybewaityou.scrum &&
+     backup=scrum-v73-20270102-153000.db &&
+     ls "$backup" &&
+     upgraded=$(mktemp -d upgraded-XXXXXX) &&
+     mv scrum.db* "$upgraded/" &&
+     cp "$backup" scrum.db
    ```
 
 4. Remove the settings that the old version does not know from
@@ -66,8 +71,9 @@ To go back, for example to 0.4.0 with schema v73:
    `herdr-scrum watch install`: 0.4.0 and older versions do not wait until the file is
    corrected, but go on with the built-in defaults, in the background as well.
 
-Changes made after the upgrade are only in `upgraded/`. Delete it once you no
-longer need them.
+Changes made after the upgrade are only in the new directory, such as `upgraded-k3Xw9q`.
+Each time you run the command, it makes another one and leaves the earlier ones alone.
+Delete them once you no longer need what is in there.
 
 ## Uninstall
 
