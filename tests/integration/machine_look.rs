@@ -86,7 +86,10 @@ fn what_is_wrong_is_refused_and_not_written() {
             &["mini", "--alias", "a\tb"],
             "machine mini: alias must not contain control characters",
         ),
-        (&["mini", "--color", "red"], "machine mini: color must be one of cyan,"),
+        (
+            &["mini", "--color", "red"],
+            "machine mini: color must be one of cyan,",
+        ),
         (
             &["mini", "--alias", "M6", "--clear-alias"],
             "cannot be used with",

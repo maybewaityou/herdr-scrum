@@ -416,7 +416,8 @@ impl App {
             self.view.unpushed = Unpushed::default();
             self.look_for_unpushed();
             self.reload_requested = true;
-            self.view.info(status_text!("pushed {} to {}", commits, place));
+            self.view
+                .info(status_text!("pushed {} to {}", commits, place));
             return;
         }
         let begun = push_apart::begin(&self.store, &self.board, plan);

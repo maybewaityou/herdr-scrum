@@ -1815,7 +1815,12 @@ mod tests {
             .chars()
             .filter(|c| !c.is_whitespace() && !"│╭╮╰╯─".contains(*c))
             .collect();
-        for expected in ["Longest", "1h0m(S-1)", "35m(S-2)", "Averagegap(1gap(s)):30m"] {
+        for expected in [
+            "Longest",
+            "1h0m(S-1)",
+            "35m(S-2)",
+            "Averagegap(1gap(s)):30m",
+        ] {
             assert!(compact.contains(expected), "no {expected}: {text}");
         }
     }
