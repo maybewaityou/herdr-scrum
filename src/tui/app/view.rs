@@ -339,7 +339,8 @@ impl SwimlaneView {
     }
 }
 
-/// Read-only item detail overlay, opened with Enter on the selected card.
+/// Read-only item detail overlay, opened with Enter on the selected card, or with two
+/// clicks on the card when its column is expanded.
 ///
 /// It holds a snapshot of the item and its events so a background refresh
 /// cannot reshuffle the text while it is being read. Pressing the reload key
@@ -740,7 +741,8 @@ pub struct BoardView {
     pub start_form: Option<StartForm>,
     pub link_form: Option<LinkForm>,
     pub prompt_preview: Option<PromptPreview>,
-    /// Read-only details of the selected item, opened with Enter.
+    /// Read-only details of the selected item, opened with Enter or a double click on its
+    /// card in the expanded column.
     pub item_detail: Option<ItemDetailView>,
     pub new_item: Option<NewItemForm>,
     pub dropdown: Option<Dropdown>,

@@ -77,12 +77,16 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - A column of the board can be expanded with `z`, or by a double click anywhere in it, also on
   a card: the board then shows only it and its two neighbours, which keep the width of a
   column, while it takes the rest, and the line above the columns names the hidden columns with
-  their item counts. `h`/`l` and the arrow keys move to the next column and expand it, and so
-  does a click anywhere in another column; the wheel never changes the widths. Two taps of a
-  finger that are a few cells apart count as a double click there. `Esc` restores all columns
-  after the marks and the filter, and `y`, the filter or an item that changes status expands
-  the column of the card it selects. The expanded column belongs to the open board and is not
-  saved; `[keys] toggle_expand = "..."` changes the key.
+  their item counts. In the expanded column a double click on a card opens the details of the
+  card, while one on its title, frame or blank part restores all columns. While another column
+  is expanded, a double click on a card expands that column instead without opening the
+  details; while a filter is typed, only the double click that opens the details ends the
+  input, keeping the filter. `h`/`l` and the arrow keys move to the next column and expand it,
+  and so does a click anywhere in another column; the wheel never changes the widths. Two taps
+  of a finger that are a few cells apart count as a double click there. `Esc` restores all
+  columns after the marks and the filter, and `y`, the filter or an item that changes status
+  expands the column of the card it selects. The expanded column belongs to the open board and
+  is not saved; `[keys] toggle_expand = "..."` changes the key.
 - The cards of an expanded column show more: the title is not cut and what a narrow column
   shortens or leaves out is written in full. Beyond the ordinary lines, at most three more
   show the beginning of the description, the labels and the items it waits for in Backlog,

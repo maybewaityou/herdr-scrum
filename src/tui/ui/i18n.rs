@@ -868,7 +868,7 @@ translations! {
         "Wheel" => "滚轮",
         "Click" => "单击",
         "Double-click" => "双击",
-        "expand column" => "展开列",
+        "expand / open" => "展开 / 打开",
         "Marks on the cards" => "卡片上的标记",
         "marked" => "已标记",
         "waits for other items" => "等待其他工作项",
