@@ -200,8 +200,18 @@ mod tests {
             Self(crate::process::spawn(&mut command).expect("sleep"))
         }
 
+        /// The process once it is `sleep`, which it may not be right after it was started.
         fn process(&self) -> Process {
-            read(self.0.id()).expect("it runs")
+            let deadline = Timestamp::now() + SignedDuration::from_secs(10);
+            loop {
+                match read(self.0.id()) {
+                    Some(process) if process.name == "sleep" => return process,
+                    found => {
+                        assert!(Timestamp::now() < deadline, "{found:?}");
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                }
+            }
         }
     }
 
