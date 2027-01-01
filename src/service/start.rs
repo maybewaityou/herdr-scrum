@@ -2672,7 +2672,8 @@ mod tests {
     use super::*;
     use crate::config::TEST_HERDR_BIN;
     use crate::domain::{Item, ItemKind, ReworkBy};
-    use crate::test_script::write_script;
+    use crate::service::bundle::tests::identify;
+    use crate::test_fake::write_fake;
 
     fn item() -> Item {
         Item {
@@ -3702,7 +3703,7 @@ case "$1 $2" in
   *) echo '{"result":{}}' ;;
 esac
 "#;
-            write_script(&herdr, script);
+            write_fake(&herdr, script);
             TEST_HERDR_BIN.set(herdr.to_string_lossy().into_owned());
             let mut repository = Self {
                 commits: Default::default(),
@@ -3710,8 +3711,7 @@ esac
             };
             std::fs::create_dir(repository.path()).expect("mkdir");
             repository.git(&["init", "-q", "-b", "main"]);
-            repository.git(&["config", "user.email", "test@example.com"]);
-            repository.git(&["config", "user.name", "Test"]);
+            identify(&repository.path());
             repository.commits = ["first", "second", "third"].map(|message| {
                 repository.git(&["commit", "-q", "--allow-empty", "-m", message]);
                 repository.git(&["rev-parse", "HEAD"])

@@ -769,3 +769,29 @@ fn a_return_looks_the_same_on_the_board_of_another_machine() {
     board.wait_to_see("The retry has no test.");
     board.wait_to_see("Second line.");
 }
+
+/// Nobody has given the item to a machine.
+#[test]
+fn an_item_that_the_main_machine_has_done_has_its_name_on_every_board() {
+    let (machines, _live) = Machines::joined();
+    let Machines { mac, mini, .. } = &machines;
+    mini.configure("[ui]\nlocale = \"zh\"");
+    let mut board = open_board(mini);
+    board.wait_to_see("first on");
+    assert!(!board.shown().contains("▣ mac"));
+    for status in ["ready", "in-progress"] {
+        mac.ok(&["item", "move", "S-1", status]);
+    }
+    board.wait_to_see("▣ mac");
+    for status in ["review", "done"] {
+        mac.ok(&["item", "move", "S-1", status]);
+    }
+    let there = || json_of(mini, &["item", "show", "S-1", "--json"])["item"].clone();
+    wait_until("it is Done on mini", || there()["status"] == "done");
+    assert_eq!(there()["machine"], "mac");
+    // Done is the last column. The screen has a blank after each wide character.
+    board.send("lllll\r");
+    board.wait_until("the history", |shown| {
+        shown.replace(' ', "").contains("在mac上开始")
+    });
+}

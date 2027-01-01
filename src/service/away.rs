@@ -650,7 +650,7 @@ pub mod tests {
     use std::fs;
 
     use crate::store::{dispatched_to_mini, rate_hard, received_from_mac};
-    use crate::test_script::write_script;
+    use crate::test_fake::write_fake;
 
     /// The Main Machine `mac`, whose notifications end up in a file, with S-1 at `mini`.
     fn mac() -> (tempfile::TempDir, Store, Board, Config) {
@@ -662,7 +662,7 @@ pub mod tests {
         let told = temp.path().join("told");
         let notify = temp.path().join("notify");
         let script = format!("#!/bin/sh\necho \"$1|$2\" >> '{}'\n", told.display());
-        write_script(&notify, &script);
+        write_fake(&notify, &script);
         let mut config = Config::default();
         config.notifications.enabled = true;
         config.notifications.command = Some(notify.display().to_string());

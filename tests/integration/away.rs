@@ -310,7 +310,7 @@ fn an_item_can_go_on_at_the_main_machine() {
     let shown = show(mac, 1);
     assert_eq!(
         (&shown["item"]["machine"], &shown["dispatch"]),
-        (&Value::Null, &Value::Null)
+        (&json!("mac"), &Value::Null)
     );
     let worktrees = git(&mac.path("demo"), &["worktree", "list", "--porcelain"]);
     let on_branch = format!("branch refs/heads/{}", branch(1));

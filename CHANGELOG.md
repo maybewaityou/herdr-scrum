@@ -1020,6 +1020,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- On a shared board, an item that nobody has assigned to a machine has the name of the main machine
+  once it goes to In Progress there, so that you see who has done it: on the card, in the details,
+  in `item show`, `item list --machine` and `--json`, also in Review and Done and on your other
+  computers. That goes for a start, the start queue, a move by hand and an item that is opened
+  again. The history says `started on next-m6`, or that the queue chose it. Until now only assigned
+  items and those of other machines had a name. An item whose agent does not start has none. Back
+  in Ready, the item starts on the main machine again, unless you cancel that with
+  `--clear-machine` or `--anywhere`. It counts as assigned only once you assign it yourself. Without
+  a hub, and on a board that is not shared, nothing changes. Earlier items stay as they are.
 - When the file that came with a message from another machine arrived damaged, it was downloaded
   again every minute until the message was 30 days old, which for a file of 64 MB could be tens
   of gigabytes a day. It is now tried again after 1 minute, then with a pause that doubles each

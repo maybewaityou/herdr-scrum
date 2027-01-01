@@ -662,7 +662,7 @@ mod tests {
     use super::*;
     use crate::config::TEST_HERDR_BIN;
     use crate::domain::{AgentStatus, ItemKind, NewItem};
-    use crate::test_script::write_script;
+    use crate::test_fake::write_fake;
 
     /// Have an agent stop at an approval, and end its link, so that a poll finds nothing
     /// to change itself.
@@ -709,7 +709,7 @@ mod tests {
     fn a_watcher_goes_on_reporting_after_a_board_is_deleted() {
         let temp = tempfile::tempdir().expect("tempdir");
         let script = temp.path().join("herdr");
-        write_script(&script, "#!/bin/sh\necho '{\"result\":{\"agents\":[]}}'\n");
+        write_fake(&script, "#!/bin/sh\necho '{\"result\":{\"agents\":[]}}'\n");
         TEST_HERDR_BIN.set(script.to_string_lossy().into_owned());
         let mut store = Store::open_in_memory().expect("store");
         let watched = store.get_or_create_board("watched", "Watched", None);
