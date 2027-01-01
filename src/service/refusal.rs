@@ -422,6 +422,15 @@ pub enum Refusal {
     )]
     BaseBranchNotLocal { base: String, repo: String },
 
+    /// Another Machine follows the Base Branch of an item as a local branch of its own. A
+    /// remote-tracking branch or a tag cannot move along with what it merges.
+    #[error(
+        "base branch {base} is not a local branch in {repo} (it may be a remote-tracking branch \
+         or a tag), so another machine cannot follow it; set [worktree] base_branch to the local \
+         branch to follow"
+    )]
+    BaseBranchNotLocalToFollow { base: String, repo: String },
+
     /// Without one on record or in the settings it is the branch of the main checkout, but that is
     /// the one of the item.
     #[error("{}", Self::own_base_branch(.key, .branch, .repo))]

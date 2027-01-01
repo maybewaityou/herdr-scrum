@@ -157,7 +157,8 @@ fn void_because(
     if !is_there && ahead.state != AheadState::Starting {
         return Ok(Some(AHEAD_CHECKOUT_GONE.to_string()));
     }
-    let Some(tip) = rev_parse(repo, &branch(base)) else {
+    // Git resolves the Base Branch by whatever name it has.
+    let Some(tip) = rev_parse(repo, base) else {
         return Ok(Some(moved_on(base)));
     };
     if has_become(repo, &tip, &ahead.built_on)? {
@@ -438,10 +439,8 @@ fn commits_to_prepare(
     if store.was_prepared_on(round, &built_on)? {
         return Ok(None);
     }
-    let (started_from, tip) = (
-        rev_parse(repo, &branch(head)),
-        rev_parse(repo, &branch(base)),
-    );
+    // Git resolves the Base Branch by whatever name it has.
+    let (started_from, tip) = (rev_parse(repo, &branch(head)), rev_parse(repo, base));
     let (Some(started_from), Some(tip)) = (started_from, tip) else {
         return Ok(None);
     };
@@ -885,7 +884,8 @@ fn not_merged_yet(
     ahead: &MergeAhead,
 ) -> anyhow::Result<Option<String>> {
     let base = round.base_ref.as_deref().unwrap_or_default();
-    match rev_parse(repo, &branch(base)) {
+    // Git resolves the Base Branch by whatever name it has.
+    match rev_parse(repo, base) {
         Some(tip) if has_become(repo, &tip, &ahead.built_on)? => Ok(None),
         Some(tip) => not_what_was_tested(repo, base, &tip, ahead).map(Some),
         None => Ok(Some(moved_on(base))),

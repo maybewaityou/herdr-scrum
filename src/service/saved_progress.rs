@@ -354,8 +354,9 @@ fn place(
         // What was not committed belongs to a branch at this commit, even if nothing was.
         None if progress.changes.is_some() => {}
         None => {
+            // Git resolves the Base Branch by whatever name it has.
             let base = item.base_branch.as_deref();
-            let base = base.and_then(|base| rev_parse(repo, &format!("refs/heads/{base}")));
+            let base = base.and_then(|base| rev_parse(repo, base));
             if let Some(base) = base
                 && branch_is_merged(repo, commit, &base)?
             {
@@ -368,4 +369,106 @@ fn place(
     // become of them there. They are kept too, see `earlier_work::sent_elsewhere`.
     move_branch(store, board, item, repo, commit)?;
     Ok(Placed::Moved)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::service::bundle::tests::identify;
+    use crate::service::moves::tests::new_item;
+
+    fn git_run(repo: &Path, args: &[&str]) -> String {
+        let output = git(repo, args).expect("git");
+        let text = String::from_utf8(output).expect("utf-8");
+        text.trim_end().to_string()
+    }
+
+    /// A repository on `main` with one commit, which is returned.
+    fn repository(dir: &Path) -> String {
+        std::fs::create_dir_all(dir).expect("mkdir");
+        git_run(dir, &["init", "-q", "-b", "main"]);
+        identify(dir);
+        std::fs::write(dir.join("one"), "work\n").expect("write");
+        git_run(dir, &["add", "."]);
+        git_run(dir, &["commit", "-q", "-m", "one"]);
+        git_run(dir, &["rev-parse", "HEAD"])
+    }
+
+    /// A commit on `main` that the Base Branch does not have.
+    fn later_work(dir: &Path) -> String {
+        std::fs::write(dir.join("two"), "more\n").expect("write");
+        git_run(dir, &["add", "."]);
+        git_run(dir, &["commit", "-q", "-m", "two"]);
+        git_run(dir, &["rev-parse", "HEAD"])
+    }
+
+    /// Where saved progress goes, with the Base Branch at `reference` and the progress at
+    /// `commit`. Returns what became of it and the repository.
+    fn placed(base: &str, reference: &str, progress_in_base: bool) -> (Placed, String, String) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let repo = dir.path().join("repo");
+        let first = repository(&repo);
+        let commit = if progress_in_base {
+            first.clone()
+        } else {
+            later_work(&repo)
+        };
+        git_run(&repo, &["update-ref", reference, &first]);
+        let mut store = Store::open_in_memory().expect("store");
+        let board = store
+            .get_or_create_board("demo", "Demo", Some(&repo))
+            .expect("board");
+        let item = store
+            .create_item(board.id, &new_item("work"), None)
+            .expect("item");
+        let item = Item {
+            base_branch: Some(base.to_string()),
+            ..item
+        };
+        let progress = SavedProgress {
+            item_id: item.id,
+            dispatch: "d-1".to_string(),
+            machine: "mini".to_string(),
+            at: Timestamp::now(),
+            commit: commit.clone(),
+            changes: None,
+            changes_left_out: false,
+            last: false,
+        };
+        let branch = worktree_branch(&board, &item);
+        let placed = place(&store, &board, &item, &repo, &branch, &progress)
+            .unwrap_or_else(|error| panic!("{base}: {error:#}"));
+        let tip = rev_parse(&repo, &format!("refs/heads/{branch}"));
+        (placed, commit, tip.unwrap_or_default())
+    }
+
+    /// Progress that the Base Branch already has is not put on the branch. Git resolves the
+    /// Base Branch as a local branch, a remote-tracking branch or a tag.
+    #[test]
+    fn progress_in_the_base_branch_is_not_put_on_a_branch() {
+        for (base, reference) in [
+            ("main", "refs/heads/main"),
+            ("origin/main", "refs/remotes/origin/main"),
+            ("v1", "refs/tags/v1"),
+        ] {
+            let (result, _, tip) = placed(base, reference, true);
+            assert!(matches!(result, Placed::Nothing), "{base}");
+            assert_eq!(tip, "", "{base}: a branch was created");
+        }
+    }
+
+    /// Progress that the Base Branch does not have goes on the branch, also when the Base
+    /// Branch is a remote-tracking branch or a tag.
+    #[test]
+    fn progress_outside_the_base_branch_goes_on_the_branch() {
+        for (base, reference) in [
+            ("main", "refs/heads/main"),
+            ("origin/main", "refs/remotes/origin/main"),
+            ("v1", "refs/tags/v1"),
+        ] {
+            let (result, commit, tip) = placed(base, reference, false);
+            assert!(matches!(result, Placed::Moved), "{base}");
+            assert_eq!(tip, commit, "{base}");
+        }
+    }
 }

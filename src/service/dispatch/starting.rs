@@ -13,17 +13,18 @@ use std::time::Duration;
 use anyhow::Context;
 use jiff::{SignedDuration, Timestamp};
 
-use super::{NewDispatch, Parcel, pack_earlier_work, pack_missing, repository, start_payload};
+use super::{
+    NewDispatch, Parcel, base_for_dispatch, pack_earlier_work, pack_missing, repository,
+    start_payload,
+};
 use crate::config::Config;
-use crate::domain::dispatch::{Base, DispatchEnd};
+use crate::domain::dispatch::DispatchEnd;
 use crate::domain::{Item, Message, event_note};
 use crate::hub::{Hub, HubError, Withdrawn};
 use crate::service::earlier_work::EarlierWork;
-use crate::service::finalize::rev_parse;
 use crate::service::hub::limit;
 use crate::service::messages::Exchange;
 use crate::service::start::default_agent_kind;
-use crate::service::worktree::base_branch_for_start;
 use crate::store::{Starting, Store, StoreError};
 
 /// For how long the Hub may have a `start` message without anybody picking it up. The protocol
@@ -191,13 +192,8 @@ fn replace(
     let repo = repository(&board, &before)?;
     let branch = super::worktree_branch(&board, &before);
     let configured = config.base_branch_for(&board.slug);
-    let base_branch = base_branch_for_start(repo, &before, &branch, configured.as_deref())?;
     let machine = dispatch.machine.as_str();
-    let commit = rev_parse(repo, &format!("refs/heads/{base_branch}"));
-    let mut base = Base {
-        commit: commit.with_context(|| format!("look up the branch {base_branch}"))?,
-        branch: base_branch,
-    };
+    let mut base = base_for_dispatch(repo, &before, &branch, configured.as_deref())?;
     let exchange = Some(exchange);
     let earlier_work = EarlierWork::find(store, &board, &before, repo, &base.commit)?;
     let parcel = if let Some(work) = earlier_work {
