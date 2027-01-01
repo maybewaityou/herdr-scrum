@@ -151,6 +151,7 @@ as `watch install`.
 | `retro write` | `retro write --draft --json` only prints a draft, which you may do. They edit it and choose which actions enter the Product Backlog |
 | `follow-up file`, `follow-up dismiss` | `follow-up list --json` shows what agents left for later. Do not create an item for one yourself either |
 | `hub away`, `hub back` | only when they say that the machine leaves or is back, see [Send a machine away](#send-a-machine-away) |
+| `hub machine NAME` with `--alias`, `--color`, `--clear-alias` or `--clear-color` | changes what the user sees on every board: only when they ask for this alias or colour, never to tidy up. Use it instead of editing `config.toml`. Without these flags it only reads |
 | `hub connect` | a connection code is a key: never write it into an item, a report or a file |
 | `hub invite` | prints such a code: have them run it themselves, because your output is recorded |
 | `hub revoke`, `hub disconnect`, `boards unshare`, `boards leave` | refused while items are at another machine: report which, and take none back |
