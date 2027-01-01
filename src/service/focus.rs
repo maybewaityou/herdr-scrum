@@ -1219,7 +1219,7 @@ esac
                 }
                 _ => {
                     pair.mac
-                        .take_back(pair.mac_board.id, &[key.clone()])
+                        .take_back(pair.mac_board.id, std::slice::from_ref(&key))
                         .expect("take back");
                 }
             }
