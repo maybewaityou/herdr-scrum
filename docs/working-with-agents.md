@@ -50,7 +50,8 @@ earlier:   S-12 goes on with the commits and the uncommitted changes on scrum/de
   mode: only there does the agent find the branch.
 - Nothing in the worktree is overwritten. If it has other changes than those that are kept, the
   agent goes on with what is in the worktree. The start and the brief name the reference with the
-  others.
+  others. The agent takes over what is still needed from there, and says in its [Completion
+  Report](review-and-merge.md#completion-report) what it has left out.
 - Kept changes only count as long as the branch is at the commit that they were made on.
 
 On [another machine](machines.md#earlier-work-on-another-machine), the agent gets all of this as
@@ -735,7 +736,8 @@ file and claim items, [split what you want into items](#have-an-agent-split-the-
 report blockers, move finished work to Review, and build a standup. It follows the
 same rules as the board — above all, **Done is a human decision** unless the board
 opts into `review.auto_done`; an independent reviewer records a verdict and never
-moves the item to Done itself.
+moves the item to Done itself. What a Reviewer or a Finalizer has to do is in the brief that it
+gets, and the skill only points there.
 
 Install it with the [`skills` CLI][skills-cli], which indexes public
 repositories containing `skills/<name>/SKILL.md`, detects installed agents, and

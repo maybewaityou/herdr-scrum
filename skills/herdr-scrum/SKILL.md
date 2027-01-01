@@ -672,102 +672,13 @@ only cleans up, so a commit is optional; if you commit anyway, stage only this
 item's files, because the checkout may contain another item's in-flight
 changes.
 
-### Review an item (reviewer role)
+### Follow a task brief (review, finalize, earlier work)
 
-If the task brief says you are the independent reviewer, your only write
-action is the verdict command at the end of the brief. Run your tests with the first of these
-commands, and copy each from the brief, because another `herdr-scrum` on the machine may be an
-older build:
-
-```bash
-herdr-scrum --board <board> item review test S-12 --token <token> -- cargo test
-herdr-scrum --board <board> item review finish S-12 --verdict approved \
-  --note "tests pass" --token <token> \
-  --criteria-json '[{"index":1,"met":true,"note":"tested by hand"},{"index":2,"met":true}]'
-herdr-scrum --board <board> item review finish S-12 --verdict rejected \
-  --note "missing timeout regression test" --token <token> \
-  --criteria-json '[{"index":1,"met":true},{"index":2,"met":false,"note":"nothing tests the timeout"}]'
-```
-
-Run every test and build command with `item review test`, in the foreground or in the
-background. It has the output and the exit code of the command. The board then knows that you
-wait for it, even if you end your turn until it is through. Without it, the board takes you
-for stopped, ends the automatic review and leaves the item to the human. After the test has
-ended you have a minute to go on. Do not run anything like this that does not end by itself,
-such as a development server, and write shell syntax as `-- sh -c '...'`.
-
-Judge every **acceptance criterion** on its own. The brief numbers them; name each by
-that `index` (or by its `text`) in `--criteria-json`, and put your evidence, or what
-is missing, in `note`. An approval is refused while a criterion is unmet or has no
-verdict: reject instead. Leave the option out if the item has no criteria.
-
-When the brief lists a **Definition of Done**, judge every entry and pass the results
-with `--dod-json`. An approval must cover every entry, and you must not approve while
-any entry is unmet. Run the check commands yourself, unless your brief says that they
-have passed on the commit you review:
-
-- Then do not run them again. Read the code, run the tests that belong to the acceptance
-  criteria and try the change out instead. Run one again only if you suspect that its
-  result depends on the environment.
-- Leave the passed entries out of `--dod-json`; the board fills them in. Report only the
-  entries without a check, which are still yours to judge.
-- If a passed entry is unmet all the same, for example because no test covers the change,
-  report it with `"met":false`. Your verdict counts.
-
-Without such a result, report them all:
-
-```bash
-herdr-scrum --board <board> item review finish S-12 --verdict approved \
-  --note "all green" --token <token> \
-  --criteria-json '[{"index":1,"met":true},{"index":2,"met":true}]' \
-  --dod-json '[{"text":"Tests pass","met":true,"note":"cargo test ok"},{"text":"CHANGELOG updated","met":true}]'
-```
-
-Each entry names the DoD item by `text` (case-insensitive) or 1-based `index`,
-and carries `met` plus an optional `note`.
-
-Rules for the reviewer role:
-
-- **Read-only.** Do not modify code, commit, push, or move the item.
-- Inspect the actual change with the commands in your brief. In `worktree` mode
-  that is `git diff <base>...<branch>`, where `<base>` is the item's Base Branch.
-  Then run the relevant tests or build commands, except those that your brief says have
-  passed on this commit.
-- Check every acceptance criterion.
-- Reject only for what is worth another round of work: a criterion or Definition of Done
-  entry that is not met in situations that really occur; a defect that causes wrong
-  results, a crash, lost data or a security problem; existing behaviour that the change
-  broke; missing evidence (say what is missing); in `worktree` mode, an implementation that
-  depends on uncommitted changes. The same bar decides whether a criterion is met, and
-  whether a limitation in the Completion Report matters.
-- Approve in spite of anything smaller, such as a rare combination of circumstances,
-  wording or style. If it is worth handling later, add it to the approval with
-  `--follow-up "..."`, once for each. A human decides whether it becomes an item of its
-  own, so make each one understandable by itself. Do not repeat the follow-ups that your
-  brief lists. A rejection takes none, and no suggestions in its `--note` either.
-- If your brief says that a conflict with the Base Branch is no reason to reject, do not
-  reject for one, nor because the branch is behind, and do not try the merge: the Finalizer
-  does that after the acceptance.
-- If the brief lists why the item was returned before, check those reasons first. Reject if
-  one that a human gave is not resolved. Then check whether the Rework broke anything else.
-  Raise an older problem that the list does not name only if it reaches the bar.
-- Record exactly one verdict. An approval keeps the item in Review for a human,
-  unless your brief says that it is accepted without one: then nobody looks at the work
-  after you, and it goes into the Base Branch. Approve only what you would merge
-  yourself, and leave the checkout as you found it, because uncommitted changes stop the
-  acceptance. A rejection also keeps it in
-  Review for a human to act on, unless your brief says that Automatic Review returns
-  the item: then the implementing agent gets your `--note` and everything you marked
-  as unmet word for word, so name every problem, where it is, and what would resolve
-  it.
-- Do not return or accept the item yourself, whatever the command prints. `the next
-  sync returns it for Rework` and `the next sync accepts it` mean that nothing is left
-  for you to do.
-- If you cannot complete the review, run the `item review cancel` command from your
-  brief. Never just stop, except while an `item review test` runs: the board waits for your
-  verdict.
-- If `item review finish` fails because the item has no pending review, or your token
-  does not match, a human went on without your verdict. Nothing is left for you to do.
+If your task brief says that you are the independent reviewer or the finalizer, or that an agent
+has already done a part of the item, do what it says: it has all the rules for that, and they are
+not repeated here. Copy the commands from it, because another `herdr-scrum` on the machine may be
+an older build. As a reviewer or finalizer, never accept, return or move the item yourself,
+whatever a command prints.
 
 Requesting a review is a human (or orchestrator) action:
 
@@ -782,13 +693,17 @@ herdr-scrum item review show S-12 --json                      # rounds and verdi
 instead while the default one is short of its quota; with `--agent` or `--agent-arg`, the chosen
 agent does.
 
-### Earlier work
+If the board configures `[finalize] agent`, accepting an item starts a finalizer, which merges it
+before it is Done. Humans can inspect or bypass that. An item with the `state` `queued` waits in
+the merge queue: it needs nobody, and its turn comes by itself.
 
-If your brief says that an agent has already done a part of the item, do not start over. Look at
-that first, with the `git log`, `git status` and `git diff` commands from the brief: the commits
-are on your branch, and what was not committed is in your worktree. If the brief also names a
-reference with other work, such as `refs/scrum/kept/s-12-0b0e5c1a`, take over what is still
-needed from it, and mention in your summary what you left out.
+```bash
+herdr-scrum item finalize show S-12 --json
+herdr-scrum item finalize cancel S-12     # also takes a queued item out of the queue
+herdr-scrum item move S-12 done --force   # skip merge/cleanup
+```
+
+The details are in `references/cli.md`, under "Agent review" and "Done finalize gate".
 
 ### Rework
 
@@ -829,85 +744,6 @@ An item that was done on another machine goes back there. The command does not w
 (`machine` in `--json` names it). If no agent goes on there, the item comes back to Review
 with a `dispatch_failed` event that says why: report that, and do not return it again by
 yourself.
-
-### Finalize an item (finalizer role)
-
-When the board configures `[finalize] agent`, a Review → Done move starts you
-instead of moving the item. A board merges one item at a time: while you are at work,
-other accepted items wait in the merge queue, and your `finish` or `fail` starts the next
-one. Your brief names the item's worktree and branch, its Base Branch, and the exact
-commands to call. Use that Base Branch even if the
-configuration names another one by now: the work was cut from it.
-
-Work only in the item's worktree: merge the Base Branch into the item's branch
-(never push, never force) and run the relevant checks there. If your brief names a
-commit that has passed every check and `HEAD` is still that commit after the merge, do
-not test it again: run `finish` right away. Do not check out,
-merge into or move the Base Branch, and leave the main checkout alone; `finish`
-does that part. Then record the outcome. Copy the commands from your brief, because
-another `herdr-scrum` on the machine may be an older build:
-
-```bash
-herdr-scrum --board <board> item finalize test S-12 --token <token> -- cargo test
-herdr-scrum --board <board> item finalize finish S-12 \
-  --note "tests pass together with main" --token <token>
-herdr-scrum --board <board> item finalize fail S-12 \
-  --note "no permission to write to the worktree" --token <token>
-```
-
-Run every test and build command with `item finalize test`, in the foreground or in the
-background. It has the output and the exit code of the command. The board then knows that you
-wait for it, even if you end your turn until it is through. Without it, the board takes you
-for stopped, tells the human and starts to merge the next item. After the test has ended you
-have a minute to go on. Do not run anything like this that does not end by itself, such as a
-development server, and write shell syntax as `-- sh -c '...'`.
-
-If your brief also has a command with `--needs-rework`, use that one when the item cannot
-be merged without a change to its code: the tests fail on it together with the Base
-Branch, or it is not obvious how to resolve a conflict. The board then returns the item
-to its agent, which gets your `--note` as the reason. Say which tests fail or what
-conflicts, what you think the cause is, and whether the merge is still on the branch.
-Conclude or undo an unfinished merge first, and make the command your last step. Leave
-the flag out for everything that no change to this item would solve, such as a problem
-with the environment or tests that also fail on the Base Branch alone.
-
-Never run `finish` unless the checks passed, now or earlier on this very commit: it merges the item's branch into the
-Base Branch, removes the worktree, moves the item to Done, deletes the merged
-branch, and closes the implementation workspace/tab/agent last. If you run in that
-workspace, you are closed with it: make `finish` your last step and put everything
-worth keeping in `--note`.
-
-If `finish` asks you to retry, usually because the Base Branch has new commits,
-nothing has changed: merge and test again as it says, then run `finish` again
-with the same token. Any other error ends the round with the reason recorded, for
-example uncommitted changes in the worktree or files in the main checkout that
-would be overwritten. Do not work around it; the item stays in Review for the
-human.
-
-Your brief may say that you prepare the item **ahead**: the item before it is still being
-merged. Then you work in a checkout made for that, on no branch, and merge the commit that the
-brief names instead of the Base Branch. Leave the item's own branch and worktree alone: the
-commits of the other item must not get there. `finish` and `fail` work the same. As long as the
-other item is not merged, `finish` only records that yours is ready; it is merged by itself later,
-and there is nothing left for you to do. A `fail` only counts once the other item is merged. If a
-command says that the item is not prepared ahead any more, stop there.
-
-Do not end your turn without `finish` or `fail`, except to ask the human a question or while
-an `item finalize test` runs.
-The board then tells them that you need them. After the answer go on as before: both
-commands still work with the same token. If one of them says that there is no pending
-finalize or that the token does not match, the human went on without you. Then there is
-nothing left to do; do not merge anything.
-
-Humans can inspect or bypass the gate. An item in the merge queue has the `state` `queued`
-and the number of items before it in `ahead`; it needs nobody, and its turn comes by itself.
-With `prepared_ahead` it is already being tested on top of the item before it, which `after` names:
-
-```bash
-herdr-scrum item finalize show S-12 --json
-herdr-scrum item finalize cancel S-12     # also takes a queued item out of the queue
-herdr-scrum item move S-12 done --force   # skip merge/cleanup
-```
 
 ### Standup
 

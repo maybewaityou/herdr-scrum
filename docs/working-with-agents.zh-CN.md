@@ -24,7 +24,7 @@ earlier:   S-12 goes on with the commits and the uncommitted changes on scrum/de
 ```
 
 - 这样的工作项总是在 [worktree](#worktree) 里启动,即使看板用的是别的工作区模式:只有在那里 Agent 才找得到这个分支。
-- worktree 里的内容不会被覆盖。里面有别的改动,和保存的不一样时,Agent 接着 worktree 里的做,启动时的提示和任务简报写明另一份在哪个引用里。
+- worktree 里的内容不会被覆盖。里面有别的改动,和保存的不一样时,Agent 接着 worktree 里的做,启动时的提示和任务简报写明另一份在哪个引用里。Agent 从那里拿过来还需要的,并在[完工报告](review-and-merge.zh-CN.md#完工报告completion-report)里写明没有拿过来的。
 - 分支还在这些改动所基于的提交上时,保存的改动才算数。
 
 在[另一台机器](machines.zh-CN.md#在另一台机器上接着做)上启动时,Agent 同样能得到这些内容。
@@ -342,7 +342,7 @@ Agent 可能在后台启动了一个服务或一条很久才结束的命令,然�
 
 ## Agent 技能
 
-`skills/herdr-scrum/` 是一个可移植的 [Agent Skill][agent-skills],教编码 Agent 通过 CLI 操作看板:读取活跃冲刺、创建并认领工作项、[把需求拆成工作项](#让-agent-拆分工作)、报告阻塞、把完成的工作移到 Review,以及生成站会报告。它遵循与看板相同的规则——最重要的是,**Done 默认是人的决定**,除非看板启用 `review.auto_done`;独立审核 Agent 只回写结论,从不自己把工作项移到 Done。
+`skills/herdr-scrum/` 是一个可移植的 [Agent Skill][agent-skills],教编码 Agent 通过 CLI 操作看板:读取活跃冲刺、创建并认领工作项、[把需求拆成工作项](#让-agent-拆分工作)、报告阻塞、把完成的工作移到 Review,以及生成站会报告。它遵循与看板相同的规则——最重要的是,**Done 默认是人的决定**,除非看板启用 `review.auto_done`;独立审核 Agent 只回写结论,从不自己把工作项移到 Done。审核 Agent 和收尾 Agent 要做什么,写在它们收到的任务简报里,技能只指向那里。
 
 用 [`skills` CLI][skills-cli] 安装它。该 CLI 会索引包含 `skills/<name>/SKILL.md` 的公开仓库,检测已安装的 Agent,并把技能链接到它们的目录中:
 
