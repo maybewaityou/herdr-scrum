@@ -43,7 +43,7 @@ use super::check_queue::{self, Runner};
 use super::dod::{
     Checks, check_dir, check_dir_ready, clean_commit, head, is_clean, is_in_repository,
 };
-use super::finalize::reported_anew;
+use super::finalize::not_accepted;
 use super::moves::{MoveOptions, move_one};
 use super::notify::{Undelivered, announce};
 use super::queue;
@@ -313,6 +313,8 @@ pub(super) fn request(
         Err(error) if is_being_merged(&error) && store.report_during_merge(item.id)? => {
             after_merge()
         }
+        // It is Done since: whoever ended its merge has seen the report, and nothing was new.
+        Err(error) if has_left_review(&error) => Ok(None),
         judged => judged,
     }
 }
@@ -320,6 +322,11 @@ pub(super) fn request(
 fn is_being_merged(error: &anyhow::Error) -> bool {
     let error = error.downcast_ref::<StoreError>();
     matches!(error, Some(StoreError::PendingFinalizeBlocksReview(_)))
+}
+
+fn has_left_review(error: &anyhow::Error) -> bool {
+    let error = error.downcast_ref::<StoreError>();
+    matches!(error, Some(StoreError::ItemNotInReview(_)))
 }
 
 /// Have an item judged, unless that has been done or goes on already. If the agent has reported
@@ -416,7 +423,7 @@ fn take_up_report(
     let current = store.current_auto_review(item.id)?;
     let is_ready = current.is_none_or(|it| it.stop_cause != Some(StopCause::NotPrepared));
     // Nobody can tell after an error, so it may be new.
-    let is_new = is_ready && !matches!(reported_anew(board, merge), Ok(None));
+    let is_new = is_ready && !matches!(not_accepted(board, merge), Ok(None));
     let notice = match is_on(config, board) && is_new {
         true => judge(store, board, config, &item, Some(merge))?,
         false => None,

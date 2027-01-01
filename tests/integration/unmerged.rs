@@ -30,7 +30,7 @@ pub const NOTE: &str = "2 tests fail: `retry` was renamed on main";
 pub struct InWorktree {
     pub board: Board,
     config: String,
-    checkout: PathBuf,
+    pub checkout: PathBuf,
     /// Its Developer Agent.
     agent: String,
 }

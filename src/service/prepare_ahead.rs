@@ -789,7 +789,7 @@ pub(super) fn take_over(
         let (token, note) = (pending.token.clone(), ahead.note.as_deref());
         return Ok(Some(match merged {
             Some(Ok(merged)) => {
-                let finished = complete(store, board, item, &pending, merged, note)?;
+                let finished = complete(store, board, config, item, &pending, merged, note)?;
                 Taken::Merged(Box::new(finished))
             }
             Some(Err(MergeError::Refused(error) | MergeError::Retry(error))) => {

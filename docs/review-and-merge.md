@@ -424,8 +424,9 @@ The Base Branch only moves in that command, after the tests:
   agent](#unmerged) if its code has to change.
 - If it got new commits since the agent merged it, for example your own, `finish`
   changes nothing and has the agent merge and test again.
-- If the item's agent has reported new work since you accepted the item, and Automatic Review is
-  on, nothing is merged before [that is reviewed](#reported-during-a-merge).
+- If the item's branch has got new commits since you accepted the item, and Automatic Review is
+  on, nothing is merged before [these are reviewed](#reported-during-a-merge) or you have accepted
+  the item again.
 - A checkout that is on the Base Branch, usually the main one, is
   fast-forwarded. If that would overwrite uncommitted or ignored files, nothing
   moves, they stay as they are and the finalize fails. Checkouts on other
@@ -681,6 +682,12 @@ Good to know:
   - If there are any, they are not merged, whether you or `auto_done` has accepted the item:
     `finish` fails and names one of them. Once the finalizer is through, the item is checked and
     reviewed with them, and then accepted as usual. You are not told that the merge failed.
+  - It does not matter when the report comes. `finish` refuses new commits also if nobody has
+    reported them yet. You are then told, and can accept the item again once you have looked at
+    them; if the agent reports them first, they are reviewed.
+  - New commits can even come while `finish` runs. If the accepted work is in the Base Branch by
+    then, it stays there, and the item stays in Review for the rest instead of going to Done. If
+    its worktree is gone already as well, the reason has the command that brings it back.
   - If there are none, for example because the agent has only corrected its summary, the merge goes
     on as if nothing had happened.
   - If you cancel the merge, the review waits until the finalizer has ended its turn or is gone.

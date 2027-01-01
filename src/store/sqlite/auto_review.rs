@@ -21,7 +21,7 @@ use super::turns::{mark_known, mark_own};
 use super::{Store, now_rfc3339};
 use crate::domain::{
     AutoReview, AutoReviewStep, EventKind, Item, ItemEvent, ItemFinalize, ItemReview, Message,
-    ReworkBy, StopCause, automatic_reworks, event_note, short_commit,
+    ReworkBy, Status, StopCause, automatic_reworks, event_note, short_commit,
 };
 
 const COLUMNS: &str = "a.id, a.item_id, a.step, a.requested_at, a.head_commit, a.review_id, \
@@ -430,11 +430,18 @@ fn begin(
     commit: Option<&str>,
     first: FirstStep<'_>,
 ) -> Result<AutoReview, StoreError> {
+    let (key, status): (String, String) = tx.query_row(
+        "SELECT key, status FROM item WHERE id = ?1",
+        [item_id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let status = status.parse().unwrap_or(Status::Backlog);
+    if status != Status::Review {
+        return Err(StoreError::ItemNotInReview(status));
+    }
     if pending_finalize(tx, item_id)?.is_none() {
         forget_reports(tx, item_id)?;
     } else if !matches!(first, FirstStep::Stopped { .. }) {
-        let key = "SELECT key FROM item WHERE id = ?1";
-        let key = tx.query_row(key, [item_id], |row| row.get(0))?;
         return Err(StoreError::PendingFinalizeBlocksReview(key));
     }
     let now = now_rfc3339();
@@ -479,7 +486,8 @@ impl Store {
     /// earlier checks.
     ///
     /// Nothing begins beside a Finalizer, which has the checkout for itself
-    /// ([`StoreError::PendingFinalizeBlocksReview`]).
+    /// ([`StoreError::PendingFinalizeBlocksReview`]), nor for an item that has left Review
+    /// ([`StoreError::ItemNotInReview`]).
     pub fn start_auto_review(
         &mut self,
         item_id: i64,
@@ -506,7 +514,7 @@ impl Store {
         let tx = self.write_tx()?;
         let taken = tx.execute(
             &format!(
-                "UPDATE item_finalize AS f SET reported_at = NULL
+                "UPDATE item_finalize AS f SET reports = 0
                  WHERE f.id = ?1 AND {REPORTED_MEANWHILE}"
             ),
             [merge.id],
@@ -916,7 +924,7 @@ mod tests {
     use super::*;
 
     use crate::domain::{
-        Automation, Board, CheckState, FinalizeState, ReviewState, ReviewVerdict, Shortage, Status,
+        Automation, Board, CheckState, FinalizeState, ReviewState, ReviewVerdict, Shortage,
         automatic_acceptance,
     };
     use crate::store::sqlite::test_support::*;
@@ -1337,6 +1345,20 @@ mod tests {
         assert!(reports(&store, &board).is_empty(), "it is being merged");
         fail_merge(&mut store, &board, &item);
         assert_eq!(reports(&store, &board).len(), 1, "it is not forgotten");
+    }
+
+    /// Its merge may have ended between the report and the review that it asks for.
+    #[test]
+    fn no_review_begins_for_an_item_that_is_done() {
+        let (mut store, board, item) = reported_while_merging();
+        let done = store.finish_finalize(board.id, &item.key, "finalize-token", None, None);
+        done.unwrap();
+        for first in [CHECKING, FirstStep::Asking] {
+            let refused = store.start_auto_review(item.id, None, first).unwrap_err();
+            let is_over = matches!(refused, StoreError::ItemNotInReview(Status::Done));
+            assert!(is_over, "{refused}");
+        }
+        assert!(store.current_auto_review(item.id).unwrap().is_none());
     }
 
     #[test]
