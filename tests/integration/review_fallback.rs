@@ -43,6 +43,27 @@ fn time_of(seconds: i64) -> String {
     Timestamp::from_second(seconds).expect("a time").to_string()
 }
 
+/// A `PATH` with the programs that `doctor` and the fake Herdr need, and no `codex`, whatever
+/// this computer has installed.
+fn path_without_codex(dir: &std::path::Path) -> String {
+    let bin = dir.join("safe-bin");
+    fs::create_dir_all(&bin).expect("create the safe bin directory");
+    let own = std::env::var("PATH").unwrap_or_default();
+    let own: Vec<_> = std::env::split_paths(&own).collect();
+    for name in [
+        "cat", "git", "mkdir", "mv", "perl", "rm", "rmdir", "sh", "sleep", "tail",
+    ] {
+        if let Some(found) = own
+            .iter()
+            .map(|dir| dir.join(name))
+            .find(|candidate| candidate.is_file())
+        {
+            std::os::unix::fs::symlink(found, bin.join(name)).expect("link the program");
+        }
+    }
+    bin.display().to_string()
+}
+
 struct Codex {
     board: Board,
 }
@@ -656,13 +677,13 @@ fn doctor_uses_the_recorded_shortage_when_the_quota_is_unknown() {
     assert_eq!(board.review()["agent_kind"], "pi");
     board.ok(&["item", "review", "cancel", "S-1"]);
 
-    let line = || {
-        let output = board.ok(&["doctor"]);
+    let line_of = |output: &str| {
         let mut lines = output.lines().filter(|line| line.contains("fallback"));
         let line = lines.next().unwrap_or_default().to_string();
         assert_eq!(lines.next(), None, "{output}");
         line
     };
+    let line = || line_of(&board.ok(&["doctor"]));
     let expected = format!(
         "[review]: the next Reviewer is the fallback pi, because codex has used 100% of its \
          5-hour quota, which is renewed at {at}"
@@ -671,7 +692,15 @@ fn doctor_uses_the_recorded_shortage_when_the_quota_is_unknown() {
     assert_eq!(line(), expected);
     codex.refuses();
     assert_eq!(line(), expected);
-    fs::remove_file(board.bin().join("codex")).expect("remove codex");
-    std::os::unix::fs::symlink("not-installed", board.bin().join("codex")).expect("symlink");
-    assert_eq!(line(), expected);
+    // A PATH with no codex at all, so that Codex is not installed and the real one on this
+    // computer cannot be asked.
+    let safe = path_without_codex(board.temp.path());
+    let output = board
+        .command(&["doctor"])
+        .env("PATH", &safe)
+        .output()
+        .expect("run doctor");
+    assert!(output.status.success(), "{output:?}");
+    let output = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(line_of(&output), expected);
 }
