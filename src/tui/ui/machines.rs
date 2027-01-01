@@ -11,7 +11,7 @@ use super::dialogs::{scroll_position, selected_text};
 use super::i18n::{fill, lasted_label, tr, translate};
 use super::joined::clock;
 use super::marks::MACHINE;
-use super::theme::{gray, machine_colors, muted_text, red, yellow};
+use super::theme::{chosen_machine_color, gray, machine_colors, muted_text, red, yellow};
 use super::wrap::wrapped;
 use super::{
     centered_rect_fixed, clear_popup, discard_question, draw_popup_list, keep_in_range, max_scroll,
@@ -25,8 +25,14 @@ use crate::tui::app::{
     AwayDialog, BoardView, Lasted, MachineChoice, MachinePicker, Modal, TakeBackDialog,
 };
 
-/// The colour of the Machine `name` on this board.
+/// The colour of the Machine `name` on this board: the one that the human has chosen, or one by the
+/// names of the Machines. That one does not depend on what is chosen for others, so that nobody has
+/// to get used to a new one because of them.
 pub(super) fn machine_color(view: &BoardView, name: &str) -> Color {
+    let chosen = view.machine_colors.get(name);
+    if let Some(color) = chosen.and_then(|chosen| chosen_machine_color(*chosen)) {
+        return color;
+    }
     let colors = machine_colors();
     let names = view.machines.iter().map(String::as_str);
     colors[color_of(name, names, colors.len())]
@@ -438,6 +444,7 @@ mod tests {
 
     use crate::domain::{Absence, Status};
     use crate::service::take_back::TakeBack;
+    use crate::tui::app::{ItemDetailView, PlannerPreview};
     use crate::tui::ui::i18n::{Locale, TEST_LOCALE};
     use crate::tui::ui::test_support::*;
     use crate::tui::ui::{draw, in_chinese};
@@ -1012,5 +1019,80 @@ mod tests {
         assert!(colors_of(&names).iter().all(|color| *color < 6));
         // So has one that the board does not know yet.
         assert!(color_of("new", ["mini"].into_iter(), 6) < 6);
+    }
+
+    /// The colours in which `text` is on the screen, each time that it is there.
+    fn colors_of_text(view: &BoardView, text: &str) -> Vec<Color> {
+        let buffer = frame_buffer(Rect::new(0, 0, 140, 40), |frame| draw(frame, view));
+        let rows = buffer.content().chunks(140);
+        let found = rows.flat_map(|row| {
+            let starts = (0..row.len()).filter(|start| {
+                let cells = row[*start..].iter().map(|cell| cell.symbol());
+                cells.take(text.chars().count()).collect::<String>() == text
+            });
+            starts.map(|start| row[start].fg).collect::<Vec<_>>()
+        });
+        found.collect()
+    }
+
+    #[test]
+    fn a_chosen_color_is_everywhere_where_the_machine_has_one() {
+        const CHOSEN: &str = "#12abef";
+        let chosen = chosen_machine_color(CHOSEN.parse().expect("a color"));
+        let chosen = chosen.expect("the theme shows any");
+        let list_with = |change: fn(&mut BoardView)| {
+            let mut view = picking("mini", None);
+            view.selected_col = 1;
+            let color = CHOSEN.parse().expect("a color");
+            view.machine_colors = [("mini".to_string(), color)].into();
+            change(&mut view);
+            view
+        };
+        let with = |change: fn(&mut BoardView)| {
+            let mut view = list_with(change);
+            view.machine_picker = None;
+            view
+        };
+        let list = list_with(|_| ());
+        let card = with(|_| ());
+        let details = with(|view| view.show_details = true);
+        let popup = with(|view| {
+            view.item_detail = Some(ItemDetailView {
+                item: view.items[0].clone(),
+                events: Vec::new(),
+                scroll: Default::default(),
+            });
+        });
+        let plan = with(|view| {
+            view.planner_open = true;
+            view.planner_preview = Some(PlannerPreview {
+                plan: crate::service::parse_plan(
+                    r#"{"items":[{"title":"One","machine":"mini"}]}"#,
+                    14,
+                )
+                .expect("plan"),
+                warnings: Vec::new(),
+                scroll: Default::default(),
+            });
+        });
+        let queue = with(|view| {
+            view.items[0].machine = None;
+            let queued = queued_anywhere("mini", queued_start(1, &[], 0));
+            view.queued_starts.insert(1, queued);
+        });
+        for (place, view, text, times) in [
+            ("the card", &card, "▣ mini", 1),
+            ("the list", &list, "▣ mini", 1),
+            ("the details", &details, "mini", 2),
+            ("the popup", &popup, "mini", 1),
+            ("the plan", &plan, "▣ mini", 1),
+            ("the queue", &queue, "▣ any → mini", 1),
+        ] {
+            let found = colors_of_text(view, text);
+            assert!(found.len() >= times, "{place}: {found:?}");
+            assert!(found.iter().all(|it| *it == chosen), "{place}: {found:?}");
+        }
+        // The others in the list have their own.
+        assert!(!colors_of_text(&list, "▣ air").contains(&chosen));
     }
 }

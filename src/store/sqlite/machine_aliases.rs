@@ -16,29 +16,46 @@ impl Store {
         &mut self,
         aliases: &BTreeMap<String, String>,
     ) -> Result<(), StoreError> {
-        if self.shown_machine_aliases()? == *aliases {
-            return Ok(());
-        }
-        let tx = self.write_tx()?;
-        tx.execute("DELETE FROM machine_alias", [])?;
-        for alias in aliases {
-            tx.execute(
-                "INSERT INTO machine_alias (name, alias) VALUES (?1, ?2)",
-                alias,
-            )?;
-        }
-        tx.commit()?;
-        Ok(())
+        self.show_by_machine("machine_alias", "alias", aliases)
     }
 
     /// The aliases of the Machines as the computer has written them down that this database is
     /// from, by their names. For a copy, that is another one.
     pub fn shown_machine_aliases(&self) -> Result<BTreeMap<String, String>, StoreError> {
-        let mut stmt = self
-            .conn
-            .prepare_cached("SELECT name, alias FROM machine_alias")?;
-        let aliases = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
-        Ok(aliases.collect::<rusqlite::Result<_>>()?)
+        self.shown_by_machine("machine_alias", "alias")
+    }
+
+    /// Have `table` say this and nothing else of the Machines, in its `column`, and write only if
+    /// it says something else.
+    pub(super) fn show_by_machine(
+        &mut self,
+        table: &'static str,
+        column: &'static str,
+        said: &BTreeMap<String, String>,
+    ) -> Result<(), StoreError> {
+        if self.shown_by_machine(table, column)? == *said {
+            return Ok(());
+        }
+        let tx = self.write_tx()?;
+        tx.execute(&format!("DELETE FROM {table}"), [])?;
+        let insert = format!("INSERT INTO {table} (name, {column}) VALUES (?1, ?2)");
+        for of_machine in said {
+            tx.execute(&insert, of_machine)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// What `table` says of the Machines in its `column`, by their names.
+    pub(super) fn shown_by_machine(
+        &self,
+        table: &'static str,
+        column: &'static str,
+    ) -> Result<BTreeMap<String, String>, StoreError> {
+        let select = format!("SELECT name, {column} FROM {table}");
+        let mut stmt = self.conn.prepare_cached(&select)?;
+        let said = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(said.collect::<rusqlite::Result<_>>()?)
     }
 }
 
