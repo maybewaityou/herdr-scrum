@@ -47,6 +47,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - When `config.toml` on the main machine cannot be read for a moment, the background timer and the
   live connection keep the aliases and colours that the copies already have and send no new copy
   because of it. Once the file is readable again, a change arrives with the next copy.
+- A command that does a Hub step while `config.toml` cannot be read, for example a dispatch
+  without the live connection, still warns and goes on, but no longer replaces the aliases and
+  colours in the copies with the built-in defaults. Once the file is readable again, a change
+  arrives with the next copy.
 - Accepting an item no longer deletes a checkout of your own. If the item's worktree was gone or on a
   detached HEAD and you had its branch checked out in another directory, that directory was merged
   from and then removed, with the files in it that Git ignores. Now the item stays in Review, and the
@@ -66,6 +70,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - A backup keeps the commit that a Rework returned, so a restored board still knows that
   Automatic Review does not judge that commit a second time. Older backups without it restore as
   usual.
+- `boards leave` no longer says that the hub did not answer in time when stopping the agents took
+  longer than one request to the hub. After that the hub gets its own time again, and the board
+  is left once it answers.
 - A pane of another Herdr session with the id of the agent of a dispatched item counted as that
   agent there: `item check`, `item block`, `item unblock`, `item steps` and `item move KEY review`
   changed the item, although every session numbers its panes from `w1:p1`. The pane now counts only
