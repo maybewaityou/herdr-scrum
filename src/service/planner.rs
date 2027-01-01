@@ -14,7 +14,7 @@ use crate::config::{PlannerKind, ResolvedPlanner, SprintPlannerConfig};
 use crate::domain::{Board, Difficulty, Item, ItemKind, NewItem, Status, machine_name};
 use crate::process::output_of_helper;
 use crate::service::skills::SkillWorkflow;
-use crate::store::ReusedItem;
+use crate::store::{ReusedItem, Store};
 
 use super::whole_file::{
     ABANDONED_AFTER, is_partial_for, remove_abandoned_files, write_whole_file,
@@ -211,7 +211,14 @@ Talk with the user to turn rough requirements into exactly one sprint plan.
     }
 
     prompt.push_str("\n## Existing backlog\n");
-    if backlog.is_empty() {
+    let plannable: Vec<&Item> = backlog
+        .iter()
+        .filter(|item| {
+            item.archived_at.is_none()
+                && !matches!(item.status, Status::Done | Status::Cancelled)
+        })
+        .collect();
+    if plannable.is_empty() {
         prompt.push_str(
             "The product backlog is empty; every item will be new, and `existing_key` must\n\
              be `null`.\n",
@@ -223,7 +230,7 @@ Talk with the user to turn rough requirements into exactly one sprint plan.
              it if the item has none (`-`) or the user wants another one. Never invent a key;\n\
              only these keys are valid (key | kind | priority | points | difficulty | title):\n",
         );
-        for item in backlog.iter().take(MAX_ITEMS) {
+        for item in plannable.iter().take(MAX_ITEMS).copied() {
             let points = item
                 .points
                 .map(|points| points.to_string())
@@ -642,6 +649,33 @@ pub fn parse_plan(text: &str, default_days: u32) -> Result<SprintPlan, PlannerEr
         items,
         requirements,
     })
+}
+
+/// Check that every item a plan reuses is on the board and can still join a sprint.
+///
+/// Accepting a plan checks this as well, before it writes anything, but a preview or a dry
+/// run has to say so before the human is asked.
+pub fn check_plan_reuse(store: &Store, board: &Board, plan: &SprintPlan) -> anyhow::Result<()> {
+    for (index, item) in plan.items.iter().enumerate() {
+        let Some(key) = item.existing_key.as_deref() else {
+            continue;
+        };
+        let label = plan_item_label(index + 1, item.id.as_deref(), Some(key));
+        let Some(existing) = store.get_item(board.id, key)? else {
+            return Err(PlannerError::Parse(format!(
+                "{label} reuses `{key}`, which is not an item on the board"
+            ))
+            .into());
+        };
+        if matches!(existing.status, Status::Done | Status::Cancelled) {
+            return Err(PlannerError::Parse(format!(
+                "{label} reuses `{key}`, which is {} and cannot join a sprint",
+                existing.status.label()
+            ))
+            .into());
+        }
+    }
+    Ok(())
 }
 
 /// How an error of a plan names one of its items.
@@ -1646,6 +1680,119 @@ mod tests {
             !prompt.contains("To pull an existing backlog item"),
             "{prompt}"
         );
+    }
+
+    #[test]
+    fn the_planner_is_not_offered_finished_items_to_reuse() {
+        let mut store = Store::open_in_memory().expect("store");
+        let board = store
+            .get_or_create_board("demo", "Demo", None)
+            .expect("board");
+        let open = store
+            .create_item(board.id, &fn_item("open"), None)
+            .expect("open");
+        let done = store
+            .create_item(board.id, &fn_item("finished"), None)
+            .expect("done");
+        for status in [
+            Status::Ready,
+            Status::InProgress,
+            Status::Review,
+            Status::Done,
+        ] {
+            store.move_item(board.id, &done.key, status).expect("move");
+        }
+        let backlog = store
+            .list_items(
+                board.id,
+                ItemFilter {
+                    status: None,
+                    sprint: SprintFilter::Backlog,
+                    include_archived: false,
+                },
+            )
+            .expect("backlog");
+        let today = jiff::civil::date(2026, 12, 10);
+        let prompt = system_prompt_with_skills(&board, today, None, &backlog, None);
+        assert!(prompt.contains(&format!("- {} |", open.key)), "{prompt}");
+        let listed = |key: &str| prompt.lines().any(|line| line.starts_with(&format!("- {key} |")));
+        assert!(
+            !listed(&done.key),
+            "a finished item cannot be reused: {prompt}"
+        );
+        let only_done: Vec<Item> = backlog
+            .into_iter()
+            .filter(|item| item.id == done.id)
+            .collect();
+        let prompt = system_prompt_with_skills(&board, today, None, &only_done, None);
+        assert!(
+            prompt.contains("The product backlog is empty"),
+            "{prompt}"
+        );
+    }
+
+    #[test]
+    fn a_plan_cannot_reuse_a_missing_or_finished_item() {
+        let mut store = Store::open_in_memory().expect("store");
+        let board = store
+            .get_or_create_board("demo", "Demo", None)
+            .expect("board");
+        let new = fn_item("work");
+        let done = store.create_item(board.id, &new, None).expect("done");
+        let open = store.create_item(board.id, &new, None).expect("open");
+        for status in [
+            Status::Ready,
+            Status::InProgress,
+            Status::Review,
+            Status::Done,
+        ] {
+            store.move_item(board.id, &done.key, status).expect("move");
+        }
+        let plan = |key: &str| {
+            parse_plan(
+                &format!(r#"{{"items":[{{"title":"again","existing_key":"{key}"}}]}}"#),
+                14,
+            )
+            .expect("plan")
+        };
+        check_plan_reuse(&store, &board, &plan(&open.key)).expect("open item can be reused");
+        let error = check_plan_reuse(&store, &board, &plan("S-99"))
+            .expect_err("missing item")
+            .to_string();
+        assert!(
+            error.contains("item 1") && error.contains("S-99") && error.contains("not an item"),
+            "{error}"
+        );
+        let error = check_plan_reuse(&store, &board, &plan(&done.key))
+            .expect_err("finished item")
+            .to_string();
+        assert!(
+            error.contains("item 1") && error.contains(&done.key) && error.contains("Done"),
+            "{error}"
+        );
+    }
+
+    fn fn_item(title: &str) -> NewItem {
+        NewItem {
+            kind: ItemKind::Task,
+            title: title.to_string(),
+            description: None,
+            acceptance: None,
+            priority: 2,
+            points: None,
+            difficulty: None,
+            labels: Vec::new(),
+            external_ref: None,
+            workspace_id: None,
+            pane_id: None,
+            tab_id: None,
+            agent_name: None,
+            due_on: None,
+            estimate_minutes: None,
+            spent_minutes: None,
+            goal_item: false,
+            machine: None,
+        }
     }
 
     #[test]

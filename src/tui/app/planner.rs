@@ -7,7 +7,7 @@ use jiff::ZonedDateTime;
 use super::drafts::{self, FormDraft};
 use super::view::{ChatRole, PlannerPreview, PlannerView, SprintView};
 use super::{App, PlannerResult, PlannerTurn};
-use crate::service::planner::PlannerError;
+use crate::service::planner::{PlannerError, check_plan_reuse};
 use crate::service::{
     PLAN_REQUEST, PlanTarget, accept_plan, assignable_machines, detect_workflow,
     guard_plan_machines, parse_plan, plan_warnings, planner_cwd, resolve_plan_dependencies,
@@ -48,6 +48,9 @@ impl App {
                                     Ok(plan) => {
                                         if let Err(error) =
                                             resolve_plan_dependencies(&self.store, &self.board, &plan)
+                                                .and_then(|_| {
+                                                    check_plan_reuse(&self.store, &self.board, &plan)
+                                                })
                                         {
                                             self.view.planner.note(
                                                 ChatRole::Error,
@@ -971,6 +974,34 @@ mod tests {
         assert_eq!(difficulty, Some(Difficulty::Hard));
         let chinese = chinese.replace(' ', "");
         assert!(chinese.contains("S-1的难度现在是困难"), "{chinese}");
+    }
+
+    #[test]
+    fn a_plan_reusing_a_missing_or_finished_item_is_refused_before_the_preview() {
+        let mut app = test_app();
+        app.store
+            .create_item(app.board.id, &sample_new_item("finished"), None)
+            .expect("item");
+        for status in [
+            Status::Ready,
+            Status::InProgress,
+            Status::Review,
+            Status::Done,
+        ] {
+            app.store.move_item(app.board.id, "S-1", status).unwrap();
+        }
+        for key in ["S-99", "S-1"] {
+            let plan = format!(r#"{{"items":[{{"title":"again","existing_key":"{key}"}}]}}"#);
+            reply_with_plan(&mut app, &plan);
+            assert!(app.view.planner_preview.is_none(), "{key}");
+            let last = app.view.planner.messages.last().expect("a message");
+            assert_eq!(last.role, ChatRole::Error, "{key}: {last:?}");
+            assert!(
+                last.text.contains("could not read the plan") && last.text.contains(key),
+                "{key}: {}",
+                last.text
+            );
+        }
     }
 
     #[test]
