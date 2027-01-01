@@ -32,10 +32,12 @@ pub fn spawn(command: &mut Command) -> io::Result<Child> {
     {
         leave_out_own_git_settings(command);
         find_git_itself(command);
-        // A test that runs in the background has signals ignored, see `test_signals`.
-        crate::test_signals::restore_default_handlers(command);
         STARTED.set(STARTED.get() + 1);
     }
+    // A program keeps an ignored signal when it runs another one. A board that a background
+    // shell or `nohup` has started with INT, HUP, TERM or QUIT ignored would start what it
+    // cannot end by telling it to end.
+    crate::signals::restore_default_handlers(command);
     if terminal::holds_sigtstp() {
         free_of_our_mask(command);
     }

@@ -21,10 +21,10 @@ use serde_json::Value;
 
 #[path = "../../src/test_script.rs"]
 mod test_script;
-#[path = "../../src/test_signals.rs"]
-mod test_signals;
+#[path = "../../src/signals.rs"]
+mod signals;
+pub use signals::restore_default_handlers;
 pub use test_script::{for_at_most, while_test_runs, write_script};
-pub use test_signals::restore_default_handlers;
 
 const FAKE_HERDR: &str = r#"#!/bin/sh
 # The tests call this thousands of times, and each program or subshell that it starts costs more
