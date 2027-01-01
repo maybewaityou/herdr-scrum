@@ -349,7 +349,7 @@ herdr-scrum doctor
 
 ## 导出与导入
 
-`export` 将看板渲染为 Markdown、JSON、CSV 或 HTML;`--out` 写入文件。`--include-events` 会把事件历史加入 JSON 导出。工作项的状态和看板[所在列](working-with-agents.zh-CN.md#agent-在-review-里等你)一致;JSON 用 `waiting` 写明正在等待的 Agent。
+`export` 将看板渲染为 Markdown、JSON、CSV 或 HTML;`--out` 写入文件。`--include-events` 会把事件历史加入 JSON 导出。工作项的状态和看板[所在列](working-with-agents.zh-CN.md#agent-在-review-里等你)一致;JSON 用 `waiting` 写明正在等待的 Agent。Markdown 先列出六个看板列,有已取消的工作项时最后再写一个 `## Cancelled` 小节;JSON、CSV 和 HTML 也包含它们。
 
 `import markdown` 把未勾选的 `- [ ]` / `* [ ]` 列表项导入为 Backlog 工作项。`import github` 使用 `gh issue list`(需安装 `gh` 并运行 `gh auth login`);open issue 会转成 task(标签含 `bug` 时转成 bug),保留标签,把 `github:owner/repo#N` 写入 `external_ref`,并按该引用跳过已导入的 issue。issue 正文被视为不可信外部文本:写入 description 时带警告头,并截断到 8000 字符。两个导入器都支持 `--dry-run`、`--json`、`--sprint auto|current|backlog`,并报告导入的 key、跳过的引用与被截断的正文。
 

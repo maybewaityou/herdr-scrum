@@ -1132,7 +1132,7 @@ in one SQLite transaction.
 | `sprint review [--sprint NAME] [--feedback TEXT ...] [--out FILE\|--print] [--force] [--json]` | Sprint Review: write the Increment summary and add feedback to the backlog |
 | `requirements list [--json]` | List saved requirements documents (read-only) |
 | `requirements show <stem\|file> [--json]` | Print one saved requirements document (read-only) |
-| `export --format md\|json\|csv\|html [--out FILE] [--include-events]` | Whole-board snapshot (read-only; events are JSON-only) |
+| `export --format md\|json\|csv\|html [--out FILE] [--include-events]` | Whole-board snapshot (read-only; events are JSON-only); Markdown ends with a `## Cancelled` section when there are cancelled items |
 | `import markdown --from FILE\|- [--sprint S] [--dry-run] [--json]` | Import unchecked checklist bullets |
 | `import github --repo OWNER/REPO [--label L] [--state open\|all] [--limit N] [--sprint S] [--dry-run] [--json]` | Import issues via `gh` |
 | `backup [--out FILE] [--json]` | Versioned full-board backup, including sprint/event history, burndowns and follow-ups; `--out` replaces a regular file as a whole or not at all and writes a symbolic link, pipe or device through (read-only) |

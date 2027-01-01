@@ -73,6 +73,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `export --format md` now includes cancelled items in a `## Cancelled` section at the end,
+  when there are any, as JSON, CSV and HTML already had them.
 - `retro write` no longer shows the done points of a cancelled sprint as its velocity: a
   cancelled sprint records no velocity, so its Retrospective leaves the Velocity line out, as
   `report velocity` leaves the sprint out.
