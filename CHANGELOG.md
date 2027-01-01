@@ -17,8 +17,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   the review brief also has the earlier text and says who changed it and when. The Reviewer judges
   whether the change is justified. If an agent has made a requirement weaker without a reason that
   can be verified, the Reviewer goes by the earlier text. So with `review.auto_done`, an agent
-  cannot lower its own bar without anybody noticing. Who may edit or accept an item stays the same,
-  and so does the brief of an item whose texts have not changed.
+  cannot lower its own bar without anybody noticing. What an agent has changed stays in the brief
+  until the item is accepted, also when the item goes back to Ready and is started again; accepting
+  it settles earlier changes once it is opened again. Who may edit or accept an item stays the
+  same, and so does the brief of an item whose texts have not changed.
 - `[extra_agent_args.<kind>]` in the configuration has more arguments for one kind of agent, by
   what the agent is for: `easy`, `medium` and `hard` for work on an item of this difficulty,
   `review` for Reviewers and `finalize` for Finalizers. So easy items can do with a lower reasoning
