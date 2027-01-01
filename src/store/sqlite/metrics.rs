@@ -98,7 +98,7 @@ fn status_on(events: &[(Date, Option<Status>, Status)], current: Status, day: Da
 /// Sprint days are local dates while timestamps are stored in UTC, so the
 /// UTC date prefix would move evening events to the next day. A value that
 /// does not parse falls back to its `YYYY-MM-DD` prefix.
-fn local_day(stamp: &str, tz: &TimeZone) -> Option<Date> {
+pub(super) fn local_day(stamp: &str, tz: &TimeZone) -> Option<Date> {
     match stamp.parse::<Timestamp>() {
         Ok(at) => Some(at.to_zoned_datetime(tz.clone()).date()),
         Err(_) => stamp.get(..10)?.parse().ok(),
