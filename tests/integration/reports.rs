@@ -373,3 +373,23 @@ fn aging_and_impediment_reports_read_the_event_log() {
     assert!(burndown.contains("| Scope |"), "{burndown}");
     assert!(burndown.contains("Burnup"), "{burndown}");
 }
+
+#[test]
+fn a_malformed_since_window_is_an_error_not_a_panic() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+
+    for since in ["1天", "中", "1w"] {
+        let output = scrum(&state, &config, &project, &["standup", "--since", since]);
+        assert!(!output.status.success(), "{since}: {output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("invalid --since") && stderr.contains(since),
+            "{since}: {stderr}"
+        );
+        assert!(!stderr.contains("panicked"), "{since}: {stderr}");
+    }
+}

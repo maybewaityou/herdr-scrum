@@ -35,6 +35,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `standup --since` with a malformed value such as `1天` or `中` now reports the usual
+  `invalid --since` error instead of panicking.
 - `item list --not-ready` now lists only Backlog and Ready items that miss a Definition of
   Ready rule, as the board and documentation say, instead of every unfinished or finished
   item that has no acceptance criteria or points.
