@@ -85,6 +85,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Agent briefs of tasks, reviews, reworks and finalizes, and the advice after a rewritten
+  history, quote a branch or reference name that the shell would split or expand, such as one
+  with a quote, `$` or `;`; ordinary names stay as they are. The English and Chinese briefs
+  both do this.
 - A Reviewer of an item whose worktree Herdr created without naming its path now gets the
   worktree and its commit in the brief, instead of the main checkout. The same path is named by
   `item start --dry-run` and `item review start --dry-run` when the item already has a worktree.

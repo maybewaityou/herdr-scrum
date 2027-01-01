@@ -16,6 +16,7 @@ use super::super::joined_boards::join;
 use super::super::messages::commits::tell;
 use super::super::shared_boards::tests::{git, main_machine};
 use crate::domain::Board;
+use crate::service::bundle::tests::shell;
 use crate::test_hub::{Message, TestHub};
 
 /// A computer that has joined the board `demo`.
@@ -1038,4 +1039,44 @@ fn a_clone_without_the_branch_only_gets_the_commits() {
     assert_eq!(mini.at("hub/main"), new);
     machines.step();
     assert!(machines.place_of("mini").1);
+}
+
+/// A branch name with shell characters still reaches Git as one word in the advice.
+#[test]
+fn a_branch_with_shell_characters_is_quoted_in_the_reset_advice() {
+    let ordinary = NotFollowed {
+        branch: "main".to_string(),
+        code: not_followed::REWRITTEN.to_string(),
+        reason: String::new(),
+    };
+    assert_eq!(
+        not_followed_text(&ordinary, "mini").advice.to_string(),
+        "on mini run `git reset --keep hub/main` if you need none of the old commits"
+    );
+
+    const SPECIAL: [&str; 4] = ["fix\"x", "a$b", "a;b", "it's"];
+    let dir = tempfile::tempdir().expect("tempdir");
+    let repo = dir.path().join("repo");
+    std::fs::create_dir(&repo).expect("mkdir");
+    let git = |args: &[&str]| crate::service::bundle::tests::git(&repo, args);
+    git(&["init", "-q", "-b", "main"]);
+    crate::service::bundle::tests::identify(&repo);
+    let old = crate::service::bundle::tests::commit(&repo, "one");
+    crate::service::bundle::tests::commit(&repo, "two");
+    for branch in SPECIAL {
+        git(&["update-ref", &format!("refs/remotes/hub/{branch}"), &old]);
+    }
+    for branch in SPECIAL {
+        let not_followed = NotFollowed {
+            branch: branch.to_string(),
+            code: not_followed::REWRITTEN.to_string(),
+            reason: String::new(),
+        };
+        let advice = not_followed_text(&not_followed, "mini").advice.to_string();
+        let command = advice
+            .split('`')
+            .nth(1)
+            .unwrap_or_else(|| panic!("no command in {advice}"));
+        shell(&repo, command);
+    }
 }
