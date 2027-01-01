@@ -238,7 +238,11 @@ esac
 case "$(cat "$here/state") $*" in
   "slow pane close"*)
     touch "$here/closing"
-    for _ in $(seq 400); do [ -e "$here/go-on" ] && break; sleep 0.05; done ;;
+    for _ in $(seq 400); do
+      [ -e "$here/go-on" ] && break
+      kill -0 @TESTS@ 2>/dev/null || exit 1
+      sleep 0.05
+    done ;;
   "stuck pane close w1:p3") echo '{"error":{"code":"busy","message":"try again"}}' >&2; exit 1 ;;
 esac
 case "$1 $2" in
@@ -285,7 +289,8 @@ esac
             let dispatch = dispatched(&database(&mac), "S-1", "mini");
             received(&database(&mini), &dispatch);
 
-            write_fake(mini.dir.path().join("herdr"), HERDR);
+            let herdr = HERDR.replace("@TESTS@", &std::process::id().to_string());
+            write_fake(mini.dir.path().join("herdr"), herdr);
             let pair = Self {
                 hub,
                 mac,

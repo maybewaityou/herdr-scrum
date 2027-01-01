@@ -81,7 +81,7 @@ impl App {
         match code {
             KeyCode::Char('y') | KeyCode::Char('Y') => {
                 if let Some(pending) = self.view.pending_unplan.take() {
-                    self.apply_scope_change(&pending.sprint, &pending.change);
+                    self.confirm_scope_change(&pending.sprint, &pending.change);
                 }
             }
             KeyCode::Char('n') | KeyCode::Char('N') => {

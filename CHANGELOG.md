@@ -85,6 +85,31 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Confirming the return of marked items to the backlog now looks at the items again: items
+  that became Done or Cancelled, were archived, or left the sprint while the question was open
+  are skipped and named in the message, and the rest return to the backlog; the direction never
+  turns into joining the sprint.
+- Quitting the board with a built-in form open keeps a draft that was restored and left
+  unchanged, including the prompt and Rework forms; changing it back to the values the form has
+  without a draft removes the old draft. Drafts of other forms stay.
+- If writing the checkout of a Base Branch fails because the disk is full even though the estimate
+  found room, for example because APFS reports about 2% more free room than it gives, `hub follow`
+  notes how much is needed with a margin in `scrum-follow-room` and no longer writes the files
+  again every minute until there is that much. Once there is room it goes on by itself. Failures
+  for other reasons are retried as before.
+- A review that ends while the sync is handling its Reviewer's exit is no longer written down
+  as a Reviewer that exited without a verdict, and the human is not told so after the review
+  was approved.
+- Accepting an item no longer takes Definition of Done checks as passed when the checkout got
+  another commit while they ran. With `enforce = "block"` the item stays in Review; with
+  `warn` it moves on with a warning that says to run the checks again.
+- `retro write` and `sprint review` now write the document as a whole through a temporary file,
+  and the document and the items it creates on the board (action items and feedback) change
+  together or not at all: if the file cannot be written, the board is left as it was and an
+  existing document stays byte for byte; if the board cannot be written, no new document is
+  left and an existing one stays byte for byte. Writing them again after a failure does not
+  create duplicate action items or feedback. The board's Retrospective and Sprint Review use
+  the same path.
 - `plan --dry-run` now checks `--name` as applying does: a blank name or one already used
   by another sprint is refused instead of printing a preview. A dry run shows the trimmed
   name that applying would write.
