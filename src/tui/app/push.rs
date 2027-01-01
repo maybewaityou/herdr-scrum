@@ -627,7 +627,7 @@ mod tests {
             let mut tap = |app: &mut App, target| {
                 now += Duration::from_millis(pause);
                 // It draws the board first.
-                click_on(app, screen, (0, screen.height - 1), now);
+                shown_on(app, screen);
                 let at = place_of(app, screen, target);
                 assert!(click_on(app, screen, at, now), "{target:?}");
             };
@@ -762,7 +762,7 @@ mod tests {
             let mut tap = |app: &mut App, target| {
                 now += Duration::from_millis(150);
                 // It draws the board first.
-                click_on(app, screen, (0, screen.height - 1), now);
+                shown_on(app, screen);
                 let at = place_of(app, screen, target);
                 assert!(click_on(app, screen, at, now), "{target:?}");
                 shown_on(app, screen)
@@ -1178,7 +1178,7 @@ mod tests {
         let screen = Rect::new(0, 0, 60, 12);
         let now = Instant::now();
         // The board is drawn before the tap.
-        click_on(&mut app, screen, (0, screen.height - 1), now);
+        shown_on(&app, screen);
         let at = place_of(&app, screen, Target::Push);
         assert!(click_on(&mut app, screen, at, now));
         let dialog = app.view.push_dialog.as_ref().expect("the reason");
@@ -1222,7 +1222,7 @@ mod tests {
     fn tap_close(app: &mut App, screen: Rect) {
         let now = Instant::now();
         // It draws the board first.
-        click_on(app, screen, (0, screen.height - 1), now);
+        shown_on(app, screen);
         let close = Target::Field(FormField::Push(PushField::Close));
         let at = place_of(app, screen, close);
         assert!(click_on(app, screen, at, now + Duration::from_millis(150)));

@@ -118,7 +118,7 @@ pub fn archive_items(
                 let mode = mode_of_the_work_in(store, board, config, &before);
                 release_item(herdr, store, &before, mode, &mut left_open);
                 let mut unlink_error = None;
-                if has_links(&item) {
+                if item.is_linked() {
                     // Best effort, as on the board: the item is archived already.
                     match store.unlink_item(board.id, &item.key) {
                         Ok(unlinked) => item = unlinked,
@@ -136,13 +136,6 @@ pub fn archive_items(
     }
     refresh_workspace_summary(herdr, store, board, config.workspace_mode_for(&board.slug));
     ArchiveOutcome { results, left_open }
-}
-
-fn has_links(item: &Item) -> bool {
-    item.workspace_id.is_some()
-        || item.tab_id.is_some()
-        || item.pane_id.is_some()
-        || item.agent_name.is_some()
 }
 
 #[cfg(test)]

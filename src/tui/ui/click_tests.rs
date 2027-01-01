@@ -599,7 +599,7 @@ fn reacting(desk: &Desk) -> Vec<Rect> {
     if let Some(retro) = &desk.app.view.retro {
         // The rest of the text has no list, and a question comes before that.
         if retro.existing.is_some() {
-            return Vec::new();
+            return answers(&desk.overlay());
         }
         let overlay = desk.overlay();
         let rows = NAMES.iter().flat_map(|name| entry(&overlay, name));
@@ -610,11 +610,31 @@ fn reacting(desk: &Desk) -> Vec<Rect> {
         let buttons = ["[ Cancel ]", "[ Push ]"].map(|label| button(&overlay, label));
         return buttons.map(|it| it.outer(Margin::new(2, 1))).to_vec();
     }
-    let is_form = FORMS.iter().any(|(form, _)| *form == modal) || modal == Modal::TakeBack;
+    let is_form = FORMS.iter().any(|(form, _)| *form == modal);
     if !is_form && selection_lists().iter().all(|list| list.modal != modal) {
-        return Vec::new();
+        return answers(&desk.overlay());
     }
     vec![inside_frame(&desk.overlay()).outer(Margin::new(1, 1))]
+}
+
+/// What belongs to the buttons on the lower side of a question: one cell around each of them.
+fn answers(overlay: &Buffer) -> Vec<Rect> {
+    // One of two cells in the middle, as a label has blanks as well.
+    let is_drawn = |row: &Rect| {
+        [84, 85]
+            .iter()
+            .any(|x| overlay[(*x, row.y)].symbol() != " ")
+    };
+    let Some(row) = overlay.area.rows().rfind(is_drawn) else {
+        return Vec::new();
+    };
+    let cells = |symbol| {
+        row.positions()
+            .filter(move |at| overlay[*at].symbol() == symbol)
+    };
+    let buttons = cells("[").zip(cells("]"));
+    let buttons = buttons.map(|(from, to)| Rect::new(from.x, row.y, to.x - from.x + 1, 1));
+    buttons.map(|it| it.outer(Margin::new(1, 1))).collect()
 }
 
 /// The cells of the button with this label.
@@ -651,7 +671,7 @@ fn clicks_on_nothing_change_nothing() {
     // The one above has no actions. These show the data, all actions, and all of them while
     // the human is asked about the document.
     let document = Some("docs/retro/2.md");
-    for (offset, existing, rows) in [(0, None, 0), (u16::MAX, None, 24), (u16::MAX, document, 0)] {
+    for (offset, existing, rows) in [(0, None, 0), (u16::MAX, None, 24), (u16::MAX, document, 3)] {
         let view = retro_with_actions(offset, existing);
         let desk = Desk::new(Modal::Retro, view, SCREEN);
         assert_eq!(reacting(&desk).len(), rows, "{offset} {existing:?}");
@@ -669,7 +689,12 @@ fn clicks_on_nothing_change_nothing() {
         desk.outcome();
         let reacting = reacting(&desk);
         let before = format!("{:?}", desk.app.view);
-        for at in SCREEN.positions() {
+        // `hint_tests` has the last line.
+        let overlay = Rect {
+            height: SCREEN.height - 1,
+            ..SCREEN
+        };
+        for at in overlay.positions() {
             if reacting.iter().any(|area| area.contains(at)) {
                 continue;
             }

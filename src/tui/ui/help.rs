@@ -17,8 +17,32 @@ use crate::domain::{FollowUp, Item, Sprint, Status};
 use crate::service::ScopeChange;
 use crate::tui::app::{BoardView, KeyAction, Keymap, Modal, Target};
 
-/// A key as the footer shows it, and what it does.
-pub(super) type Hint = (String, &'static str);
+/// What the footer says about a key.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Hint {
+    /// The key, or several that do the same.
+    pub keys: String,
+    pub description: &'static str,
+    /// The key that a click on it is. `None` if it stands for keys that do different things, such
+    /// as `hjkl`, or quits: without a keyboard, nobody gets back to the board.
+    pub target: Option<Target>,
+}
+
+impl Hint {
+    /// How wide it is on the screen.
+    fn width(&self) -> u16 {
+        let text = format!("{} {}", self.keys, tr(self.description));
+        u16::try_from(Span::raw(text).width()).unwrap_or(u16::MAX)
+    }
+}
+
+/// A key without Ctrl, for [`Hint::target`].
+pub(super) const fn press(code: KeyCode) -> Option<Target> {
+    Some(Target::Key(code, KeyModifiers::NONE))
+}
+
+/// What stands between two hints.
+const SEPARATOR: &str = "  • ";
 
 pub(super) fn key_label(view: &BoardView, action: KeyAction) -> String {
     view.keymap.label(action)
@@ -26,7 +50,11 @@ pub(super) fn key_label(view: &BoardView, action: KeyAction) -> String {
 
 /// `None` while the action has no key.
 fn hint(view: &BoardView, action: KeyAction, description: &'static str) -> Option<Hint> {
-    Some((view.keymap.key(action)?, description))
+    Some(Hint {
+        keys: view.keymap.key(action)?,
+        description,
+        target: press(KeyCode::Char(view.keymap.get(action))),
+    })
 }
 
 /// What helps most with the selected item comes first: a narrow footer loses its
@@ -60,7 +88,11 @@ fn hints(view: &BoardView) -> Vec<Hint> {
         hints.extend(hint(view, KeyAction::YourTurn, "Your turn"));
     }
     if view.selected_item().is_some() {
-        hints.push(("⏎".to_string(), "Full details"));
+        hints.push(Hint {
+            keys: "⏎".to_string(),
+            description: "Full details",
+            target: press(KeyCode::Enter),
+        });
         hints.extend(hint(view, KeyAction::ToggleDetails, "Details"));
     }
     if !view.read_only() {
@@ -70,7 +102,11 @@ fn hints(view: &BoardView) -> Vec<Hint> {
         hints.extend(hint(view, KeyAction::FollowUps, "Follow-ups"));
     }
     hints.extend(hint(view, KeyAction::Filter, "Filter"));
-    hints.push(("hjkl".to_string(), "Navigate"));
+    hints.push(Hint {
+        keys: "hjkl".to_string(),
+        description: "Navigate",
+        target: None,
+    });
     if view.boards.len() > 1 {
         hints.extend(hint(view, KeyAction::Boards, "Boards"));
     }
@@ -80,6 +116,9 @@ fn hints(view: &BoardView) -> Vec<Hint> {
     }
     hints
 }
+
+/// What the quit key does at the outermost layer.
+const QUIT: &str = "Quit";
 
 /// What the quit key does now: step back one layer, or quit at the outermost.
 fn leave_description(view: &BoardView) -> &'static str {
@@ -92,17 +131,22 @@ fn leave_description(view: &BoardView) -> &'static str {
     } else if view.viewing_closed_sprint() {
         "Back to current work"
     } else {
-        "Quit"
+        QUIT
     }
 }
 
 /// The hint for the quit key, which is always there: it names what the key does this time.
-fn leave_hint(view: &BoardView) -> Option<Hint> {
-    let key = view
-        .keymap
-        .key(KeyAction::Quit)
-        .unwrap_or_else(|| "Esc".to_string());
-    Some((key, leave_description(view)))
+fn leave_hint(view: &BoardView) -> Hint {
+    let description = leave_description(view);
+    let hint = hint(view, KeyAction::Quit, description).unwrap_or_else(|| Hint {
+        keys: "Esc".to_string(),
+        description,
+        target: press(KeyCode::Esc),
+    });
+    Hint {
+        target: hint.target.filter(|_| description != QUIT),
+        ..hint
+    }
 }
 
 fn batch_actions(marked: &[&Item], active: Option<&Sprint>) -> Vec<(KeyAction, &'static str)> {
@@ -181,35 +225,46 @@ fn item_actions(item: &Item, read_only: bool) -> Vec<(KeyAction, &'static str)> 
 
 fn hint_line(hints: &[Hint]) -> Line<'static> {
     let mut spans = Vec::with_capacity(hints.len() * 3);
-    for (key, description) in hints {
+    for hint in hints {
         if !spans.is_empty() {
-            spans.push(Span::styled("  • ", Style::default().fg(hint_text())));
+            spans.push(Span::styled(SEPARATOR, Style::default().fg(hint_text())));
         }
-        spans.push(Span::styled(key.clone(), Style::default().fg(hint_key())));
         spans.push(Span::styled(
-            format!(" {}", tr(description)),
+            hint.keys.clone(),
+            Style::default().fg(hint_key()),
+        ));
+        spans.push(Span::styled(
+            format!(" {}", tr(hint.description)),
             Style::default().fg(hint_text()),
         ));
     }
     Line::from(spans)
 }
 
-fn footer_line(view: &BoardView, width: u16) -> Line<'static> {
+/// The hints of the board that fit into `width`.
+fn footer_hints(view: &BoardView, width: u16) -> Vec<Hint> {
     if view.filter_mode {
         // All other keys are typed into the filter.
-        let clear = ("Ctrl-U".to_string(), "Clear filter");
+        let clear = Hint {
+            keys: "Ctrl-U".to_string(),
+            description: "Clear filter",
+            target: Some(Target::Key(KeyCode::Char('u'), KeyModifiers::CONTROL)),
+        };
         let clear = (!view.filter.is_empty()).then_some(clear);
-        let end = ("⏎/Esc".to_string(), "End input");
-        return fitted_line(clear.into_iter().collect(), &[end], width);
+        let end = Hint {
+            keys: "⏎/Esc".to_string(),
+            description: "End input",
+            target: press(KeyCode::Enter),
+        };
+        return fitted(clear.into_iter().collect(), &[end], width);
     }
     let machines = machines_hint(view);
     let help = hint(view, KeyAction::Help, "Help");
-    let last = machines.into_iter().chain(help).chain(leave_hint(view));
-    fitted_line(hints(view), &last.collect::<Vec<_>>(), width)
+    let last = machines.into_iter().chain(help).chain([leave_hint(view)]);
+    fitted(hints(view), &last.collect::<Vec<_>>(), width)
 }
 
-/// The hint for the list of the Machines, where there are any. A click on it is the key: without a
-/// keyboard, nothing else leads there.
+/// The hint for the list of the Machines, where there are any.
 fn machines_hint(view: &BoardView) -> Option<Hint> {
     let has_machines = view.hub.is_some() || !view.machines.is_empty();
     let has_items = !view.marked.is_empty()
@@ -222,48 +277,45 @@ fn machines_hint(view: &BoardView) -> Option<Hint> {
 
 /// As many of the `hints` as fit into `width`, which depends on the language. The
 /// `last` ones are always there.
-fn fitted_line(mut hints: Vec<Hint>, last: &[Hint], width: u16) -> Line<'static> {
+fn fitted(mut hints: Vec<Hint>, last: &[Hint], width: u16) -> Vec<Hint> {
     loop {
-        let line = hint_line(&[hints.as_slice(), last].concat());
-        if line.width() <= usize::from(width) || hints.pop().is_none() {
-            return line;
+        let all = [hints.as_slice(), last].concat();
+        if hint_line(&all).width() <= usize::from(width) || hints.pop().is_none() {
+            return all;
         }
     }
 }
 
-/// Where `hint` is in `area`, which shows the `line` of the footer. `None` if the line lacks it.
-fn place_of(hint: &Hint, line: &Line<'_>, area: Rect) -> Option<Rect> {
-    let description = format!(" {}", tr(hint.1));
-    // Each hint is two spans, and there is one between them.
-    let spans = &line.spans;
-    let index = (0..spans.len().saturating_sub(1))
-        .step_by(3)
-        .find(|index| spans[*index].content == hint.0 && spans[index + 1].content == description)?;
-    let width = |spans: &[Span<'_>]| -> u16 {
-        let width = spans.iter().map(Span::width).sum::<usize>();
-        u16::try_from(width).unwrap_or(u16::MAX)
-    };
-    let place = Rect {
-        x: area.x.saturating_add(width(&spans[..index])),
-        width: width(&spans[index..index + 2]),
-        ..area
-    };
-    Some(place.intersection(area))
+/// Show the `hints` in `area`, and note where a click hits each of them.
+fn draw_hints(frame: &mut Frame, view: &BoardView, hints: &[Hint], area: Rect) {
+    /// A finger is not precise, so the blanks around a hint belong to it: these after it, and the
+    /// one before it. What is left of the [`SEPARATOR`] belongs to none.
+    const BLANKS_AFTER: u16 = 2;
+
+    frame.render_widget(Paragraph::new(hint_line(hints)), area);
+    let separator = u16::try_from(Span::raw(SEPARATOR).width()).unwrap_or_default();
+    let mut left = area.x;
+    let mut targets = view.targets.borrow_mut();
+    for hint in hints {
+        let width = hint.width();
+        let before = u16::from(left > area.x);
+        let place = Rect {
+            x: left - before,
+            width: before.saturating_add(width).saturating_add(BLANKS_AFTER),
+            ..area
+        };
+        if let Some(target) = hint.target {
+            targets.add(place.intersection(area), target);
+        }
+        left = left.saturating_add(width).saturating_add(separator);
+    }
 }
 
 pub(super) fn draw_footer(frame: &mut Frame, view: &BoardView, area: Rect) {
     // Only the most-used keys fit in the footer; the complete, grouped list
     // lives behind `?`. Hints stay packed to the left: stretching them across
     // a wide terminal would leave huge, uneven-looking gaps.
-    let line = footer_line(view, area.width);
-    if let Some(hint) = machines_hint(view)
-        && let Some(place) = place_of(&hint, &line, area)
-    {
-        let key = KeyCode::Char(view.keymap.get(KeyAction::Assign));
-        let target = Target::Key(key, KeyModifiers::NONE);
-        view.targets.borrow_mut().add(place, target);
-    }
-    frame.render_widget(Paragraph::new(line), area);
+    draw_hints(frame, view, &footer_hints(view, area.width), area);
 }
 
 /// The keys of the overlay on top, in place of those of the board: they do nothing
@@ -278,8 +330,7 @@ pub(super) fn draw_modal_footer(
     let (hints, close) = modal_hints(view, modal, scrolls);
     // In a very low window the columns reach down to here.
     clear_popup(frame, area);
-    let line = fitted_line(hints, &[close], area.width);
-    frame.render_widget(Paragraph::new(line), area);
+    draw_hints(frame, view, &fitted(hints, &[close], area.width), area);
 }
 
 /// Keys and what they do. The keys are a template: each `{}` stands for the key of one of
@@ -846,6 +897,10 @@ mod tests {
             .position(|column| *column == status)
             .expect("column");
         view
+    }
+
+    fn footer_line(view: &BoardView, width: u16) -> Line<'static> {
+        hint_line(&footer_hints(view, width))
     }
 
     fn footer(view: &BoardView, width: u16) -> String {
@@ -1654,6 +1709,7 @@ mod tests {
             machines: ["air".to_string()].into(),
             ..view_of(status)
         };
+        let key = Target::Key(KeyCode::Char('M'), KeyModifiers::NONE);
         for (locale, machines) in [(Locale::En, "M Machines"), (Locale::Zh, "M 机器")] {
             TEST_LOCALE.set(Some(locale));
             for width in [40, 80, 200] {
@@ -1661,12 +1717,12 @@ mod tests {
                 let cells = screen_cells(width, 24, |frame| draw(frame, &view));
                 let footer = &cells[23];
                 let targets = view.targets.borrow();
-                let hit = |x: usize| matches!(targets.at(x as u16, 23), Some(Target::Key(..)));
-                let clicked: Vec<usize> = (0..footer.len()).filter(|x| hit(*x)).collect();
+                let hit = |x: &usize| targets.at(*x as u16, 23) == Some(key);
+                let clicked: Vec<usize> = (0..footer.len()).filter(hit).collect();
                 let text: String = clicked.iter().map(|x| footer[*x].as_str()).collect();
-                assert_eq!(text.replace("  ", " "), machines, "{width}: {footer:?}");
-                let key = Target::Key(KeyCode::Char('M'), KeyModifiers::NONE);
-                assert_eq!(targets.at(clicked[0] as u16, 23), Some(key));
+                // With the blanks on both sides, but without the bullets.
+                let text = text.replace("  ", " ");
+                assert_eq!(text.trim(), machines, "{width}: {footer:?}");
             }
 
             // Where it would do nothing, it is not there.
@@ -1680,8 +1736,7 @@ mod tests {
                 let _ = screen_cells(200, 24, |frame| draw(frame, &view));
                 assert!(!footer(&view, 200).contains(machines));
                 let targets = view.targets.borrow();
-                let hit = |x| matches!(targets.at(x, 23), Some(Target::Key(..)));
-                assert!(!(0..200).any(hit));
+                assert!(!(0..200).any(|x| targets.at(x, 23) == Some(key)));
             }
         }
     }

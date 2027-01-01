@@ -130,10 +130,15 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
+    use ratatui::layout::{Position, Rect};
+
     use super::*;
 
     use crate::domain::Status;
     use crate::store::dispatched_to_mini;
+    use crate::tui::app::Target;
     use crate::tui::app::test_support::*;
     use crate::tui::app::view::Modal;
 
@@ -186,6 +191,37 @@ mod tests {
         assert_eq!(app.view.selected_item().expect("selected").key, key);
         press(&mut app, KeyCode::Char('M'));
         assert_eq!(app.view.active_modal(), Some(Modal::Machines));
+    }
+
+    /// Without a keyboard, there is no `y`.
+    #[test]
+    fn an_item_is_taken_back_with_two_taps() {
+        let (mut app, key) = board();
+        // Herdr and the hub are not there, but the footer only shows the key with Machines.
+        app.view.machines.insert("mini".to_string());
+        for screen in [Rect::new(0, 0, 80, 24), Rect::new(0, 0, 40, 24)] {
+            let mut now = Instant::now();
+            let mut tap = |app: &mut App, code| {
+                let _ = hints_on(app, screen);
+                let target = Target::Key(code, KeyModifiers::NONE);
+                let hits = |at: &Position| app.view.targets.borrow().at(at.x, at.y) == Some(target);
+                let at = screen.positions().find(hits).expect("something to tap");
+                now += Duration::from_secs(1);
+                assert!(click_on(app, screen, at.into(), now));
+            };
+            tap(&mut app, KeyCode::Char('M'));
+            assert_eq!(app.view.active_modal(), Some(Modal::TakeBack));
+            tap(&mut app, KeyCode::Esc);
+            assert_eq!(app.view.active_modal(), None);
+            assert_eq!(item(&app, &key).machine.as_deref(), Some("mini"));
+            if screen.width < 80 {
+                tap(&mut app, KeyCode::Char('M'));
+                tap(&mut app, KeyCode::Char('y'));
+                assert_eq!(app.view.active_modal(), None);
+                let taken = item(&app, &key);
+                assert_eq!((taken.status, taken.machine), (Status::Ready, None));
+            }
+        }
     }
 
     /// The list of the Machines does not open for this item, so this is the only way from it.

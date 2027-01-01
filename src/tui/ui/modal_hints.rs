@@ -1,29 +1,43 @@
 //! What the keys do while an overlay is open. The footer is the only place that
 //! shows them, so an overlay does not name them again.
 
-use super::help::{Hint, overlay_key};
+use crossterm::event::{KeyCode, KeyModifiers};
+
+use super::help::{Hint, overlay_key, press};
 use crate::domain::ScrumEvent;
 use crate::service::Round;
 use crate::service::away::SendAway;
 use crate::tui::app::{
     BoardView, KeyAction, LinkField, MachineField, MachinePicker, Modal, NewItemField, NoteAction,
     PushField, PushShows, ReworkField, SprintEditField, SprintField, SprintMode, StartField,
-    TakeBackDialog,
+    TakeBackDialog, Target,
 };
 
-type Key<'a> = (&'a str, &'static str);
+/// The keys as the footer shows them, what they do, and which of them a click is.
+type Key<'a> = (&'a str, &'static str, Option<Target>);
 
-const SCROLL: Key<'static> = ("↑/↓", "Scroll");
-const CHOOSE: Key<'static> = ("↑/↓", "Choose");
+const ENTER: Option<Target> = press(KeyCode::Enter);
+const ESC: Option<Target> = press(KeyCode::Esc);
+
+const SCROLL: Key<'static> = ("↑/↓", "Scroll", None);
+const CHOOSE: Key<'static> = ("↑/↓", "Choose", None);
 /// Where the keyboard types, `q` is a letter, so only Esc closes.
-const CLOSE: Key<'static> = ("Esc", "Close");
-const CANCEL: Key<'static> = ("Esc", "Cancel");
+const CLOSE: Key<'static> = ("Esc", "Close", ESC);
+const CANCEL: Key<'static> = ("Esc", "Cancel", ESC);
 /// How the selected Machine is shown.
-const LOOK: Key<'static> = ("Ctrl-E", "Edit");
-/// Something was entered in the form, so the first Esc only asks.
-const DISCARD: Key<'static> = ("Esc Esc", "Discard");
+const LOOK: Key<'static> = ("Ctrl-E", "Edit", control('e'));
+/// Something was entered in the form, so the first Esc only asks. So does a click.
+const DISCARD: Key<'static> = ("Esc Esc", "Discard", ESC);
 /// It has asked.
-const DISCARD_NOW: Key<'static> = ("Esc", "Discard");
+const DISCARD_NOW: Key<'static> = ("Esc", "Discard", ESC);
+
+const fn letter(letter: char) -> Option<Target> {
+    press(KeyCode::Char(letter))
+}
+
+const fn control(letter: char) -> Option<Target> {
+    Some(Target::Key(KeyCode::Char(letter), KeyModifiers::CONTROL))
+}
 
 /// Esc and the key of `[keys] quit`, which does the same where the keyboard is not
 /// typing text: `q/Esc`, or just `Esc` when `quit` has no key.
@@ -62,56 +76,69 @@ pub(super) fn modal_hints(view: &BoardView, modal: Modal, scrolls: bool) -> (Vec
     let close_help = help
         .as_deref()
         .map_or_else(|| quit_esc.clone(), |key| format!("{key}/{quit_esc}"));
-    let close_q: Key<'_> = (quit_esc.as_str(), "Close");
-    let cancel_q: Key<'_> = (quit_esc.as_str(), "Cancel");
-    let no_q: Key<'_> = (no_esc.as_str(), "No");
+    let close_q: Key<'_> = (quit_esc.as_str(), "Close", ESC);
+    let cancel_q: Key<'_> = (quit_esc.as_str(), "Cancel", ESC);
+    let no_q: Key<'_> = (no_esc.as_str(), "No", ESC);
     let (keys, close): (Vec<Key<'_>>, Key<'_>) = match modal {
+        Modal::ClickQuestion => {
+            let yes = view.click_question.as_ref().map_or("", |it| it.yes);
+            (vec![("y", yes, letter('y'))], no_q)
+        }
         Modal::PlannerPreview => (
-            vec![("y/⏎", "Create sprint"), SCROLL],
-            (no_esc.as_str(), "Back"),
+            vec![("y/⏎", "Create sprint", letter('y')), SCROLL],
+            (no_esc.as_str(), "Back", ESC),
         ),
         Modal::Planner => {
-            let mut keys = vec![("Ctrl-L", "Clear chat"), SCROLL];
+            let mut keys = vec![("Ctrl-L", "Clear chat", control('l')), SCROLL];
             if !view.planner.busy {
-                keys.splice(0..0, [("⏎", "Send"), ("Ctrl-G", "Generate plan")]);
+                keys.splice(
+                    0..0,
+                    [
+                        ("⏎", "Send", ENTER),
+                        ("Ctrl-G", "Generate plan", control('g')),
+                    ],
+                );
             }
             (keys, CLOSE)
         }
-        Modal::Help => (vec![SCROLL], (close_help.as_str(), "Close")),
+        Modal::Help => (vec![SCROLL], (close_help.as_str(), "Close", ESC)),
         Modal::Burndown | Modal::Cfd => (Vec::new(), close_q),
         Modal::Flow => (vec![SCROLL], close_q),
-        Modal::Swimlane => (vec![("g", "Change grouping")], close_q),
+        Modal::Swimlane => (vec![("g", "Change grouping", letter('g'))], close_q),
         Modal::SprintReview => sprint_review_keys(view, &quit_esc, &no_esc),
         Modal::Retro => retro_keys(view, &quit_esc, &no_esc),
         Modal::FollowUps => follow_up_keys(view, &quit_esc),
         Modal::Standup => {
-            let write = (!is_joined).then_some(("w", "Write Markdown"));
-            let keys = write.into_iter().chain([SCROLL, ("r", "Refresh")]);
+            let write = (!is_joined).then_some(("w", "Write Markdown", letter('w')));
+            let keys = write
+                .into_iter()
+                .chain([SCROLL, ("r", "Refresh", letter('r'))]);
             (keys.collect(), close_q)
         }
         Modal::ItemDetail => {
-            let refresh = reload.as_deref().map(|key| (key, "Refresh"));
+            let target = letter(view.keymap.get(KeyAction::Reload));
+            let refresh = reload.as_deref().map(|key| (key, "Refresh", target));
             ([SCROLL].into_iter().chain(refresh).collect(), close_q)
         }
-        Modal::PendingDone => (vec![("y", "Accept"), SCROLL], no_q),
+        Modal::PendingDone => (vec![("y", "Accept", letter('y')), SCROLL], no_q),
         Modal::Round => round_keys(view, &quit_esc, &no_esc),
-        Modal::PendingArchive => (vec![("y", "Archive")], no_q),
-        Modal::PendingUnplan => (vec![("y", "To backlog")], no_q),
+        Modal::PendingArchive => (vec![("y", "Archive", letter('y'))], no_q),
+        Modal::PendingUnplan => (vec![("y", "To backlog", letter('y'))], no_q),
         Modal::PromptPreview => (vec![SCROLL], close_q),
-        Modal::PendingUnlink => (vec![("y", "Unlink")], no_q),
-        Modal::BatchMove | Modal::MovePicker => (vec![CHOOSE, ("⏎", "Move")], cancel_q),
+        Modal::PendingUnlink => (vec![("y", "Unlink", letter('y'))], no_q),
+        Modal::BatchMove | Modal::MovePicker => (vec![CHOOSE, ("⏎", "Move", ENTER)], cancel_q),
         Modal::Dependencies => {
-            let mut keys = vec![("Space", "Add / remove"), CHOOSE];
+            let mut keys = vec![("Space", "Add / remove", letter(' ')), CHOOSE];
             let picker = view.dependency_picker.as_ref();
             if picker.is_some_and(|picker| !picker.filter.is_empty()) {
-                keys.push(("Ctrl-U", "Clear filter"));
+                keys.push(("Ctrl-U", "Clear filter", control('u')));
             }
-            (keys, ("⏎/Esc", "Close"))
+            (keys, ("⏎/Esc", "Close", ESC))
         }
         Modal::Machines => {
             let choices = view.machine_picker.as_ref().map(MachinePicker::choices);
             let has_choices = choices.is_some_and(|choices| !choices.is_empty());
-            let assign = has_choices.then_some([CHOOSE, ("⏎", "Assign")]);
+            let assign = has_choices.then_some([CHOOSE, ("⏎", "Assign", ENTER)]);
             let selected = view.machine_picker.as_ref().and_then(MachinePicker::known);
             let look = selected.map(|_| LOOK);
             let away = selected.and_then(|name| away_key(view, name));
@@ -123,7 +150,9 @@ pub(super) fn modal_hints(view: &BoardView, modal: Modal, scrolls: bool) -> (Vec
                 there: Some(there), ..
             }) => {
                 let away = away_key(view, &there.machine);
-                let keys = [("y", "Take back"), LOOK].into_iter().chain(away);
+                let keys = [("y", "Take back", letter('y')), LOOK]
+                    .into_iter()
+                    .chain(away);
                 (keys.collect(), no_q)
             }
             _ => (Vec::new(), close_q),
@@ -131,13 +160,17 @@ pub(super) fn modal_hints(view: &BoardView, modal: Modal, scrolls: bool) -> (Vec
         Modal::Away => {
             let plan = view.away.as_ref().map(|dialog| &dialog.plan);
             let keys = if plan.is_some_and(SendAway::hands_over) {
-                vec![("y", "Hand over"), ("k", "Keep them there"), SCROLL]
+                vec![
+                    ("y", "Hand over", letter('y')),
+                    ("k", "Keep them there", letter('k')),
+                    SCROLL,
+                ]
             } else {
-                vec![("y", "Send away"), SCROLL]
+                vec![("y", "Send away", letter('y')), SCROLL]
             };
             (keys, no_q)
         }
-        Modal::Dropdown => (vec![CHOOSE, ("⏎", "Select")], cancel_q),
+        Modal::Dropdown => (vec![CHOOSE, ("⏎", "Select", ENTER)], cancel_q),
         Modal::MachineForm => {
             let form = view.machine_form.as_ref();
             let enter = form.and_then(|form| match form.field {
@@ -146,7 +179,12 @@ pub(super) fn modal_hints(view: &BoardView, modal: Modal, scrolls: bool) -> (Vec
                 MachineField::Save => Some("Save"),
                 MachineField::Cancel => Some("Cancel"),
             });
-            (form_keys(enter), CANCEL)
+            let mut keys = form_keys(enter);
+            if form.is_some_and(|form| form.field == MachineField::Cancel) {
+                // Enter discards what was entered without asking. A click must not.
+                keys[0].2 = ESC;
+            }
+            (keys, CANCEL)
         }
         Modal::StartForm => {
             let form = view.start_form.as_ref();
@@ -173,18 +211,18 @@ pub(super) fn modal_hints(view: &BoardView, modal: Modal, scrolls: bool) -> (Vec
             keys.push(SCROLL);
             (keys, CANCEL)
         }
-        Modal::PromptForm => (vec![("⏎", "Send")], CANCEL),
+        Modal::PromptForm => (vec![("⏎", "Send", ENTER)], CANCEL),
         Modal::NoteForm => {
             let blocks = view.note_form.as_ref().map(|form| form.action) == Some(NoteAction::Block);
             let enter = if blocks { "Block" } else { "Unblock" };
-            (vec![("⏎", enter)], CANCEL)
+            (vec![("⏎", enter, ENTER)], CANCEL)
         }
-        Modal::RenameForm => (vec![("⏎", "Save")], CANCEL),
+        Modal::RenameForm => (vec![("⏎", "Save", ENTER)], CANCEL),
         Modal::NewItem => {
             let keys = match view.new_item.as_ref().map(|form| form.field) {
                 Some(field) if field.is_select() => {
                     let mut keys = form_keys(Some("Open list"));
-                    keys.insert(1, ("←/→", "Change"));
+                    keys.insert(1, ("←/→", "Change", None));
                     keys
                 }
                 Some(field) if field.is_long_text() => form_keys(Some("Edit in $EDITOR")),
@@ -213,25 +251,34 @@ pub(super) fn modal_hints(view: &BoardView, modal: Modal, scrolls: bool) -> (Vec
             (form_keys(done.then_some("Save")), CANCEL)
         }
         Modal::PendingCloseSprint => (
-            vec![("y", "Close sprint"), ("g", "Change goal outcome")],
+            vec![
+                ("y", "Close sprint", letter('y')),
+                ("g", "Change goal outcome", letter('g')),
+            ],
             no_q,
         ),
-        Modal::SprintHistory => (vec![CHOOSE, ("⏎", "View")], close_q),
-        Modal::Boards => (vec![CHOOSE, ("⏎", "Switch")], close_q),
+        Modal::SprintHistory => (vec![CHOOSE, ("⏎", "View", ENTER)], close_q),
+        Modal::Boards => (vec![CHOOSE, ("⏎", "Switch", ENTER)], close_q),
         Modal::Push => push_keys(view, &quit_esc, &no_esc),
         Modal::EventPrompt => {
             let event = view.event_prompt.as_ref().map(|prompt| prompt.event);
             let keys = if event == Some(ScrumEvent::SprintReview) {
-                vec![("y/⏎", "Sprint Review"), ("s", "Skip to Retrospective")]
+                vec![
+                    ("y/⏎", "Sprint Review", letter('y')),
+                    ("s", "Skip to Retrospective", letter('s')),
+                ]
             } else {
-                vec![("y/⏎", "Retrospective")]
+                vec![("y/⏎", "Retrospective", letter('y'))]
             };
-            (keys, (no_esc.as_str(), "Later"))
+            (keys, (no_esc.as_str(), "Later", ESC))
         }
         Modal::Deleted => {
             let has_others = !view.boards.is_empty();
-            let keys = has_others.then_some((other_boards.as_str(), "Other boards"));
-            (keys.into_iter().collect(), (quit_esc.as_str(), "Quit"))
+            let keys = has_others.then_some((other_boards.as_str(), "Other boards", ENTER));
+            (
+                keys.into_iter().collect(),
+                (quit_esc.as_str(), "Quit", None),
+            )
         }
     };
     // Without an input on top, Esc does the same as always, even if a plan has arrived
@@ -241,7 +288,11 @@ pub(super) fn modal_hints(view: &BoardView, modal: Modal, scrolls: bool) -> (Vec
         (true, false) => DISCARD,
         (true, true) => DISCARD_NOW,
     };
-    let hint = |(key, description): Key| (key.to_string(), description);
+    let hint = |(keys, description, target): Key| Hint {
+        keys: keys.to_string(),
+        description,
+        target,
+    };
     let keys = keys.into_iter().filter(|key| scrolls || *key != SCROLL);
     (keys.map(hint).collect(), hint(close))
 }
@@ -255,23 +306,27 @@ fn away_key(view: &BoardView, name: &str) -> Option<Key<'static>> {
         Some(_) => "It is back",
         None => "Take it out",
     };
-    Some(("Ctrl-O", does))
+    Some(("Ctrl-O", does, control('o')))
 }
 
 /// The keys to go through a form. `enter` is what Enter does in the present field,
 /// unless it only goes on to the next one.
 fn form_keys(enter: Option<&'static str>) -> Vec<Key<'static>> {
-    let previous = ("Shift-Tab", "Previous field");
+    let previous = ("Shift-Tab", "Previous field", press(KeyCode::BackTab));
     match enter {
-        Some(enter) => vec![("⏎", enter), ("Tab", "Next field"), previous],
-        None => vec![("Tab/⏎", "Next field"), previous],
+        Some(enter) => vec![
+            ("⏎", enter, ENTER),
+            ("Tab", "Next field", press(KeyCode::Tab)),
+            previous,
+        ],
+        None => vec![("Tab/⏎", "Next field", press(KeyCode::Tab)), previous],
     }
 }
 
 fn round_keys<'a>(view: &BoardView, quit_esc: &'a str, no_esc: &'a str) -> (Vec<Key<'a>>, Key<'a>) {
     let dialog = view.round_dialog.as_ref();
     let Some(dialog) = dialog.filter(|dialog| dialog.round.is_open()) else {
-        return (Vec::new(), (quit_esc, "Close"));
+        return (Vec::new(), (quit_esc, "Close", ESC));
     };
     let is_queued = dialog.round.is_queued();
     let cancel = match dialog.round {
@@ -282,37 +337,40 @@ fn round_keys<'a>(view: &BoardView, quit_esc: &'a str, no_esc: &'a str) -> (Vec<
         Round::Start(_) | Round::Dispatch { .. } => "Cancel the start",
     };
     if dialog.confirms {
-        return (vec![("y", cancel)], (no_esc, "No"));
+        return (vec![("y", cancel, letter('y'))], (no_esc, "No", ESC));
     }
-    let mut keys = vec![("c", cancel)];
+    let mut keys = vec![("c", cancel, letter('c'))];
     // There may be nobody to go to yet.
     if dialog.round.has_agent() {
-        keys.push(("f", "Focus"));
+        keys.push(("f", "Focus", letter('f')));
     }
-    (keys, (quit_esc, "Close"))
+    (keys, (quit_esc, "Close", ESC))
 }
 
 fn push_keys<'a>(view: &BoardView, quit_esc: &'a str, no_esc: &'a str) -> (Vec<Key<'a>>, Key<'a>) {
     let dialog = view.push_dialog.as_ref();
     let Some(dialog) = dialog.filter(|dialog| dialog.has_choice()) else {
-        return (vec![SCROLL], (quit_esc, "Close"));
+        return (vec![SCROLL], (quit_esc, "Close", ESC));
     };
-    let (key, go, close, closing) = match dialog.shows {
-        PushShows::Failed { .. } => ("r", "Try again", "Close", quit_esc),
-        _ => ("y", "Push", "Cancel", no_esc),
+    let (go, close): (Key<'_>, Key<'_>) = match dialog.shows {
+        PushShows::Failed { .. } => (("r", "Try again", letter('r')), (quit_esc, "Close", ESC)),
+        _ => (("y", "Push", letter('y')), (no_esc, "Cancel", ESC)),
     };
     let enter = match dialog.field {
-        PushField::Close => close,
-        PushField::Go => go,
+        PushField::Close => close.1,
+        PushField::Go => go.1,
     };
-    let keys = vec![(key, go), ("⏎", enter), ("Tab", "Other button"), SCROLL];
-    (keys, (closing, close))
+    let other = ("Tab", "Other button", press(KeyCode::Tab));
+    (vec![go, ("⏎", enter, ENTER), other, SCROLL], close)
 }
 
 /// While the human decides about a document that exists already.
 fn existing_document_keys<'a>(no_esc: &'a str) -> (Vec<Key<'a>>, Key<'a>) {
-    let keys = vec![("y", "Overwrite"), ("k", "Keep, counts as held")];
-    (keys, (no_esc, "Cancel"))
+    let keys = vec![
+        ("y", "Overwrite", letter('y')),
+        ("k", "Keep, counts as held", letter('k')),
+    ];
+    (keys, (no_esc, "Cancel", ESC))
 }
 
 fn sprint_review_keys<'a>(
@@ -322,21 +380,24 @@ fn sprint_review_keys<'a>(
 ) -> (Vec<Key<'a>>, Key<'a>) {
     let review = view.sprint_review.as_ref();
     if review.is_some_and(|review| review.feedback_input.is_some()) {
-        return (vec![("⏎", "Add")], CANCEL);
+        return (vec![("⏎", "Add", ENTER)], CANCEL);
     }
     if review.is_some_and(|review| review.existing.is_some()) {
         return existing_document_keys(no_esc);
     }
     if view.joined.is_some() {
-        return (vec![SCROLL, ("r", "Refresh")], (quit_esc, "Close"));
+        return (
+            vec![SCROLL, ("r", "Refresh", letter('r'))],
+            (quit_esc, "Close", ESC),
+        );
     }
     let keys = vec![
-        ("a", "Add feedback"),
-        ("w", "Write docs/review"),
+        ("a", "Add feedback", letter('a')),
+        ("w", "Write docs/review", letter('w')),
         SCROLL,
-        ("r", "Refresh"),
+        ("r", "Refresh", letter('r')),
     ];
-    (keys, (quit_esc, "Close"))
+    (keys, (quit_esc, "Close", ESC))
 }
 
 fn retro_keys<'a>(view: &BoardView, quit_esc: &'a str, no_esc: &'a str) -> (Vec<Key<'a>>, Key<'a>) {
@@ -345,32 +406,43 @@ fn retro_keys<'a>(view: &BoardView, quit_esc: &'a str, no_esc: &'a str) -> (Vec<
         return existing_document_keys(no_esc);
     }
     if view.joined.is_some() {
-        return (vec![SCROLL, ("r", "Refresh")], (quit_esc, "Close"));
+        return (
+            vec![SCROLL, ("r", "Refresh", letter('r'))],
+            (quit_esc, "Close", ESC),
+        );
     }
     let mut keys = Vec::new();
     if !retro.is_some_and(|retro| retro.work.drafting) {
-        keys.push(("d", "Draft"));
+        keys.push(("d", "Draft", letter('d')));
     }
-    keys.push(("e", "Edit"));
+    keys.push(("e", "Edit", letter('e')));
     if retro.is_some_and(|retro| !retro.work.notes.actions.is_empty()) {
-        keys.push(("Tab/Space", "Actions"));
+        keys.push(("Tab/Space", "Actions", None));
     }
-    keys.extend([("w", "Write"), SCROLL, ("r", "Refresh")]);
-    (keys, (quit_esc, "Close"))
+    keys.extend([
+        ("w", "Write", letter('w')),
+        SCROLL,
+        ("r", "Refresh", letter('r')),
+    ]);
+    (keys, (quit_esc, "Close", ESC))
 }
 
 fn follow_up_keys<'a>(view: &BoardView, quit_esc: &'a str) -> (Vec<Key<'a>>, Key<'a>) {
     let mut keys = Vec::new();
     if view.selected_follow_up().is_some() {
-        keys = vec![("n", "New item from it"), ("x", "Dismiss"), CHOOSE];
+        keys = vec![
+            ("n", "New item from it", letter('n')),
+            ("x", "Dismiss", letter('x')),
+            CHOOSE,
+        ];
         if view.joined.is_some() {
             keys = vec![CHOOSE];
         }
     }
     let all = view.follow_up_list.as_ref().is_some_and(|list| list.all);
     let show = if all { "Open only" } else { "Show all" };
-    keys.push(("a", show));
-    (keys, (quit_esc, "Close"))
+    keys.push(("a", show, letter('a')));
+    (keys, (quit_esc, "Close", ESC))
 }
 
 #[cfg(test)]
@@ -398,20 +470,21 @@ pub(super) mod tests {
     use crate::tui::app::test_support::test_app;
     use crate::tui::app::{
         App, AwayDialog, BatchMovePicker, BoardList, BurndownView, CfdView, ChatRole,
-        CloseSprintPreview, DependencyPicker, FlowView, FollowUpsView, ItemDetailView, Keymap,
-        LinkField, LinkForm, MachineForm, MachinePicker, MovePicker, NewItemField, NewItemForm,
-        NoteForm, PendingArchive, PendingUnplan, PlannerPreview, PromptForm, PromptPreview,
-        PushDialog, RenameForm, ReworkField, ReworkForm, RoundDialog, SprintEditField,
-        SprintEditForm, SprintEventPrompt, SprintField, SprintForm, SprintHistory, SprintMode,
-        SprintReviewView, SprintView, StandupView, StartField, StartForm, StartMode, SwimlaneGroup,
-        SwimlaneView,
+        ClickQuestion, CloseSprintPreview, DependencyPicker, FlowView, FollowUpsView,
+        ItemDetailView, Keymap, LinkField, LinkForm, MachineForm, MachinePicker, MovePicker,
+        NewItemField, NewItemForm, NoteForm, PendingArchive, PendingUnplan, PlannerPreview,
+        PromptForm, PromptPreview, PushDialog, RenameForm, ReworkField, ReworkForm, RoundDialog,
+        SprintEditField, SprintEditForm, SprintEventPrompt, SprintField, SprintForm, SprintHistory,
+        SprintMode, SprintReviewView, SprintView, StandupView, StartField, StartForm, StartMode,
+        SwimlaneGroup, SwimlaneView,
     };
     use crate::tui::ui::i18n::{Locale, TEST_LOCALE, tr};
     use crate::tui::ui::test_support::*;
-    use crate::tui::ui::{StatusText, draw};
+    use crate::tui::ui::{StatusText, draw, status_text};
 
     /// All of them, in the order of the enum.
-    pub(in crate::tui::ui) const MODALS: [Modal; 41] = [
+    pub(in crate::tui::ui) const MODALS: [Modal; 42] = [
+        Modal::ClickQuestion,
         Modal::PlannerPreview,
         Modal::Planner,
         Modal::Help,
@@ -465,6 +538,15 @@ pub(super) mod tests {
             ..burndown_sprint()
         };
         match modal {
+            Modal::ClickQuestion => {
+                view.click_question = Some(ClickQuestion {
+                    text: status_text!("Archive {}?", "S-1"),
+                    yes: "Archive",
+                    key: (KeyCode::Char('A'), KeyModifiers::SHIFT),
+                    over: None,
+                });
+                "y Archive  • n/q/Esc No"
+            }
             Modal::PlannerPreview => {
                 view.planner_open = true;
                 let items = [r#"{"title":"做表单","kind":"story"}"#; 8].join(",");
@@ -857,11 +939,11 @@ pub(super) mod tests {
             for modal in MODALS {
                 let view = opened(modal);
                 let (hints, close) = modal_hints(&view, modal, true);
-                for (_, description) in hints.iter().chain([&close]) {
+                for Hint { description, .. } in hints.iter().chain([&close]) {
                     let translated = tr(description) != *description;
                     assert_eq!(translated, locale == Locale::Zh, "{description}");
                 }
-                let close = format!("{} {}", close.0, tr(close.1));
+                let close = format!("{} {}", close.keys, tr(close.description));
                 // Down to the smallest windows that can show the overlay at all.
                 for (width, height) in [(30, 12), (80, 10), (80, 24), (200, 60)] {
                     let place = format!("{modal:?} {width}x{height}");
@@ -895,7 +977,7 @@ pub(super) mod tests {
                 hints.push(close);
                 let texts = hints
                     .iter()
-                    .map(|(key, description)| format!("{key} {}", tr(description)));
+                    .map(|hint| format!("{} {}", hint.keys, tr(hint.description)));
                 let line = texts.collect::<Vec<_>>().join("  • ");
                 let width = ratatui::text::Span::raw(&line).width();
                 assert!(width <= 80, "{width}: {line}");
@@ -1231,10 +1313,7 @@ pub(super) mod tests {
         for modal in MODALS {
             let view = opened(modal);
             let (hints, _) = modal_hints(&view, modal, true);
-            if !hints
-                .iter()
-                .any(|(_, description)| *description == SCROLL.1)
-            {
+            if !hints.iter().any(|hint| hint.description == SCROLL.1) {
                 continue;
             }
             let offered = |height| screen(&view, 80, height).1.contains("↑/↓ Scroll");
@@ -1294,7 +1373,8 @@ pub(super) mod tests {
             | Modal::MachineForm
             | Modal::SprintEditForm => Types,
             Modal::StartForm | Modal::SprintForm => StaysInForm,
-            Modal::PlannerPreview
+            Modal::ClickQuestion
+            | Modal::PlannerPreview
             | Modal::PendingDone
             | Modal::PendingArchive
             | Modal::PendingUnplan
@@ -1405,6 +1485,10 @@ pub(super) mod tests {
         assert!(!app.should_quit, "{modal:?}");
         assert_ne!(app.view.active_modal(), Some(modal), "{modal:?}");
         match modal {
+            Modal::ClickQuestion => {
+                assert!(app.view.click_question.is_none());
+                assert!(app.view.items[0].archived_at.is_none());
+            }
             Modal::PlannerPreview => {
                 assert!(app.view.planner_preview.is_none());
                 assert!(app.view.planner_open);

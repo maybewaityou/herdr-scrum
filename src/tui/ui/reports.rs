@@ -10,6 +10,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 
+use super::answers::Answers;
 use super::i18n::{WORDING, agent_status_label, fill, tr};
 use super::theme::{accent, gray, green, hint_text, muted_text, red, yellow};
 use super::wrap::{blanks, hanging, hanging_lines, wrapped};
@@ -20,7 +21,7 @@ use super::{
 use crate::service::StandupItem;
 use crate::service::increment::render_sprint_review;
 use crate::service::retro::{action_line, render_data};
-use crate::tui::app::{BoardView, RetroView, SprintReviewView, StandupView, Target};
+use crate::tui::app::{BoardView, Modal, RetroView, SprintReviewView, StandupView, Target};
 
 fn heading(text: &str) -> Line<'static> {
     Line::from(Span::styled(
@@ -88,14 +89,42 @@ fn mark_length(line: &str) -> usize {
     line.len() - text.len()
 }
 
-/// The frame of a report that takes most of the screen, and in it the room for the text
-/// and a line for messages. `asks` whether to discard what was entered.
-pub(super) fn report_popup(frame: &mut Frame, title: String, asks: bool, area: Rect) -> [Rect; 2] {
+fn report_place(area: Rect) -> Rect {
     let width = (area.width.saturating_mul(84) / 100)
         .min(area.width.saturating_sub(2))
         .max(1);
     let height = (area.height.saturating_mul(85) / 100).max(8);
-    let popup = centered_rect_fixed(width, height, area);
+    centered_rect_fixed(width, height, area)
+}
+
+/// The buttons for the question about a document that exists already, if the report `asks` it.
+/// They take their rows from the text, which the line for messages moves up into.
+fn draw_existing_answers(
+    frame: &mut Frame,
+    view: &BoardView,
+    modal: Modal,
+    asks: bool,
+    [text, message]: [Rect; 2],
+    area: Rect,
+) -> [Rect; 2] {
+    if !asks {
+        return [text, message];
+    }
+    let popup = report_place(area);
+    let answers = Answers::of(view, modal, popup.width);
+    answers.draw(frame, view, popup, area);
+    let text = answers.above(text);
+    let message = Rect {
+        y: message.y.min(text.bottom()),
+        ..message
+    };
+    [text, message]
+}
+
+/// The frame of a report that takes most of the screen, and in it the room for the text
+/// and a line for messages. `asks` whether to discard what was entered.
+pub(super) fn report_popup(frame: &mut Frame, title: String, asks: bool, area: Rect) -> [Rect; 2] {
+    let popup = report_place(area);
     clear_popup(frame, popup);
     let block = Block::default()
         .borders(Borders::ALL)
@@ -138,28 +167,33 @@ pub(super) fn add_entries(view: &BoardView, entries: &[Range<usize>], offset: u1
 
 pub(super) fn draw_sprint_review(
     frame: &mut Frame,
-    view: &SprintReviewView,
+    view: &BoardView,
+    review: &SprintReviewView,
     asks: bool,
     area: Rect,
 ) -> bool {
-    let title = format!(" {} · {} ", tr("Sprint Review"), view.review.sprint.name);
-    let [content, status] = report_popup(frame, title, asks, area);
+    let name = &review.review.sprint.name;
+    let title = format!(" {} · {name} ", tr("Sprint Review"));
+    let rooms = report_popup(frame, title, asks, area);
+    let exists = review.existing.is_some();
+    let rooms = draw_existing_answers(frame, view, Modal::SprintReview, exists, rooms, area);
+    let [content, status] = rooms;
 
     let width = usize::from(content.width);
     let mut lines = Vec::new();
-    if let Some(message) = view.message.as_deref()
+    if let Some(message) = review.message.as_deref()
         && !message.is_empty()
     {
         lines.extend(message_lines(message, width));
         lines.push(Line::from(""));
     }
-    let document = render_sprint_review(&view.review, WORDING);
+    let document = render_sprint_review(&review.review, WORDING);
     lines.extend(document_lines(&document, width));
     let max_scroll = max_scroll(&lines, content.height);
-    let offset = keep_in_range(&view.scroll, max_scroll);
+    let offset = keep_in_range(&review.scroll, max_scroll);
     frame.render_widget(Paragraph::new(lines).scroll((offset, 0)), content);
 
-    let footer = match (&view.feedback_input, &view.existing) {
+    let footer = match (&review.feedback_input, &review.existing) {
         (_, Some(path)) => existing_question(path),
         (Some(input), None) => Line::from(vec![
             Span::styled(
@@ -227,7 +261,10 @@ pub(super) fn draw_retro(
     area: Rect,
 ) -> bool {
     let title = format!(" {} · {} ", tr("Retrospective"), retro.retro.sprint.name);
-    let [content, status_area] = report_popup(frame, title, false, area);
+    let rooms = report_popup(frame, title, false, area);
+    let exists = retro.existing.is_some();
+    let rooms = draw_existing_answers(frame, view, Modal::Retro, exists, rooms, area);
+    let [content, status_area] = rooms;
 
     let (lines, entries) = retro_lines(retro, usize::from(content.width));
     let selected = entries.get(retro.selected_action);

@@ -1236,7 +1236,8 @@ herdr-scrum item take-back S-12
 
 On the board, select the item and press `M`. The board first says whether the machine is
 online, whether the agent there is at work, how far its work [is saved
-here](#unfinished-work-is-saved-here) and where the rest stays.
+here](#unfinished-work-is-saved-here) and where the rest stays. Press `y`, or click or tap
+**Take back**.
 
 - **The item is Ready at once**, and not assigned any more. You can start it here or on another
   machine. This also goes for an item in Review; if its result is good, accept it instead. While
