@@ -2113,6 +2113,7 @@ translations! {
         "waits for a machine" => "等机器",
         "for a machine that the queue chooses" => "由队列选机器",
         "the start queue chose {}" => "由队列选定 {}",
+        "started on {}" => "在 {} 上开始",
         "Its agent starts by itself once every dependency is Done and a machine that gets new \
          items is online and has room. The queue chooses that machine." => {
             "所有依赖完成，并且有机器在线、有空位以后，Agent 会自动启动。机器由队列选。"

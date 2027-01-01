@@ -356,13 +356,15 @@ fn queue_in_tx(
         }
         guard_not_queued(tx, &item)?;
         guard_not_dispatched(tx, &item)?;
-        let machine = match at {
-            StartAt::Assigned | StartAt::AssignedOrChosen => item.machine.clone(),
-            StartAt::Machine(name) => Some(name.to_string()),
-            StartAt::Chosen => None,
+        let assigned = match at {
+            StartAt::Assigned | StartAt::AssignedOrChosen => None,
+            StartAt::Machine(name) => Some(Some(name)),
+            StartAt::Chosen => Some(None),
         };
-        assign_in_tx(tx, &item, machine.as_deref(), &now)?;
-        item.machine = machine;
+        if let Some(machine) = assigned {
+            assign_in_tx(tx, &item, machine, &now)?;
+            item.machine = machine.map(str::to_string);
+        }
         let is_chosen = matches!(at, StartAt::AssignedOrChosen | StartAt::Chosen);
         tx.execute(
             "INSERT INTO queued_start

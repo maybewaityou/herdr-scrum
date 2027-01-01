@@ -315,7 +315,14 @@ case "$1" in
         put_pane "$id" "$tab"
         printf '%s' "$tokens" > "$state/panes/$id"
         case " $* " in *" --focus "*) echo "$id" > "$state/focus"; echo "$tab" > "$state/screen" ;; esac
-        if [ -d "$state/workspaces" ]; then settle_move "$from" "$tab"; fi
+        if [ -d "$state/workspaces" ]; then
+          # settle_move and what it calls change `id` and `from` as well.
+          moved_pane="$id"
+          moved_from="$from"
+          settle_move "$from" "$tab"
+          id="$moved_pane"
+          from="$moved_from"
+        fi
         printf '{"id":"cli:pane:move","result":{"type":"pane_move","move_result":{"changed":true,"pane":'
         pane_json "$id"
         printf ',"source_layout":'
@@ -1227,6 +1234,221 @@ fn the_fake_herdr_lists_what_is_open_without_other_programs() {
         let listed = answer["result"][format!("{kind}s")].as_array();
         assert_eq!(listed.expect("a list").len(), 2, "{answer}");
     }
+}
+
+/// A fake Herdr that keeps workspaces: w1:t1 has w1:p1 and w1:p9, with the focus on w1:p1;
+/// w1:t2 has w1:p2; w2:t1 has w2:p1.
+fn herdr_with_tabs_and_workspaces(temp: &Path) -> (PathBuf, PathBuf) {
+    let (herdr, log) = fake_herdr(temp);
+    track_workspaces(&log);
+    let directory = temp.to_str().expect("UTF-8");
+    open_workspace(&herdr, &log, temp, "one");
+    by_hand(
+        &herdr,
+        &log,
+        &[
+            "tab",
+            "create",
+            "--workspace",
+            "w1",
+            "--cwd",
+            directory,
+            "--label",
+            "two",
+        ],
+    );
+    open_workspace(&herdr, &log, temp, "other");
+    add_pane(&log, "w1:p9", "w1:t1", "");
+    let state = PathBuf::from(format!("{}.state", log.display()));
+    fs::write(state.join("tabs/w1:t1/focused"), "w1:p1").expect("focus on the first pane");
+    (herdr, log)
+}
+
+#[test]
+fn the_fake_herdr_moves_a_pane_to_an_existing_tab() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let (herdr, log) = herdr_with_tabs_and_workspaces(temp.path());
+
+    let result = by_hand(&herdr, &log, &["pane", "move", "w1:p1", "--tab", "w1:t2"]);
+    let moved = &result["move_result"];
+    assert_eq!(moved["pane"]["pane_id"], "w1:p1");
+    assert_eq!(moved["pane"]["tab_id"], "w1:t2");
+    assert_eq!(moved["pane"]["workspace_id"], "w1");
+    let source = &moved["source_layout"];
+    assert_eq!(source["tab_id"], "w1:t1");
+    assert_eq!(source["workspace_id"], "w1");
+    assert_eq!(source["focused_pane_id"], "w1:p9");
+    assert_eq!(source["panes"], serde_json::json!([{"pane_id": "w1:p9"}]));
+}
+
+#[test]
+fn the_fake_herdr_moves_a_pane_to_a_new_tab_and_closes_its_empty_source_tab() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let (herdr, log) = herdr_with_tabs_and_workspaces(temp.path());
+
+    let result = by_hand(
+        &herdr,
+        &log,
+        &[
+            "pane",
+            "move",
+            "w1:p2",
+            "--new-tab",
+            "--workspace",
+            "w1",
+            "--label",
+            "Scrum",
+            "--no-focus",
+        ],
+    );
+    let moved = &result["move_result"];
+    assert_eq!(moved["pane"]["pane_id"], "w1:p2");
+    assert_eq!(moved["pane"]["tab_id"], "w1:t9");
+    assert_eq!(moved["pane"]["workspace_id"], "w1");
+    assert!(moved["source_layout"].is_null(), "{result}");
+    let listed = by_hand(&herdr, &log, &["tab", "list", "--workspace", "w1"]);
+    let tabs: Vec<_> = listed["tabs"]
+        .as_array()
+        .expect("tabs")
+        .iter()
+        .map(|tab| tab["tab_id"].as_str().expect("an id").to_string())
+        .collect();
+    assert_eq!(tabs, ["w1:t1", "w1:t9"]);
+}
+
+#[test]
+fn the_fake_herdr_moves_a_pane_to_another_workspace_with_a_new_id() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let (herdr, log) = herdr_with_tabs_and_workspaces(temp.path());
+
+    let result = by_hand(&herdr, &log, &["pane", "move", "w1:p2", "--tab", "w2:t1"]);
+    let moved = &result["move_result"];
+    assert_eq!(moved["pane"]["pane_id"], "w2:p2");
+    assert_eq!(moved["pane"]["tab_id"], "w2:t1");
+    assert_eq!(moved["pane"]["workspace_id"], "w2");
+    assert!(moved["source_layout"].is_null(), "{result}");
+    // The id that the pane had before still finds it.
+    let pane = by_hand(&herdr, &log, &["pane", "get", "w1:p2"]);
+    assert_eq!(pane["pane"]["pane_id"], "w2:p2");
+    assert_eq!(pane["pane"]["tab_id"], "w2:t1");
+}
+
+#[test]
+fn the_fake_herdr_moves_a_pane_to_a_new_workspace() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let (herdr, log) = herdr_with_tabs_and_workspaces(temp.path());
+
+    let result = by_hand(
+        &herdr,
+        &log,
+        &["pane", "move", "w1:p1", "--new-workspace", "--no-focus"],
+    );
+    let moved = &result["move_result"];
+    assert_eq!(moved["pane"]["pane_id"], "w7:p2");
+    assert_eq!(moved["pane"]["tab_id"], "w7:t1");
+    assert_eq!(moved["pane"]["workspace_id"], "w7");
+    let source = &moved["source_layout"];
+    assert_eq!(source["tab_id"], "w1:t1");
+    assert_eq!(source["workspace_id"], "w1");
+    assert_eq!(source["focused_pane_id"], "w1:p9");
+    assert_eq!(source["panes"], serde_json::json!([{"pane_id": "w1:p9"}]));
+}
+
+#[test]
+fn the_fake_herdr_lists_a_tab_numbered_a_thousand() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let (herdr, log) = fake_herdr(temp.path());
+    track_workspaces(&log);
+    let state = PathBuf::from(format!("{}.state", log.display()));
+    let tabs = state.join("workspaces/1/tabs");
+    fs::create_dir_all(&tabs).expect("tabs");
+    for (number, label) in [
+        ("1", "one"),
+        ("2", "two"),
+        ("10", "ten"),
+        ("100", "hundred"),
+        ("999", "last"),
+    ] {
+        fs::write(tabs.join(number), format!("{label}\n\n\n\n")).expect("a tab");
+    }
+    fs::write(state.join("workspaces/1/next_tab"), "999\n").expect("the next tab");
+    let directory = temp.path().to_str().expect("UTF-8");
+
+    let created = by_hand(
+        &herdr,
+        &log,
+        &[
+            "tab",
+            "create",
+            "--workspace",
+            "w1",
+            "--cwd",
+            directory,
+            "--label",
+            "thousand",
+        ],
+    );
+    assert_eq!(created["tab"]["tab_id"], "w1:t1000");
+    let listed = by_hand(&herdr, &log, &["tab", "list"]);
+    let ids: Vec<_> = listed["tabs"]
+        .as_array()
+        .expect("tabs")
+        .iter()
+        .map(|tab| tab["tab_id"].as_str().expect("an id").to_string())
+        .collect();
+    assert_eq!(
+        ids,
+        ["w1:t1", "w1:t2", "w1:t10", "w1:t100", "w1:t999", "w1:t1000"]
+    );
+
+    // More digits than the fake Herdr knows are an error, not left out.
+    fs::write(tabs.join("10000"), "too many\n\n\n\n").expect("a tab");
+    let output = command_by_hand(&herdr, &log, &["tab", "list"])
+        .output()
+        .expect("run fake herdr");
+    assert!(!output.status.success(), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("number_too_long") && stderr.contains("10000"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn the_fake_herdr_numbers_workspaces_past_a_thousand_without_repeats() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let (herdr, log) = fake_herdr(temp.path());
+    track_workspaces(&log);
+    let state = PathBuf::from(format!("{}.state", log.display()));
+    let open = state.join("workspaces");
+    // Up to 999 workspaces are there already; the next two are the thousandth and the one after.
+    for number in 1..=999 {
+        let workspace = open.join(number.to_string());
+        fs::create_dir_all(workspace.join("tabs")).expect("a workspace");
+        fs::write(workspace.join("label"), format!("w{number}\n")).expect("its label");
+        fs::write(workspace.join("tabs/1"), "\n\n\n\n").expect("its tab");
+    }
+    let directory = temp.path().to_str().expect("UTF-8");
+    let create = |label: &str| {
+        by_hand(
+            &herdr,
+            &log,
+            &["workspace", "create", "--cwd", directory, "--label", label],
+        )
+    };
+
+    assert_eq!(create("thousandth")["workspace"]["workspace_id"], "w1000");
+    assert_eq!(create("next")["workspace"]["workspace_id"], "w1001");
+    let listed = by_hand(&herdr, &log, &["workspace", "list"]);
+    let workspaces = listed["workspaces"].as_array().expect("workspaces");
+    assert_eq!(workspaces.len(), 1001);
+    let tail: Vec<_> = workspaces[999..]
+        .iter()
+        .map(|workspace| workspace["workspace_id"].as_str().expect("an id"))
+        .collect();
+    assert_eq!(tail, ["w1000", "w1001"]);
+    assert_eq!(workspaces[999]["label"], "thousandth");
+    assert_eq!(workspaces[1000]["label"], "next");
 }
 
 /// A shell that runs a command in the background ignores `INT` and `QUIT`, and `nohup` also
