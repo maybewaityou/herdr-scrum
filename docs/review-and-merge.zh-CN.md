@@ -195,7 +195,7 @@ token 不会出现在 `--json` 或 `item review show` 中;工作项离开 Review
 
 ## 接受与合并
 
-**Done 必须从 Review 接受**,除非启用 [`[review] auto_done`](#自动接受automatic-acceptance),否则都由你来接受;TUI 的 `d` 键会打开确认对话框,放不下时用 `j` / `k` 滚动。
+**Done 必须从 Review 接受**,除非启用 [`[review] auto_done`](#自动接受automatic-acceptance),否则都由你来接受;TUI 的 `d` 键会打开确认对话框,放不下时用 `j` / `k` 滚动。工作项现在还不能接受时,原因留在对话框顶部,用错误的颜色显示,窗口只有几行时也能看见。
 
 配置 `[finalize] agent` 后,接受 Review 工作项时不会立即移动,而是启动一个收尾 Agent;另一项正在合并时,工作项先进入[合并队列](#一次只合并一项)。收尾 Agent 在工作项的 worktree 里把启动时记录的基础分支合入工作项分支(由旧版本启动的工作项没有记录,使用现在启动会得到的分支)并运行测试,然后调用 `item finalize finish`。如果没有合入新提交,而且工作项的提交[已经通过](#passed-checks)完成定义的全部校验,就不再测试,因为要合并的正是这个提交。该命令用 `merge_args`(默认 `--no-ff`)把测试过的内容合并到基础分支,移除 Git worktree,清除工作项关联并 `Review → Done`,删除工作项的本地分支,最后关闭实现 agent 的 workspace/tab/pane。
 

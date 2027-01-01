@@ -102,6 +102,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Every form of the board now shows why it was not submitted inside the form itself, in the
+  error colour right above its buttons, also in a window of only a few rows where the status
+  line is covered. A field that has to change takes the keys and comes into sight, a long
+  reason wraps and scrolls with the wheel, touch or PgUp/PgDn, and the reason goes once the
+  content changes or the form is submitted again; the status line still says it as before.
+  The Done confirmation keeps why an item cannot be accepted at the top of its dialog, in
+  the error colour.
 - Turning the wheel between two clicks makes the second one a new click even where the wheel
   scrolled nothing, such as at the end of a list or over an empty column, so it no longer acts
   as a double click that expands a column or moves an item.

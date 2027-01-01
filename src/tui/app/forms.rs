@@ -4,13 +4,185 @@ use std::cell::Cell;
 
 use serde::{Deserialize, Serialize};
 
+use super::App;
 use super::input::Input;
-use super::view::scroll_by;
+use super::targets::FormField;
+use super::view::{BoardView, Modal, scroll_by};
 use crate::domain::{
     Difficulty, GoalOutcome, GoalProgress, Item, ItemKind, Message, QueuedStart, Sprint, Status,
 };
 use crate::service::{Recipient, Round, ScopeChange};
 use crate::tui::ui::{StatusText, difficulty_label, tr};
+
+/// Why a form was not submitted, and the field that has to change first.
+#[derive(Debug, Clone, Default)]
+pub struct FormProblem {
+    pub text: StatusText,
+    pub field: Option<FormField>,
+    /// The editable content of the form when it failed. Changing it takes the reason away.
+    content: Vec<String>,
+    /// First line of the reason that is on the screen, and how far it can scroll.
+    pub scroll: Cell<u16>,
+    pub max_scroll: Cell<u16>,
+}
+
+impl BoardView {
+    /// The words of that reason, if there is one.
+    pub(crate) fn form_problem_text(&self, modal: Modal) -> Option<StatusText> {
+        let problems = self.form_problems.borrow();
+        let text = &problems.get(&modal)?.text;
+        (!text.is_empty()).then(|| text.clone())
+    }
+
+    /// Remember why the form of `modal` was not submitted, and keep its content as it is now.
+    pub(crate) fn set_form_problem(
+        &mut self,
+        modal: Modal,
+        text: StatusText,
+        field: Option<FormField>,
+    ) {
+        let content = self.form_content(modal).unwrap_or_default();
+        let mut problems = self.form_problems.borrow_mut();
+        let problem = problems.entry(modal).or_default();
+        problem.text = text;
+        problem.field = field;
+        problem.content = content;
+        problem.scroll.set(0);
+        problem.max_scroll.set(0);
+    }
+
+    pub(crate) fn clear_form_problem(&mut self, modal: Modal) {
+        self.form_problems.borrow_mut().remove(&modal);
+    }
+
+    /// Take the reason of every form that has closed, or whose content has changed since it
+    /// appeared.
+    pub(crate) fn prune_form_problems(&self) {
+        if self.form_problems.borrow().is_empty() {
+            return;
+        }
+        let open = self.open_modals();
+        let mut problems = self.form_problems.borrow_mut();
+        problems.retain(|modal, problem| {
+            open.contains(modal)
+                && self
+                    .form_content(*modal)
+                    .is_none_or(|content| content == problem.content)
+        });
+    }
+
+    /// Clamp how far the reason of `modal` can scroll, and return the first line to show.
+    pub(crate) fn problem_offset(&self, modal: Modal, max: u16) -> u16 {
+        let mut problems = self.form_problems.borrow_mut();
+        let Some(problem) = problems.get_mut(&modal) else {
+            return 0;
+        };
+        problem.max_scroll.set(max);
+        let offset = problem.scroll.get().min(max);
+        problem.scroll.set(offset);
+        offset
+    }
+
+    /// How far the reason of `modal` can scroll, as the last frame found it.
+    pub(crate) fn problem_max_scroll(&self, modal: Modal) -> u16 {
+        self.form_problems
+            .borrow()
+            .get(&modal)
+            .map_or(0, |problem| problem.max_scroll.get())
+    }
+
+    /// Scroll the reason of `modal` by `lines`. Returns whether it moved.
+    pub(crate) fn scroll_form_problem(&self, modal: Modal, lines: i16) -> bool {
+        let mut problems = self.form_problems.borrow_mut();
+        let Some(problem) = problems.get_mut(&modal) else {
+            return false;
+        };
+        let max = problem.max_scroll.get();
+        if max == 0 {
+            return false;
+        }
+        let before = problem.scroll.get().min(max);
+        let after = before.saturating_add_signed(lines).min(max);
+        if after == before {
+            return false;
+        }
+        problem.scroll.set(after);
+        true
+    }
+
+    /// What there is in a form that the human can change; the reason of its failure goes
+    /// when this changes. `None` for overlays that are no form.
+    fn form_content(&self, modal: Modal) -> Option<Vec<String>> {
+        Some(match modal {
+            Modal::NewItem => {
+                let form = self.new_item.as_ref()?;
+                vec![
+                    form.title.clone(),
+                    format!("{:?}", form.kind),
+                    form.priority.to_string(),
+                    format!("{:?}", form.sprint),
+                    form.points.clone(),
+                    format!("{:?}", form.difficulty),
+                    form.labels.clone(),
+                    form.description.clone(),
+                    form.acceptance.clone(),
+                ]
+            }
+            Modal::StartForm => {
+                let form = self.start_form.as_ref()?;
+                vec![
+                    form.agent_kind.clone(),
+                    format!("{:?}", form.fallback),
+                    form.dry_run.to_string(),
+                ]
+            }
+            Modal::LinkForm => {
+                let form = self.link_form.as_ref()?;
+                vec![
+                    form.workspace.clone(),
+                    form.tab.clone(),
+                    form.pane.clone(),
+                    form.agent.clone(),
+                ]
+            }
+            Modal::ReworkForm => vec![self.rework_form.as_ref()?.text.clone()],
+            Modal::SprintForm => {
+                let form = self.sprint_form.as_ref()?;
+                vec![
+                    form.days.clone(),
+                    form.goal.clone(),
+                    format!("{:?}", form.mode),
+                ]
+            }
+            Modal::SprintEditForm => {
+                let form = self.sprint_edit_form.as_ref()?;
+                vec![form.name.clone(), form.days.clone(), form.goal.clone()]
+            }
+            Modal::MachineForm => {
+                let form = self.machine_form.as_ref()?;
+                vec![form.alias.clone(), form.color.clone()]
+            }
+            Modal::NoteForm => vec![self.note_form.as_ref()?.text.clone()],
+            Modal::PromptForm => vec![self.prompt_form.as_ref()?.text.clone()],
+            Modal::RenameForm => vec![self.rename_form.as_ref()?.text.clone()],
+            _ => return None,
+        })
+    }
+}
+
+impl App {
+    /// Say why the form of `modal` was not submitted: on the status line as before, and
+    /// inside the form itself, with the keys on the field that has to change.
+    pub(super) fn form_failed(&mut self, modal: Modal, text: StatusText, field: Option<FormField>) {
+        if let Some(field) = field {
+            self.view.focus(field);
+        }
+        if self.view.open_modals().contains(&modal) {
+            self.view.set_form_problem(modal, text.clone(), field);
+        }
+        self.view.error(text);
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

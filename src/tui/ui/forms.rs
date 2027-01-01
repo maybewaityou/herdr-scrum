@@ -11,7 +11,7 @@ use ratatui::widgets::{
 use super::i18n::{fill, tr};
 use super::machines::color_with;
 use super::marks::MACHINE;
-use super::theme::{cyan, gray, green, muted_text, priority_color};
+use super::theme::{cyan, gray, green, muted_text, priority_color, red};
 use super::wrap::wrapped;
 use super::{
     active_style, active_text, centered_rect_fixed, clear_popup, discard_question, draw_popup_list,
@@ -25,15 +25,56 @@ use crate::tui::app::{
     StartForm, StartMode, Target,
 };
 
+/// Why the form of `modal` was not submitted, in lines that fit `width`, in the colour
+/// of errors.
+pub(super) fn problem_lines(view: &BoardView, modal: Modal, width: u16) -> Vec<Line<'static>> {
+    let Some(text) = view.form_problem_text(modal) else {
+        return Vec::new();
+    };
+    let style = Style::default().fg(red());
+    let lines = text
+        .lines()
+        .map(|line| Line::styled(line.to_string(), style));
+    wrapped(lines, usize::from(width.max(1)))
+}
+
+/// How many rows the reason may take in a form with `inner` rows, keeping `reserve` rows
+/// for the rest of the form.
+pub(super) fn problem_rows(lines: &[Line<'static>], inner: u16, reserve: u16) -> u16 {
+    let lines = u16::try_from(lines.len()).unwrap_or(u16::MAX);
+    lines.min(inner.saturating_sub(reserve))
+}
+
+/// Draw the reason in `area`, scrolled with the wheel or PgUp/PgDn. Returns whether there
+/// is more of it than fits.
+pub(super) fn draw_problem(
+    frame: &mut Frame,
+    view: &BoardView,
+    modal: Modal,
+    lines: &[Line<'static>],
+    area: Rect,
+) -> bool {
+    if area.height == 0 || lines.is_empty() {
+        return false;
+    }
+    let last = max_scroll(lines, area.height);
+    let offset = view.problem_offset(modal, last);
+    let paragraph = Paragraph::new(lines.to_vec()).scroll((offset, 0));
+    frame.render_widget(paragraph, area);
+    last > 0
+}
+
 pub(super) fn draw_new_item_modal(
     frame: &mut Frame,
     view: &BoardView,
     form: &NewItemForm,
     asks: bool,
     area: Rect,
-) {
+) -> bool {
     let width = area.width.saturating_sub(8).min(100);
-    let height = area.height.min(14);
+    let problem = problem_lines(view, Modal::NewItem, width.saturating_sub(2));
+    let problem_count = u16::try_from(problem.len()).unwrap_or(u16::MAX);
+    let height = area.height.min(14u16.saturating_add(problem_count));
     let popup = centered_rect_fixed(width, height, area);
     let block = Block::default()
         .borders(Borders::ALL)
@@ -43,11 +84,6 @@ pub(super) fn draw_new_item_modal(
     let inner = block.inner(popup);
     clear_popup(frame, popup);
     frame.render_widget(block, popup);
-
-    let chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([Constraint::Min(0), Constraint::Length(2)])
-        .split(inner);
 
     let priority_style = if form.field == NewItemField::Priority {
         // On the background of the active field, only its own colour is readable.
@@ -119,23 +155,42 @@ pub(super) fn draw_new_item_modal(
     ]
     .map(FormField::NewItem);
     let focused = (form.field != NewItemField::Create).then_some(FormField::NewItem(form.field));
-    draw_fields(frame, view, &fields, focused, rows, 13, chunks[0]);
-
     let create_style = if form.field == NewItemField::Create {
         active_style()
     } else {
         Style::default().fg(gray())
     };
-    let line = Block::default()
-        .borders(Borders::TOP)
-        .border_type(BorderType::Rounded);
     let button = Button {
         target: Target::Field(FormField::NewItem(NewItemField::Create)),
         label: tr("[ Create item ]"),
         style: create_style,
     };
+    let need = problem_rows(&problem, inner.height, 1 + 2);
+    if need > 0 {
+        let [fields_area, problem_area, button_area] = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([
+                Constraint::Min(2),
+                Constraint::Length(need),
+                Constraint::Length(1),
+            ])
+            .areas(inner);
+        draw_fields(frame, view, &fields, focused, rows, 13, fields_area);
+        let overflow = draw_problem(frame, view, Modal::NewItem, &problem, problem_area);
+        draw_button(frame, view, button, button_area);
+        return overflow;
+    }
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Min(0), Constraint::Length(2)])
+        .split(inner);
+    draw_fields(frame, view, &fields, focused, rows, 13, chunks[0]);
+    let line = Block::default()
+        .borders(Borders::TOP)
+        .border_type(BorderType::Rounded);
     draw_button(frame, view, button, line.inner(chunks[1]));
     frame.render_widget(line, chunks[1]);
+    false
 }
 
 fn text_value(form: &NewItemForm, field: NewItemField, value: &str) -> String {
@@ -254,7 +309,12 @@ fn option_color(
     }
 }
 
-pub(super) fn draw_start_form(frame: &mut Frame, view: &BoardView, form: &StartForm, area: Rect) {
+pub(super) fn draw_start_form(
+    frame: &mut Frame,
+    view: &BoardView,
+    form: &StartForm,
+    area: Rect,
+) -> bool {
     const FIELDS: u16 = 4;
     // What the items wait for needs more room than the fields.
     let has_machine = form.plan.iter().any(|planned| planned.has_machine());
@@ -267,17 +327,26 @@ pub(super) fn draw_start_form(frame: &mut Frame, view: &BoardView, form: &StartF
             .max(area.width.min(40))
             .min(70)
     };
+    let problem = problem_lines(view, Modal::StartForm, width.saturating_sub(2));
+    let problem_count = u16::try_from(problem.len()).unwrap_or(u16::MAX);
+    let error_want = problem_count.min(area.height.saturating_sub(5));
+    let plan_room = area
+        .height
+        .saturating_sub(FIELDS + 4)
+        .min(area.height.saturating_sub(6 + error_want));
     let plan = start_plan_lines(
         view,
         form,
         usize::from(width.saturating_sub(2)),
         // With the frame, the button and a blank line.
-        usize::from(area.height.saturating_sub(FIELDS + 4)),
+        usize::from(plan_room),
     );
     let plan_height = u16::try_from(plan.len()).unwrap_or(u16::MAX);
     let gap = u16::from(plan_height > 0);
-    let height = plan_height.saturating_add(gap + FIELDS + 3);
-    let popup = centered_rect_fixed(width, height.min(area.height), area);
+    let height = plan_height
+        .saturating_add(gap + FIELDS + 3 + error_want)
+        .min(area.height);
+    let popup = centered_rect_fixed(width, height, area);
     let to_start = form.keys_to_start();
     let keys = to_start.join(", ");
     let block = Block::default()
@@ -295,15 +364,29 @@ pub(super) fn draw_start_form(frame: &mut Frame, view: &BoardView, form: &StartF
     clear_popup(frame, popup);
     frame.render_widget(block, popup);
 
-    let chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Length(plan_height),
-            Constraint::Length(gap),
-            Constraint::Min(0),
-            Constraint::Length(1),
-        ])
-        .split(inner);
+    let need = problem_rows(&problem, inner.height, plan_height + gap + 2 + 1);
+    let chunks = if need > 0 {
+        Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([
+                Constraint::Length(plan_height),
+                Constraint::Length(gap),
+                Constraint::Min(2),
+                Constraint::Length(need),
+                Constraint::Length(1),
+            ])
+            .split(inner)
+    } else {
+        Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([
+                Constraint::Length(plan_height),
+                Constraint::Length(gap),
+                Constraint::Min(0),
+                Constraint::Length(1),
+            ])
+            .split(inner)
+    };
     frame.render_widget(Paragraph::new(plan), chunks[0]);
 
     let mut agent_value = match &form.fallback {
@@ -347,7 +430,14 @@ pub(super) fn draw_start_form(frame: &mut Frame, view: &BoardView, form: &StartF
         label: tr(button),
         style: button_style,
     };
-    draw_button(frame, view, button, chunks[3]);
+    if need > 0 {
+        let overflow = draw_problem(frame, view, Modal::StartForm, &problem, chunks[3]);
+        draw_button(frame, view, button, chunks[4]);
+        overflow
+    } else {
+        draw_button(frame, view, button, chunks[3]);
+        false
+    }
 }
 
 /// Which items start now and what the others wait for, in at most `room` lines. A single
@@ -399,13 +489,16 @@ pub(super) fn draw_link_form(
     form: &LinkForm,
     asks: bool,
     area: Rect,
-) {
+) -> bool {
     let width = area
         .width
         .saturating_sub(30)
         .min(76)
         .max(area.width.min(44));
-    let popup = centered_rect_fixed(width, 9.min(area.height), area);
+    let problem = problem_lines(view, Modal::LinkForm, width.saturating_sub(2));
+    let problem_count = u16::try_from(problem.len()).unwrap_or(u16::MAX);
+    let height = 9u16.saturating_add(problem_count).min(area.height);
+    let popup = centered_rect_fixed(width, height, area);
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
@@ -414,11 +507,6 @@ pub(super) fn draw_link_form(
     let inner = block.inner(popup);
     clear_popup(frame, popup);
     frame.render_widget(block, popup);
-
-    let chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([Constraint::Min(0), Constraint::Length(1)])
-        .split(inner);
 
     let rows = vec![
         form_row(
@@ -450,7 +538,6 @@ pub(super) fn draw_link_form(
     ]
     .map(FormField::Link);
     let focused = (form.field != LinkField::Link).then_some(FormField::Link(form.field));
-    draw_fields(frame, view, &fields, focused, rows, 12, chunks[0]);
 
     let button_style = if form.field == LinkField::Link {
         active_style()
@@ -462,10 +549,37 @@ pub(super) fn draw_link_form(
         label: tr("[ Link ]"),
         style: button_style,
     };
+    let need = problem_rows(&problem, inner.height, 1 + 2);
+    if need > 0 {
+        let [fields_area, problem_area, button_area] = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([
+                Constraint::Min(2),
+                Constraint::Length(need),
+                Constraint::Length(1),
+            ])
+            .areas(inner);
+        draw_fields(frame, view, &fields, focused, rows, 12, fields_area);
+        let overflow = draw_problem(frame, view, Modal::LinkForm, &problem, problem_area);
+        draw_button(frame, view, button, button_area);
+        return overflow;
+    }
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Min(0), Constraint::Length(1)])
+        .split(inner);
+    draw_fields(frame, view, &fields, focused, rows, 12, chunks[0]);
     draw_button(frame, view, button, chunks[1]);
+    false
 }
 
-pub(super) fn draw_note_form(frame: &mut Frame, form: &NoteForm, asks: bool, area: Rect) {
+pub(super) fn draw_note_form(
+    frame: &mut Frame,
+    view: &BoardView,
+    form: &NoteForm,
+    asks: bool,
+    area: Rect,
+) -> bool {
     let (title, label) = match form.action {
         NoteAction::Block => (tr("Block"), tr("Reason")),
         NoteAction::Unblock => (tr("Unblock"), tr("Note")),
@@ -473,36 +587,45 @@ pub(super) fn draw_note_form(frame: &mut Frame, form: &NoteForm, asks: bool, are
     let title = format!("{title} {}", form.item_key);
     draw_text_form(
         frame,
+        view,
+        Modal::NoteForm,
         60,
         &title,
         &format!("{label}:"),
         &form.text,
         asks,
         area,
-    );
+    )
 }
 
 /// A form with nothing but one text. It grows with the text, and once that is
 /// taller than the screen it shows the end, where typing goes on.
 fn draw_text_form(
     frame: &mut Frame,
+    view: &BoardView,
+    modal: Modal,
     width: u16,
     title: &str,
     label: &str,
     text: &str,
     asks: bool,
     area: Rect,
-) {
+) -> bool {
     /// Borders and the label.
     const AROUND_THE_TEXT: u16 = 3;
 
     let width = width.min(area.width);
-    let text = long_text(true, text, width.saturating_sub(2));
-    let height = line_count(&text)
-        .max(2)
-        .saturating_add(AROUND_THE_TEXT)
-        .min(area.height.saturating_sub(4).max(5))
-        .min(area.height);
+    let inner_width = width.saturating_sub(2);
+    let problem = problem_lines(view, modal, inner_width);
+    let problem_count = u16::try_from(problem.len()).unwrap_or(u16::MAX);
+    let text = long_text(true, text, inner_width);
+    let base = line_count(&text).max(2).saturating_add(AROUND_THE_TEXT);
+    let height = if problem.is_empty() {
+        base.min(area.height.saturating_sub(4).max(5))
+            .min(area.height)
+    } else {
+        base.saturating_add(problem_count).min(area.height)
+    };
     let popup = centered_rect_fixed(width, height, area);
     let block = Block::default()
         .borders(Borders::ALL)
@@ -513,6 +636,21 @@ fn draw_text_form(
     clear_popup(frame, popup);
     frame.render_widget(block, popup);
 
+    let need = problem_rows(&problem, inner.height, 1 + 1);
+    if need > 0 {
+        let [label_area, text_area, problem_area] = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([
+                Constraint::Length(1),
+                Constraint::Min(1),
+                Constraint::Length(need),
+            ])
+            .areas(inner);
+        frame.render_widget(Paragraph::new(label), label_area);
+        let above = max_scroll(&text, text_area.height);
+        frame.render_widget(Paragraph::new(text).scroll((above, 0)), text_area);
+        return draw_problem(frame, view, modal, &problem, problem_area);
+    }
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([Constraint::Length(1), Constraint::Min(1)])
@@ -520,6 +658,7 @@ fn draw_text_form(
     frame.render_widget(Paragraph::new(label), chunks[0]);
     let above = max_scroll(&text, chunks[1].height);
     frame.render_widget(Paragraph::new(text).scroll((above, 0)), chunks[1]);
+    false
 }
 
 /// The rows of a form below its header, each of which a click selects. The labels take
@@ -644,6 +783,8 @@ pub(super) fn draw_rework_form(
     let width = area.width.saturating_sub(8).min(100);
     let text_width = width.saturating_sub(4);
     let writing = form.field == ReworkField::Reason;
+    let problem = problem_lines(view, Modal::ReworkForm, text_width);
+    let problem_count = u16::try_from(problem.len()).unwrap_or(u16::MAX);
     let reason = if form.text.is_empty() {
         let hint = tr("(empty: type the reason, or write it in $EDITOR)");
         let hint = Span::styled(hint, Style::default().fg(muted_text()));
@@ -652,11 +793,13 @@ pub(super) fn draw_rework_form(
         long_text(writing, &form.text, text_width)
     };
 
-    let height = line_count(&reason)
-        .max(5)
-        .saturating_add(AROUND_THE_REASON)
-        .min(area.height.saturating_sub(4).max(7))
-        .min(area.height);
+    let base = line_count(&reason).max(5).saturating_add(AROUND_THE_REASON);
+    let height = if problem.is_empty() {
+        base.min(area.height.saturating_sub(4).max(7))
+            .min(area.height)
+    } else {
+        base.saturating_add(problem_count).min(area.height)
+    };
     let popup = centered_rect_fixed(width, height, area);
     let block = Block::default()
         .borders(Borders::ALL)
@@ -668,15 +811,33 @@ pub(super) fn draw_rework_form(
     clear_popup(frame, popup);
     frame.render_widget(block, popup);
 
-    let chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Length(2),
-            Constraint::Min(1),
-            Constraint::Length(1),
-            Constraint::Length(1),
-        ])
-        .split(inner);
+    let need = problem_rows(&problem, inner.height, 3);
+    let chunks = if need > 0 {
+        let recipient_rows = if inner.height >= need.saturating_add(4) {
+            2
+        } else {
+            1
+        };
+        Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([
+                Constraint::Length(recipient_rows),
+                Constraint::Min(1),
+                Constraint::Length(need),
+                Constraint::Length(1),
+            ])
+            .split(inner)
+    } else {
+        Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([
+                Constraint::Length(2),
+                Constraint::Min(1),
+                Constraint::Length(1),
+                Constraint::Length(1),
+            ])
+            .split(inner)
+    };
     let recipient = match &form.recipient {
         Recipient::Linked(agent) => fill("To: {} (still running)", &[agent]),
         Recipient::New => tr("To: a new agent, with all earlier reasons").to_string(),
@@ -706,31 +867,86 @@ pub(super) fn draw_rework_form(
         label: tr("[ Return for rework ]"),
         style: button_style,
     };
+    let overflow = if need > 0 {
+        draw_problem(frame, view, Modal::ReworkForm, &problem, chunks[2])
+    } else {
+        false
+    };
     draw_button(frame, view, button, chunks[3]);
-    last > 0
+    last > 0 || overflow
 }
 
-pub(super) fn draw_prompt_form(frame: &mut Frame, form: &PromptForm, asks: bool, area: Rect) {
+pub(super) fn draw_prompt_form(
+    frame: &mut Frame,
+    view: &BoardView,
+    form: &PromptForm,
+    asks: bool,
+    area: Rect,
+) -> bool {
     let title = format!("{} {}", tr("Prompt"), form.item_key);
-    draw_text_form(frame, 70, &title, tr("Message:"), &form.text, asks, area);
+    draw_text_form(
+        frame,
+        view,
+        Modal::PromptForm,
+        70,
+        &title,
+        tr("Message:"),
+        &form.text,
+        asks,
+        area,
+    )
 }
 
-pub(super) fn draw_rename_form(frame: &mut Frame, form: &RenameForm, asks: bool, area: Rect) {
-    let popup = centered_rect_fixed(60.min(area.width), 4.min(area.height), area);
+pub(super) fn draw_rename_form(
+    frame: &mut Frame,
+    view: &BoardView,
+    form: &RenameForm,
+    asks: bool,
+    area: Rect,
+) -> bool {
+    let width = 60.min(area.width);
+    let problem = problem_lines(view, Modal::RenameForm, width.saturating_sub(2));
+    let problem_count = u16::try_from(problem.len()).unwrap_or(u16::MAX);
+    let height = area.height.min(4u16.saturating_add(problem_count));
+    let popup = centered_rect_fixed(width, height, area);
     clear_popup(frame, popup);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .title(format!(" {} ", tr("Rename board")))
+        .title_bottom(discard_question(asks));
 
+    if problem.is_empty() {
+        let text = Paragraph::new(vec![
+            Line::from(tr("Board name:")),
+            Line::from(format!("{}_", form.text)),
+        ])
+        .block(block);
+        frame.render_widget(text, popup);
+        return false;
+    }
+    let inner = block.inner(popup);
+    frame.render_widget(block, popup);
+    let need = problem_rows(&problem, inner.height, 2);
+    if need > 0 {
+        let [label_area, text_area, problem_area] = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([
+                Constraint::Length(1),
+                Constraint::Min(1),
+                Constraint::Length(need),
+            ])
+            .areas(inner);
+        frame.render_widget(Paragraph::new(tr("Board name:")), label_area);
+        frame.render_widget(Paragraph::new(format!("{}_", form.text)), text_area);
+        return draw_problem(frame, view, Modal::RenameForm, &problem, problem_area);
+    }
     let text = Paragraph::new(vec![
         Line::from(tr("Board name:")),
         Line::from(format!("{}_", form.text)),
-    ])
-    .block(
-        Block::default()
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .title(format!(" {} ", tr("Rename board")))
-            .title_bottom(discard_question(asks)),
-    );
-    frame.render_widget(text, popup);
+    ]);
+    frame.render_widget(text, inner);
+    false
 }
 
 pub(super) fn draw_sprint_form(
@@ -739,12 +955,16 @@ pub(super) fn draw_sprint_form(
     form: &SprintForm,
     asks: bool,
     area: Rect,
-) {
+) -> bool {
     let (title, button) = match form.mode {
         SprintMode::StartNow => (tr("Start sprint"), tr("[ Start sprint ]")),
         SprintMode::PlanOnly => (tr("Plan sprint"), tr("[ Schedule sprint ]")),
     };
-    let popup = centered_rect_fixed(70.min(area.width), 8.min(area.height), area);
+    let width = 70.min(area.width);
+    let problem = problem_lines(view, Modal::SprintForm, width.saturating_sub(2));
+    let problem_count = u16::try_from(problem.len()).unwrap_or(u16::MAX);
+    let height = 8u16.saturating_add(problem_count).min(area.height);
+    let popup = centered_rect_fixed(width, height, area);
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
@@ -753,11 +973,6 @@ pub(super) fn draw_sprint_form(
     let inner = block.inner(popup);
     clear_popup(frame, popup);
     frame.render_widget(block, popup);
-
-    let chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([Constraint::Min(0), Constraint::Length(1)])
-        .split(inner);
 
     let mode = match form.mode {
         SprintMode::StartNow => tr("◀ start now ▶"),
@@ -778,7 +993,6 @@ pub(super) fn draw_sprint_form(
     ];
     let fields = [SprintField::Days, SprintField::Goal, SprintField::Mode].map(FormField::Sprint);
     let focused = (form.field != SprintField::Start).then_some(FormField::Sprint(form.field));
-    draw_fields(frame, view, &fields, focused, rows, 10, chunks[0]);
 
     let button_style = if form.field == SprintField::Start {
         active_style()
@@ -790,7 +1004,28 @@ pub(super) fn draw_sprint_form(
         label: button,
         style: button_style,
     };
+    let need = problem_rows(&problem, inner.height, 1 + 2);
+    if need > 0 {
+        let [fields_area, problem_area, button_area] = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([
+                Constraint::Min(2),
+                Constraint::Length(need),
+                Constraint::Length(1),
+            ])
+            .areas(inner);
+        draw_fields(frame, view, &fields, focused, rows, 10, fields_area);
+        let overflow = draw_problem(frame, view, Modal::SprintForm, &problem, problem_area);
+        draw_button(frame, view, button, button_area);
+        return overflow;
+    }
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Min(0), Constraint::Length(1)])
+        .split(inner);
+    draw_fields(frame, view, &fields, focused, rows, 10, chunks[0]);
     draw_button(frame, view, button, chunks[1]);
+    false
 }
 
 pub(super) fn draw_sprint_edit_form(
@@ -799,8 +1034,12 @@ pub(super) fn draw_sprint_edit_form(
     form: &SprintEditForm,
     asks: bool,
     area: Rect,
-) {
-    let popup = centered_rect_fixed(76.min(area.width), 8.min(area.height), area);
+) -> bool {
+    let width = 76.min(area.width);
+    let problem = problem_lines(view, Modal::SprintEditForm, width.saturating_sub(2));
+    let problem_count = u16::try_from(problem.len()).unwrap_or(u16::MAX);
+    let height = 8u16.saturating_add(problem_count).min(area.height);
+    let popup = centered_rect_fixed(width, height, area);
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
@@ -809,11 +1048,6 @@ pub(super) fn draw_sprint_edit_form(
     let inner = block.inner(popup);
     clear_popup(frame, popup);
     frame.render_widget(block, popup);
-
-    let chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([Constraint::Min(0), Constraint::Length(1)])
-        .split(inner);
 
     let rows = vec![
         form_row(
@@ -840,7 +1074,6 @@ pub(super) fn draw_sprint_edit_form(
     .map(FormField::SprintEdit);
     let focused =
         (form.field != SprintEditField::Save).then_some(FormField::SprintEdit(form.field));
-    draw_fields(frame, view, &fields, focused, rows, 10, chunks[0]);
 
     let button_style = if form.field == SprintEditField::Save {
         active_style()
@@ -852,7 +1085,28 @@ pub(super) fn draw_sprint_edit_form(
         label: tr("[ Save sprint ]"),
         style: button_style,
     };
+    let need = problem_rows(&problem, inner.height, 1 + 2);
+    if need > 0 {
+        let [fields_area, problem_area, button_area] = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([
+                Constraint::Min(2),
+                Constraint::Length(need),
+                Constraint::Length(1),
+            ])
+            .areas(inner);
+        draw_fields(frame, view, &fields, focused, rows, 10, fields_area);
+        let overflow = draw_problem(frame, view, Modal::SprintEditForm, &problem, problem_area);
+        draw_button(frame, view, button, button_area);
+        return overflow;
+    }
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Min(0), Constraint::Length(1)])
+        .split(inner);
+    draw_fields(frame, view, &fields, focused, rows, 10, chunks[0]);
     draw_button(frame, view, button, chunks[1]);
+    false
 }
 
 #[cfg(test)]

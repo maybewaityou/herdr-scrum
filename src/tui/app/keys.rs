@@ -165,6 +165,7 @@ impl App {
         self.last_click = None;
         let before = self.view.active_modal();
         self.dispatch_key(code, modifiers);
+        self.view.prune_form_problems();
         if self.view.active_modal() != before {
             self.let_go_of_scroll();
         }
@@ -198,6 +199,15 @@ impl App {
         let asked = std::mem::take(&mut self.view.asks_to_discard);
         if code == KeyCode::Esc && !asked && self.view.has_unsaved_input() {
             self.view.asks_to_discard = true;
+            return;
+        }
+        // A reason longer than the form can show scrolls with PgUp and PgDn.
+        if matches!(code, KeyCode::PageUp | KeyCode::PageDown)
+            && let Some(modal) = self.view.active_modal()
+            && self.view.problem_max_scroll(modal) > 0
+        {
+            let lines = if code == KeyCode::PageUp { -10 } else { 10 };
+            self.view.scroll_form_problem(modal, lines);
             return;
         }
         // The topmost open overlay owns every key; see `BoardView::open_modals`.

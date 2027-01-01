@@ -92,6 +92,7 @@ pub use self::forms::{
     LinkForm, MovePicker, NewItemField, NewItemForm, NoteAction, NoteForm, PendingArchive,
     PendingUnplan, PromptForm, RenameForm, ReworkField, ReworkForm, RoundDialog, SprintEditField,
     SprintEditForm, SprintField, SprintForm, SprintMode, StartField, StartForm, StartMode,
+    TextTarget,
 };
 // Only the UI tests name these directly.
 pub use self::away::AwayDialog;

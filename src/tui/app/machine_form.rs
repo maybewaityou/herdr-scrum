@@ -6,8 +6,9 @@ use crossterm::event::{KeyCode, KeyModifiers};
 use super::App;
 use super::forms::{Dropdown, DropdownTarget};
 use super::input::Input;
+use super::{FormField, Modal};
 use crate::domain::{ColorName, MachineColor};
-use crate::service::machine_look::{Change, LookChange, change_look};
+use crate::service::machine_look::{Change, LookChange, LookRefusal, change_look};
 use crate::tui::ui::{StatusText, status_text, tr};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,8 +29,6 @@ pub struct MachineForm {
     /// Machine one by itself.
     pub color: String,
     pub field: MachineField,
-    /// Why it was not saved; empty from the next key on.
-    pub problem: StatusText,
     opened_with: [String; 2],
 }
 
@@ -43,7 +42,6 @@ impl MachineForm {
             alias,
             color,
             field: MachineField::Alias,
-            problem: StatusText::default(),
         }
     }
 
@@ -154,13 +152,13 @@ impl App {
         let color = self.view.machine_colors.get(name).copied();
         let form = MachineForm::new(name, self.view.machine_alias(name), color);
         self.view.machine_form = Some(form);
+        self.view.clear_form_problem(Modal::MachineForm);
     }
 
     pub(super) fn key_machine_form(&mut self, code: KeyCode) {
         let Some(form) = &mut self.view.machine_form else {
             return;
         };
-        form.problem = StatusText::default();
         let is_color = form.field == MachineField::Color;
         match code {
             KeyCode::Esc => self.close_machine_form(),
@@ -189,6 +187,7 @@ impl App {
 
     fn close_machine_form(&mut self) {
         if let Some(form) = self.view.machine_form.take() {
+            self.view.clear_form_problem(Modal::MachineForm);
             self.view
                 .info(status_text!("{} looks as before", form.machine));
         }
@@ -197,6 +196,7 @@ impl App {
     /// Write what has changed into the settings, and show it at once. If that is refused, the form
     /// stays open and says why.
     fn save_machine_form(&mut self) {
+        self.view.clear_form_problem(Modal::MachineForm);
         let Some(form) = &self.view.machine_form else {
             return;
         };
@@ -211,13 +211,17 @@ impl App {
         let (name, change) = (form.machine.clone(), form.change());
         let (local, board) = (self.local(), self.own_board());
         if let Err(error) = change_look(local, Some(board), path, &name, &change) {
+            let field = match error.downcast_ref::<LookRefusal>() {
+                Some(LookRefusal::Alias(_)) => Some(MachineField::Alias),
+                Some(LookRefusal::Color(_)) => Some(MachineField::Color),
+                _ => None,
+            };
             let problem = StatusText::verbatim(self.explain(&error));
-            if let Some(form) = &mut self.view.machine_form {
-                form.problem = problem;
-            }
+            self.form_failed(Modal::MachineForm, problem, field.map(FormField::Machine));
             return;
         }
         self.view.machine_form = None;
+        self.view.clear_form_problem(Modal::MachineForm);
         // What is wrong with them was said before they were written.
         let _ = self.reload_config();
         if let Some(picker) = &mut self.view.machine_picker {
@@ -307,6 +311,13 @@ mod tests {
 
         fn form(&self) -> &MachineForm {
             self.app.view.machine_form.as_ref().expect("the form")
+        }
+
+        fn problem(&self) -> Option<String> {
+            self.app
+                .view
+                .form_problem_text(Modal::MachineForm)
+                .map(|text| text.to_string())
         }
 
         fn modal(&self) -> Option<Modal> {
@@ -447,15 +458,15 @@ mod tests {
             let form = desk.app.view.machine_form.as_mut().expect("the form");
             (form.alias, form.color) = (alias.to_string(), color.to_string());
             desk.save();
-            assert_eq!(desk.form().problem, why);
+            assert_eq!(desk.problem().as_deref(), Some(why));
             assert!(
                 shown(&desk.app).contains(&why[..40.min(why.len())]),
                 "{why}"
             );
             assert_eq!(desk.config(), config);
             // It is read by then.
-            desk.press(KeyCode::Tab, KeyModifiers::NONE);
-            assert!(desk.form().problem.is_empty());
+            desk.press(KeyCode::Backspace, KeyModifiers::NONE);
+            assert!(desk.problem().is_none());
         }
 
         // Somebody has broken the file since.
@@ -464,7 +475,7 @@ mod tests {
         let form = desk.app.view.machine_form.as_mut().expect("the form");
         (form.alias, form.color) = ("M6".to_string(), String::new());
         desk.save();
-        let problem = desk.form().problem.to_string();
+        let problem = desk.problem().expect("a problem");
         let begins = "nothing was written, because config.toml has a mistake already, in line 2: ";
         assert!(problem.starts_with(begins), "{problem}");
         assert_eq!(desk.config(), broken);
@@ -480,6 +491,37 @@ mod tests {
         desk.save();
         assert_eq!(desk.config(), format!("{theirs}color = \"sky\"\n"));
         assert_eq!(desk.app.view.display_name("air"), "upstairs");
+    }
+
+    #[test]
+    fn an_error_about_the_alias_or_the_colour_takes_the_keys_and_goes_with_the_change() {
+        let config = format!("{BEFORE}\n[machines.mini]\nalias = \"M4\"\n");
+        let mut desk = Desk::new(&config);
+        desk.open();
+        desk.app.view.machine_form.as_mut().expect("the form").alias = "M4".to_string();
+        desk.save();
+        assert_eq!(desk.form().field, MachineField::Alias);
+        assert_eq!(
+            desk.problem().as_deref(),
+            Some("M4 is already the alias of mini")
+        );
+        desk.press(KeyCode::Backspace, KeyModifiers::NONE);
+        assert!(desk.problem().is_none(), "the reason goes with the change");
+
+        // The colour's own reason puts the keys on the colour.
+        let form = desk.app.view.machine_form.as_mut().expect("the form");
+        form.alias.clear();
+        form.color = "#a9".to_string();
+        desk.save();
+        assert_eq!(desk.form().field, MachineField::Color);
+        assert!(
+            desk.problem()
+                .is_some_and(|problem| problem.contains("#a9 is no colour")),
+            "{:?}",
+            desk.problem()
+        );
+        desk.press(KeyCode::Backspace, KeyModifiers::NONE);
+        assert!(desk.problem().is_none());
     }
 
     #[test]

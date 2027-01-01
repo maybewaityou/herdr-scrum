@@ -2,11 +2,11 @@
 
 use super::drafts::{self, FormDraft};
 use super::forms::{
-    LinkForm, NewItemForm, NoteAction, NoteForm, RenameForm, SprintChoice, TextEditRequest,
-    TextTarget,
+    LinkField, LinkForm, NewItemField, NewItemForm, NoteAction, NoteForm, RenameForm, ReworkField,
+    SprintChoice, TextEditRequest, TextTarget,
 };
 use super::joined::Joined;
-use super::{App, KeyAction, SprintView, clean_option};
+use super::{App, FormField, KeyAction, Modal, SprintView, clean_option};
 use crate::domain::{NewItem, Status, can_transition};
 use crate::herdr::Herdr;
 use crate::service::{
@@ -63,14 +63,6 @@ impl App {
     /// from there the next edit goes on.
     pub fn apply_long_text(&mut self, target: TextTarget, edited: EditedText) {
         let EditedText { text, failure } = edited;
-        match (&failure, target) {
-            (None, _) => self.view.info(status_text!("long text updated")),
-            (Some(why), TextTarget::NewItem(_) | TextTarget::Rework) => self.view.error(
-                status_text!("your text is in the form, Enter goes on from it: {}", why),
-            ),
-            // The Retrospective has a message of its own.
-            (Some(_), TextTarget::Retro) => {}
-        }
         match target {
             TextTarget::NewItem(field) => {
                 if let Some(form) = &mut self.view.new_item {
@@ -84,6 +76,33 @@ impl App {
             }
             TextTarget::Retro => self.apply_retro_text(&text, failure.as_deref()),
         }
+        match (&failure, target) {
+            (None, TextTarget::NewItem(_)) => {
+                self.view.clear_form_problem(Modal::NewItem);
+                self.view.info(status_text!("long text updated"));
+            }
+            (None, TextTarget::Rework) => {
+                self.view.clear_form_problem(Modal::ReworkForm);
+                self.view.info(status_text!("long text updated"));
+            }
+            (None, TextTarget::Retro) => self.view.info(status_text!("long text updated")),
+            (Some(why), TextTarget::NewItem(field)) => {
+                let error =
+                    status_text!("your text is in the form, Enter goes on from it: {}", why);
+                self.form_failed(Modal::NewItem, error, Some(FormField::NewItem(field)));
+            }
+            (Some(why), TextTarget::Rework) => {
+                let error =
+                    status_text!("your text is in the form, Enter goes on from it: {}", why);
+                self.form_failed(
+                    Modal::ReworkForm,
+                    error,
+                    Some(FormField::Rework(ReworkField::Reason)),
+                );
+            }
+            // The Retrospective has a message of its own.
+            (Some(_), TextTarget::Retro) => {}
+        }
     }
 
     pub(super) fn request_new_item(&mut self) {
@@ -95,6 +114,7 @@ impl App {
             _ => NewItemForm::default(),
         };
         self.view.new_item = Some(form);
+        self.view.clear_form_problem(Modal::NewItem);
         self.view.dropdown = None;
         self.long_text_request = None;
         self.view.info(status_text!("new item: type a title"));
@@ -106,16 +126,22 @@ impl App {
             form.text = text;
         }
         self.view.rename_form = Some(form);
+        self.view.clear_form_problem(Modal::RenameForm);
         self.view.info(status_text!("rename board: type a name"));
     }
 
     pub(super) fn submit_rename(&mut self) {
+        self.view.clear_form_problem(Modal::RenameForm);
         let Some(form) = self.view.rename_form.clone() else {
             return;
         };
         let name = form.text.trim().to_string();
         if name.is_empty() {
-            self.view.error(status_text!("rename: name is required"));
+            self.form_failed(
+                Modal::RenameForm,
+                status_text!("rename: name is required"),
+                None,
+            );
             return;
         }
 
@@ -128,7 +154,9 @@ impl App {
                 self.view
                     .info(status_text!("board renamed to {}", board.name));
             }
-            Err(error) => self.view.error(status_text!("rename: {}", error)),
+            Err(error) => {
+                self.form_failed(Modal::RenameForm, status_text!("rename: {}", error), None)
+            }
         }
     }
 
@@ -150,12 +178,17 @@ impl App {
     }
 
     pub(super) fn create_item_from_form(&mut self) {
+        self.view.clear_form_problem(Modal::NewItem);
         let Some(form) = self.view.new_item.clone() else {
             return;
         };
         let title = form.title.trim().to_string();
         if title.is_empty() {
-            self.view.error(status_text!("new item: title is required"));
+            self.form_failed(
+                Modal::NewItem,
+                status_text!("new item: title is required"),
+                Some(FormField::NewItem(NewItemField::Title)),
+            );
             return;
         }
 
@@ -164,8 +197,11 @@ impl App {
             value => match value.parse::<u32>() {
                 Ok(points) if points <= 100 => Some(points),
                 _ => {
-                    self.view
-                        .error(status_text!("new item: points must be 0..=100"));
+                    self.form_failed(
+                        Modal::NewItem,
+                        status_text!("new item: points must be 0..=100"),
+                        Some(FormField::NewItem(NewItemField::Points)),
+                    );
                     return;
                 }
             },
@@ -184,7 +220,11 @@ impl App {
             SprintChoice::Current => match current_sprint {
                 Some(sprint) => Some(sprint.id),
                 None => {
-                    self.view.error(status_text!("new item: no active sprint"));
+                    self.form_failed(
+                        Modal::NewItem,
+                        status_text!("new item: no active sprint"),
+                        Some(FormField::NewItem(NewItemField::Sprint)),
+                    );
                     return;
                 }
             },
@@ -221,7 +261,7 @@ impl App {
                 self.pending_select = Some(item.key);
                 self.reload_requested = true;
             }
-            Err(error) => self.view.error(status_text!("create: {}", error)),
+            Err(error) => self.form_failed(Modal::NewItem, status_text!("create: {}", error), None),
         }
     }
 
@@ -331,6 +371,7 @@ impl App {
             form.field = field;
         }
         self.view.link_form = Some(form);
+        self.view.clear_form_problem(Modal::LinkForm);
     }
 
     pub(super) fn open_unlink(&mut self) {
@@ -354,6 +395,7 @@ impl App {
     }
 
     pub(super) fn submit_link(&mut self) {
+        self.view.clear_form_problem(Modal::LinkForm);
         let Some(form) = self.view.link_form.clone() else {
             return;
         };
@@ -362,8 +404,11 @@ impl App {
         let pane = clean_option(&form.pane);
         let agent = clean_option(&form.agent);
         if workspace.is_none() && tab.is_none() && pane.is_none() && agent.is_none() {
-            self.view
-                .error(status_text!("link: provide at least one field"));
+            self.form_failed(
+                Modal::LinkForm,
+                status_text!("link: provide at least one field"),
+                Some(FormField::Link(LinkField::Workspace)),
+            );
             return;
         }
 
@@ -384,7 +429,7 @@ impl App {
                 self.pending_select = Some(item.key);
                 self.reload_requested = true;
             }
-            Err(error) => self.view.error(status_text!("link: {}", error)),
+            Err(error) => self.form_failed(Modal::LinkForm, status_text!("link: {}", error), None),
         }
     }
 
@@ -450,10 +495,12 @@ impl App {
             form.text = text;
         }
         self.view.note_form = Some(form);
+        self.view.clear_form_problem(Modal::NoteForm);
         self.view.info(prompt);
     }
 
     pub(super) fn submit_note(&mut self) {
+        self.view.clear_form_problem(Modal::NoteForm);
         let Some(form) = self.view.note_form.clone() else {
             return;
         };
@@ -496,10 +543,11 @@ impl App {
                 self.reload_requested = true;
             }
             Err(error) => {
-                self.view.error(match form.action {
+                let error = match form.action {
                     NoteAction::Block => status_text!("block: {}", error),
                     NoteAction::Unblock => status_text!("unblock: {}", error),
-                });
+                };
+                self.form_failed(Modal::NoteForm, error, None);
             }
         }
     }

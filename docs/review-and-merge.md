@@ -404,7 +404,9 @@ text back. Moving the item to In Progress with `m` still only changes the status
 
 **Done must be accepted from Review**, by you unless [`[review]
 auto_done`](#automatic-acceptance) is on; the TUI `d` key opens a confirmation dialog,
-which `j` / `k` scroll if it does not fit.
+which `j` / `k` scroll if it does not fit. When the item cannot be accepted as it is, the
+reason stays at the top of that dialog, in the error colour, so it is seen in a window of
+only a few rows too.
 
 When `[finalize] agent` is set, accepting a Review item starts a finalizer
 agent instead of moving it immediately, or puts the item in the [merge
