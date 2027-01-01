@@ -30,10 +30,10 @@ use super::{
 };
 use crate::domain::machine_choice::Lack;
 use crate::domain::{
-    AGENT_CHECKING, AGENT_QUEUED, AgentStatus, AheadState, Assignment, CheckRound, CheckState,
-    Completion, CurrentRework, FinalizeState, Item, ItemFinalize, OpenCheck, PreparedAhead,
-    Presence, ProgressBar, QueuedStart, ReviewState, SharedBoard, Sprint, SprintProgress,
-    SprintState, Status,
+    AGENT_CHECKING, AGENT_QUEUED, AgentStatus, AheadState, CheckRound, CheckState, Completion,
+    CurrentRework, FinalizeState, Item, ItemFinalize, OpenCheck, PreparedAhead, Presence,
+    ProgressBar, QueuedStart, ReviewState, SharedBoard, Sprint, SprintProgress, SprintState,
+    Status,
 };
 use crate::tui::app::{
     BoardColumn, BoardView, ColumnScroll, KeyAction, PendingOperation, SpawnKind, SprintView,
@@ -1220,11 +1220,11 @@ fn card_warnings(view: &BoardView, item: &Item) -> Vec<StateLine> {
         let text = match review.waiting_agent() {
             Some(waiting) => {
                 let focus = view.keymap.label(KeyAction::Focus);
-                let then = match waiting.assignment {
-                    Assignment::Start => KeyAction::Start,
-                    Assignment::Rework => KeyAction::Rework,
-                    Assignment::Review => KeyAction::Review,
-                    Assignment::Finalize => KeyAction::Done,
+                let then = match waiting.assignment.key() {
+                    "s" => KeyAction::Start,
+                    "w" => KeyAction::Rework,
+                    "v" => KeyAction::Review,
+                    _ => KeyAction::Done,
                 };
                 let then = view.keymap.label(then);
                 fill(
