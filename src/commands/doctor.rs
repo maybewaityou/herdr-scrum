@@ -292,7 +292,7 @@ fn report_automatic_review(config: &config::Config) {
                         without_checks.join(", ")
                     ));
                 }
-            } else if !config.dod_for(slug).gate_active() {
+            } else if without_checks.iter().any(|it| it == slug) {
                 settings.push("no DoD checks to run before the Reviewer".to_string());
             }
         }
