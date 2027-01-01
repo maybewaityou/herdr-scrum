@@ -124,6 +124,14 @@ fn a_joined_board_shows_the_agents_of_the_main_machine_as_they_are_there() {
         session.ok(&["item", "move", key, "ready"]);
         session.ok(&["item", "move", key, "in-progress"]);
     }
+    // Its workspace is still there when Herdr is back.
+    let workspace = open_workspace(
+        &mac.path("bin/herdr"),
+        &herdr_log(mac),
+        &mac.path(""),
+        "dev",
+    );
+    assert!(PANE.starts_with(&workspace));
     session.ok(&["item", "link", "S-1", "--pane", PANE, "--agent", AGENT]);
     session.ok(&["item", "steps", "S-1", "3/6"]);
     let both_say = |expected: Value| {

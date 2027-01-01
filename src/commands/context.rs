@@ -11,12 +11,12 @@ use jiff::Timestamp;
 use super::watch::ago;
 use crate::config::Config;
 use crate::domain::{Board, JoinedBoard};
-use crate::herdr::PluginContext;
+use crate::herdr::{Herdr, PluginContext};
 pub use crate::service::as_of;
 use crate::service::joined_boards::CopyDoubt;
 use crate::service::{
     Refusal, RepoBoard, chosen_board, create_repo_board, find_repo_board, follow_repo,
-    joined_boards, received, repo_root, unsaved_repo_board,
+    joined_boards, received, recognize, repo_root, unsaved_repo_board,
 };
 use crate::store::Store;
 
@@ -261,6 +261,8 @@ fn resolve(store: &mut Store, ctx: Ctx<'_>, if_none: IfNone) -> anyhow::Result<R
         // Another command may have recorded the move first. Then look again: that
         // could have been in another repository.
         if follow_repo(store, &found)? {
+            // Whatever needs Herdr after this says so itself if it does not answer.
+            let _ = recognize(store, &Herdr::new());
             return Ok(found);
         }
     }
