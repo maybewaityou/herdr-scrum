@@ -571,6 +571,14 @@ fn ctrl_z_undoes_the_move_and_does_not_stop_the_board() {
     assert!(status.success(), "{status}");
 }
 
+/// Whether a signal has stopped the process, and no SIGCONT has come since.
+fn is_stopped(id: Pid) -> bool {
+    let mut ps = with_git("ps");
+    ps.args(["-o", "stat=", "-p", &id.to_string()]);
+    let state = ps.output().expect("run ps").stdout;
+    state.trim_ascii_start().starts_with(b"T")
+}
+
 #[test]
 fn a_board_comes_back_from_the_background_and_ends_with_its_shell() {
     let mut board = Board::open(Start::InShell, "", "");
@@ -590,12 +598,17 @@ fn a_board_comes_back_from_the_background_and_ends_with_its_shell() {
     board.read_until("back on the first screen", |board| {
         String::from_utf8_lossy(&board.output).contains("\x1b[?1049l")
     });
-    board.resize(24, 70);
 
-    // The shell only answers once it has the terminal.
-    board.type_in_shell("echo in program $((1 + 1))\n", "in program 2");
+    // The shell only answers once it has the terminal. It changes the size itself: at each prompt
+    // it reads the size and sets the same again, which would undo a change that comes in between.
+    board.type_in_shell(
+        "stty rows 24 columns 70; echo in program $((1 + 1))\n",
+        "in program 2",
+    );
     // There, the board stops again as soon as it wants the terminal.
     board.type_in_shell("bg; echo behind it $((2 + 2))\n", "behind it 4");
+    // Before that, `fg` would not have it go on.
+    board.read_until("stopped again", |_| is_stopped(id));
     board.type_in_shell("echo still in program $((3 + 2))\n", "still in program 5");
     // From then on, the shell reads nothing before the board ends.
     board.type_in_shell("echo on to $((2 + 1)); fg\n", "on to 3");

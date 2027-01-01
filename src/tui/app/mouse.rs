@@ -2,6 +2,9 @@
 //! there, opens the details of a card in the expanded column or does what Enter does in an
 //! overlay, and the wheel scrolls what is under the pointer. A few buttons need only one click.
 //!
+//! What the header says about the work that is not pushed opens the question with one click, and
+//! there a click on the chosen button is enough as well.
+//!
 //! Only these and a double click that opens an overlay or acts in one are a key. All else leaves the
 //! result of the last action on the screen, and the wheel also leaves the question whether to
 //! discard what was entered.
@@ -13,6 +16,7 @@ use crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEvent, MouseEven
 use ratatui::layout::Rect;
 
 use super::App;
+use super::keymap::KeyAction;
 use super::targets::{FormField, Target, Targets};
 use super::view::{BoardColumn, BoardList, BoardView, Modal, SprintView, scroll_by};
 use crate::service::retro::ProposedAction;
@@ -169,6 +173,17 @@ impl App {
         let Some(target) = targets.at(x, y) else {
             return false;
         };
+        if target == Target::Push {
+            // It only opens the question, so one tap is enough.
+            self.handle_action(KeyAction::Push);
+            return true;
+        }
+        if self.view.is_chosen_button(target) {
+            // Two taps do what a button says, however slow they are. The first one on the button to
+            // begin with only closes the overlay, which needs no second one.
+            self.handle_key(KeyCode::Enter, KeyModifiers::NONE);
+            return true;
+        }
         let column = target.column();
         let was_expanded = column.is_some_and(|column| self.view.is_expanded(column));
         let changed = match target {
@@ -216,10 +231,13 @@ impl App {
             (Target::Entry(_), Some(Modal::Dependencies | Modal::Retro)) => KeyCode::Char(' '),
             (Target::Entry(_), Some(Modal::FollowUps)) => return false,
             (Target::Field(field), _) if field.is_typed_into() => return false,
+            // Who turns the pages of a text taps as often as there are pages to turn.
+            (Target::Key(code, _), _) if turns_pages(code) => code,
+            (Target::Scroll(..), _) => return self.view.select_target(first.target),
             // Who is used to two clicks means it once. What has opened may have something else
             // in this place.
             (Target::Key(..), _) => return false,
-            (Target::Entry(_) | Target::Field(_), _) => KeyCode::Enter,
+            (Target::Entry(_) | Target::Field(_) | Target::Push, _) => KeyCode::Enter,
         };
         self.handle_key(key, KeyModifiers::NONE);
         true
@@ -305,6 +323,7 @@ impl App {
             Modal::Flow => &view.flow.as_ref()?.scroll,
             Modal::Away => &view.away.as_ref()?.scroll,
             Modal::ReworkForm => &view.rework_form.as_ref()?.scroll,
+            Modal::Push => &view.push_dialog.as_ref()?.scroll,
             _ => return None,
         };
         Some((offset, step))
@@ -414,8 +433,14 @@ impl BoardView {
                 // As with a key, the human goes on with the form.
                 changed = std::mem::take(&mut self.asks_to_discard);
             }
-            // It selects nothing.
-            Target::Key(..) => {}
+            Target::Scroll(row, last) => {
+                if let Some(dialog) = &self.push_dialog {
+                    dialog.goes_to.set(Some((row, last)));
+                    changed = true;
+                }
+            }
+            // They do something and select nothing.
+            Target::Push | Target::Key(..) => {}
         }
         if let Some(column) = target.column()
             && self.expanded_column().is_some()
@@ -423,6 +448,13 @@ impl BoardView {
             self.expand_column(column);
         }
         changed || (self.selected(), self.expanded_column()) != before
+    }
+
+    /// Whether this is the button in the question about a push that Enter is for.
+    fn is_chosen_button(&self, target: Target) -> bool {
+        let chosen = self.push_dialog.as_ref().map(|dialog| dialog.field);
+        let is_open = self.active_modal() == Some(Modal::Push);
+        is_open && chosen.is_some_and(|field| target == Target::Field(FormField::Push(field)))
     }
 
     fn focus(&mut self, field: FormField) -> Option<()> {
@@ -433,6 +465,7 @@ impl BoardView {
             FormField::NewItem(field) => self.new_item.as_mut()?.field = field,
             FormField::Sprint(field) => self.sprint_form.as_mut()?.field = field,
             FormField::SprintEdit(field) => self.sprint_edit_form.as_mut()?.field = field,
+            FormField::Push(field) => self.push_dialog.as_mut()?.field = field,
             FormField::Machine(field) => self.machine_form.as_mut()?.field = field,
         }
         Some(())
@@ -458,6 +491,7 @@ impl BoardView {
             Modal::NewItem => FormField::NewItem(self.new_item.as_ref()?.field),
             Modal::SprintForm => FormField::Sprint(self.sprint_form.as_ref()?.field),
             Modal::SprintEditForm => FormField::SprintEdit(self.sprint_edit_form.as_ref()?.field),
+            Modal::Push => FormField::Push(self.push_dialog.as_ref()?.field),
             Modal::MachineForm => FormField::Machine(self.machine_form.as_ref()?.field),
             _ => {
                 let (row, _) = self.list_in(overlay)?;
@@ -479,6 +513,17 @@ impl BoardView {
         };
         Some(Selection::Field(field))
     }
+}
+
+/// Whether this key only moves a text, so that nothing else can be in its place afterwards.
+fn turns_pages(code: KeyCode) -> bool {
+    let keys = [
+        KeyCode::PageUp,
+        KeyCode::PageDown,
+        KeyCode::Home,
+        KeyCode::End,
+    ];
+    keys.contains(&code)
 }
 
 /// Scroll a text by one line. Returns whether it moves.

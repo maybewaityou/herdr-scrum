@@ -540,8 +540,8 @@ translations! {
             "启动就绪项(或已标记项),还不能启动的先排队"
         }
         "mark Done (human confirm)" => "标记完成(需人工确认)",
-        "mark Done (human confirm; runs finalize when configured)" => {
-            "标记完成(需人工确认;配置了收尾 Agent 时先合并并清理)"
+        "mark Done (you confirm; may merge) / push what is merged" => {
+            "标记为已完成（由你确认，可能会合并）/ 推送已合并的内容"
         }
         "block (reason) / unblock (note)" => "阻塞(原因)/解除(备注)",
         "link workspace/tab/pane/agent / unlink" => "关联工作区/标签页/窗格/Agent / 解除",
@@ -615,6 +615,7 @@ translations! {
         "{}d left" => "剩 {} 天",
         "overdue {}d" => "已超期 {} 天",
         "X to close" => "按 X 关闭",
+        "{} to close" => "按 {} 关闭",
         "your turn: {} ({})" => "轮到你：{}（{}）",
         "other boards: {} ({})" => "其他看板：{}（{}）",
         "other boards: {}" => "其他看板：{}",
@@ -801,7 +802,7 @@ translations! {
         "the Developer Agent {} is not waiting any more" => "实现 Agent {} 不再等待",
         "the Reviewer {} is not waiting any more" => "审核者 {} 不再等待",
         "the Finalizer {} is not waiting any more" => "收尾 Agent {} 不再等待",
-        "{} waits for you in {}: f, then {}" => "{} 在 {} 等你确认：先按 f，再按 {}",
+        "{} waits for you in {}: {}, then {}" => "{} 在 {} 等你确认：先按 {}，再按 {}",
         "starting a Reviewer was interrupted" => "启动审核者时被中断",
         "returning it for Rework was interrupted" => "退回返工时被中断",
         "approved, but it could not be accepted: {}" => "已通过，但无法接受：{}",
@@ -1934,6 +1935,78 @@ translations! {
         "requirements: {}" => "需求文档：{}",
         // What a reload has to say
         "{} items" => "{} 项",
+        "1 item" => "1 项",
+        "{} commits" => "{} 个提交",
+        "1 commit" => "1 个提交",
+        "{} min" => "{} 分钟",
+        "{} s" => "{} 秒",
+        "{} not pushed" => "{}未推送",
+        "pushing…" => "推送中…",
+        "push failed" => "推送失败",
+        "Push" => "推送",
+        "Try again" => "重试",
+        "Other button" => "换按钮",
+        "[ Push ]" => "[ 推送 ]",
+        "[ Try again ]" => "[ 重试 ]",
+        "Asking the remote what it lacks…" => "正在询问远程还缺什么……",
+        "Nothing is pushed before you have confirmed it." => "你确认之前不会推送任何内容。",
+        "Pushing {} to {} since {}" => "正在将 {}推送到 {}，从 {} 开始",
+        "It goes on while you use the board, and also if you close it. The status line says what has come of it." => {
+            "推送期间可以照常使用看板，关闭看板也不会中断。结果会显示在状态栏。"
+        }
+        "The push to {} has failed" => "推送到 {} 失败",
+        "This cannot be pushed" => "现在无法推送",
+        "What Git and the `pre-push` hook wrote:" => "Git 和 `pre-push` 钩子的输出：",
+        "{} has all that is merged" => "{} 已有全部已合并的内容",
+        "Push {} to {}?" => "将 {}推送到 {}？",
+        "Address: {}" => "地址：{}",
+        "It is at {} there." => "远程现在是 {}。",
+        "It is at {} there, and then at {}." => "远程现在是 {}，推送后是 {}。",
+        "There is no such branch yet; the push creates it at {}." => {
+            "远程还没有这个分支，推送会创建它，指向 {}。"
+        }
+        "No item of this board was merged with them." => "其中没有这个看板的工作项。",
+        "With the work of {}:" => "包含 {}工作：",
+        "nothing was pushed" => "没有推送",
+        "pushing {} to {}; the board can be used meanwhile" => {
+            "正在将 {}推送到 {}，期间可以照常使用看板"
+        }
+        "pushed {} to {}" => "已将 {}推送到 {}",
+        "merged meanwhile and not pushed yet: {}" => "期间又合并了 {}，还没有推送",
+        "the push to {} failed" => "推送到 {} 失败",
+        "the push to {} failed; press {} to see why" => "推送到 {} 失败；按 {} 查看原因",
+        "The settings of Git do not say where {} is pushed to. This sets it:\n  {}" => {
+            "Git 的设置没有说明 {} 推送到哪里。用这条命令设置：\n  {}"
+        }
+        "{} cannot be asked where {} is. Git says:\n{}\n\n{}" => {
+            "无法从 {} 得知 {} 的位置。Git 的输出：\n{}\n\n{}"
+        }
+        "{} did not answer within {}. See whether it can be reached, for example with `{}`, then try again.\n\n{}" => {
+            "{} 在 {} 内没有应答。先看看能不能连上它，例如用 `{}`，然后重试。\n\n{}"
+        }
+        "{} on {} has {} that {} lacks, and a push never takes commits away. Merge them first, then try again:\n  {}" => {
+            "{}（在 {} 上）有 {}是 {} 没有的，而推送从不去掉任何提交。先把它们合并过来，再重试：\n  {}"
+        }
+        "{} on {} is being changed at the moment; try again." => {
+            "{}（在 {} 上）此刻正在变化，请重试。"
+        }
+        "The settings of Git do not push {} to {} any more. Try again to see where it goes now." => {
+            "Git 的设置已经不再把 {} 推送到 {}。重试可以看到现在推送到哪里。"
+        }
+        "Another push of this board to {} is under way." => "这个看板已经有一次到 {} 的推送在进行。",
+        "The push to {} was ended before it was done. Try again to see whether anything has arrived." => {
+            "推送到 {} 的过程被中断了。重试可以看到是否有内容已经送达。"
+        }
+        "Nothing has arrived in {} on {}; what Git wrote says why ({}).\n\n{}" => {
+            "没有内容送达 {}（在 {} 上），原因见 Git 的输出（{}）。\n\n{}"
+        }
+        "The push to {} on {} took longer than {} and was ended; the time of a `pre-push` hook counts as well. Try again to see whether anything has arrived." => {
+            "推送到 {}（在 {} 上）超过了 {}，已被中止；`pre-push` 钩子用的时间也算在内。重试可以看到是否有内容已经送达。"
+        }
+        "If a password is missing: a key of `ssh` needs `ssh-add` first. For any other address, have a credential helper keep it, or run `GIT_TERMINAL_PROMPT=1 herdr-scrum push` in a terminal to have Git ask for it" => {
+            "如果是缺少密码：`ssh` 的密钥需要先运行 `ssh-add`；其他地址请让凭据助手保存密码，\
+             或在终端里运行 `GIT_TERMINAL_PROMPT=1 herdr-scrum push`，让 Git 来问"
+        }
         "{} items · {} archived" => "{} 项 · {} 项已归档",
         "WIP over: {}" => "超过 WIP 上限：{}",
         "In Progress has {} item(s); the WIP limit is {}" => {
@@ -2212,7 +2285,7 @@ translations! {
             "排队等待启动 · 等机器有空位，前面 {} 项"
         }
         "queued to start · waits until a machine is online" => "排队等待启动 · 等机器上线",
-        "queued to start · no machine takes it" => "排队等待启动 · 没有可选的机器",
+        "queued to start · no machine takes it" => "排队等待启动 · 没有机器接受它",
         "queued to start · waits for a machine" => "排队等待启动 · 等机器",
         "already queued · goes to {} next" => "已经在排队 · 接下来去 {}",
         "already queued · next once a machine has room" => {
@@ -2222,13 +2295,14 @@ translations! {
             "已经在排队 · 等机器有空位，前面 {} 项"
         }
         "already queued · waits until a machine is online" => "已经在排队 · 等机器上线",
-        "already queued · no machine takes it" => "已经在排队 · 没有可选的机器",
+        "already queued · no machine takes it" => "已经在排队 · 没有机器接受它",
         "already queued · waits for a machine" => "已经在排队 · 等机器",
         "goes to {} next" => "接下来去 {}",
         "waits until a machine has room" => "等机器有空位",
         "waits until a machine has room, {} ahead" => "等机器有空位，前面 {} 项",
         "waits until a machine is online" | "once one is online" => "等机器上线",
-        "no machine takes it" | "no machine to choose" => "没有可选的机器",
+        "no machine takes it" => "没有机器接受它",
+        "no machine to choose" => "没有可选的机器",
         "waits for a machine" => "等机器",
         "for a machine that the queue chooses" => "由队列选机器",
         "the start queue chose {}" => "由队列选定 {}",
@@ -2774,5 +2848,21 @@ mod tests {
         for (english, chinese) in TRANSLATIONS.iter().filter(|(text, _)| has_words(text)) {
             assert!(chinese.contains(is_chinese), "{english} => {chinese}");
         }
+    }
+    #[test]
+    fn what_no_machine_takes_is_told_from_what_there_is_to_choose() {
+        TEST_LOCALE.set(Some(Locale::Zh));
+        let takes = [
+            "no machine takes it",
+            "queued to start · no machine takes it",
+            "already queued · no machine takes it",
+        ]
+        .map(|template| translate(&Message::new(template, [])));
+        for text in &takes {
+            assert!(text.contains("没有机器接受"), "{text}");
+        }
+        let choose = translate(&Message::new("no machine to choose", []));
+        assert_eq!(choose, "没有可选的机器");
+        TEST_LOCALE.set(None);
     }
 }
