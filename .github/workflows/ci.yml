@@ -4,9 +4,17 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
+permissions:
+  contents: read
+
+# Each job skips when the repository variable SKIP_CI is exactly "true". A manual
+# workflow_dispatch run ignores it, and so does an unset or other value.
 jobs:
-  test:
+  fmt-clippy:
+    name: Format and Clippy
+    if: ${{ github.event_name == 'workflow_dispatch' || vars.SKIP_CI != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -17,20 +25,186 @@ jobs:
       - name: Add components
         run: rustup component add rustfmt clippy
 
+      - name: Rust version
+        id: rust
+        run: |
+          version="$(rustc -vV | awk '/^release: / { release = $2 } /^commit-hash: / { commit = substr($2, 1, 12) } END { print release "-" commit }')"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
       - name: Format
         run: cargo fmt --all -- --check
+
+      - name: Cache dependencies
+        id: cache
+        uses: actions/cache@v6
+        # A cache that cannot be restored must not stop the checks: the job compiles from scratch.
+        continue-on-error: true
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: cargo-${{ runner.os }}-${{ github.job }}-rust-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-${{ github.job }}-rust-${{ steps.rust.outputs.version }}-
+
+      - name: Drop a cache that could not be restored
+        if: steps.cache.outcome == 'failure'
+        run: rm -rf target "$HOME/.cargo/registry"
 
       - name: Clippy
         run: cargo clippy --all-targets --locked -- -D warnings
 
+      # Cargo keeps each package's output under target/<profile>/build/<package>. Remove this
+      # repository's own package, its incremental data and the linked binary before
+      # actions/cache saves target after the job, so that only dependencies are cached.
+      - name: Remove this repository's output before caching
+        if: always()
+        run: |
+          rm -rf target/*/build/herdr-scrum \
+            target/*/incremental \
+            target/*/herdr-scrum target/*/herdr-scrum.d
+
+  unit:
+    name: Unit tests
+    if: ${{ github.event_name == 'workflow_dispatch' || vars.SKIP_CI != 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Update Rust
+        run: rustup update stable && rustup default stable
+
+      - name: Rust version
+        id: rust
+        run: |
+          version="$(rustc -vV | awk '/^release: / { release = $2 } /^commit-hash: / { commit = substr($2, 1, 12) } END { print release "-" commit }')"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Cache dependencies
+        id: cache
+        uses: actions/cache@v6
+        continue-on-error: true
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: cargo-${{ runner.os }}-${{ github.job }}-rust-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-${{ github.job }}-rust-${{ steps.rust.outputs.version }}-
+
+      - name: Drop a cache that could not be restored
+        if: steps.cache.outcome == 'failure'
+        run: rm -rf target "$HOME/.cargo/registry"
+
       - name: Test
-        run: cargo test --all-targets --locked
+        run: cargo test --bins --locked
+
+      - name: Remove this repository's output before caching
+        if: always()
+        run: |
+          rm -rf target/*/build/herdr-scrum \
+            target/*/incremental \
+            target/*/herdr-scrum target/*/herdr-scrum.d
+
+  integration:
+    name: Integration tests (${{ matrix.shard }}/3)
+    if: ${{ github.event_name == 'workflow_dispatch' || vars.SKIP_CI != 'true' }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Update Rust
+        run: rustup update stable && rustup default stable
+
+      - name: Rust version
+        id: rust
+        run: |
+          version="$(rustc -vV | awk '/^release: / { release = $2 } /^commit-hash: / { commit = substr($2, 1, 12) } END { print release "-" commit }')"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Cache dependencies
+        id: cache
+        uses: actions/cache@v6
+        continue-on-error: true
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: cargo-${{ runner.os }}-${{ github.job }}-rust-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-${{ github.job }}-rust-${{ steps.rust.outputs.version }}-
+
+      - name: Drop a cache that could not be restored
+        if: steps.cache.outcome == 'failure'
+        run: rm -rf target "$HOME/.cargo/registry"
+
+      # Integration tests mostly wait for child processes, so more threads than the four cores
+      # help. Measured on four cores with `taskset -c 0-3`, by shard:
+      #   threads   shard 1      shard 2       shard 3
+      #   4         129s         -             -
+      #   8         102-108s     92-114s       92-127s  (7 runs, all passed)
+      #   12        98-110s      90-112s       93-96s   (7 runs, 1 failed in leftovers)
+      #   16        103s         -             -
+      # 8 is used: faster than 4 and stable over the repeats; 12 failed once.
+      - name: Test
+        run: scripts/integration-shard.sh ${{ matrix.shard }} 3 --test-threads=8
+
+      - name: Remove this repository's output before caching
+        if: always()
+        run: |
+          rm -rf target/*/build/herdr-scrum \
+            target/*/incremental \
+            target/*/herdr-scrum target/*/herdr-scrum.d
+
+  release:
+    name: Release build
+    if: ${{ github.event_name == 'workflow_dispatch' || vars.SKIP_CI != 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Update Rust
+        run: rustup update stable && rustup default stable
+
+      - name: Rust version
+        id: rust
+        run: |
+          version="$(rustc -vV | awk '/^release: / { release = $2 } /^commit-hash: / { commit = substr($2, 1, 12) } END { print release "-" commit }')"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Cache dependencies
+        id: cache
+        uses: actions/cache@v6
+        continue-on-error: true
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: cargo-${{ runner.os }}-${{ github.job }}-rust-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-${{ github.job }}-rust-${{ steps.rust.outputs.version }}-
+
+      - name: Drop a cache that could not be restored
+        if: steps.cache.outcome == 'failure'
+        run: rm -rf target "$HOME/.cargo/registry"
 
       - name: Build release
         run: cargo build --release --locked
 
+      - name: Remove this repository's output before caching
+        if: always()
+        run: |
+          rm -rf target/*/build/herdr-scrum \
+            target/*/incremental \
+            target/*/herdr-scrum target/*/herdr-scrum.d
+
   msrv:
     name: MSRV 1.89
+    if: ${{ github.event_name == 'workflow_dispatch' || vars.SKIP_CI != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -38,5 +212,34 @@ jobs:
       - name: Install Rust 1.89
         run: rustup toolchain install 1.89 --profile minimal
 
+      - name: Rust version
+        id: rust
+        run: |
+          version="$(rustc +1.89 -vV | awk '/^release: / { release = $2 } /^commit-hash: / { commit = substr($2, 1, 12) } END { print release "-" commit }')"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Cache dependencies
+        id: cache
+        uses: actions/cache@v6
+        continue-on-error: true
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: cargo-${{ runner.os }}-${{ github.job }}-rust-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-${{ github.job }}-rust-${{ steps.rust.outputs.version }}-
+
+      - name: Drop a cache that could not be restored
+        if: steps.cache.outcome == 'failure'
+        run: rm -rf target "$HOME/.cargo/registry"
+
       - name: Check
         run: cargo +1.89 check --all-targets --locked
+
+      - name: Remove this repository's output before caching
+        if: always()
+        run: |
+          rm -rf target/*/build/herdr-scrum \
+            target/*/incremental \
+            target/*/herdr-scrum target/*/herdr-scrum.d

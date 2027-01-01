@@ -264,7 +264,7 @@ Agent 在另一台机器上时,会请那台机器跳到它,你再到 Herdr 里�
 
 `sync` 会把 Agent 状态映射到已关联工作项:`working → In Progress`、`blocked → Blocked (by agent)`、`done`/`idle → Review`(idle 只有经过一小段宽限期后才算数,以免把 `start` 之后最初的 idle 状态误判为运行结束)。已关联工作项对应的 Agent 或窗格消失时,也会回到 Review。这两种情况都会标明没有[完工报告](review-and-merge.zh-CN.md#完工报告completion-report)。人工设置的阻塞不会被自动清除。
 
-Agent 的状态一变就会进入看板,不管看板是否打开:Herdr 会在这时运行插件的事件钩子。与任何看板都无关的 Agent 不会产生写入。如果 Agent 在宽限期内变为 idle,钩子会等宽限期结束再处理。刚启动不久就停下的审核者或收尾 Agent 也一样,宽限期一到它就再看一次。Agent 在等校验时,钩子会等到校验结束,再看一次。正在工作的 Agent 的窗格被关闭时,Herdr 不会报告状态变化,要到下一次 sync 或 TUI 刷新才会发现。
+Agent 的状态一变就会进入看板,不管看板是否打开:Herdr 会在这时运行插件的事件钩子。与任何看板都无关的 Agent 不会产生写入。如果 Agent 在宽限期内变为 idle,钩子会等宽限期结束再处理。刚启动不久就停下的审核者或收尾 Agent 也一样,宽限期一到它就再看一次。Agent 在等校验或自己运行的测试时,钩子不会一起等,因此不占用 Herdr 的插件命令名额。校验或测试结束后,由结束它的进程安排看板在 Agent 算作停下时再同步一次,所以没有事件、后台定时任务或实时连接时,看板也会跟着更新。正在工作的 Agent 的窗格被关闭时,Herdr 不会报告状态变化,要到下一次 sync 或 TUI 刷新才会发现。
 
 Agent 在后台启动 [`item check`](review-and-merge.zh-CN.md#item-check),结束这一轮、等校验跑完,不算停下。工作项留在 In Progress,卡片和详情写`校验中`,`standup` 写 `checking`,而不是 Herdr 报告的状态;校验还在[校验队列](review-and-merge.zh-CN.md#校验队列check-queue)里等时,写的是`排队中`和 `queued`。校验结束后,Agent 有一分钟接着做;到那时仍然停着,工作项才像上面说的那样进入 Review。校验是 Agent 启动的还是你启动的,都一样。校验的进程被杀或电脑重启,也算校验结束。校验期间 Agent 退出时,工作项仍然马上进入 Review;Agent 等待审批时,工作项仍然是 Blocked。
 

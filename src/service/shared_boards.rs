@@ -207,14 +207,19 @@ pub(super) fn hand_over_copies(
         let Some(board) = store.shared_board(id)? else {
             continue;
         };
-        let mut done = shown_aliases::show(store, exchange.config)
-            .and_then(|()| shown_colors::show(store, exchange.config))
-            .map_err(anyhow::Error::from)
-            .and_then(|()| {
-                shown_queue::show(store, exchange.config, id).map_err(anyhow::Error::from)
-            })
-            .and_then(|()| shown_agents::show(store, exchange.config, id))
-            .and_then(|()| step.keep_current(store, exchange, &board, as_of.as_deref()));
+        let shown: anyhow::Result<()> = if exchange.settings_known {
+            shown_aliases::show(store, exchange.config)
+                .and_then(|()| shown_colors::show(store, exchange.config))
+                .map_err(anyhow::Error::from)
+                .and_then(|()| {
+                    shown_queue::show(store, exchange.config, id).map_err(anyhow::Error::from)
+                })
+                .and_then(|()| shown_agents::show(store, exchange.config, id))
+        } else {
+            Ok(())
+        };
+        let mut done =
+            shown.and_then(|()| step.keep_current(store, exchange, &board, as_of.as_deref()));
         if as_of.is_some() && done.as_ref().is_err_and(is_bad_request) {
             // The clock of the Hub may have been set back since it was asked for the time.
             // The copy on hand was read before the new time, so a new one is made.
@@ -868,6 +873,70 @@ pub(super) mod tests {
             hub::check_in(&mut again, &config).expect("check in");
             assert_eq!(uploads(&hub), sent, "{alias:?}");
         }
+    }
+
+    /// What the newest copy of a board says about the Machines: their aliases and colours.
+    fn names_in_copy(
+        hub: &TestHub,
+        slug: &str,
+    ) -> (
+        std::collections::BTreeMap<String, String>,
+        std::collections::BTreeMap<String, String>,
+    ) {
+        let copy = hub.copies(slug).pop().expect("a copy");
+        let file = hub.file(slug, &copy.file);
+        let database = decompress_to_vec_zlib_with_limit(&file, 1 << 26).expect("zlib");
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("copy.db");
+        std::fs::write(&path, database).expect("write");
+        let store = Store::open(&path).expect("open the copy");
+        (
+            store.shown_machine_aliases().expect("aliases"),
+            store.shown_machine_colors().expect("colours"),
+        )
+    }
+
+    /// A process that cannot read `config.toml` now goes on with what the copies say: the
+    /// aliases and colours of the Machines stay, and the mistake causes no copy. Once the file
+    /// is readable again, a change gets there as usual.
+    #[test]
+    fn without_readable_settings_the_copies_keep_their_names() {
+        let hub = TestHub::start();
+        let (mut mac, demo) = main_machine(&hub);
+        add_item(&mut mac.store, &demo, "one");
+        hub.watch("demo", true);
+        let config: Config =
+            toml::from_str("[machines.mini]\nalias = \"M6 主机\"\ncolor = \"violet\"\n")
+                .expect("config");
+        hub::check_in(&mut mac.store, &config).expect("check in");
+        let before = names_in_copy(&hub, "demo");
+        let old_aliases = [("mini".to_string(), "M6 主机".to_string())].into();
+        let old_colors = [("mini".to_string(), "violet".to_string())].into();
+        assert_eq!(before, (old_aliases, old_colors));
+
+        // Another process starts, and the file is broken while it runs. What the copy has
+        // stays, and nothing new is sent because of it.
+        let mut fresh = Store::open(&mac.dir.path().join("scrum.db")).expect("open");
+        assert_eq!(fresh.shown_machine_aliases().expect("aliases"), before.0);
+        assert_eq!(fresh.shown_machine_colors().expect("colours"), before.1);
+        let_a_minute_pass(&mac);
+        let sent = uploads(&hub);
+        hub::check_in_without_settings(&mut fresh).expect("check in");
+        assert_eq!(hub.copies("demo").len(), 1);
+        assert_eq!(uploads(&hub), sent);
+        assert_eq!(fresh.shown_machine_aliases().expect("aliases"), before.0);
+        assert_eq!(fresh.shown_machine_colors().expect("colours"), before.1);
+
+        // Once the file is readable again, what it says reaches the next copy.
+        let fixed: Config =
+            toml::from_str("[machines.mini]\nalias = \"M4\"\ncolor = \"#a98bfb\"\n")
+                .expect("config");
+        let_a_minute_pass(&mac);
+        hub::check_in(&mut fresh, &fixed).expect("check in");
+        assert_eq!(hub.copies("demo").len(), 2);
+        let after_aliases = [("mini".to_string(), "M4".to_string())].into();
+        let after_colors = [("mini".to_string(), "#a98bfb".to_string())].into();
+        assert_eq!(names_in_copy(&hub, "demo"), (after_aliases, after_colors));
     }
 
     /// The step runs in two processes, and one of them does it for every event.

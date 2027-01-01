@@ -131,6 +131,9 @@ pub(super) struct Exchange<'a> {
     /// The id of this Machine.
     pub me: &'a str,
     pub config: &'a Config,
+    /// Whether the settings that this pass has were read from `config.toml` now. When they
+    /// could not be read, the copies keep the aliases, colours and queue that they say.
+    pub settings_known: bool,
     handler: &'a dyn Handler,
     files: Files,
     /// When the Hub was last asked for messages.
@@ -187,6 +190,7 @@ impl<'a> Exchange<'a> {
             credentials,
             me,
             config,
+            settings_known: true,
             handler,
             files: Files::of(store)?,
             asked_at: None,
@@ -378,7 +382,11 @@ impl<'a> Exchange<'a> {
             ),
             error => {
                 let text = format!("{what} to {to} was not sent: {error}");
-                self.tell_unless_dispatch(message, &text);
+                let shown = format!(
+                    "{what} to {} was not sent: {error}",
+                    self.config.display_name(&to)
+                );
+                self.tell_unless_dispatch(message, &shown);
                 text
             }
         };
@@ -495,13 +503,16 @@ impl<'a> Exchange<'a> {
     /// Whoever has made up a message must not get an answer, and nothing happens because of it.
     fn forged(&self, store: &mut Store, message: &Incoming) -> anyhow::Result<()> {
         let from = name_of(store, &message.from)?;
-        let text = format!(
-            "a message that says it is from {from} was dropped, because it is not signed with the \
-             key of your machines; either the hub has changed it, or {from} was invited by an \
-             earlier first machine and has to be revoked and invited again"
-        );
+        let dropped = |from: &str| {
+            format!(
+                "a message that says it is from {from} was dropped, because it is not signed with \
+                 the key of your machines; either the hub has changed it, or {from} was invited \
+                 by an earlier first machine and has to be revoked and invited again"
+            )
+        };
+        let text = dropped(&from);
         if store.message_is_forged(message, &text)? {
-            self.tell(&text);
+            self.tell(&dropped(self.config.display_name(&from)));
         }
         Ok(())
     }
@@ -519,8 +530,7 @@ impl<'a> Exchange<'a> {
         let notifications = &self.config.notifications;
         if notifications.enabled {
             // `hub status` has it as well.
-            let text = super::notify::with_aliases(text, self.config);
-            let _ = notify(notifications, &notification_title(None), &text);
+            let _ = notify(notifications, &notification_title(None), text);
         }
     }
 
@@ -634,7 +644,9 @@ impl<'a> Exchange<'a> {
         let from = name_of(store, &message.from)?;
         if cause == Some(&HubError::FileGone) {
             // It will never come. Nothing else about the item has to wait for that.
-            let text = format!("{what} from {from} has no effect: the hub has lost its file");
+            let lost =
+                |from: &str| format!("{what} from {from} has no effect: the hub has lost its file");
+            let text = lost(&from);
             let why = "the hub has lost the file with the commits";
             let outcome = store.handle_message(&message.id, |handling| {
                 let outcome = self.handler.has_lost_its_file(message, why, handling)?;
@@ -644,7 +656,9 @@ impl<'a> Exchange<'a> {
                 })
             })?;
             match outcome {
-                Some(Outcome::Problem(_)) if message.kind != PROGRESS => self.tell(&text),
+                Some(Outcome::Problem(_)) if message.kind != PROGRESS => {
+                    self.tell(&lost(self.config.display_name(&from)));
+                }
                 Some(Outcome::Later(why)) => {
                     let text = format!("{what} from {from} has to wait: {why}");
                     let before = message.problem.as_ref();
@@ -663,13 +677,15 @@ impl<'a> Exchange<'a> {
             Some(_) => FailureKind::Permanent,
             None => FailureKind::Temporary,
         };
-        let text = format!("{what} from {from} has to wait for its file: {error:#}");
+        let waiting =
+            |from: &str| format!("{what} from {from} has to wait for its file: {error:#}");
+        let text = waiting(&from);
         let before = message.problem.as_ref();
         if cause == Some(&HubError::DamagedFile)
             && message.kind != PROGRESS
             && before.is_none_or(|it| it.text != text)
         {
-            self.tell(&text);
+            self.tell(&waiting(self.config.display_name(&from)));
         }
         let problem = Failure::after(before, Timestamp::now(), text, kind);
         store.message_has_to_wait(&message.id, &problem)?;

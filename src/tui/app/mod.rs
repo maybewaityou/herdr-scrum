@@ -776,7 +776,7 @@ impl App {
                 let warnings = progress
                     .warnings
                     .iter()
-                    .map(|it| StatusText::in_config(&self.config, it));
+                    .map(|it| StatusText::in_board(&self.view, it));
                 problems.extend(warnings);
                 sync.agents
             }
@@ -788,7 +788,7 @@ impl App {
         let undelivered = announce(&self.store, &self.board, &self.config, Undelivered::Drop);
         let undelivered = undelivered
             .iter()
-            .map(|it| StatusText::in_config(&self.config, it));
+            .map(|it| StatusText::in_board(&self.view, it));
         problems.extend(undelivered);
 
         match crate::service::flow::enforce_timebox(
@@ -1686,7 +1686,12 @@ mod tests {
                 ..MoveOptions::default()
             },
         );
-        let update = agents::accepted("S-3".to_string(), moved, &app.config, &app.view.keymap);
+        let update = agents::accepted(
+            "S-3".to_string(),
+            moved,
+            &app.view.machine_aliases,
+            &app.view.keymap,
+        );
         app.start_tx.send(update).expect("send");
         app.poll_start_results();
         app.reload();

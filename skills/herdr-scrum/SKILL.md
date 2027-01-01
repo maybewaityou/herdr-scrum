@@ -301,7 +301,9 @@ create the sprint atomically.
          "difficulty": "medium",
          "labels": ["area"],
          "description": "what to do",
-         "acceptance": "- how to verify it\n- one list item per criterion"
+         "acceptance": "- how to verify it\n- one list item per criterion",
+         "id": null,
+         "depends_on": []
        }
      ]
    }
@@ -336,6 +338,12 @@ Rules for `plan`:
 - Set an item's `existing_key` to reuse a backlog item (for example `"S-3"`);
   unknown keys abort the plan. `--mode append` adds the plan to the active
   sprint instead of creating a new one.
+- Give an item a short `id` when another item waits for it, and set `depends_on` to the
+  ids in the plan or the keys of items already on the board, for example
+  `["csv", "S-20"]`. An item reused with `existing_key` can also be named by its key. A
+  repeated `id`, an unknown name, a self-dependency or a cycle rejects the whole plan and
+  names the item. Dependencies are written with the items in the same transaction; a
+  reused item keeps its dependencies and only gains new ones.
 - If a plan changes the difficulty of a reused item so that it is too hard for
   its machine, it is still saved and warns: in the `--dry-run` preview, on
   stderr when applied, and in `warnings` with `--json`. Tell the user.
@@ -410,7 +418,8 @@ the board, it can only be changed on its main machine: ask the user to go on the
      Otherwise the one that is merged later runs into conflicts.
    - An item depends on another only if it really needs its result, because it waits until
      the other one is Done and merged. That one has to be in your table, in the start queue
-     or under way already, or the item waits forever.
+     or under way already, or the item waits forever. Write it into the plan: give the item
+     that others wait for a short `id` and list it in their `depends_on`.
    - With priorities, leave the machine of an item out of the plan, and write `any` in the table:
      the queue hands the items out, each to a machine that takes its difficulty. Give an item a
      machine only if the user has said where it is to be done, or if only that one has what it
@@ -447,13 +456,16 @@ the board, it can only be changed on its main machine: ask the user to go on the
    check that with `--dry-run` again. If more changes than that, show the new table and wait
    again. A question is no confirmation.
 
-4. After the confirmation, run `plan`, `item depend`, `item move --to ready` and
-   `item start --queue`, in this order and for exactly what is in the table. This is the
-   request of the user that the [rules](#rules) ask for, also for `item start`.
+4. After the confirmation, run `plan`, `item move --to ready` and `item start --queue`, in
+   this order and for exactly what is in the table. `plan` writes the items and their
+   dependencies from `depends_on` in one transaction; if one of them is wrong, nothing is
+   written. This is the request of the user that the [rules](#rules) ask for, also for
+   `item start`.
 
    - `plan --json` returns the new items with their keys in `items`, in the order of the
-     plan, and those with an `existing_key` in `reused`. The queue has the order of the keys
-     that you give to `item start`, so go by the table.
+     plan, and those with an `existing_key` in `reused`. Items that wait for something have
+     what they wait for in `depends_on`. The queue has the order of the keys that you give
+     to `item start`, so go by the table.
    - `item start` returns once the agents that can start now have started, which can take
      minutes. Raise the timeout of your tool.
    - If a command fails, do not go on with the next one. Tell the user what is on the board
@@ -490,22 +502,24 @@ This is the plan, `/tmp/orders-csv.json`, which `plan --dry-run` has accepted be
 {
   "items": [
     {
-      "title": "Write orders as CSV", "points": 2, "difficulty": "medium", "machine": "mac",
+      "title": "Write orders as CSV", "id": "csv", "points": 2, "difficulty": "medium", "machine": "mac",
       "description": "A function that turns a list of orders into CSV: number, date, name, total. The orders page and a monthly e-mail will use it. No new library.",
       "acceptance": "- one line per order below a header\n- commas and quotes in names survive"
     },
     {
-      "title": "Setting for the monthly e-mail", "points": 1, "difficulty": "easy", "machine": "mini",
+      "title": "Setting for the monthly e-mail", "id": "setting", "points": 1, "difficulty": "easy", "machine": "mini",
       "description": "A switch in the account settings: get my orders by e-mail every month. Only the setting, nothing is sent yet.",
       "acceptance": "- it is off by default\n- a change is still there after a reload"
     },
     {
-      "title": "Download button on the orders page", "points": 1, "difficulty": "easy", "machine": "mac",
+      "title": "Download button on the orders page", "id": "button", "points": 1, "difficulty": "easy", "machine": "mac",
+      "depends_on": ["csv"],
       "description": "Use the function that writes orders as CSV. The filter of the page applies.",
       "acceptance": "- the file has exactly the orders that the page shows"
     },
     {
-      "title": "Send the CSV every month", "points": 3, "difficulty": "hard", "machine": "mini",
+      "title": "Send the CSV every month", "id": "mail", "points": 3, "difficulty": "hard", "machine": "mini",
+      "depends_on": ["csv", "setting"],
       "description": "Send the orders of the last month as CSV, with the function and the setting that exist for it.",
       "acceptance": "- it goes out on the 1st, only with the setting on\n- a failed one is sent again"
     }
@@ -513,14 +527,12 @@ This is the plan, `/tmp/orders-csv.json`, which `plan --dry-run` has accepted be
 }
 ```
 
-After the user has said yes, these commands put everything on the board. The first one
-returns the keys S-20 to S-23:
+After the user has said yes, these commands put everything on the board. The plan names
+the items that wait for others by `id`, so `plan` writes the items and their dependencies
+together. The first command returns the keys S-20 to S-23:
 
 ```bash
 herdr-scrum plan --from /tmp/orders-csv.json --mode append --json
-herdr-scrum item depend S-22 --on S-20 --json
-herdr-scrum item depend S-23 --on S-20 --json
-herdr-scrum item depend S-23 --on S-21 --json
 herdr-scrum item move --to ready --key S-20 --key S-21 --key S-22 --key S-23 --json
 herdr-scrum item start S-20 S-21 S-22 S-23 --queue --json
 ```

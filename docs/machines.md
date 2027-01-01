@@ -247,7 +247,8 @@ alias = "M6 主机"
   belongs to.
 - On the board, the alias takes the place of the name wherever the machine is shown to you: on
   cards, in the header and status line, in swimlanes and charts, in the details, in dialogs, in
-  the list of `M` and in desktop notifications.
+  the list of `M` and in desktop notifications. A notification uses the alias only where it names
+  a machine; the title of an item, a note and other text stay as they are.
 - The details and the item detail popup write `M6 主机 (next-m6)`, with the real name in
   parentheses, so that you know what to write in a command. The list of `M` writes the real name
   in the secondary colour after the alias. `hub status` writes `next-m6 (M6 主机)`, and
@@ -263,7 +264,9 @@ a board has them, so the board looks the same on every computer that has joined 
 with the next copy, and the board there need not be reopened. A joined board never goes by the
 aliases in the `config.toml` of the computer that shows it: those count for the boards of that
 computer itself, and for its `hub status` and notifications. If the main machine has an older
-herdr-scrum whose copies have no aliases, the board shows the real names.
+herdr-scrum whose copies have no aliases, the board shows the real names. If `config.toml` there
+cannot be read for a while, the copies keep the aliases and colours that they have and no new copy
+is sent because of it; once it can be read again, a change arrives with the next copy.
 
 ### Machine colours
 
@@ -609,9 +612,17 @@ It also works when one of the files is already deleted in the index, and with sp
 
 **If the disk has too little room,** no file in the checkout changes. The new files are tried out in
 `.git/objects` first, and those copies stay until the end, so for a while the files need room twice.
-The reason says which disk it is and how much the files still need there. It is tried again every
-minute, and the branch follows once there is room. This only matters for very large files, such as
-those of Git LFS.
+The reason says which disk it is and how much has to be free there. Every minute it is checked
+whether there is that much, and the branch follows once there is. This only matters for very large
+files, such as those of Git LFS.
+
+- The files are not written again before that, unless the main machine has new commits or an hour has
+  passed. In that time you may have changed what Git LFS writes, for example.
+- If not even the copies fit, nobody knows how much all files need. Then it has to be a little more
+  than was written until the disk was full. Less than 16 MB are written again every minute.
+- How much is needed is in the file `scrum-follow-room` in the Git directory of the checkout. It is
+  removed once there is room or the branch has followed. To have the files tried out at once, delete
+  it and run `hub follow`.
 
 <a id="interrupted"></a>**If the process is killed while it writes the files,** or the computer goes
 off, the next attempt puts back what was written and then follows as usual. You need not do
@@ -624,7 +635,12 @@ anything. Until then, Git may refuse to commit in that checkout, because `index.
   before it writes the new one, so a file that is missing or empty is put back only if that
   certainly happened before the interruption. If it cannot be told, for example because something
   else in the same directory has changed since then, the reason names the file, and
-  `git checkout -- <file>` brings it back.
+  `git checkout -- <file>` brings it back. If the file is a new one and empty, delete it.
+- On a disk that does not keep exact dates, it can be told less often: HFS+ and FAT only keep whole
+  seconds, so this also concerns what happened in the last two seconds before the interruption, and
+  exFAT has no date for its outermost directory.
+- What an interrupted attempt has already put back is noted as well. If you delete or empty it before
+  the next one, it stays like that.
 - If you have gone to another commit in the meantime, no old file is written there. The reason
   names what is left of the new version, except for files that you have changed since then: those
   stay as your uncommitted changes.
@@ -641,8 +657,9 @@ anything. Until then, Git may refuse to commit in that checkout, because `index.
 
 **If Git gets stuck** while the branch is locked for this, it is given up after 10 seconds.
 `hub follow` and `hub status` say so, and it is tried again a minute later. Git is then told to
-end. If there are locks that it may hold, it gets up to 60 more seconds to remove them, because a
-busy computer may not get to that at once, and is killed only after that. If it has to be killed
+end, and has 10 seconds for that. If there are locks that it may hold, it gets up to 60 more seconds
+to remove them, because a busy computer may not get to that at once. Only after that is it killed. If
+it has to be killed
 then, the locks it left are removed when Git confirmed that this update holds them: the lock on the
 branch, `HEAD.lock` of the checkout when it is on that branch, and in a repository whose references
 use reftable `reftable/tables.list.lock`, also in the Git directory of a linked worktree.
@@ -655,11 +672,11 @@ on the branch that is for another commit.
 
 **If Git fails to move the branch** after the files were written, they are put back only if the
 branch is still where it was. Git locks it again for that, so that nobody can move it in the
-meantime. This waits for 2 more seconds at most, and then the files are put back all the same. If
-the branch has got
-the new commits after all, the new files stay, also if you have already committed something on
-top of them. If the branch is anywhere else, they stay as well, and the reason says where it is
-and which commit the files are from.
+meantime. This waits for 2 more seconds at most, and then the files are put back all the same. If Git
+is stuck there as well, it is told to end only once they are back: that can take as long as above,
+but your files do not wait for it. If the branch has got the new commits after all, the new files
+stay, also if you have already committed something on top of them. If the branch is anywhere else,
+they stay as well, and the reason says where it is and which commit the files are from.
 
 An attempt can also take long because it waits for a merge in the same repository, or because
 Git LFS is slow. No other can begin until it is over, so after 3 minutes `hub status` names its
@@ -933,10 +950,10 @@ once](facilitator-and-notifications.md#notifications) why, if
 - `mini` cannot start the agent: the Herdr session is not open, the setup has failed, with the end
   of its output, or the start was interrupted, for example because the computer was switched off.
   An agent that was only half started is closed there. Nothing starts while an earlier agent of the
-  item is in another Herdr session there that does not answer; if the start was interrupted, the
-  steps keep trying to close it for ten minutes after the first failure, so that a busy computer
-  can answer, and then tell the main machine why the item did not start. An agent that is not
-  certain to have stopped is left as it is: close its pane yourself then;
+  item is in another Herdr session there that does not answer: the steps keep trying to close it
+  for ten minutes after the first failure, so that a busy computer can answer, and then tell the
+  main machine why the item did not start. An error that waiting will not mend is reported at once.
+  An agent that is not certain to have stopped is left as it is: close its pane yourself then;
 - the herdr-scrum at `mini` is too old for what it was sent. Update it there;
 - the hub refuses it, or the commits cannot be sent;
 - the hub has lost the commits before `mini` got them, which it only keeps for a limited time.

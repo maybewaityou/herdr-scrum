@@ -25,6 +25,7 @@ use crate::domain::{
     Board, CheckRound, CheckState, DodCheckResult, Item, Message, Status, short_commit,
 };
 use crate::herdr::Herdr;
+use crate::service::after_checks;
 use crate::service::badges::{refresh_item_badges, refresh_workspace_summary};
 use crate::service::check_queue::{self, Runner, Turn};
 use crate::service::dod::{CheckNotRun, CheckResults, Checks, OnFailure, changes, check_dir, head};
@@ -87,7 +88,7 @@ pub(super) fn advance(
                 };
                 launch(store, herdr, board, config, &key, &round, progress)
             }
-            Some(why) => interrupt(store, board, &key, &round, why),
+            Some(why) => interrupt(store, board, &key, &round, why, config),
         };
         progress.add(&key, notice);
     }
@@ -98,14 +99,18 @@ pub(super) fn advance(
 /// go on, and an agent that has ended its turn would seem to wait for them forever.
 ///
 /// Those of items in Review are left to [`advance`]: more follows from them there.
-pub(in crate::service) fn end_abandoned(store: &mut Store, board: &Board) -> anyhow::Result<()> {
+pub(in crate::service) fn end_abandoned(
+    store: &mut Store,
+    board: &Board,
+    config: &Config,
+) -> anyhow::Result<()> {
     for (key, round, _) in store.open_checks(board.id)? {
         let Some(why) = gone(store, &round) else {
             continue;
         };
         let item = store.get_item(board.id, &key)?;
         if item.is_some_and(|item| item.status != Status::Review) {
-            interrupt(store, board, &key, &round, why)?;
+            interrupt(store, board, &key, &round, why, config)?;
         }
     }
     Ok(())
@@ -133,11 +138,16 @@ fn gone(store: &Store, round: &CheckRound) -> Option<&'static str> {
 
 /// End a round whose process was stopped, now that somebody asks for another one. It
 /// would look as if its result was still to come.
-pub(super) fn give_up_stopped(store: &mut Store, board: &Board, item: &Item) -> anyhow::Result<()> {
+pub(super) fn give_up_stopped(
+    store: &mut Store,
+    board: &Board,
+    item: &Item,
+    config: &Config,
+) -> anyhow::Result<()> {
     if let Some(round) = store.current_check(item.id)?
         && gone(store, &round) == Some(CheckRound::STOPPED)
     {
-        interrupt(store, board, &item.key, &round, CheckRound::STOPPED)?;
+        interrupt(store, board, &item.key, &round, CheckRound::STOPPED, config)?;
     }
     Ok(())
 }
@@ -151,12 +161,15 @@ fn interrupt(
     key: &str,
     round: &CheckRound,
     note: &str,
+    config: &Config,
 ) -> anyhow::Result<Option<Notice>> {
     if !store.interrupt_check(round, note)? {
         return Ok(None);
     }
     forget_runner(store, round.id);
     steps_back::wake(store, round.item_id);
+    // Best effort: a later sync or the background timer looks again as well.
+    let _ = after_checks::checks_ended(store, board, config, round.item_id);
     let item = store.get_item(board.id, key)?;
     if item.is_none_or(|item| item.status != Status::Review)
         || super::waits_for_checks(store, round.item_id)?
@@ -220,7 +233,7 @@ fn open(
     let (dir, recreated) = match checkout_dir_ready(store, board, config, item) {
         Ok(found) => found,
         // Waiting does not bring it back.
-        Err(error) => return interrupt(store, board, key, round, &format!("{error:#}")),
+        Err(error) => return interrupt(store, board, key, round, &format!("{error:#}"), config),
     };
     if let Some(warning) = recreated {
         warnings.push(warning);
@@ -231,7 +244,15 @@ fn open(
         let Some(_alive) = begin(store, round)? else {
             return Ok(None);
         };
-        run(store, round, checks, &mut io::sink(), OnFailure::Continue)?;
+        run(
+            store,
+            board,
+            config,
+            round,
+            checks,
+            &mut io::sink(),
+            OnFailure::Continue,
+        )?;
         return Ok(Some(Notice::AlreadyPassed {
             key: key.clone(),
             commit,
@@ -338,7 +359,7 @@ pub fn check_item(
             why_no_result(store, board, key)?
         )),
         Err(error) => {
-            interrupt(store, board, key, &round, &format!("{error:#}"))?;
+            interrupt(store, board, key, &round, &format!("{error:#}"), config)?;
             Err(error)
         }
     }
@@ -371,7 +392,7 @@ fn request_by_hand(
         };
         return Err(anyhow!("the checks of {key} are already {what}{place}"));
     }
-    give_up_stopped(store, board, item)?;
+    give_up_stopped(store, board, item, config)?;
     let round = store.request_check_by_hand(board.id, key, caller_pane)?;
     // The item may have been Waiting for Approval. The next sync finds nothing to change,
     // so it would leave the badges as they are.
@@ -560,7 +581,7 @@ fn check_in_turn(
             checks.dir.display()
         ),
     };
-    let outcome = run(store, round, checks, out, on_failure)?;
+    let outcome = run(store, board, config, round, checks, out, on_failure)?;
     if let Some(outcome) = &outcome
         && !outcome.not_run.is_empty()
     {
@@ -607,6 +628,8 @@ pub(super) fn take_turn(dir: &Path, out: &mut dyn Write) -> io::Result<File> {
 /// `None` when nobody waits for the result any more.
 fn run(
     store: &mut Store,
+    board: &Board,
+    config: &Config,
     round: &CheckRound,
     checks: Checks,
     out: &mut dyn Write,
@@ -620,6 +643,10 @@ fn run(
     };
     let recorded = store.finish_check(round, &outcome.results, outcome.not_run.len())?;
     steps_back::wake(store, round.item_id);
+    if recorded {
+        // Best effort: a later sync or the background timer looks again as well.
+        let _ = after_checks::checks_ended(store, board, config, round.item_id);
+    }
     Ok(recorded.then_some(outcome))
 }
 

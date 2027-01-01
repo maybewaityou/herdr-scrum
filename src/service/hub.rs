@@ -498,11 +498,27 @@ pub fn check_in(store: &mut Store, config: &Config) -> anyhow::Result<Option<Dur
     check_in_with(store, config, &Handlers)
 }
 
+/// The step when `config.toml` cannot be read just now. It goes on with the defaults that are
+/// built in, but the copies keep the aliases, colours and queue that the last readable settings
+/// said, so that a mistake in the file reaches no other Machine and causes no copy.
+pub fn check_in_without_settings(store: &mut Store) -> anyhow::Result<Option<Duration>> {
+    check_in_going(store, &Config::default(), &Handlers, false)
+}
+
 /// The step, with what the messages do that arrive.
 pub(super) fn check_in_with(
     store: &mut Store,
     config: &Config,
     handler: &dyn Handler,
+) -> anyhow::Result<Option<Duration>> {
+    check_in_going(store, config, handler, true)
+}
+
+fn check_in_going(
+    store: &mut Store,
+    config: &Config,
+    handler: &dyn Handler,
+    settings_known: bool,
 ) -> anyhow::Result<Option<Duration>> {
     match Standing::of(store)? {
         Standing::Connected(_) => {}
@@ -536,6 +552,7 @@ pub(super) fn check_in_with(
             }
             store.record_clock(me.clock_ahead)?;
             let mut exchange = Exchange::new(store, &hub, &credentials, id, config, handler)?;
+            exchange.settings_known = settings_known;
             // Messages do not wait for copies. What is wrong with one of these does not keep
             // the others from being done.
             let overdue = starting::end_overdue(store, &hub);
@@ -559,9 +576,12 @@ pub(super) fn check_in_with(
                 let _ = give_up_all(store);
             }
             if error.stop().is_some() && config.notifications.enabled {
-                let text = super::notify::with_aliases(&error.to_string(), config);
                 // The log has it as well.
-                let _ = notify(&config.notifications, &notification_title(None), &text);
+                let _ = notify(
+                    &config.notifications,
+                    &notification_title(None),
+                    &error.to_string(),
+                );
             }
             Err(error.into())
         }
@@ -645,6 +665,9 @@ pub fn status(store: &mut Store) -> anyhow::Result<Option<HubStatus>> {
             // Not only an update: `connect` may have failed after it had written the file.
             store.connect_hub(&me.machine_id, &me.name, me.can_invite, &machines)?;
             store.record_clock(me.clock_ahead)?;
+            // The Hub answers again: an event stream that was refused may work now, and the
+            // Live Connection tries it at once.
+            live_connection::wake(store);
             (None, Some(me.clock_ahead))
         }
         Err(error) => {

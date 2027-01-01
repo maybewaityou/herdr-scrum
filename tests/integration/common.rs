@@ -1173,6 +1173,25 @@ pub fn output_within(mut command: Command, what: &str) -> Output {
     }
 }
 
+/// The same, but it has to end within `limit`.
+#[track_caller]
+pub fn output_within_at_most(mut command: Command, limit: Duration, what: &str) -> Output {
+    command.stdin(Stdio::null());
+    let mut child = command.spawn().expect("start the command");
+    let begun = Instant::now();
+    loop {
+        if child.try_wait().expect("ask for its end").is_some() {
+            return child.wait_with_output().expect("its output");
+        }
+        if begun.elapsed() >= limit {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("{what} did not end within {limit:?}");
+        }
+        sleep(Duration::from_millis(5));
+    }
+}
+
 /// Ask again and again until `done` says yes.
 ///
 /// The longer it takes, the longer is the pause: a fifth of the time so far. So what happens

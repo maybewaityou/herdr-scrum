@@ -987,12 +987,25 @@ fn a_slow_old_session_still_finishes_an_interrupted_start() {
 #[test]
 fn a_start_goes_on_while_an_earlier_agents_session_answers_slowly() {
     let mini = Mini::new("");
+    start_in_an_old_session(&mini);
+    fs::write(mini.herdr().join("slow_sessions"), "old\n").expect("slow the old session");
+
+    mini.send(&mini.start(2, "S-1"));
+    mini.step();
+    let said = mini.run_tab();
+    assert!(said.contains(" works on S-1"), "{said}");
+    mini.step();
+    assert_eq!(mini.answers(), ["started 1", "started 2"]);
+}
+
+/// Start S-1 once, and have the link and the Start Queue entry name the Herdr session `old`, as
+/// an earlier `watch install` session would.
+fn start_in_an_old_session(mini: &Mini) {
     mini.send(&mini.start(1, "S-1"));
     mini.step();
     mini.run_tab();
     mini.step();
     assert_eq!(mini.answers(), ["started 1"]);
-
     let old = "/sessions/old/herdr.sock";
     let database = database(mini.home());
     let link_is_old = "UPDATE item_event
@@ -1004,14 +1017,73 @@ fn a_start_goes_on_while_an_earlier_agents_session_answers_slowly() {
     database
         .execute(start_was_old, [old])
         .expect("move the start");
-    fs::write(mini.herdr().join("slow_sessions"), "old\n").expect("slow the old session");
+}
+
+/// The old session is busy at first and answers on a later step. The start waits without
+/// starting another agent, and then goes on as usual.
+#[test]
+fn a_start_goes_on_after_an_old_session_that_was_busy_at_first_answers() {
+    let mini = Mini::new("");
+    start_in_an_old_session(&mini);
+    fs::write(mini.herdr().join("silent_sessions"), "old\n").expect("silence the old session");
 
     mini.send(&mini.start(2, "S-1"));
+    mini.step();
+    assert_eq!(mini.answers(), ["started 1"]);
+    assert_eq!(mini.agents().len(), 1, "no other agent while waiting");
+    assert_eq!(mini.tabs().len(), 1, "no tab to start another agent yet");
+
+    fs::remove_file(mini.herdr().join("silent_sessions")).expect("let the old session answer");
     mini.step();
     let said = mini.run_tab();
     assert!(said.contains(" works on S-1"), "{said}");
     mini.step();
     assert_eq!(mini.answers(), ["started 1", "started 2"]);
+    assert_eq!(mini.agents().len(), 2);
+}
+
+/// The old session never answers. The Main Machine hears why after the same time as for an
+/// interrupted start, and no other agent starts meanwhile.
+#[test]
+fn a_start_is_told_when_the_old_session_never_answers() {
+    let mini = Mini::new("");
+    start_in_an_old_session(&mini);
+    fs::write(mini.herdr().join("silent_sessions"), "old\n").expect("silence the old session");
+
+    mini.send(&mini.start(2, "S-1"));
+    mini.step();
+    assert_eq!(mini.answers(), ["started 1"]);
+    assert_eq!(mini.agents().len(), 1, "no other agent while waiting");
+    assert_eq!(mini.tabs().len(), 1, "no tab to start another agent yet");
+
+    let age = "UPDATE queued_start SET stop_failed_at = '2026-01-01T00:00:00Z'";
+    database(mini.home())
+        .execute(age, [])
+        .expect("age the failure");
+    mini.step();
+    let answers = mini.answers();
+    assert_eq!(answers.len(), 2, "{answers:?}");
+    assert_eq!(answers[0], "started 1");
+    assert!(answers[1].starts_with("not_started 2"), "{answers:?}");
+    let reason = mini.answer()["reason"]
+        .as_str()
+        .expect("a reason")
+        .to_string();
+    for part in [
+        "earlier agent",
+        "within 10 minutes",
+        "in the Herdr session old",
+        "try again",
+    ] {
+        assert!(reason.contains(part), "no {part:?} in {reason}");
+    }
+    assert_eq!(mini.agents().len(), 1, "no other agent");
+    assert!(!mini.own("S-1", "agent_name").is_null(), "its link stays");
+    let queued = "SELECT COUNT(*) FROM queued_start WHERE state = 'queued'";
+    let queued: i64 = database(mini.home())
+        .query_row(queued, [], |row| row.get(0))
+        .expect("count");
+    assert_eq!(queued, 0);
 }
 
 /// `mac` with the item S-1, which is Ready, and what it does itself.

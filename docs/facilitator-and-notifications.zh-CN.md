@@ -16,6 +16,7 @@ enabled = true
 standup_at = "09:00"         # 本机时区;"off" 关闭站会摘要
 approval_after_mins = 10     # Waiting for Approval 多久后升级
 impediment_after_hours = 4   # Impediment 多久后升级
+aging_after_hours = 48       # In Progress / Review 停留多久后提醒一次;0 关闭
 
 # 每项设置都可按看板覆盖,未写的字段沿用全局值。
 [boards.my-repo.facilitator]
@@ -34,6 +35,11 @@ standup_at = "off"
   [在 Blocked 列](working-with-agents.zh-CN.md#agent-在-review-里等你)。Impediment(`item block --reason`)满 4 小时升级,此后每 24 小时
   最多一次。每次升级记为 `escalated` 工作项事件,`report impediments` 与 `retro write` 会统计。
   Developer Agent 在另一台机器上时,提醒会[写明那台机器](machines.zh-CN.md#agent-在另一台机器上工作时)。
+- **WIP 老化**:工作项在 In Progress 或 Review 停留满 48 小时(`aging_after_hours`)后提醒一次,
+  每次进入该状态只提醒一次;离开再回来重新计时,`0` 关闭提醒。停留时长与 `report aging` 用同一段代码,
+  只看这两个状态,Blocked 已有 Escalation。工作项的审核、校验或合并正在自动进行或排队时不提醒,
+  因为那时不需要人。提醒写明工作项、状态、已停留多久和所在机器,桌面通知里机器名用别名,
+  并记为一条 `escalated` 工作项事件。它从不移动工作项,也不给 Agent 发消息。
 - **机器离线**:一台[机器](machines.zh-CN.md#机器离线时)离线满 30 分钟,而看板上有工作项正在它上面进行
   (In Progress)、阻塞(Blocked),或[排队等着在那里启动](machines.zh-CN.md#给其他机器的工作项排队)时,发一条通知,列出所有这些工作项。机器恢复后再次离线时重新计时,
   在那之前不重复提醒。同步服务自己没有运行时,收不到任何机器的消息,所以同步刚发现一台机器离线时,
@@ -78,12 +84,13 @@ standup_at = "off"
 | 看板没有开启 Facilitator,Agent、审核者或 Finalizer 进入 Waiting for Approval | `[notifications] enabled` |
 | Agent、审核者或 Finalizer 处于 Waiting for Approval 太久 | `[facilitator] enabled` |
 | Impediment 持续太久、该开 Scrum 事件或每日站会、冲刺超期 | `[facilitator] enabled` |
+| 工作项在 In Progress 或 Review 停留超过 `aging_after_hours` | `[facilitator] enabled` |
 | 有工作项正在进行或等着启动的机器离线满 30 分钟 | `[facilitator] enabled` |
 
 - 两个开关默认都关闭。`[facilitator]` 可以按看板设置,并且需要[有东西定期同步](#facilitator推动者)。
 - Agent 处于 Waiting for Approval 时,每次等待只通知一次:开启 Facilitator 时等它持续一段时间才通知,没有开启时马上通知,例如 `S-1 needs you: its Reviewer is Waiting for Approval`。
 - 同一件事只通知一次,不管最先发现它的是事件钩子、后台定时任务、TUI 还是 `sync`,也不管在哪个 Herdr 会话里。Agent 的沙箱不让它的命令发通知时,由下一次同步发出。
-- 需要你到另一台机器上处理时,通知会[写明那台机器](machines.zh-CN.md#agent-在另一台机器上工作时);机器设了[别名](machines.zh-CN.md#机器别名)时写别名。
+- 需要你到另一台机器上处理时,通知会[写明那台机器](machines.zh-CN.md#agent-在另一台机器上工作时);机器设了[别名](machines.zh-CN.md#机器别名)时写别名。通知里的工作项标题和其他文字照原样保留。
 - `sync --notify` 相当于只对这一次 `sync` 设置 `[notifications] enabled = true`。
 - 超过一天的事不再通知。
 - 通知标题为 `herdr-scrum · <看板>`,用 `[notifications] command` 发送;没有设置时,macOS 使用 `osascript`,Linux 使用 `notify-send`。发送失败时只有一条警告,其他事情照常进行。
@@ -122,7 +129,7 @@ herdr-scrum watch install
 它是由 launchd 或 systemd 保持运行的一个进程:`herdr-scrum hub run`。它对同步服务做的事和定时任务一样,只是更早。它在运行时,定时任务就把这件事留给它;它没有运行时,仍由定时任务来做。
 
 - 连接断开,或一分钟没有收到任何内容时,它会自己重新连接。两次尝试之间,开始时等一秒,之后逐渐延长,最长一分钟。
-- 同步服务只对事件流永久拒绝、其余请求仍然正常时,实时连接会继续处理其他请求,并在 1 分钟后重新尝试事件流,之后每次的间隔加倍,最长 1 小时;事件流恢复以后,它会自己重新连上。
+- 同步服务只对事件流永久拒绝、其余请求仍然正常时,实时连接会继续处理其他请求,并在 1 分钟后重新尝试事件流,之后每次的间隔加倍,最长 1 小时;事件流恢复以后,它会自己重新连上。`hub status` 发现同步服务应答正常时,它会马上重新尝试事件流。
 - 同步服务永久拒绝其他请求时,例如临时的以外的其他 4xx,或者回答的不是 herdr-scrum 的同步服务,它会停止询问,并在 `hub status` 里说明原因和该做什么。运行 `hub connect` 或 `hub status` 以后它会继续;更新 herdr-scrum 后也会再试一次,如果同步服务仍然拒绝,它就保持停止,直到下一次更新。被撤销的连接要等新的连接码。
 - 更新以后,它几秒内就会结束,由 launchd 或 systemd 启动新版本。
 - `watch status` 显示它是否在运行、日志在哪里;[`hub status`](machines.zh-CN.md#查看机器) 显示它是否连着,以及最近一次出了什么问题。

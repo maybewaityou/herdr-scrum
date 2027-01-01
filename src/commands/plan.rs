@@ -1,5 +1,6 @@
 //! `plan`: previewing a sprint plan in JSON, and starting or extending a sprint with it.
 
+use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -9,11 +10,13 @@ use jiff::ZonedDateTime;
 use crate::cli::{PlanArgs, PlanMode};
 use crate::commands::context::{Ctx, open_board};
 use crate::commands::refusal::with_advice;
-use crate::domain::{Board, Difficulty, Message, ShownItem};
+use crate::domain::{Board, Difficulty, Item, Message, ShownItem};
 use crate::service::{
     AcceptedPlan, PlanTarget, SprintPlan, accept_plan, guard_plan_machines, parse_plan,
-    plan_warnings, requirements_doc_path, validate_requirements_document,
+    plan_warnings, requirements_doc_path, resolve_plan_dependencies,
+    validate_requirements_document,
 };
+use crate::store::Store;
 
 pub fn run(args: PlanArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let (mut store, board) = open_board(ctx, args.dry_run)?;
@@ -48,6 +51,7 @@ pub fn run(args: PlanArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     }
 
     guard_plan_machines(&store, &board, config, &plan).map_err(with_advice)?;
+    resolve_plan_dependencies(&store, &board, &plan).map_err(with_advice)?;
 
     let active = store.current_sprint(board.id)?;
     match args.mode {
@@ -145,12 +149,30 @@ pub fn run(args: PlanArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     } = accept_plan(&mut store, &board, &plan, target, &name, document_root)
         .map_err(with_advice)?;
 
+    let dependencies = if plan_uses_dependencies(&plan) {
+        Some(dependencies_of_items(
+            &store,
+            &board,
+            created.iter().chain(reused.iter()),
+        )?)
+    } else {
+        None
+    };
+
     if args.json {
+        let items = created
+            .iter()
+            .map(|item| shown_item(item, dependencies.as_ref()))
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        let reused_items = reused
+            .iter()
+            .map(|item| shown_item(item, dependencies.as_ref()))
+            .collect::<anyhow::Result<Vec<_>>>()?;
         let payload = serde_json::json!({
             "mode": mode_label(args.mode),
             "sprint": &sprint,
-            "items": created.iter().map(ShownItem).collect::<Vec<_>>(),
-            "reused": reused.iter().map(ShownItem).collect::<Vec<_>>(),
+            "items": items,
+            "reused": reused_items,
             "requirements_path": document_path,
             "warnings": &warnings,
         });
@@ -185,14 +207,20 @@ pub fn run(args: PlanArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     for item in &created {
         let machine = item.machine.as_deref();
         let machine = machine.map(|name| format!("  ▣ {name}"));
+        let depends = dependencies
+            .as_ref()
+            .and_then(|dependencies| dependencies.get(&item.key))
+            .map(|keys| format!("  depends on {}", keys.join(", ")))
+            .unwrap_or_default();
         println!(
-            "  {:<6} {:<11} {:<4} {:<5} {}{}{}",
+            "  {:<6} {:<11} {:<4} {:<5} {}{}{}{}",
             item.key,
             item.kind.as_str(),
             item.priority_label(),
             item.points_label(),
             difficulty_column(item.difficulty.map(Difficulty::as_str)),
             item.title,
+            depends,
             machine.unwrap_or_default()
         );
     }
@@ -271,6 +299,12 @@ fn print_preview(
                 if let Some(difficulty) = item.difficulty_label() {
                     shown["difficulty"] = difficulty.into();
                 }
+                if let Some(id) = &item.id {
+                    shown["id"] = id.clone().into();
+                }
+                if !item.depends_on.is_empty() {
+                    shown["depends_on"] = serde_json::json!(item.depends_on);
+                }
                 shown
             })
             .collect();
@@ -325,10 +359,20 @@ fn print_preview(
             .as_deref()
             .map(|key| format!("  (reuse {key})"))
             .unwrap_or_default();
+        let id = item
+            .id
+            .as_deref()
+            .map(|id| format!("  id {id}"))
+            .unwrap_or_default();
+        let depends = if item.depends_on.is_empty() {
+            String::new()
+        } else {
+            format!("  depends on {}", item.depends_on.join(", "))
+        };
         let machine = item.machine.as_deref();
         let machine = machine.map(|name| format!("  ▣ {name}"));
         println!(
-            "{:<3} {:<11} {:<4} {:<5} {}{}{}{}",
+            "{:<3} {:<11} {:<4} {:<5} {}{}{}{}{}{}",
             index + 1,
             item.kind.as_str(),
             item.priority,
@@ -338,6 +382,8 @@ fn print_preview(
             difficulty_column(item.difficulty_label()),
             item.title,
             reuse,
+            id,
+            depends,
             machine.unwrap_or_default()
         );
     }
@@ -357,4 +403,40 @@ fn display_path(path: &Path, root: Option<&Path>) -> String {
         .unwrap_or(path)
         .display()
         .to_string()
+}
+
+/// Whether the plan names any dependency of an item.
+fn plan_uses_dependencies(plan: &SprintPlan) -> bool {
+    plan.items.iter().any(|item| !item.depends_on.is_empty())
+}
+
+/// What each item that waits for something depends on, by its key.
+fn dependencies_of_items<'a>(
+    store: &Store,
+    board: &Board,
+    items: impl IntoIterator<Item = &'a Item>,
+) -> anyhow::Result<HashMap<String, Vec<String>>> {
+    let mut dependencies = HashMap::new();
+    for item in items {
+        let (blocked_by, _) = store.dependencies_for_item(board.id, &item.key)?;
+        if !blocked_by.is_empty() {
+            dependencies.insert(
+                item.key.clone(),
+                blocked_by.into_iter().map(|blocker| blocker.key).collect(),
+            );
+        }
+    }
+    Ok(dependencies)
+}
+
+/// An item as `item show --json` prints it, with what it waits for when the plan wrote any.
+fn shown_item(
+    item: &Item,
+    dependencies: Option<&HashMap<String, Vec<String>>>,
+) -> anyhow::Result<serde_json::Value> {
+    let mut shown = serde_json::to_value(ShownItem(item))?;
+    if let Some(keys) = dependencies.and_then(|dependencies| dependencies.get(&item.key)) {
+        shown["depends_on"] = serde_json::json!(keys);
+    }
+    Ok(shown)
 }

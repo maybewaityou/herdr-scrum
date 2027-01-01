@@ -41,8 +41,8 @@ use super::start::{ReviewOptions, StartOptions, create_side_tab, item_label, req
 use crate::config::{Config, ReviewSettings};
 use crate::domain::{
     AutoReview, AutoReviewStep, Board, CheckState, Enforce, EventKind, FinalizeState, Item,
-    ItemFinalize, ItemReview, Message, ReviewState, ReworkBy, ReworkKind, Shortage, Status,
-    StopCause, automatic_reworks, review_settle_grace, short_commit,
+    ItemChecks, ItemFinalize, ItemReview, Message, ReviewState, ReworkBy, ReworkKind, SettlesIn,
+    Shortage, Status, StopCause, automatic_reworks, review_settle_grace, short_commit,
 };
 use crate::herdr::Herdr;
 use crate::store::{
@@ -310,7 +310,7 @@ pub(super) fn request(
     } else {
         FirstStep::Asking
     };
-    checks::give_up_stopped(store, board, item)?;
+    checks::give_up_stopped(store, board, item, config)?;
     let review = store.start_auto_review(item.id, checkout.commit.as_deref(), first)?;
     let stopped = review.step == AutoReviewStep::Stopped;
     Ok(stopped.then(|| Notice::stopped(&item.key, &review)))
@@ -1580,11 +1580,11 @@ pub fn reviewer_settles_in(
     pane_id: &str,
     agents: &[AgentStateUpdate],
     now: Timestamp,
-) -> anyhow::Result<Option<SignedDuration>> {
+) -> anyhow::Result<Option<SettlesIn>> {
     if !is_on(config, board) {
         return Ok(None);
     }
-    let mut longest = None;
+    let mut longest: Option<SettlesIn> = None;
     for (_, review, session) in store.open_auto_reviews(board.id)? {
         if review.step != AutoReviewStep::Reviewing || session.is_some() {
             continue;
@@ -1603,12 +1603,35 @@ pub fn reviewer_settles_in(
             continue;
         }
         let settles = settles_in(&review, now).map(|wait| wait.max(SignedDuration::ZERO));
-        longest = longest.max(settles);
-        // Nobody waits for the tests of one that is gone.
-        if agent.is_some() {
-            let tests = store.tests_of_reviewer(board.id, &round, now)?;
-            longest = longest.max(tests.excuse_for(now));
-        }
+        let wait = match agent {
+            // Nobody waits for the tests of one that is gone.
+            None => settles.map(|settle| SettlesIn {
+                settle: Some(settle),
+                ..SettlesIn::default()
+            }),
+            Some(_) => {
+                let tests = store.tests_of_reviewer(board.id, &round, now)?;
+                let excuse = tests.excuse_for(now);
+                match tests {
+                    ItemChecks::Running => excuse.map(|excuse| SettlesIn {
+                        checks_running: Some(settles.map_or(excuse, |it| it.max(excuse))),
+                        ..SettlesIn::default()
+                    }),
+                    ItemChecks::Ended(_) => settles.max(excuse).map(|wait| SettlesIn {
+                        checks_ended: Some(wait),
+                        ..SettlesIn::default()
+                    }),
+                    ItemChecks::None => settles.map(|settle| SettlesIn {
+                        settle: Some(settle),
+                        ..SettlesIn::default()
+                    }),
+                }
+            }
+        };
+        let Some(wait) = wait else {
+            continue;
+        };
+        longest = Some(longest.map_or(wait, |it| it.joined(wait)));
     }
     Ok(longest)
 }
