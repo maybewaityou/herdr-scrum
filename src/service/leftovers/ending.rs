@@ -368,7 +368,7 @@ mod tests {
         let told = dir.path().join("told");
         let notifier = dir.path().join("notifier");
         let script = format!("#!/bin/sh\necho \"$2\" >> '{}'\n", told.display());
-        crate::test_script::write_script(&notifier, script);
+        crate::test_fake::write_fake(&notifier, script);
         let config = Config {
             notifications: NotificationsConfig {
                 enabled: true,

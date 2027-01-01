@@ -379,7 +379,7 @@ fn move_boards_out(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_script::write_script;
+    use crate::test_fake::write_fake;
 
     /// A Herdr that answers `pane list`, `pane get` and `pane layout` with these
     /// results, and `pane move` with `moved`.
@@ -397,7 +397,7 @@ esac
             calls = dir.join("calls").display()
         );
         let path = dir.join("herdr");
-        write_script(&path, script);
+        write_fake(&path, script);
         config::TEST_HERDR_BIN.set(path.to_string_lossy().into_owned());
         Herdr::new()
     }
