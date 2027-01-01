@@ -754,8 +754,9 @@ window of its own, keeps its file, and the next edit of the item goes on from th
 of a form that is open in the editor stays in `herdr-scrum-text-….md` in the directory for
 temporary files. What you typed into a built-in form is kept in a draft under `unsaved/` and
 is there again the next time that form opens; submitting the form or discarding it with `Esc`
-removes the draft. Quitting with `q` or `Ctrl-C` keeps the draft, unless the open form is back
-at the values it opened with: then its old draft is removed.
+removes the draft. Quitting with `q` or `Ctrl-C` keeps the draft, also when a restored draft is
+left unchanged; if the form is back at the values it would have without a draft, its old draft
+is removed.
 
 When the board is stopped with a SIGTSTP, such as `kill -TSTP PID`, it gives
 the terminal back before it stops: the shell gets a normal terminal with the first screen, not

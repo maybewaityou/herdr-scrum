@@ -86,9 +86,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
   that became Done or Cancelled, were archived, or left the sprint while the question was open
   are skipped and named in the message, and the rest return to the backlog; the direction never
   turns into joining the sprint.
-- Quitting the board with a built-in form open after restoring its draft and changing it back to
-  the values it opened with removes the old draft, so the form opens empty next time. Drafts of
-  other forms stay.
+- Quitting the board with a built-in form open keeps a draft that was restored and left
+  unchanged, including the prompt and Rework forms; changing it back to the values the form has
+  without a draft removes the old draft. Drafts of other forms stay.
 - The form for starting one item no longer disappears in a window of 40 columns or narrower:
   it keeps the room for its fields, the agent and the button. The form for linking an item is
   also wide enough for its values there, instead of shrinking to a column of labels.

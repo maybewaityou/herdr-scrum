@@ -243,8 +243,8 @@ impl App {
                     };
                     let _ = save_form_draft(root, &self.board, &key, value);
                 }
-                // The form is back at the values it opened with, so an old
-                // draft must not come back the next time it opens.
+                // The form is back at the values it has without a draft, so
+                // an old draft must not come back the next time it opens.
                 None => {
                     let _ = remove_form_draft(root, &self.board, &key);
                 }
@@ -273,8 +273,110 @@ mod tests {
     use crossterm::event::{KeyCode, KeyModifiers};
 
     use super::*;
-    use crate::service::{load_form_draft, save_form_draft};
-    use crate::tui::app::test_support::test_app;
+    use crate::config::Config;
+    use crate::domain::Status;
+    use crate::service::{load_form_draft, remove_form_draft, save_form_draft};
+    use crate::store::Store;
+    use crate::tui::app::test_support::{load_all_items, sample_new_item, test_app};
+
+    fn app_with_slug(slug: &str) -> App {
+        let mut store = Store::open_in_memory().expect("store");
+        let board = store
+            .get_or_create_board(slug, "Demo", None)
+            .expect("board");
+        App::for_board(store, board, Config::default())
+    }
+
+    fn app_with_an_agent(slug: &str) -> App {
+        let mut app = app_with_slug(slug);
+        app.store
+            .create_item(app.board.id, &sample_new_item("work"), None)
+            .expect("item");
+        app.store
+            .move_item(app.board.id, "S-1", Status::Ready)
+            .expect("ready");
+        app.store
+            .start_item_link(app.board.id, "S-1", "w1", "w1:p1", None, "dev")
+            .expect("link");
+        load_all_items(&mut app);
+        app.select_item("S-1");
+        app
+    }
+
+    fn app_in_review(slug: &str) -> App {
+        let mut app = app_with_slug(slug);
+        app.store
+            .create_item(app.board.id, &sample_new_item("work"), None)
+            .expect("item");
+        for status in [Status::Ready, Status::InProgress, Status::Review] {
+            app.store
+                .move_item(app.board.id, "S-1", status)
+                .expect("move");
+        }
+        load_all_items(&mut app);
+        app.select_item("S-1");
+        app
+    }
+
+    #[test]
+    fn a_restored_prompt_draft_stays_when_the_form_is_not_changed() {
+        let slug = format!("s339-prompt-{}", std::process::id());
+        let mut app = app_with_an_agent(&slug);
+        let root = crate::config::unsaved_dir();
+        let key = prompt_key("S-1");
+        let old = FormDraft::Prompt {
+            item_key: "S-1".to_string(),
+            text: "restored prompt".to_string(),
+        };
+        let _ = remove_form_draft(&root, &app.board, &key);
+        save_form_draft(&root, &app.board, &key, serde_json::to_value(&old).unwrap()).unwrap();
+
+        app.open_prompt_form();
+        assert_eq!(
+            app.view.prompt_form.as_ref().unwrap().text,
+            "restored prompt"
+        );
+        app.save_drafts_at(&root);
+
+        let saved = load_form_draft(&root, &app.board, &key).expect("the restored draft is kept");
+        assert_eq!(serde_json::from_value::<FormDraft>(saved).unwrap(), old);
+
+        // Back to the blank prompt: the old draft goes.
+        app.view.prompt_form.as_mut().unwrap().text.clear();
+        app.save_drafts_at(&root);
+        assert_eq!(load_form_draft(&root, &app.board, &key), None);
+        let _ = remove_form_draft(&root, &app.board, &key);
+    }
+
+    #[test]
+    fn a_restored_rework_draft_stays_when_the_form_is_not_changed() {
+        let slug = format!("s339-rework-{}", std::process::id());
+        let mut app = app_in_review(&slug);
+        let root = crate::config::unsaved_dir();
+        let key = rework_key("S-1");
+        let old = FormDraft::Rework {
+            item_key: "S-1".to_string(),
+            text: "restored reason".to_string(),
+        };
+        let _ = remove_form_draft(&root, &app.board, &key);
+        save_form_draft(&root, &app.board, &key, serde_json::to_value(&old).unwrap()).unwrap();
+
+        app.open_rework_form();
+        assert_eq!(
+            app.view.rework_form.as_ref().unwrap().text,
+            "restored reason"
+        );
+        app.save_drafts_at(&root);
+
+        let saved = load_form_draft(&root, &app.board, &key).expect("the restored draft is kept");
+        assert_eq!(serde_json::from_value::<FormDraft>(saved).unwrap(), old);
+
+        // Back to the suggestion (empty here): the old draft goes.
+        app.view.rework_form.as_mut().unwrap().text.clear();
+        app.save_drafts_at(&root);
+        assert_eq!(load_form_draft(&root, &app.board, &key), None);
+        let _ = remove_form_draft(&root, &app.board, &key);
+    }
 
     #[test]
     fn an_old_draft_is_removed_when_its_open_form_is_unchanged_again_at_exit() {
