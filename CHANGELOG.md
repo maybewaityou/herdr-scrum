@@ -140,6 +140,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - `plan --dry-run` now refuses reuse keys that applying the plan would refuse: an unknown
   key, or one of a Done or Cancelled item, no longer prints a preview that applying would
   reject.
+- `retro add-action --accept` now takes acceptance criteria that start with `-` (a Markdown
+  list), as `item new --accept` and `item edit --accept` do, instead of refusing the value
+  as an unknown option.
+- CLI help and the documentation now match the commands: native agent arguments are the
+  value of `--agent-arg` and may start with `-`, `item list --text` also matches labels,
+  `item list --ready` counts archived blockers as no longer open and excludes only
+  assignment to another machine, and adding an existing dependency does nothing.
 - `sprint edit` on a cancelled sprint now says that it is cancelled and cannot be edited,
   instead of calling it closed.
 - `standup --since` now refuses negative durations such as `-5h` and timestamps in the

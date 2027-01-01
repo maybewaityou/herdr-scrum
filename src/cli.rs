@@ -1340,7 +1340,7 @@ pub struct RetroAddActionArgs {
     pub points: Option<u32>,
 
     /// How to tell the improvement worked
-    #[arg(long, alias = "acceptance")]
+    #[arg(long, alias = "acceptance", allow_hyphen_values = true)]
     pub accept: Option<String>,
 
     #[arg(long)]
