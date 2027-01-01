@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use toml::de::{DeTable, DeValue};
 
 use crate::domain::{
-    AliasProblem, Board, Difficulty, Item, Message, guard_own_alias, machine_alias,
+    Board, Difficulty, Item, MachineColor, Message, guard_own_alias, machine_alias,
 };
 
 pub const PLUGIN_ID: &str = "maybewaityou.scrum";
@@ -937,6 +937,9 @@ pub struct MachineConfig {
     /// How the Machine is shown to the human on the board, if it is not its name. It is as
     /// [`machine_alias`] and [`guard_own_alias`] want it.
     pub alias: Option<String>,
+    /// The colour of the Machine on the board, if it is not the one that the board gives it. It is
+    /// as [`MachineColor`] writes it.
+    pub color: Option<String>,
 }
 
 impl Default for MachineConfig {
@@ -947,6 +950,7 @@ impl Default for MachineConfig {
             hand_over_after_mins: None,
             max_difficulty: None,
             alias: None,
+            color: None,
         }
     }
 }
@@ -987,7 +991,8 @@ fn difficulty_limit<'de, D: Deserializer<'de>>(
     Ok(Some(limit))
 }
 
-fn wrong_alias<E: Error>(name: &str, problem: &AliasProblem) -> E {
+/// For the alias or the colour of the Machine `name`.
+fn wrong_look<E: Error>(name: &str, problem: &impl std::fmt::Display) -> E {
     E::custom(format!("[machines.{name}] {problem}"))
 }
 
@@ -1011,7 +1016,11 @@ fn machine_settings<'de, D: Deserializer<'de>>(
             )));
         }
         if let Some(alias) = &mut machine.alias {
-            *alias = machine_alias(alias).map_err(|problem| wrong_alias(name, &problem))?;
+            *alias = machine_alias(alias).map_err(|problem| wrong_look(name, &problem))?;
+        }
+        if let Some(color) = &mut machine.color {
+            let chosen: MachineColor = color.parse().map_err(|error| wrong_look(name, &error))?;
+            *color = chosen.to_string();
         }
     }
     let machines = settings.iter();
@@ -1020,7 +1029,7 @@ fn machine_settings<'de, D: Deserializer<'de>>(
     for (name, alias) in &machines {
         if let Some(alias) = alias {
             guard_own_alias(name, alias, &machines)
-                .map_err(|problem| wrong_alias(name, &problem))?;
+                .map_err(|problem| wrong_look(name, &problem))?;
         }
     }
     Ok(settings)
@@ -1532,6 +1541,15 @@ impl Config {
             Some((name.clone(), machine.alias.clone()?))
         };
         aliases.filter_map(alias).collect()
+    }
+
+    /// The colours that the human has chosen for Machines, by their names.
+    pub fn machine_colors(&self) -> BTreeMap<String, String> {
+        let colors = self.machines.iter();
+        let color = |(name, machine): (&String, &MachineConfig)| {
+            Some((name.clone(), machine.color.clone()?))
+        };
+        colors.filter_map(color).collect()
     }
 
     /// Whether the human has written down a priority for any Machine, also the usual one.
@@ -3195,6 +3213,38 @@ mod tests {
     }
 
     #[test]
+    fn a_machine_can_have_a_color_on_the_board() {
+        let toml = "[machines.next-m6]\nalias = \"M6\"\ncolor = \"Violet\"\n\
+                    [machines.air]\ncolor = \"#A98bfb\"\n[machines.mini]\n\
+                    [machines.vps]\ncolor = \"violet\"\n";
+        let config: Config = toml::from_str(toml).expect("config");
+        let colors = [("air", "#a98bfb"), ("next-m6", "violet"), ("vps", "violet")];
+        let colors = colors.map(|(name, color)| (name.to_string(), color.to_string()));
+        assert_eq!(config.machine_colors(), colors.into());
+        assert_eq!(config.machine("mini").color, None);
+    }
+
+    #[test]
+    fn a_wrong_color_says_which_machine_and_what_it_can_be() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        for wrong in ["", "red", "#fff", "a98bfb"] {
+            let toml =
+                format!("[machines.air]\ncolor = \"sky\"\n[machines.vps]\ncolor = \"{wrong}\"\n");
+            std::fs::write(&path, &toml).expect("write");
+            let error = Config::load_from(&path).expect_err("a wrong colour");
+            let ConfigError::Parse { source, .. } = &error else {
+                panic!("{error}");
+            };
+            let expected = format!(
+                "[machines.vps] color must be one of cyan, sky, blue, violet, lavender, pink, or \
+                 like \"#a98bfb\", not \"{wrong}\""
+            );
+            assert_eq!(source.message(), expected, "{error}");
+        }
+    }
+
+    #[test]
     fn a_wrong_setting_of_a_machine_says_which_one_it_is() {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("config.toml");
@@ -3216,7 +3266,7 @@ mod tests {
             (
                 "[machines.vps]\nasign = false\n".to_string(),
                 "unknown field `asign`, expected one of `priority`, `assign`, \
-                 `hand_over_after_mins`, `max_difficulty`, `alias`"
+                 `hand_over_after_mins`, `max_difficulty`, `alias`, `color`"
                     .to_string(),
             ),
         ] {

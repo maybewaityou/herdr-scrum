@@ -254,8 +254,8 @@ alias = "M6 主机"
   `hub status --json` has `alias` for each machine, `null` when there is none.
 - Commands, `[machines.NAME]` and `[wip_limits.machines]`, `machine` in JSON, the history of an
   item, task briefs and messages between machines keep the real name, and take no alias as
-  input. A machine keeps the colour that its name gives it, and the filter `/` finds items by
-  both the alias and the real name.
+  input. An alias does not change the [colour](#machine-colours) of a machine, and the filter `/`
+  finds items by both the alias and the real name.
 - A change to the alias counts at the next refresh of an open board, without reopening it.
 
 **With several computers, set the aliases only on the main machine.** Each [copy](#share-a-board) of
@@ -264,6 +264,38 @@ with the next copy, and the board there need not be reopened. A joined board nev
 aliases in the `config.toml` of the computer that shows it: those count for the boards of that
 computer itself, and for its `hub status` and notifications. If the main machine has an older
 herdr-scrum whose copies have no aliases, the board shows the real names.
+
+### Machine colours
+
+The board gives each machine [a colour of its own](board.md#cards). You can choose another one:
+
+```toml
+[machines.next-m6]
+alias = "Mac M6"
+color = "violet"      # or "#a98bfb"
+```
+
+- `cyan`, `sky`, `blue`, `violet`, `lavender` and `pink` are the six colours that the board itself
+  gives to machines. They can be read on a dark and on a light background, because each
+  [theme](configuration.md#theme) has its own shade of them. The theme `mono` takes the nearest
+  colour of your terminal, where `lavender` and `pink` are the same.
+- `#rrggbb` is shown exactly as you write it in the dark and the light theme, so see for yourself
+  that it can be read on both if you use both. With `mono`, which only has the colours of the
+  terminal, the machine looks as if nothing were set.
+- Uppercase makes no difference. Anything else is refused, and the message names the machine and
+  says what you can write. There is no `red`, `yellow` or `green`, because these colours stand for
+  states on the board; keep away from them with `#rrggbb` as well.
+- A machine without a `color` looks as it always did, also when you choose one for another machine.
+  Two machines may have the same.
+- The colour is the same wherever the board shows the machine in one: on cards, in the details and
+  the item detail popup, in the list of `M`, and in the preview of a sprint plan.
+- A change counts at the next refresh of an open board, without reopening it.
+
+**With several computers, set the colours only on the main machine.** They come with each copy of a
+board, as the [aliases](#machine-aliases) do, and a change arrives with the next copy. A joined board
+never goes by the colours in the `config.toml` of the computer that shows it, but each computer shows
+a name such as `violet` in its own theme. If the main machine has an older herdr-scrum whose copies
+have no colours, the machines look as if nothing were set.
 
 ### While a machine is offline
 
@@ -346,7 +378,8 @@ boards are shared.
 **What a copy contains.** Everything about this board: its items with their texts and
 history, comments, reports, reviews and sprints, the paths of its repository and
 worktrees, and [how its agents are](#open-a-board-on-another-machine). It also has all [machine
-aliases](#machine-aliases) that are set on this computer. It has nothing of
+aliases](#machine-aliases) and [machine colours](#machine-colours) that are set on this computer. It
+has nothing of
 your other boards, no files of the repository, and none of the tokens with which
 reviewers and finalizers answer. The copy is signed, so that a machine
 notices if somebody has changed it, but it is not encrypted: whoever runs the hub can read
@@ -476,8 +509,9 @@ only the states of the agents on other machines.
 
 **What does not happen there.** The agents, reviews, merges and queues, the end of the sprint,
 notifications, reminders and backups are up to the main machine alone. The only agents there are
-those that [work for it](#have-agents-work-on-another-machine). Keys, language, colours and WIP
-limits are those of the computer that you are looking at.
+those that [work for it](#have-agents-work-on-another-machine). Keys, language, theme and WIP
+limits are those of the computer that you are looking at; the [aliases](#machine-aliases) and
+[colours](#machine-colours) of the machines are those set on the main machine.
 
 **How new it is.** While the board is open, a change on the main machine appears within seconds.
 What you have selected and opened stays as it is. The time in the header is that of the last
@@ -1348,7 +1382,7 @@ starts them without the variables of your shell.
 | The hub cannot be reached, or did not answer in time | Check the network, and whether the hub runs. If your shell uses a [proxy](#behind-a-proxy), check that it runs and reaches the hub. This computer tries again by itself, at least every minute. |
 | The certificate of the hub is not valid | Renew it, or correct the clock of this computer. |
 | The hub does not accept this computer any more | It was revoked. Get a new code and run `hub connect` again. |
-| The hub refuses a request for good, or what answers is not a hub for herdr-scrum | Check the address in the connection code, and whether the hub and herdr-scrum are up to date. If the hub no longer accepts this computer, get a new connection code and run `hub connect` again. This computer stops asking until `hub connect`, `hub status` or an update has helped. |
+| The hub refuses a request for good, or what answers is not a hub for herdr-scrum | Check the address in the connection code, and whether the hub and herdr-scrum are up to date. If the hub no longer accepts this computer, get a new connection code and run `hub connect` again. This computer stops asking; `hub connect` or `hub status` tries again, and an update of herdr-scrum tries once more. If the hub still refuses, it stays stopped until the next update. |
 | herdr-scrum or the hub is too old | Update the one that is named, then run `hub status`. |
 | The clock differs from that of the hub by more than 5 minutes | Have both computers set their time automatically. |
 | A message is not signed with the key of your machines | If the machine that is named was invited by an earlier first machine, revoke it and invite it again. If not, somebody has changed the message in the hub: find out who can get at it. |
@@ -1368,4 +1402,7 @@ starts them without the variables of your shell.
 - When only you can solve it, because the machine was revoked, a version is too old, the hub
   refuses the request for good or what answers is not a hub, this computer stops asking and
   [tells you once](facilitator-and-notifications.md#notifications). It goes on after `hub
-  connect`, `hub status` or an update has helped.
+  connect` or `hub status`; an update of herdr-scrum tries once more, and if the hub still
+  refuses, it stays stopped until the next update. A revoked connection needs a new connection
+  code. When the hub refuses only the [event stream](facilitator-and-notifications.md#live-connection),
+  the live connection tries it again later; that page says more.

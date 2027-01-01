@@ -84,6 +84,7 @@ pub mod shared_boards;
 mod shell;
 mod shown_agents;
 mod shown_aliases;
+mod shown_colors;
 mod shown_queue;
 pub mod skills;
 mod snapshot;
@@ -165,6 +166,7 @@ pub use running_build::RunningBuild;
 pub use running_build::test_support::install as install_plugin;
 pub use scope::{ScopeChange, ScopeSkip, apply_scope_change, scope_change};
 pub use shown_aliases::aliases_in_copy;
+pub use shown_colors::colors_in_copy;
 pub use skills::detect_workflow;
 pub use standup::{
     StandupItem, StandupReport, attach_sprint_goal, build_standup_report, machines_elsewhere,
