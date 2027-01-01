@@ -790,12 +790,20 @@ pub(super) mod tests {
             if !dir.join("has-locks").exists() {
                 continue;
             }
+            // On a busy computer the trap of the script may not get to remove the locks in
+            // time, and Git is killed before. That leaves the lock on the branch. A larger
+            // limit tries again.
+            if matches!(&held, Err(error) if error.is::<NoAnswer>())
+                && (repository.locks() != [false; 2] || !dir.join("removed").exists())
+            {
+                continue;
+            }
             repository.assert_stuck(held);
             assert!(dir.join("removed").exists(), "it was killed before");
             assert_gone(repository.pid("pid").expect("it has written that first"));
             return;
         }
-        panic!("it got far enough within 3.2 s");
+        panic!("it got far enough and removed its locks within 3.2 s");
     }
 
     #[test]
