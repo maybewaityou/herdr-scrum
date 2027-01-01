@@ -585,35 +585,46 @@ pub(super) fn draw_note_form(
         NoteAction::Unblock => (tr("Unblock"), tr("Note")),
     };
     let title = format!("{title} {}", form.item_key);
+    let label = format!("{label}:");
     draw_text_form(
         frame,
         view,
-        Modal::NoteForm,
-        60,
-        &title,
-        &format!("{label}:"),
-        &form.text,
-        asks,
+        TextForm {
+            modal: Modal::NoteForm,
+            width: 60,
+            title: &title,
+            label: &label,
+            text: &form.text,
+            asks,
+        },
         area,
     )
 }
 
-/// A form with nothing but one text. It grows with the text, and once that is
-/// taller than the screen it shows the end, where typing goes on.
-fn draw_text_form(
-    frame: &mut Frame,
-    view: &BoardView,
+/// A form with nothing but one text.
+struct TextForm<'a> {
     modal: Modal,
     width: u16,
-    title: &str,
-    label: &str,
-    text: &str,
+    title: &'a str,
+    label: &'a str,
+    text: &'a str,
     asks: bool,
-    area: Rect,
-) -> bool {
+}
+
+/// A form with nothing but one text. It grows with the text, and once that is
+/// taller than the screen it shows the end, where typing goes on.
+fn draw_text_form(frame: &mut Frame, view: &BoardView, form: TextForm<'_>, area: Rect) -> bool {
     /// Borders and the label.
     const AROUND_THE_TEXT: u16 = 3;
 
+    let TextForm {
+        modal,
+        width,
+        title,
+        label,
+        text,
+        asks,
+    } = form;
     let width = width.min(area.width);
     let inner_width = width.saturating_sub(2);
     let problem = problem_lines(view, modal, inner_width);
@@ -887,12 +898,14 @@ pub(super) fn draw_prompt_form(
     draw_text_form(
         frame,
         view,
-        Modal::PromptForm,
-        70,
-        &title,
-        tr("Message:"),
-        &form.text,
-        asks,
+        TextForm {
+            modal: Modal::PromptForm,
+            width: 70,
+            title: &title,
+            label: tr("Message:"),
+            text: &form.text,
+            asks,
+        },
         area,
     )
 }

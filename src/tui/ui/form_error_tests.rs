@@ -196,7 +196,7 @@ fn a_new_item_form_shows_why_it_was_not_submitted() {
     );
     press(&mut app, &[KeyCode::Enter]);
     assert!(app.view.new_item.is_some(), "the form stays open");
-    assert_reason(&mut app, "new item: title is required", "new item");
+    assert_reason(&app, "new item: title is required", "new item");
     assert_eq!(
         app.view.new_item.as_ref().expect("form").field,
         NewItemField::Title,
@@ -211,7 +211,7 @@ fn a_rename_form_shows_why_it_was_not_submitted() {
     app.view.rename_form.as_mut().expect("form").text.clear();
     press(&mut app, &[KeyCode::Enter]);
     assert!(app.view.rename_form.is_some());
-    assert_reason(&mut app, "rename: name is required", "rename");
+    assert_reason(&app, "rename: name is required", "rename");
 }
 
 #[test]
@@ -228,7 +228,7 @@ fn a_start_form_shows_why_it_was_not_submitted() {
     });
     press(&mut app, &[KeyCode::Enter]);
     assert!(app.view.start_form.is_some());
-    assert_reason(&mut app, "start: agent kind is required", "start");
+    assert_reason(&app, "start: agent kind is required", "start");
     assert_eq!(
         app.view.start_form.as_ref().expect("form").field,
         StartField::Agent
@@ -243,7 +243,7 @@ fn a_link_form_shows_why_it_was_not_submitted() {
     app.view.link_form = Some(form);
     press(&mut app, &[KeyCode::Enter]);
     assert!(app.view.link_form.is_some());
-    assert_reason(&mut app, "link: provide at least one field", "link");
+    assert_reason(&app, "link: provide at least one field", "link");
     assert_eq!(
         app.view.link_form.as_ref().expect("form").field,
         LinkField::Workspace
@@ -263,7 +263,7 @@ fn a_rework_form_shows_why_it_was_not_submitted() {
     app.view.rework_form = Some(form);
     press(&mut app, &[KeyCode::Enter]);
     assert!(app.view.rework_form.is_some());
-    assert_reason(&mut app, "rework: a reason is required", "rework");
+    assert_reason(&app, "rework: a reason is required", "rework");
     assert_eq!(
         app.view.rework_form.as_ref().expect("form").field,
         ReworkField::Reason
@@ -279,11 +279,7 @@ fn a_sprint_form_shows_why_it_was_not_submitted() {
     });
     press(&mut app, &[KeyCode::Enter]);
     assert!(app.view.sprint_form.is_some());
-    assert_reason(
-        &mut app,
-        "start sprint: days must be 1..=31",
-        "start sprint",
-    );
+    assert_reason(&app, "start sprint: days must be 1..=31", "start sprint");
     assert_eq!(
         app.view.sprint_form.as_ref().expect("form").field,
         SprintField::Days
@@ -303,7 +299,7 @@ fn a_sprint_edit_form_shows_why_it_was_not_submitted() {
     app.view.sprint_edit_form = Some(form);
     press(&mut app, &[KeyCode::Enter]);
     assert!(app.view.sprint_edit_form.is_some());
-    assert_reason(&mut app, "edit sprint: days must be 1..=31", "edit sprint");
+    assert_reason(&app, "edit sprint: days must be 1..=31", "edit sprint");
     assert_eq!(
         app.view.sprint_edit_form.as_ref().expect("form").field,
         SprintEditField::Days
@@ -315,7 +311,7 @@ fn a_sprint_edit_form_shows_why_it_was_not_submitted() {
     app.view.sprint_edit_form = Some(form);
     press(&mut app, &[KeyCode::Enter]);
     assert_reason(
-        &mut app,
+        &app,
         "edit sprint: name must not be empty",
         "edit sprint name",
     );
@@ -331,7 +327,7 @@ fn a_prompt_form_shows_why_it_was_not_submitted() {
     app.view.prompt_form = Some(PromptForm::new("S-1".to_string(), String::new()));
     press(&mut app, &[KeyCode::Enter]);
     assert!(app.view.prompt_form.is_some());
-    assert_reason(&mut app, "prompt: a message is required", "prompt");
+    assert_reason(&app, "prompt: a message is required", "prompt");
 }
 
 #[test]
@@ -346,7 +342,7 @@ fn a_note_form_shows_why_it_was_not_submitted() {
     assert!(app.view.note_form.is_some());
     let error = app.view.status.to_string();
     assert!(!error.is_empty() && app.view.status_is_error, "{error}");
-    assert_reason(&mut app, &error, "note");
+    assert_reason(&app, &error, "note");
 }
 
 #[test]
@@ -731,7 +727,7 @@ fn an_editor_that_failed_says_so_inside_the_form_and_takes_it_back() {
         NewItemField::Description
     );
     let error = "your text is in the form, Enter goes on from it: editor exited with signal: 9";
-    assert_reason(&mut app, error, "editor in form");
+    assert_reason(&app, error, "editor in form");
     assert!(
         shown(&app, 60, 8).contains("Description"),
         "the field with the keys is in sight:\n{}",
