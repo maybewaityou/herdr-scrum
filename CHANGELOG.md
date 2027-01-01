@@ -35,6 +35,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `sprint start` and a new sprint from `plan` now refuse an empty or already used sprint
+  name, as `sprint schedule` and `sprint edit` already did. Starting a second sprint with
+  the same name after closing one, or with the default name on the same day, no longer
+  creates two sprints that `--sprint NAME`, the review and retro documents and feedback
+  could not tell apart.
 - The event hook for agent status changes no longer waits while the checks or tests of an item
   run. It ends at once and holds none of Herdr's 32 plugin command slots, so other events are not
   dropped because the limit is reached. The process that ends the checks or test has the board

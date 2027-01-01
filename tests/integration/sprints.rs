@@ -473,3 +473,64 @@ fn cancelled_sprints_return_work_and_stay_out_of_velocity() {
     assert!(velocity.contains("| s1 |"), "{velocity}");
     assert!(!velocity.contains("| s2 |"), "{velocity}");
 }
+
+#[test]
+fn a_sprint_cannot_start_with_an_existing_or_blank_name() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["sprint", "start", "--name", "s1", "--days", "7", "--json"],
+    );
+    scrum_json(&state, &config, &project, &["sprint", "close", "--json"]);
+
+    for name in ["s1", " s1 "] {
+        let duplicate = scrum(
+            &state,
+            &config,
+            &project,
+            &["sprint", "start", "--name", name, "--days", "7"],
+        );
+        assert!(!duplicate.status.success(), "name {name:?} was accepted");
+        let stderr = String::from_utf8_lossy(&duplicate.stderr);
+        assert!(stderr.contains("already exists"), "{name:?}: {stderr}");
+    }
+    let blank = scrum(
+        &state,
+        &config,
+        &project,
+        &["sprint", "start", "--name", "   ", "--days", "7"],
+    );
+    assert!(!blank.status.success(), "a blank name was accepted");
+    let stderr = String::from_utf8_lossy(&blank.stderr);
+    assert!(stderr.contains("must not be empty"), "{stderr}");
+
+    let current = scrum_json(&state, &config, &project, &["sprint", "current", "--json"]);
+    assert!(current["sprint"].is_null(), "{current}");
+
+    // A plan that starts a new sprint follows the same rule and writes nothing.
+    fs::write(
+        project.join("plan.json"),
+        r#"{"items":[{"title":"work"}]}"#,
+    )
+    .expect("plan");
+    let planned = scrum(
+        &state,
+        &config,
+        &project,
+        &["plan", "--from", "plan.json", "--name", "s1"],
+    );
+    assert!(!planned.status.success(), "the plan reused the name s1");
+    let stderr = String::from_utf8_lossy(&planned.stderr);
+    assert!(stderr.contains("already exists"), "{stderr}");
+    let current = scrum_json(&state, &config, &project, &["sprint", "current", "--json"]);
+    assert!(current["sprint"].is_null(), "{current}");
+    let items = scrum_json(&state, &config, &project, &["item", "list", "--json"]);
+    assert!(items.as_array().expect("items").is_empty(), "{items}");
+}
