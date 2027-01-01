@@ -91,6 +91,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - A second tap right after a button that acts at once, the push label of the header or the
   chosen button of the push question, does nothing more instead of scrolling the reason,
   closing the next question or selecting what is behind it.
+- The form for a machine's alias and colour keeps showing why a value was not saved in a low
+  window instead of dropping the reason when there are only a few rows.
 - In a low window, such as a tablet with the on-screen keyboard, the forms scroll their fields:
   the field with the keys is always in sight, the wheel, a touch scroll and the keys scroll the
   others, and the buttons stay visible at the bottom. The sprint planner keeps the line being
