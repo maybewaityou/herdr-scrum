@@ -482,6 +482,30 @@ fn give_up_unreachable(
     Ok(())
 }
 
+/// Leave the items of the Start Queue that wait for another Machine, because the Hub does not
+/// share the board any more, and say so as when the board is not shared with them. Returns
+/// whether any item left the queue.
+pub(in crate::service) fn give_up_not_shared(
+    store: &mut Store,
+    board: &Board,
+    config: &Config,
+) -> Result<bool, StoreError> {
+    let mut left = false;
+    for (key, queued) in machine_choice::start_queue(store, board, config)? {
+        let Some(name) = queued.machine() else {
+            continue;
+        };
+        if store.get_item(board.id, &key)?.is_none() {
+            continue;
+        }
+        let why = Message::new(event_note::NOT_SHARED, [name.to_string()]);
+        if store.fail_queued_start(queued.id, &why.to_string())? {
+            left = true;
+        }
+    }
+    Ok(left)
+}
+
 /// Why the `item` can never get to its Machine called `name`: for its history, and as an error.
 fn why_not_there(
     store: &Store,

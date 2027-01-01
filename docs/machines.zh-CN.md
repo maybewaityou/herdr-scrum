@@ -192,7 +192,7 @@ herdr-scrum boards unshare
 
 有人在看而看板没有变化时,这台电脑大约每两秒确认一次:上一份副本仍是最新的。每块看板只是一次很小的请求,很多看板同时打开着时会隔得更久。
 
-**网络很慢的机器。** 有了更新的副本以后,同步服务把换下来的那份再保留 5 分钟。所以机器可以先取完手上这份,再取最新的,跳过中间的。旧版的同步服务会马上删除换下来的副本。为了照顾网络慢的机器,很大的看板(副本超过 512 KB)的改动这时偶尔要最多一分钟才到达其他机器。更新同步服务以后就不会了。
+**网络很慢的机器。** 有了更新的副本以后,同步服务把换下来的那份再保留 5 分钟。所以机器可以先取完手上这份,再取最新的,跳过中间的。主机发送时也一样:先传完已经开始上传的那一份,只发送同步服务还缺的部分,然后再做更新的那一份。所以看板一直在变时,网络很慢也不会永远传不完一份副本。旧版的同步服务会马上删除换下来的副本。为了照顾网络慢的机器,很大的看板(副本超过 512 KB)的改动这时偶尔要最多一分钟才到达其他机器。更新同步服务以后就不会了。
 
 **没有送到时。** 标题栏显示`已共享，副本没有送到`,`hub status` 说明原因:
 
@@ -202,7 +202,7 @@ herdr-scrum boards unshare
           WARNING 40s ago: the hub did not answer in time; check the network and whether the hub runs
 ```
 
-这台电脑会自己再试,而且只发送副本里还缺的部分。
+这台电脑会自己再试,而且只发送副本里还缺的部分。同步服务上已经没有这块看板时(例如它的数据被清空),启动队列里等着其他机器的工作项会离开队列,轮到你处理。`boards share` 可以重新共享这块看板,其他机器需要重新加入。
 
 **不想再共享时。** `boards unshare` 让同步服务删除它的副本。同步服务没有回答时,看板仍是共享的,命令会说明。[删除看板](commands.zh-CN.md#删除看板)之前要先这样做,否则会被拒绝;运行 `hub disconnect` 之前也要先这样做,因为它只在这台电脑上结束共享,同步服务会一直保留副本,直到你撤销这台机器。
 
@@ -331,7 +331,7 @@ git update-index --no-assume-unchanged config.local
           main on mini: 1 commit behind; the checkout has uncommitted changes: /Users/me/demo has uncommitted changes; commit, stash or undo them on mini
 ```
 
-`hub status --json` 有 `behind`,以及 `not_followed` 里的 `branch`、`code`、`reason` 和 `advice`;分支已经跟上、或者对方是旧版本、没有说明原因时,`not_followed` 是 `null`。这时仍显示原来的提示 main on mini: 1 commit behind; what it lacks has arrived, but the branch stays as it is, and `herdr-scrum hub status` on mini says why,需要到那台机器上查看。看板上按 `M` 出现的列表会显示 `main 没有跟上`,并用看板的语言显示同样的原因和做法。旧版本的主机会忽略这个原因,显示的内容和以前一样。原因只有一行,`--json` 和按 `M` 出现的列表里也一样:换行和它前后的空白变成一个空格,其他空白保持原样,所以原因里的 `git -C` 命令中,含连续两个空格的路径不会被改动。每次尝试都可能不同的临时目录(`tmp_objdir-scrum-*`)只会去掉一次,所以同一个故障只会发给主机一次。
+`hub status --json` 有 `behind`,以及 `not_followed` 里的 `branch`、`code`、`reason` 和 `advice`;分支已经跟上、或者对方是旧版本、没有说明原因时,`not_followed` 是 `null`。机器条目里的 `problem` 说明最近一条关于基础分支的消息为什么没有送出,例如缺少的提交超过 64 MB。这时仍显示原来的提示 main on mini: 1 commit behind; what it lacks has arrived, but the branch stays as it is, and `herdr-scrum hub status` on mini says why,需要到那台机器上查看。看板上按 `M` 出现的列表会显示 `main 没有跟上`,并用看板的语言显示同样的原因和做法。旧版本的主机会忽略这个原因,显示的内容和以前一样。原因只有一行,`--json` 和按 `M` 出现的列表里也一样:换行和它前后的空白变成一个空格,其他空白保持原样,所以原因里的 `git -C` 命令中,含连续两个空格的路径不会被改动。每次尝试都可能不同的临时目录(`tmp_objdir-scrum-*`)只会去掉一次,所以同一个故障只会发给主机一次。
 
 加入看板的机器自己也显示原因:
 
@@ -345,7 +345,7 @@ git update-index --no-assume-unchanged config.local
 
 - 是哪个分支,由主机的设置决定。没有设置 `base_branch` 时,就是主检出当前所在的分支;如果你会在主检出里切换分支,最好设置它。
 - 提交只从主机送往其他机器。你在其他机器的这个分支上做的提交,会留在那里。
-- 一次最多送 64 MB。缺少的提交超过这个大小时,先在那台机器上用 Git 获取,再运行一次 `boards join`,主机就会知道那里现在有什么。
+- 一次最多送 64 MB。缺少的提交超过这个大小时,主机的 `hub status` 会在看板下面提醒;先在那台机器上用 Git 获取,再运行一次 `boards join`,主机就会知道那里现在有什么。
 
 ## 让 Agent 在另一台机器上工作
 
@@ -375,7 +375,7 @@ herdr-scrum item start S-12 S-14        # 各自在所分配的机器上启动
 
 **Agent 开始工作之前。** 工作项留在 Ready,卡片上显示 `▣ mini · 启动中`,详情和 `item show` 说明已经过了多久。这期间不能再启动一次,手动也只能取消它或把它[收回](#收回工作项):`mini` 答复 Agent 已经启动时,它会自己进入 In Progress。两件事都记入历史。
 
-**目前还不行的。** 另一台机器缺少的提交超过 64 MB 时不能这样送去:先更新那里的克隆,再在那里运行一次 `boards join`。
+**目前还不行的。** 另一台机器缺少的提交超过 64 MB 时不能这样送去:主机的 `hub status` 会说明,先更新那里的克隆,再在那里运行一次 `boards join`。
 
 ### 给其他机器的工作项排队
 
@@ -439,7 +439,7 @@ herdr-scrum item start S-20 S-21 --queue --anywhere       # 不管怎样设置,�
   setup = "pnpm install --offline"
   ```
 
-- Agent 用的命令和平时一样。`item show`、`item check`、`item block`、`item unblock` 和 `item move KEY review` 只要是从 Agent 的窗格或它的 worktree 里运行的,操作的就是那台电脑上的工作项。在那里的其他地方,看到的都是副本。
+- Agent 用的命令和平时一样。`item show`、`item check`、`item block`、`item unblock`、`item steps` 和 `item move KEY review` 只要是从 Agent 的窗格或它的 worktree 里运行的,操作的就是那台电脑上的工作项。在那里的其他地方,看到的都是副本,要改动工作项只能到主机上。
 
 ### 在另一台机器上接着做
 
@@ -463,14 +463,14 @@ earlier:   S-12 goes on with the commits and the uncommitted changes on scrum/de
 条件和在主机上启动时一样。另外,那台机器要在线,并且已经加入看板;否则什么都不会发出,命令当场说明。加了 [`--queue`](#给其他机器的工作项排队) 时,只要求它已经加入。发出以后遇到下面的情况,工作项留在 Ready、[轮到你](board.zh-CN.md#轮到你),并[通知你一次](facilitator-and-notifications.zh-CN.md#通知),写明原因:
 
 - `mini` 两分钟内没有取走。这时会撤回,不会过了几小时又突然启动;
-- `mini` 没能启动 Agent:Herdr 会话没有打开;setup 失败,并附上它最后的输出;或者启动被中断,例如电脑关机了。只启动到一半的 Agent 会在那里被关掉;
+- `mini` 没能启动 Agent:Herdr 会话没有打开;setup 失败,并附上它最后的输出;或者启动被中断,例如电脑关机了。只启动到一半的 Agent 会在那里被关掉。这个工作项先前的 Agent 在那里的另一个 Herdr 会话里、而那个会话没有应答时,也不会启动:这时请自己关掉它的窗格;
 - `mini` 的 herdr-scrum 太旧,不认识送去的内容。请在那里更新;
 - 同步服务拒绝接收,或者提交没能送出;
 - `mini` 取走之前,同步服务上的提交已经不在了,它只保留一段时间。
 
 两边都不会自动重试。解决原因以后再启动一次,或者用 `--on` 换一台机器。只有 `mini` 的克隆缺少工作所依赖的提交时,才会自动补发一次。
 
-再次在那里启动同一个工作项时,以新的一次为准。那里先前的 Agent 会被关掉。下一个 Agent 接着[主机上已有的进度](#在另一台机器上接着做)做;主机上没有时,接着那里的 worktree 里已有的内容做。
+再次在那里启动同一个工作项时,以新的一次为准。那里先前的 Agent 会被关掉,在另一个 Herdr 会话里的也一样。下一个 Agent 接着[主机上已有的进度](#在另一台机器上接着做)做;主机上没有时,接着那里的 worktree 里已有的内容做。
 
 ### 没做完的也存在主机上
 
@@ -611,7 +611,7 @@ herdr-scrum item take-back S-12
 
 **结束连接之前。** 还有工作项在另一台机器上时,主机上的 `boards unshare`、`hub revoke` 和 `hub disconnect` 会被拒绝,否则这些工作项会一直等一份不会来的报告。那台机器上的 `boards leave` 和 `hub disconnect` 也一样。命令会列出这些工作项,以及要运行什么。`hub revoke` 只看要移除的那台机器上的工作项。
 
-工作项已经收回,或者在主机上已经 Done 或取消时,另一台机器上的 Agent 也可能还在工作,因为要停下它的时候那里的 Herdr 没有应答,或者已完成工作项的清理还没有运行。`boards leave` 和 `hub disconnect` 会先停下 Agent 并清理,然后才继续。对 Done 或取消的工作项,清理和后台步骤做的一样:移除 worktree、删除分支;只有这台电脑才有的内容会留下,命令会写明它(有未提交改动的 worktree 及其分支,以及有提交没有报告过的分支)。只要有一个 Agent 停不下,或者另一个 `hub clean-up` 还在清理其中一个工作项,命令就会被拒绝,并写明是哪个工作项以及为什么。这时连接、看板和所有工作项都保持不变,但已经停下的 Agent 不会恢复。等 Herdr 能应答或者清理完成后,再运行一次;Herdr 能应答、却关不掉那个 Agent 的面板时,先自己把面板关掉。`boards leave` 只看那一块看板的工作项。
+工作项已经收回,或者在主机上已经 Done 或取消时,另一台机器上的 Agent 也可能还在工作,因为要停下它的时候那里的 Herdr 没有应答,或者已完成工作项的清理还没有运行。`boards leave` 和 `hub disconnect` 会先停下 Agent 并清理,然后才继续。对 Done 或取消的工作项,清理和后台步骤做的一样:移除 worktree、删除分支;只有这台电脑才有的内容会留下,命令会写明它(有未提交改动的 worktree 及其分支,以及有提交没有报告过的分支)。只要有一个 Agent 停不下,或者另一个 `hub clean-up` 还在清理其中一个工作项,命令就会被拒绝,并写明是哪个工作项以及为什么。这时连接、看板和所有工作项都保持不变,但已经停下的 Agent 不会恢复。等 Herdr 能应答或者清理完成后,再运行一次;Herdr 能应答、却关不掉那个 Agent 的面板时,先自己把面板关掉。`boards leave` 只看那一块看板的工作项。这两个命令会先等正在到达的消息处理完,最多十秒;超过时会说明,这时再运行一次。
 
 主机或同步服务永远不会恢复时,没有人能收回工作项。这时在另一台机器上运行 `herdr-scrum hub disconnect --force`:它停下这些工作项的 Agent 并保留它们的分支,也会尽可能清理那里 Done 或取消的工作项。有 Agent 停不下时它也会断开,并逐个提醒可能还在工作的 Agent,写明留下的 worktree 和分支。以后不会再有谁去停下它们,所以要自己关掉它们的面板。
 
@@ -727,6 +727,7 @@ export NO_PROXY="$NO_PROXY,.ts.net"
 | 连不上同步服务,或者它没有及时回答 | 检查网络,以及同步服务是否在运行。你的 shell 使用[代理](#使用代理时)时,检查代理是否在运行、能不能连到同步服务。这台电脑会自己再试,至少每分钟一次。 |
 | 同步服务的证书无效 | 更新证书,或校准这台电脑的时钟。 |
 | 同步服务不再接受这台电脑 | 它已被撤销。取得新的连接码,重新运行 `hub connect`。 |
+| 同步服务直接拒绝了请求,或者回答的不是 herdr-scrum 的同步服务 | 检查连接码里的地址,以及同步服务和 herdr-scrum 是否都是新版本。如果同步服务不再接受这台电脑,取得新的连接码,重新运行 `hub connect`。这台电脑会停止询问,直到 `hub connect`、`hub status` 或更新解决了问题。 |
 | herdr-scrum 或同步服务版本太旧 | 更新提示里说的那一个,再运行 `hub status`。 |
 | 时钟和同步服务相差超过 5 分钟 | 让两台电脑都自动校准时间。 |
 | 一条消息的签名不是用你这些机器的密钥做的 | 如果提示里的机器是由以前的第一台机器邀请的,先撤销它,再重新邀请。如果不是,就是有人在同步服务上改过这条消息:查一下谁能接触到它。 |
@@ -738,4 +739,4 @@ export NO_PROXY="$NO_PROXY,.ts.net"
 | 同步服务不再向这台电脑提供某块看板 | 它不再共享了,或者重新共享过。再运行一次 `boards join`,或者运行 `boards leave`。 |
 
 - 同步服务不响应时,不会耽误看板:后台定时任务先同步看板,再给同步服务 5 秒。[消息](#机器之间的消息)附带的文件再多给大约 20 秒,[共享看板](#共享看板)的副本在两个方向上各自最多一分钟,没有传完的一分钟后继续。如果实时连接这时正在和同步服务通信,定时任务就先等它,最多等 10 秒。
-- 机器被撤销或版本太旧时,只有你能解决,这台电脑就不再询问,并[通知你一次](facilitator-and-notifications.zh-CN.md#通知)。`hub connect`、`hub status` 或更新解决了问题以后,它会继续。
+- 机器被撤销、版本太旧、同步服务直接拒绝请求或者回答的不是同步服务时,只有你能解决,这台电脑就不再询问,并[通知你一次](facilitator-and-notifications.zh-CN.md#通知)。`hub connect`、`hub status` 或更新解决了问题以后,它会继续。

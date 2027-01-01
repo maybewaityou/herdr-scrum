@@ -139,6 +139,12 @@ impl ItemFinalize {
     /// What the human is told when nobody has got to starting the finalizer.
     pub const NOT_STARTED: &str = "starting its Finalizer was interrupted";
 
+    /// Why an item stays in Review that has commits to merge, and no worktree on its branch: the
+    /// item, its branch, its Base Branch and the command that brings the worktree back.
+    pub const NOTHING_TO_MERGE_FROM: &str = "{} is not merged: {} has commits that {} lacks, and \
+                                             no worktree is on that branch to merge them from; \
+                                             bring it back with `{}`, then accept the item again";
+
     pub fn is_pending(&self) -> bool {
         self.state == FinalizeState::Pending
     }
@@ -151,6 +157,11 @@ impl ItemFinalize {
     /// Whether it is the item's turn, and somebody is starting its finalizer.
     pub fn is_starting(&self) -> bool {
         self.is_queued() && self.opened_at.is_some()
+    }
+
+    /// Whether the item is being accepted after its work was merged and its worktree removed.
+    pub fn is_of_merged_branch(&self) -> bool {
+        self.is_open() && self.head_ref.is_some() && self.worktree_path.is_none()
     }
 
     /// Whether the item is still to be merged.

@@ -2,7 +2,7 @@
 
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 69;
+pub const SCHEMA_VERSION: i64 = 70;
 
 pub fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -427,6 +427,17 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
         )?;
         conn.execute_batch(SCHEMA_V69)?;
         conn.pragma_update(None, "user_version", 69)?;
+    }
+
+    if version < 70 {
+        widen_check(
+            conn,
+            "hub",
+            "CHECK(stopped IN ('revoked','protocol'))",
+            "CHECK(stopped IN ('revoked','protocol','unusable'))",
+        )?;
+        add_columns(conn, SCHEMA_V70_COLUMNS)?;
+        conn.pragma_update(None, "user_version", 70)?;
     }
 
     Ok(())
@@ -1950,3 +1961,12 @@ const SCHEMA_V69_COLUMNS: &[(&str, &str, &str)] = &[
 const SCHEMA_V69: &str = "
 CREATE INDEX IF NOT EXISTS idx_finalizer_test_item ON finalizer_test(item_id);
 ";
+
+/// v70 (M21) records what a Hub refused for good, or that what answers there is not a Hub for
+/// herdr-scrum. `stopped` has that reason, and `stopped_reason` says in words what happened and
+/// what the human can do. Retrying such an error changes nothing, so the connection waits until
+/// `hub connect`, `hub status` or an update has helped.
+///
+/// It belongs to the connection of this computer, so it is not backed up or restored, and a copy
+/// for other Machines does not have it.
+const SCHEMA_V70_COLUMNS: &[(&str, &str, &str)] = &[("hub", "stopped_reason", "TEXT")];

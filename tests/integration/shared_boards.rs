@@ -91,7 +91,8 @@ fn the_human_shares_a_board_and_ends_that() {
     let status = mac.ok(&["hub", "status"]);
     let failed = status.lines().last().expect("a line");
     assert!(failed.trim_start().starts_with("WARNING "), "{status}");
-    assert!(failed.ends_with(" ago: the hub refused: the disk is full (BAD_REQUEST)"));
+    assert!(failed.contains(" ago: the hub refused: the disk is full (BAD_REQUEST)"));
+    assert!(failed.contains("check the address in the connection code"));
     assert!(status.contains("    demo  last copy "), "{status}");
     let listed = mac.ok(&["boards"]);
     assert!(

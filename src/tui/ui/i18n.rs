@@ -654,6 +654,9 @@ translations! {
          says more" => {
             "同步服务不认识这里的插件版本；`herdr-scrum hub status` 有详细说明"
         }
+        "the hub cannot be used any more; `herdr-scrum hub status` says what to do" => {
+            "同步服务已经不能用了；`herdr-scrum hub status` 说明该怎么办"
+        }
         "{} has herdr-scrum {} (database version {}), which is newer than {} here ({}); \
          update the plugin on this computer" => {
             "主机 {} 上的插件是 {}（数据库版本 {}），比这里的 {}（{}）新；请更新这台机器上的插件"
@@ -1082,8 +1085,6 @@ translations! {
         "time" => "耗时",
         "estimate {} min · spent {} min" => "估时 {} 分钟 · 实际 {} 分钟",
         "blocked" => "阻塞",
-        // The width of the other fields, which the English misses by one.
-        "  blocked_by  " => "  阻塞         ",
         "by {}" => "由{}提出",
         "by -" => "提出者未知",
         "events" => "历史",
@@ -1927,6 +1928,9 @@ translations! {
         "{}: Definition of Done checks skipped; the board has no repository checkout" => {
             "{}：已跳过完成定义校验；看板没有仓库检出目录"
         }
+        "{}: Definition of Done checks skipped; all commits of its branch are in {} already" => {
+            "{}：已跳过完成定义校验；它的分支的提交都已经在 {} 里"
+        }
         "{} does not meet the Definition of Done:\n  - {}" => {
             "{} 不满足完成定义：\n  - {}"
         }
@@ -2525,6 +2529,11 @@ translations! {
         "{}: the directory of its worktree {} was deleted; the worktree was created again at \
          the same place, and uncommitted changes that were in it are gone" => {
             "{}：它的 worktree 目录 {} 被删除了；已在原位置重新开出 worktree，其中没有提交的改动已经没有了"
+        }
+        "{} is not merged: {} has commits that {} lacks, and no worktree is on that branch to \
+         merge them from; bring it back with `{}`, then accept the item again" => {
+            "{} 还没有合并：{} 有 {} 没有的提交，但没有 worktree 在这个分支上，无法合并；\
+             用这条命令恢复它，再重新接受该工作项：`{}`"
         }
         "{} has no worktree on this machine, so there is nothing to check or to report here" => {
             "{} 在这台机器上没有 worktree，这里没有可以校验或报告的内容"

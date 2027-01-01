@@ -1072,6 +1072,41 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The item detail popup (`Enter`) now has every piece of information of the Details panel: the
+  dependencies, parent and children, due date, estimate and spent time, Sprint Goal, Definition
+  of Ready problems, archive state, operations in progress, and the summaries of the acceptance
+  criteria and the Definition of Done. The panel and the popup take them from one ordered list,
+  so a new field appears in both, and the panel looks as before.
+- If an item was dispatched again to a computer on which `herdr-scrum watch install` had been run
+  in two Herdr sessions, an earlier agent in the first session was not closed, and worked on in the
+  same worktree next to the new one. It is closed in every session in which an agent of the item
+  was started. If such a session does not answer, nothing starts, and the main machine says why.
+- On a computer that has joined a board, `item check`, `item block`, `item unblock`, `item steps`
+  and `item move KEY review` changed an item that was dispatched to it also if they did not come
+  from its agent, although everybody else sees the board of the main machine there. They are
+  refused now unless they come from the pane of the agent or its worktree.
+- When an item was dispatched again to the same computer, `f` and `item focus` could go to the agent
+  of the time before, which was about to be closed, also from the main machine. They say that the
+  agent has not started yet, until the new one is there.
+- If Herdr listed one agent in the pane of a finalizer and another one with its name, it could take
+  until the next sync before the board noticed that the finalizer had stopped.
+- `boards leave` and `hub disconnect` could miss an item that arrived and was finished while they
+  were cleaning up, and leave its agent, its worktree and its branch behind. They keep messages from
+  being handled until they are through, and first wait up to ten seconds for those that are.
+- The live connection and the background timer no longer try again what cannot get better: a
+  refusal of the hub other than a temporary one, a certificate that is not valid, or an answer
+  from something that is not a hub for herdr-scrum. They stop asking and say why and what to do
+  in `hub status`; `hub connect`, `hub status` or an update lets them go on.
+- When the hub no longer has a shared board, as after its data was cleared, the main machine
+  stops trusting the machines it listed before: items in the start queue that wait for another
+  machine leave it, become Your Turn and are announced once.
+- The main machine finishes a copy of a board that it has begun to upload to the hub before it
+  makes a newer one, and sends only the parts that the hub still lacks. A slow connection
+  completes a copy even while the board changes all the time.
+- A base branch whose commits for a machine are larger than the 64 MB that one file on the hub
+  may be is not sent. Instead of a refusal without advice, `hub status` on the main machine
+  says to fetch the commits on that machine with Git and run `boards join` there again.
+- The database moves to schema v70.
 - If `item finalize finish` was interrupted after it had merged an item and removed its worktree,
   accepting the item again moved it to Done, but its branch stayed and the merge was missing in the
   history of the item. Now the branch is deleted and the merge recorded, and the finalizer is told
@@ -1082,6 +1117,16 @@ intends to follow [Semantic Versioning](https://semver.org/).
   branch of the item by then, with the files in it that Git ignores and without a warning. It also
   removed one of another branch in the directory where the worktree of the item had been. Both stay
   now, and a warning names them.
+- An item could get to Done without its merge, with its branch left behind: if `item finalize
+  finish` was killed in the middle of the merge and you accepted the item again, and also if its
+  worktree was gone for another reason or Herdr did not answer. As long as the branch of the item
+  has commits that the Base Branch lacks, it stays in Review now. The refusal and the Done dialog
+  give the command that brings the worktree back. `item move ... done --force` still skips the
+  merge, and items without new commits are accepted as before.
+- If the work of an item is in its Base Branch already and its worktree is gone, accepting it does
+  not ask for the worktree any more when checks of the Definition of Done have not passed on the
+  last commit. It skips them with a warning. The Finalizer of such an item opens its tab in the
+  workspace of the repository, and not in that of another checkout that is on the branch by then.
 - Backups have the burndowns of all sprints and remember which sprint an item has joined or left.
   Until now, `report burndown`, the burndown on the board and the data for a Retrospective were
   empty for every sprint of a restored board, also if it came from the last backup that

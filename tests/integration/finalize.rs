@@ -290,6 +290,33 @@ impl WorktreeItem {
             .to_string()
     }
 
+    /// The human accepts the item while nothing can merge it. Returns the command that the refusal
+    /// gives them to bring its worktree back.
+    fn refused_to_merge(&self) -> String {
+        let before = self.tip("main");
+        let calls = self.herdr_calls();
+        let output = self.run(&["item", "move", "S-1", "done", "--json"]);
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert_eq!(self.status(), "review");
+        assert_eq!(self.tip("main"), before);
+        assert!(self.branch_exists());
+        let calls = self.herdr_calls().split_off(calls.len());
+        assert!(!calls.contains("agent start"), "{calls}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let why = "S-1 is not merged: scrum/demo-project/s-1 has commits that main lacks";
+        assert!(stderr.contains(why), "{stderr}");
+        let command = stderr.split('`').nth(1).expect("a command");
+        command.to_string()
+    }
+
+    /// The human removes the worktree of the item, and Herdr does not list it any more.
+    fn remove_worktree(&self) {
+        let path = self.checkout.to_str().expect("utf-8");
+        git_run(&self.project, &["worktree", "remove", "--force", path]);
+        let listed = self.checkout.with_file_name("worktree_path");
+        fs::remove_file(listed).expect("forget it");
+    }
+
     /// The latest finalize round.
     fn finalize(&self) -> Value {
         let shown = self.json(&["item", "finalize", "show", "S-1", "--json"]);
@@ -584,12 +611,16 @@ struct Interrupted {
 
 impl Interrupted {
     fn with_worktree() -> Self {
-        Self::killed_at("worktree list", true)
+        Self::killed_at(WorktreeItem::in_review(), "worktree list", true)
     }
 
     fn without_worktree() -> Self {
+        Self::without_worktree_of(WorktreeItem::in_review())
+    }
+
+    fn without_worktree_of(item: WorktreeItem) -> Self {
         // Herdr is asked for the workspace of the worktree once that is gone.
-        let interrupted = Self::killed_at("workspace list", false);
+        let interrupted = Self::killed_at(item, "workspace list", false);
         // The real Herdr asks Git, which does not list a removed worktree.
         let listed = interrupted.item.checkout.with_file_name("worktree_path");
         fs::remove_file(listed).expect("forget it");
@@ -597,8 +628,7 @@ impl Interrupted {
     }
 
     /// Killed at this call of `herdr`.
-    fn killed_at(call: &str, has_worktree: bool) -> Self {
-        let item = WorktreeItem::in_review();
+    fn killed_at(item: WorktreeItem, call: &str, has_worktree: bool) -> Self {
         let before = item.tip("main");
         item.accept_and_merge();
         let work = item.tip(WorktreeItem::BRANCH);
@@ -765,11 +795,158 @@ fn an_item_that_is_accepted_again_does_not_take_the_checkout_of_others_for_its_o
     interrupted.cancel();
     let file = interrupted.item.check_out_elsewhere();
     interrupted.accept();
+    // Its tab is where the repository is, and not in their checkout.
+    assert_eq!(interrupted.item.finalize()["workspace_id"], "w1");
+    let calls = interrupted.item.herdr_calls();
+    assert!(!calls.contains("worktree open"), "{calls}");
 
     let output = interrupted.item.finish();
 
     let warnings = interrupted.assert_done(&output);
     interrupted.assert_kept(&file, &warnings);
+}
+
+/// Merging new commits of `main` has made the tip of the branch one that no check has run on. That
+/// does not matter any more once it is in `main`.
+#[test]
+fn a_merged_item_is_accepted_again_without_its_worktree_for_the_checks() {
+    let settings = format!(
+        "{}[dod]\nenforce = \"block\"\nitems = [{{ text = \"tests pass\", check = \"true\" }}]\n",
+        WorktreeItem::CONFIG
+    );
+    let item = WorktreeItem::in_review_with(&settings, |_| {});
+    item.commit_on_main("theirs.txt");
+    let interrupted = Interrupted::without_worktree_of(item);
+
+    interrupted.cancel();
+    let output = interrupted
+        .item
+        .run(&["item", "move", "S-1", "done", "--json"]);
+    assert!(output.status.success(), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let skipped = "S-1: Definition of Done checks skipped; all commits of its branch are in main";
+    assert!(stderr.contains(skipped), "{stderr}");
+    let output = interrupted.item.finish();
+
+    interrupted.assert_clean(&output);
+}
+
+/// It happens on a detached HEAD, so nobody finds the worktree by its branch after that.
+#[test]
+fn an_item_whose_finish_was_killed_in_its_merge_is_not_done_without_it() {
+    let item = WorktreeItem::in_review();
+    item.accept_and_merge();
+    // Git goes as well, as when the tab closes.
+    let hook = item.project.join(".git/hooks/commit-msg");
+    let kill = "#!/bin/sh\nkill -9 $(/bin/ps -o ppid= -p $PPID) $PPID\n";
+    write_script(&hook, kill);
+    let output = item.finish();
+    assert_eq!(output.status.signal(), Some(9), "not killed: {output:?}");
+    fs::remove_file(&hook).expect("remove the hook");
+    item.json(&["item", "finalize", "cancel", "S-1", "--json"]);
+
+    let back = item.refused_to_merge();
+
+    let output = item.shell(&back).output().expect("run the command");
+    assert!(output.status.success(), "{back}: {output:?}");
+    item.accept_and_merge();
+    item.finish();
+    assert_eq!(item.status(), "done");
+    let on_main = git(&item.project, &["show", "main:work.txt"]);
+    assert_eq!(on_main, "change");
+    assert!(!item.worktree_exists());
+    assert!(!item.branch_exists());
+}
+
+#[test]
+fn an_item_without_its_worktree_is_not_done_before_it_is_merged() {
+    let item = WorktreeItem::in_review();
+    item.remove_worktree();
+
+    let back = item.refused_to_merge();
+    let create = "herdr worktree create --cwd ";
+    assert!(back.starts_with(create), "{back}");
+    assert!(back.contains("--branch 'scrum/demo-project/s-1'"), "{back}");
+    // Nor is it when it has lost its link as well.
+    item.json(&["item", "unlink", "S-1", "--json"]);
+    assert_eq!(item.refused_to_merge(), back);
+
+    // The human can still say so.
+    item.json(&["item", "move", "S-1", "done", "--force", "--json"]);
+    assert_eq!(item.status(), "done");
+    assert!(item.branch_exists());
+}
+
+#[test]
+fn an_item_whose_worktree_was_deleted_is_merged_once_it_is_back() {
+    let item = WorktreeItem::in_review();
+    fs::remove_dir_all(&item.checkout).expect("delete the directory");
+
+    let back = item.refused_to_merge();
+
+    let output = item.shell(&back).output().expect("run the command");
+    assert!(output.status.success(), "{back}: {output:?}");
+    item.accept_and_merge();
+    item.finish();
+    assert_eq!(item.status(), "done");
+    assert!(!item.branch_exists());
+}
+
+/// Without an answer of Herdr, its worktree only seems to be gone.
+#[test]
+fn an_item_is_not_done_without_its_merge_while_herdr_does_not_answer() {
+    let item = WorktreeItem::in_review();
+    item.json(&["item", "unlink", "S-1", "--json"]);
+    write_script(&item.herdr, "#!/bin/sh\necho 'no server' >&2\nexit 1\n");
+
+    let output = item.run(&["item", "move", "S-1", "done", "--json"]);
+
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("list herdr worktrees"), "{stderr}");
+    assert_eq!(item.status(), "review");
+}
+
+#[test]
+fn an_item_with_nothing_to_merge_is_done_without_its_worktree() {
+    let item = WorktreeItem::in_review();
+    git_run(&item.checkout, &["reset", "--quiet", "--hard", "main"]);
+    item.remove_worktree();
+    let before = item.tip("main");
+
+    item.json(&["item", "move", "S-1", "done", "--json"]);
+    let output = item.finish();
+
+    assert_eq!(item.status(), "done", "{output:?}");
+    assert_eq!(item.tip("main"), before);
+    assert!(!item.branch_exists());
+
+    let item = WorktreeItem::in_review();
+    item.remove_worktree();
+    git_run(&item.project, &["branch", "-D", WorktreeItem::BRANCH]);
+    item.json(&["item", "unlink", "S-1", "--json"]);
+    item.json(&["item", "move", "S-1", "done", "--json"]);
+    assert_eq!(item.status(), "done");
+}
+
+/// The round knows no branch, so it would not merge one that is there by now.
+#[test]
+fn a_finish_does_not_leave_out_a_branch_that_has_come_back() {
+    let item = WorktreeItem::in_review();
+    let work = item.tip(WorktreeItem::BRANCH);
+    item.remove_worktree();
+    git_run(&item.project, &["branch", "-D", WorktreeItem::BRANCH]);
+    item.json(&["item", "move", "S-1", "done", "--json"]);
+    git_run(&item.project, &["branch", WorktreeItem::BRANCH, &work]);
+
+    let output = item.finish();
+
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert_eq!(item.status(), "review");
+    let finalize = item.finalize();
+    assert_eq!(finalize["state"], "failed");
+    let why = finalize["note"].as_str().expect("a reason");
+    assert!(why.contains("Accept S-1 again"), "{why}");
 }
 
 /// The board follows the user, so it often is where the item is.
