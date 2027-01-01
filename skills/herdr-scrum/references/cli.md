@@ -489,7 +489,8 @@ machine](#start-on-another-machine).
 - `[machines.NAME] alias = "M6 主机"` changes only how the board and notifications show the
   machine; `hub status` writes `NAME (alias)`. Commands, `--machine`, settings keys, `machine`
   in JSON, history and briefs keep `NAME` and accept no alias. When the user names a machine by
-  its alias, use its real `name` in commands.
+  its alias, use its real `name` in commands. Set it on the main machine of a shared board only:
+  the other computers show what is set there, whatever their own `config.toml` says.
 - `machine` is the name or `null`, in `item show --json`, `item list --json` and
   `sprint current --json`. The table of `item list` has the column `MACHINE` only if one of
   the listed items has a machine.
@@ -1764,8 +1765,8 @@ and returns:
 
 - `url`, `machine` (the name of this computer) and `can_invite` (whether it is the first
   machine, which alone can use `invite` and `revoke`).
-- `machines`: `name`, `alias` (what the board shows for the machine, or `null`; only for
-  display, commands and JSON keep `name`), `this_computer`, `platform`, `program_version`,
+- `machines`: `name`, `alias` (what the boards of this computer show for the machine, or `null`;
+  only for display, commands and JSON keep `name`), `this_computer`, `platform`, `program_version`,
   `last_seen_at`, `state` (`online`, `offline`, `never_connected`, or `unknown` while the hub
   does not answer), what [`[machines]`](#machines) in the `config.toml` of this computer says,
   which is `priority`
@@ -1932,7 +1933,8 @@ mini = 2                  # instead of in_progress, on this machine
 priority = 5              # 1 (first) to 5 (last), 3 by default
 max_difficulty = "medium" # the hardest items that it takes: easy | medium | hard; all by default
 assign = false            # this machine gets no new items
-# alias = "VPS 主机"      # only what the board shows; commands still use vps
+# alias = "VPS 主机"      # only what the board shows; commands still use vps. Set it on the
+                          # main machine: joined boards show what is set there
 
 [backup]
 dir = "/path/to/backups"

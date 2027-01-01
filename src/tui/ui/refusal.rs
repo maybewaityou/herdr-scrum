@@ -671,10 +671,9 @@ mod tests {
             shown,
             "M6 主机 gets no new items: `[machines.mini] assign = false` in config.toml"
         );
-        // A joined board keeps the real names.
-        crate::tui::ui::test_support::show_joined(&mut view, "mini");
-        let shown = explain_in(&view, &error, &Keymap::default());
-        assert!(shown.starts_with("mini gets no new items"), "{shown}");
+        // So does a joined board, with the alias from its copy.
+        crate::tui::ui::test_support::show_joined(&mut view, "mac");
+        assert_eq!(explain_in(&view, &error, &Keymap::default()), shown);
     }
 
     #[test]
