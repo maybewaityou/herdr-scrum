@@ -82,6 +82,17 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The form for starting one item no longer disappears in a window of 40 columns or narrower:
+  it keeps the room for its fields, the agent and the button. The form for linking an item is
+  also wide enough for its values there, instead of shrinking to a column of labels.
+- The preview of a description or acceptance text in the new-item form is cut by display
+  columns, so Chinese and emoji end in `…` like English text instead of being cut off by the
+  form without an ellipsis.
+- The header hint that closes an overdue sprint and the line on a card that says how to answer
+  an agent waiting for the human use the keys bound in `[keys]` instead of `X`, `f` and the
+  other default keys, and leave the hint out when the action has no key.
+- The Chinese message for an item that no machine takes says that no machine accepts it,
+  instead of saying that there is no machine to choose.
 - `item edit` with other fields and `--parent` or `--clear-parent` now writes either all of
   them or none. A refused parent, such as the item itself or one that would close a cycle,
   no longer leaves the other changes applied.
