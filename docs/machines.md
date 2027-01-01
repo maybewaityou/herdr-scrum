@@ -266,7 +266,8 @@ aliases in the `config.toml` of the computer that shows it: those count for the 
 computer itself, and for its `hub status` and notifications. If the main machine has an older
 herdr-scrum whose copies have no aliases, the board shows the real names. If `config.toml` there
 cannot be read for a while, the copies keep the aliases and colours that they have and no new copy
-is sent because of it; once it can be read again, a change arrives with the next copy.
+is sent because of it, whether the background timer, the live connection or a command that does a
+Hub step; once it can be read again, a change arrives with the next copy.
 
 ### Machine colours
 

@@ -494,6 +494,9 @@ fn may_try_again(stop: &HubStop, stopped_version: Option<&str>) -> bool {
 ///
 /// Without a connection this does nothing. After an error that only the human can deal with
 /// it stops asking and tells them once; `herdr-scrum hub status` tries again.
+///
+/// If `config` came from [`Config::load`] after `config.toml` could not be read, the step keeps
+/// the aliases, colours and queue that the copies have, as [`check_in_without_settings`] does.
 pub fn check_in(store: &mut Store, config: &Config) -> anyhow::Result<Option<Duration>> {
     check_in_with(store, config, &Handlers)
 }
@@ -511,7 +514,7 @@ pub(super) fn check_in_with(
     config: &Config,
     handler: &dyn Handler,
 ) -> anyhow::Result<Option<Duration>> {
-    check_in_going(store, config, handler, true)
+    check_in_going(store, config, handler, !config.settings_unreadable)
 }
 
 fn check_in_going(
