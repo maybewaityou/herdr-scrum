@@ -375,7 +375,8 @@ Cancelled; an archived blocker no longer counts as open.
 start](working-with-agents.md#items-that-start-by-themselves) waits until they are Done and
 merged. You can still accept such an item;
 [Automatic Acceptance](review-and-merge.md#automatic-acceptance) leaves it to you.
-Self-dependencies, duplicate edges and cycles are rejected. This is separate from the runtime
+Self-dependencies and cycles are rejected; adding a dependency that already exists does
+nothing. This is separate from the runtime
 `Blocked` status: a dependency is a planning relationship, not an agent or human block.
 `item show` reports `blocked_by` and `blocks`; the TUI marks blocked cards with `⛓`, lists
 both directions in the details panel, and refuses the `m` move to In Progress while a

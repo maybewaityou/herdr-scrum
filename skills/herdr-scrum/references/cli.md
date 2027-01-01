@@ -818,8 +818,8 @@ already on the board.
 - `item list --ready` leaves out items with an open blocker.
 - `item show --json` includes
   `"dependencies": {"blocked_by": ["S-1"], "blocks": ["S-7"]}`.
-- Self-dependencies, duplicate edges and cycles are rejected. Adding an edge
-  that already exists is a no-op.
+- Self-dependencies and cycles are rejected. Adding an edge that already exists
+  is a no-op.
 - Events `dependency_added` / `dependency_removed` are recorded on the blocked
   item.
 - Backups include `dependencies` as blocker/blocked item keys; restores remap
