@@ -20,6 +20,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
   remote-tracking branch or a tag, the dispatch is now refused before anything is sent, with a
   message to set `[worktree] base_branch` to the local branch to follow; an item in the Start
   Queue leaves the queue once, with the same reason, and is not tried again.
+- The command in [Updating and going back](docs/updating.md#go-back-to-an-older-version)
+  that puts a backup in place of the database now moves only `scrum.db`, `scrum.db-wal`
+  and `scrum.db-shm`, and the last two only when they exist. A backup renamed to a name
+  that starts with `scrum.db`, such as `scrum.db.bak`, stays where it is and can be used
+  as the backup.
 
 ## [0.5.0] - 2027-01-01
 
