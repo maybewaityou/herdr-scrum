@@ -1,6 +1,7 @@
 use super::*;
 
 use std::process::{Child, Stdio};
+use std::time::Instant;
 
 use rustix::process::{Signal, kill_process};
 
@@ -31,8 +32,12 @@ fn a_process_that_follows() {
 /// How far an attempt has got when it is killed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Moment {
+    /// Git has the locks and has not said so yet.
+    Locking,
     NothingWritten,
     HalfWritten,
+    /// The old `first` is gone, and the new one is not there yet.
+    Replacing,
     /// The files, but not the index.
     FilesWritten,
     AllWritten,
@@ -77,13 +82,17 @@ fn kill_at(machines: &Machines, checkout: &Path, moment: Moment, killed: Killed)
     let test_runs = while_test_runs(machines.dir.path());
     // Git writes the others before this one, and the first of them is not complete. It would wait
     // until the test ends.
+    let first = match moment {
+        Moment::Replacing => "rm first",
+        _ => "printf 'chan' >first",
+    };
     let half = format!(
-        "printf 'chan' >first\necho $$ >'{}'\ntouch '{}'\n\
+        "{first}\necho $$ >'{}'\ntouch '{}'\n\
          while {test_runs}; do sleep 0.05; done\nexit 1",
         machines.file("filter-pid").display(),
         stopped.display(),
     );
-    if moment == Moment::HalfWritten {
+    if matches!(moment, Moment::HalfWritten | Moment::Replacing) {
         filter_until(machines, checkout, &stopped, &half);
     }
     // Everything else stops in the Git that it starts, and that ends with it.
@@ -100,6 +109,10 @@ stop() {{
 is_here() {{ [ -z "$GIT_WORK_TREE" ] && [ "$3" = '{checkout}' ]; }}
 [ ! -e '{stopped}' ] || exec "$git" "$@"
 case "{moment:?}: $* " in
+  "Locking: "*" update-ref "*" --stdin "*)
+    {{ head -n 3; until [ -e '{head_lock}' ]; do {test_runs} || break; sleep 0.01; done; stop; }} |
+      "$git" "$@" >/dev/null
+    exit ;;
   "NothingWritten: "*" read-tree -m -u "*) is_here "$@" && stop ;;
   "FilesWritten: "*" read-tree -m -u "*) is_here "$@" && "$git" "$@" && stop ;;
   "AllWritten: "*" update-ref "*" --stdin "*)
@@ -113,6 +126,7 @@ exec "$git" "$@"
         real = real.trim(),
         stopped = stopped.display(),
         checkout = checkout.display(),
+        head_lock = git_dir(checkout).join("HEAD.lock").display(),
     );
     write_fake(bin.join("git"), script);
 
@@ -130,6 +144,20 @@ exec "$git" "$@"
         assert!(ended.is_none(), "{moment:?}: it did not stop");
         assert!(Instant::now() < deadline, "{moment:?}: it takes too long");
         thread::sleep(Duration::from_millis(10));
+    }
+    if moment == Moment::Replacing {
+        // A filter takes a while, such as that of Git LFS, and the attempt says that it is alive.
+        let record = record_in(&git_dir(checkout));
+        let date = |path: &Path| {
+            path.metadata()
+                .expect("metadata")
+                .modified()
+                .expect("a date")
+        };
+        while date(&record) <= date(checkout) {
+            assert!(Instant::now() < deadline, "{moment:?}: it does not say so");
+            thread::sleep(Duration::from_millis(10));
+        }
     }
     let pid = Pid::from_child(&follow.0);
     match killed {
@@ -221,8 +249,8 @@ fn assert_followed(checkout: &Path, new: &str, name: &str) {
     assert_eq!(left_over(checkout), [] as [String; 0], "{name}");
 }
 
-fn the_next_attempt_follows(killed: Killed) {
-    for (index, moment) in MOMENTS.into_iter().enumerate() {
+fn the_next_attempt_follows(moments: &[Moment], killed: Killed) {
+    for (index, moment) in moments.iter().copied().enumerate() {
         let name = format!("{moment:?} {killed:?}");
         with_enough_time(|limit| {
             let machines = Machines::new();
@@ -232,12 +260,16 @@ fn the_next_attempt_follows(killed: Killed) {
             kill_at(&machines, &checkout, moment, killed);
 
             let left = left_over(&checkout);
-            assert!(left.contains(&"scrum-follow".to_string()), "{name}");
+            let has_record = left.contains(&"scrum-follow".to_string());
+            assert_eq!(has_record, moment != Moment::Locking, "{name}");
             if killed == Killed::WithGit && moment != Moment::BranchMoved {
                 let locks = ["HEAD.lock", "main.lock"].map(str::to_string);
                 assert!(locks.iter().all(|it| left.contains(it)), "{name}: {left:?}");
             }
-            let is_index_locked = !matches!(moment, Moment::AllWritten | Moment::BranchMoved);
+            let is_index_locked = !matches!(
+                moment,
+                Moment::Locking | Moment::AllWritten | Moment::BranchMoved
+            );
             let has_lock = left.contains(&"index.lock".to_string());
             assert_eq!(has_lock, is_index_locked, "{name}");
             let expected = match moment {
@@ -251,7 +283,7 @@ fn the_next_attempt_follows(killed: Killed) {
 
             assert_eq!(outcome, expected, "{name}");
             assert_followed(&checkout, &new, &name);
-            if moment == Moment::HalfWritten {
+            if matches!(moment, Moment::HalfWritten | Moment::Replacing) {
                 // It would have gone on until the test ends.
                 assert_gone(pid_in(&machines.file("filter-pid")).expect("a filter"));
             }
@@ -262,17 +294,139 @@ fn the_next_attempt_follows(killed: Killed) {
 
 #[test]
 fn a_process_that_was_told_to_end_makes_no_difference() {
-    the_next_attempt_follows(Killed::Alone(Signal::TERM));
+    the_next_attempt_follows(&MOMENTS, Killed::Alone(Signal::TERM));
 }
 
 #[test]
 fn a_process_that_was_killed_makes_no_difference() {
-    the_next_attempt_follows(Killed::Alone(Signal::KILL));
+    the_next_attempt_follows(&MOMENTS, Killed::Alone(Signal::KILL));
 }
 
 #[test]
 fn a_computer_that_went_off_makes_no_difference() {
-    the_next_attempt_follows(Killed::WithGit);
+    the_next_attempt_follows(&MOMENTS, Killed::WithGit);
+}
+
+/// Nobody had written down which locks they are.
+#[test]
+fn the_locks_of_an_attempt_that_had_just_got_them_are_removed() {
+    the_next_attempt_follows(&[Moment::Locking], Killed::WithGit);
+}
+
+/// It looks as if the human had deleted it, but the attempt was alive after that.
+#[test]
+fn a_file_that_git_was_replacing_comes_back() {
+    the_next_attempt_follows(&[Moment::Replacing], Killed::WithGit);
+}
+
+/// Git has written the index by then, and nothing else tells how far it had got.
+#[test]
+fn a_file_that_is_gone_in_the_new_commit_comes_back_if_there_is_no_other() {
+    let machines = Machines::new();
+    let here = &machines.here;
+    git(&machines.main_machine, &["rm", "-q", "goes"]);
+    git(&machines.main_machine, &["commit", "-q", "-m", "gone"]);
+    let new = machines.send();
+    kill_at(
+        &machines,
+        here,
+        Moment::FilesWritten,
+        Killed::Alone(Signal::KILL),
+    );
+    assert_eq!(read(here, "goes"), None);
+
+    assert_eq!(machines.follow(), FastForward::Advanced(1));
+
+    assert_eq!(at(here, "HEAD"), new);
+    assert_eq!(status(here), "");
+}
+
+/// Delete one file and empty another one after the interruption. Only what is certainly from Git
+/// is put back.
+fn what_the_human_removes_stays_removed(
+    moment: Moment,
+    killed: Killed,
+    deleted: Option<&str>,
+    emptied: Option<&str>,
+) {
+    with_enough_time(|limit| {
+        let machines = Machines::new();
+        let here = &machines.here;
+        machines.merge_there();
+        kill_at(&machines, here, moment, killed);
+        if let Some(deleted) = deleted {
+            fs::remove_file(here.join(deleted)).expect("remove");
+        }
+        if let Some(emptied) = emptied {
+            fs::write(here.join(emptied), "").expect("write");
+        }
+
+        let outcome = follow_within(&machines, limit)?;
+
+        assert!(
+            deleted.is_none_or(|it| !here.join(it).exists()),
+            "it is back"
+        );
+        assert!(emptied.is_none_or(|it| read(here, it).as_deref() == Some("")));
+        let files: Vec<&str> = [emptied, deleted].into_iter().flatten().collect();
+        let reason = interrupted(here, &machines.first, &files);
+        assert_eq!(outcome, FastForward::Stayed { reason, behind: 2 });
+        // All the others are as they were.
+        let text = status(here);
+        assert_eq!(text.lines().count(), files.len(), "{text}");
+        assert_eq!(at(here, "main"), machines.first);
+        assert!(!record_in(&git_dir(here)).exists());
+        Some(())
+    });
+}
+
+#[test]
+fn what_the_human_removes_before_git_has_written_stays_removed() {
+    let (moment, files) = (Moment::NothingWritten, (Some("goes"), Some("first")));
+    what_the_human_removes_stays_removed(moment, Killed::WithGit, files.0, files.1);
+}
+
+#[test]
+fn what_the_human_deletes_while_git_goes_on_stays_deleted() {
+    let killed = Killed::Alone(Signal::KILL);
+    what_the_human_removes_stays_removed(Moment::HalfWritten, killed, Some("first"), None);
+}
+
+#[test]
+fn what_the_human_empties_after_the_computer_went_off_stays_empty() {
+    let killed = Killed::WithGit;
+    what_the_human_removes_stays_removed(Moment::HalfWritten, killed, None, Some("first"));
+}
+
+#[test]
+fn what_the_human_deletes_when_all_was_written_stays_deleted() {
+    let killed = Killed::Alone(Signal::KILL);
+    what_the_human_removes_stays_removed(Moment::AllWritten, killed, Some("first"), None);
+}
+
+#[test]
+fn a_file_that_the_human_has_deleted_can_be_brought_back() {
+    let machines = Machines::new();
+    let here = &machines.here;
+    let new = machines.merge_there();
+    kill_at(
+        &machines,
+        here,
+        Moment::FilesWritten,
+        Killed::Alone(Signal::KILL),
+    );
+    fs::remove_file(here.join("first")).expect("remove");
+    let FastForward::Stayed { reason, .. } = machines.follow() else {
+        panic!("it has followed");
+    };
+    assert!(reason.to_string().contains("first"), "{reason}");
+
+    git(here, &["checkout", "-q", "--", "first"]);
+
+    assert_eq!(machines.follow(), FastForward::Advanced(2));
+    assert_eq!(at(here, "HEAD"), new);
+    assert_eq!(status(here), "");
+    assert_eq!(left_over(here), [] as [String; 0]);
 }
 
 #[test]
@@ -588,7 +742,7 @@ fn a_record_that_cannot_be_read_changes_no_file_and_is_named() {
         let content = damage(&fs::read(&record).expect("read"));
         // The lock of the index is the same file.
         fs::write(&record, content).expect("write");
-        // Whoever cannot read it does not know about these either.
+        // They have a record of their own, but that waits for a while.
         for lock in ["HEAD.lock", "refs/heads/main.lock"] {
             fs::remove_file(here.join(".git").join(lock)).expect("remove");
         }
@@ -723,6 +877,12 @@ fn a_record_says_the_same_when_it_is_read() {
         (later.writer, later.is_written),
         (Pid::from_raw(4711), true)
     );
+    assert_eq!(later.over, None);
+    let found = b"over, alive until 12 34 finished\0lost a\nb\0over, alive until 56 78\0";
+    let over = Attempt::parse(&[&more[..], found].concat()).expect("a record");
+    // The first one who looks is the only one who can tell.
+    assert_eq!(over.over, Some(((12, 34), true)));
+    assert_eq!(over.lost, HashSet::from(["a\nb".into()]));
     // Its process was killed while it wrote the last entry.
     let torn = Attempt::parse(&more[..content.len() + 9]).expect("a record");
     assert_eq!((torn.writer, torn.is_written), (None, false));

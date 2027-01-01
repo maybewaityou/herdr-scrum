@@ -4,6 +4,7 @@
 //! To look at the files costs next to nothing, and most of the time that is all. Their content
 //! is in the old commit, from where Git writes it once more if it comes to that.
 
+use std::cell::LazyCell;
 use std::collections::{BTreeSet, HashSet};
 use std::ffi::OsStr;
 use std::fs::{self, File, Metadata};
@@ -127,6 +128,26 @@ impl Seen {
     }
 }
 
+/// What is known about an attempt whose process was killed.
+#[derive(Debug)]
+pub(super) struct Interruption<'a> {
+    /// The last moment at which it is known to have been at it.
+    pub alive_at: (i64, i64),
+    /// Whether Git had written all files.
+    pub has_finished: bool,
+    /// What [`OldFiles::lost`] has already said about it: `to_git`.
+    pub lost: &'a HashSet<PathBuf>,
+}
+
+/// The files that are gone or empty after an [`Interruption`].
+#[derive(Debug, Default)]
+pub(super) struct Lost {
+    /// Git has certainly done that.
+    pub to_git: Vec<PathBuf>,
+    /// The human may have done it, after that.
+    pub to_human: HashSet<PathBuf>,
+}
+
 /// How it went to put everything back.
 #[derive(Debug, Default)]
 pub(super) struct PutBack {
@@ -146,7 +167,7 @@ impl PutBack {
 }
 
 /// An old file that is not there any more.
-struct Lost<'a> {
+struct Missing<'a> {
     path: &'a Path,
     /// What Git has written there, if it has got that far.
     instead: Option<Identity>,
@@ -219,6 +240,74 @@ impl<'a> OldFiles<'a> {
         entries
     }
 
+    /// Which files are gone or empty, and who has done that. Git removes all files that the new
+    /// commit has not, and then replaces the others one by one: it removes the old one and
+    /// writes the new one. If it is killed in between, the file is gone or empty, as if the human
+    /// had deleted it.
+    ///
+    /// So this goes by the dates: as long as the attempt was alive, nobody had reason to care
+    /// for the files. If the directory of a file that is gone was changed later, the human may
+    /// have deleted it.
+    pub fn lost(&self, interruption: &Interruption<'_>) -> Lost {
+        let Interruption {
+            alive_at,
+            has_finished,
+            lost: known,
+        } = interruption;
+        // It takes reading some files to tell, and most of the time nothing is gone.
+        // On some disks, `A` is there before Git writes it, if there was an `a`.
+        let was_written = |it: &Place<'_>| {
+            !(it.is_added && it.before != Found::Nothing) && self.is_complete(it.path)
+        };
+        let has_removed_all =
+            LazyCell::new(|| *has_finished || self.places.iter().any(was_written));
+        let mut lost = Lost::default();
+        for Place {
+            path,
+            is_added,
+            before,
+        } in &self.places
+        {
+            let was_there = !is_added && matches!(before, Found::File(_));
+            let new = self.directory.join(WRITTEN).join(path).symlink_metadata();
+            let is_from_git = match find(self.checkout, path) {
+                Some(Found::File(now)) => {
+                    let begins_empty = new.is_ok_and(|new| new.is_file() && new.len() > 0);
+                    if now.size > 0 || !begins_empty {
+                        continue;
+                    }
+                    now.dates[1] <= *alive_at
+                }
+                _ if !was_there => continue,
+                _ => self.directory_date(path) <= *alive_at || new.is_err() && *has_removed_all,
+            };
+            if is_from_git || known.contains(*path) {
+                lost.to_git.push(path.to_path_buf());
+            } else {
+                lost.to_human.insert(path.to_path_buf());
+            }
+        }
+        lost
+    }
+
+    /// When something was last added to the directory of this file or removed from it. If that is
+    /// gone as well, it is the one where it was.
+    fn directory_date(&self, path: &Path) -> (i64, i64) {
+        let directories = path.ancestors().skip(1);
+        let mut found = directories.filter_map(|it| self.checkout.join(it).symlink_metadata().ok());
+        let found = found.find(Metadata::is_dir);
+        found.map_or((i64::MAX, 0), |it| (it.ctime(), it.ctime_nsec()))
+    }
+
+    /// Whether the checkout has the whole file that Git has written there.
+    fn is_complete(&self, path: &Path) -> bool {
+        let written = self.directory.join(WRITTEN).join(path);
+        let [found, expected] = [self.checkout.join(path), written].map(|it| it.symlink_metadata());
+        let has_same_length =
+            matches!((found, expected), (Ok(found), Ok(expected)) if found.len() == expected.len());
+        has_same_length && self.is_as_written(path)
+    }
+
     /// Do not touch these files.
     pub fn leave_alone(&mut self, paths: &HashSet<PathBuf>) {
         self.places.retain(|place| !paths.contains(place.path));
@@ -237,20 +326,8 @@ impl<'a> OldFiles<'a> {
     /// they are in [`WRITTEN`]. What the human has changed in the meantime is not among them.
     pub(super) fn as_written(&self) -> Vec<PathBuf> {
         let paths = self.places.iter().map(|place| place.path);
-        paths
-            .filter(|path| {
-                let written = self.directory.join(WRITTEN).join(path);
-                let same_length = match (
-                    self.checkout.join(path).symlink_metadata(),
-                    written.symlink_metadata(),
-                ) {
-                    (Ok(found), Ok(expected)) => found.len() == expected.len(),
-                    _ => false,
-                };
-                self.is_as_written(path) && same_length
-            })
-            .map(PathBuf::from)
-            .collect()
+        let paths = paths.filter(|path| self.is_complete(path));
+        paths.map(PathBuf::from).collect()
     }
 
     /// Put back what was there, once. A file only changes if it is what Git has written: what
@@ -318,7 +395,7 @@ impl<'a> OldFiles<'a> {
     }
 
     /// The files that have to come back. Those that have no place any more are noted as left.
-    fn lost_files(&self, result: &mut PutBack) -> Vec<Lost<'a>> {
+    fn lost_files(&self, result: &mut PutBack) -> Vec<Missing<'a>> {
         let mut lost = Vec::new();
         // What is at the path of an added file belongs to an old one, if anything does: on some
         // disks `a` and `A` are the same file.
@@ -338,12 +415,12 @@ impl<'a> OldFiles<'a> {
                 Some(Found::File(now)) if self.is_new(path, before, now) => Some(now),
                 Some(Found::File(_)) => continue,
             };
-            lost.push(Lost { path, instead });
+            lost.push(Missing { path, instead });
         }
         lost
     }
 
-    fn put_back_file(&self, lost: &Lost<'_>, old: &Path) -> io::Result<()> {
+    fn put_back_file(&self, lost: &Missing<'_>, old: &Path) -> io::Result<()> {
         let file = self.checkout.join(lost.path);
         let Some(instead) = lost.instead else {
             fs::create_dir_all(file.parent().unwrap_or(self.checkout))?;
@@ -651,6 +728,101 @@ mod tests {
 
             assert_eq!(result.left, NOTHING);
             assert_eq!(read(&trial.checkout.join("a")), "old a");
+        }
+    }
+
+    /// What is gone or empty is only from Git if it was so while the attempt was alive, or if Git
+    /// had certainly got that far.
+    #[test]
+    fn a_file_that_the_human_has_removed_is_told_from_one_that_git_has() {
+        let old = ["deep/a", "b", "grows", "goes", "other/goes"];
+        let new = ["deep/a", "b", "grows", "added"];
+        let changed = ["b", "deep/a", "goes", "grows", "other/goes"].map(PathBuf::from);
+        let added = ["added"].map(PathBuf::from);
+        // What Git did before the last sign of life, what happened after it, and what is then
+        // from Git and from the human.
+        type Case<'a> = (
+            &'a [&'a str],
+            &'a [&'a str],
+            bool,
+            &'a [&'a str],
+            &'a [&'a str],
+        );
+        let cases: [Case<'_>; 8] = [
+            (&[], &[], false, &[], &[]),
+            (&["rm b"], &[], false, &["b"], &[]),
+            (&["empty b"], &["rm deep/a"], false, &["b"], &["deep/a"]),
+            (&[], &["rm b", "empty deep/a"], false, &[], &["b", "deep/a"]),
+            // Something else has changed in the same directory.
+            (&["rm b"], &["write notes"], false, &[], &["b"]),
+            // Git removes what is gone in the new commit before it writes the first file.
+            (
+                &[],
+                &["rm goes", "rm other"],
+                false,
+                &[],
+                &["goes", "other/goes"],
+            ),
+            (
+                &[],
+                &["rm goes", "rm other", "new added", "empty b"],
+                false,
+                &["goes", "other/goes"],
+                &["b"],
+            ),
+            (&[], &["rm goes", "rm b"], true, &["goes"], &["b"]),
+        ];
+        for (before, after, has_finished, to_git, to_human) in cases {
+            let trial = Trial::new(&old, &new);
+            let root = &trial.checkout;
+            // The old one is the beginning of the new one, which says nothing.
+            write(
+                &trial.temporary().join(WRITTEN).join("grows"),
+                "old grows, and more",
+            );
+            let files = OldFiles::look(root, (&changed, &added), trial.temporary());
+            let act = |actions: &[&str]| {
+                for action in actions {
+                    let (what, name) = action.split_once(' ').expect("an action");
+                    let file = root.join(name);
+                    match what {
+                        "rm" if file.is_dir() => fs::remove_dir_all(file).expect("remove"),
+                        "rm" => fs::remove_file(file).expect("remove"),
+                        "empty" => fs::write(file, "").expect("write"),
+                        "new" => write(&file, &format!("new {name}")),
+                        _ => write(&file, "mine"),
+                    }
+                }
+            };
+            act(before);
+            let sign = trial.temporary().join("sign of life");
+            fs::write(&sign, "").expect("write");
+            let sign = sign.metadata().expect("metadata");
+            // The next date of the disk.
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            act(after);
+
+            let known = HashSet::new();
+            let mut interruption = Interruption {
+                alive_at: (sign.mtime(), sign.mtime_nsec()),
+                has_finished,
+                lost: &known,
+            };
+            let lost = files.lost(&interruption);
+
+            let paths = |names: &[&str]| names.iter().map(PathBuf::from).collect::<HashSet<_>>();
+            let name = format!("{before:?}, {after:?}");
+            assert_eq!(
+                lost.to_git.iter().cloned().collect::<HashSet<_>>(),
+                paths(to_git),
+                "{name}"
+            );
+            assert_eq!(lost.to_human, paths(to_human), "{name}");
+
+            // Somebody has found it out before, and was interrupted as well.
+            let known = paths(to_human);
+            interruption.lost = &known;
+            assert_eq!(files.lost(&interruption).to_human, HashSet::new(), "{name}");
         }
     }
 

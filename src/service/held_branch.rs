@@ -83,11 +83,9 @@ pub(super) struct HeldBranch {
 impl HeldBranch {
     /// `update` is `git update-ref --stdin`, and `reference` the full name of the branch. Fails
     /// if that is not at the `old` commit any more, and with [`NoAnswer`] if Git is stuck.
-    pub fn take(update: Command, reference: &str, [old, new]: [&str; 2]) -> anyhow::Result<Self> {
-        Self::take_within(limit(), update, reference, [old, new])
-    }
-
-    fn take_within(
+    ///
+    /// `limit` is how long each answer may take, see [`limit`].
+    pub fn take(
         limit: Duration,
         mut update: Command,
         reference: &str,
@@ -239,8 +237,14 @@ impl HeldBranch {
     /// Git has confirmed `prepare`, so the locks that this update takes are its own. Another
     /// process may hold `HEAD.lock` or the lock of another branch at the same time.
     fn remember_locks(&mut self) {
+        self.held = self.locks_there();
+    }
+
+    /// What is at the places where this update takes its locks. Before Git has confirmed
+    /// `prepare`, it can be that of another process.
+    fn locks_there(&self) -> Vec<Lock> {
         let Some(dirs) = &self.dirs else {
-            return;
+            return Vec::new();
         };
         let mut paths = Vec::new();
         if dirs.reftable {
@@ -254,7 +258,7 @@ impl HeldBranch {
             }
             paths.push(dirs.common.join(format!("{}.lock", self.reference)));
         }
-        self.held = existing_locks(&paths);
+        existing_locks(&paths)
     }
 
     /// The locks that Git has and still holds. Another process could have put a new lock where
@@ -300,9 +304,9 @@ impl Drop for HeldBranch {
                 self.remember_late_locks();
                 // It may be in the middle of removing them, and on a computer that busy not
                 // at it for a while. Only a Git that holds one of these locks has something
-                // to remove.
-                let locks = self.our_locks();
-                let grace = if locks.is_empty() {
+                // to remove. If it has not confirmed that it has them, they can be those of
+                // another process: then it gets the time as well, but nothing is removed below.
+                let grace = if self.locks_there().is_empty() {
                     Duration::ZERO
                 } else {
                     removing(self.limit)
@@ -550,7 +554,7 @@ pub(super) mod tests {
         fn hold_ref(&self, reference: &str) -> anyhow::Result<HeldBranch> {
             let update = command(&self.repo, &["update-ref", "--stdin"]);
             let [old, new] = &self.commits;
-            HeldBranch::take(update, reference, [old, new])
+            HeldBranch::take(super::limit(), update, reference, [old, new])
         }
 
         /// Whether somebody else can move the branch, and with it the HEAD.
@@ -747,6 +751,41 @@ pub(super) mod tests {
             assert_eq!(repository.locks(), [false; 2]);
             assert_eq!(repository.at(), repository.commits[0]);
             assert_gone(pid);
+            return;
+        }
+        panic!("it got far enough within 3.2 s");
+    }
+
+    /// The same for a Git that was given up before it could say that it has the locks. Nobody
+    /// can tell whose they are then, so nobody else would remove them.
+    #[test]
+    fn a_git_that_has_not_confirmed_its_locks_gets_time_to_remove_them_as_well() {
+        // A busy computer may not get as far as the locks within the first limit.
+        for limit in [200, 400, 800, 1600, 3200].map(Duration::from_millis) {
+            let repository = Repository::new();
+            let dir = repository.dir.path();
+            // Longer than the limit after which Git is given up.
+            let takes = limit.as_secs_f32() * 1.5;
+            let script = format!(
+                "#!/bin/sh\ncd '{}'\necho $$ >pid\n\
+                 trap 'sleep {takes}; rm -f repo/.git/HEAD.lock repo/.git/refs/heads/main.lock; \
+                 touch removed; exit 0' TERM\n\
+                 : > repo/.git/refs/heads/main.lock\n\
+                 : > repo/.git/HEAD.lock\n\
+                 touch has-locks\n\
+                 while {test_runs}; do sleep 0.01; done\n",
+                path(dir),
+                test_runs = while_test_runs(dir),
+            );
+            let _git = use_git(dir, &script, limit);
+
+            let held = repository.hold();
+            if !dir.join("has-locks").exists() {
+                continue;
+            }
+            repository.assert_stuck(held);
+            assert!(dir.join("removed").exists(), "it was killed before");
+            assert_gone(repository.pid("pid").expect("it has written that first"));
             return;
         }
         panic!("it got far enough within 3.2 s");
