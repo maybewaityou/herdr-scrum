@@ -401,11 +401,17 @@ pub fn call_back(store: &mut Store, name: &str) -> anyhow::Result<bool> {
 /// Hand over what the human wants to have handed over by `now`, and tell them what became of it.
 /// Returns whether there is something new to send to the Machines, and how soon this has to be
 /// done again.
+///
+/// Without readable settings it waits: when to hand an item over and which agent takes it are
+/// settings.
 pub(super) fn look_after(
     store: &mut Store,
     config: &Config,
     now: Timestamp,
 ) -> anyhow::Result<(bool, Option<Duration>)> {
+    if config.settings_unreadable {
+        return Ok((false, None));
+    }
     let mut taken = Vec::new();
     if let Some(link) = store.hub()? {
         let agent = default_agent_kind(config, None);

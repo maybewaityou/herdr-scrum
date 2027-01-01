@@ -38,7 +38,7 @@ pub fn announce(
     config: &Config,
     undelivered: Undelivered,
 ) -> Vec<Message> {
-    if board.archived_at.is_some() {
+    if board.archived_at.is_some() || config.settings_unreadable {
         return Vec::new();
     }
     let mut warnings = Vec::new();
@@ -314,6 +314,20 @@ mod tests {
             fs::read_to_string(&log).expect("read log"),
             "herdr-scrum · demo|S-1 needs you: blocked · which key?\n"
         );
+    }
+
+    #[test]
+    fn no_notification_is_sent_without_readable_settings() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let log = temp.path().join("calls");
+        let body = format!(
+            "#!/bin/sh\nprintf '%s|%s\\n' \"$1\" \"$2\" >> '{}'\n",
+            log.display()
+        );
+        let (store, board, mut config) = blocked(&body, temp.path());
+        config.settings_unreadable = true;
+        assert!(announce(&store, &board, &config, Undelivered::Drop).is_empty());
+        assert!(!log.exists());
     }
 
     #[test]

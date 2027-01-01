@@ -102,6 +102,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- When `config.toml` cannot be read, the background timer, the live connection, a sync, the board
+  and the agent event hook now pause what depends on the settings instead of using the built-in
+  defaults or the previous ones: dispatching from the Start Queue and choosing a machine, starting
+  queued items on this computer, reporting the Base Branch, Automatic Review, the Merge Queue,
+  timebox auto-close, the Facilitator and notifications. Messages still go out and arrive,
+  Completion Reports that have arrived are still taken in, and the computer stays online; the next
+  sync goes on once the file is corrected. The existing config error notices of the board,
+  `hub status` and `watch status` say that dispatch is paused.
 - The Facilitator's Sprint Review and Retrospective reminders write the sprint
   name as it is in their text and quote it in the commands they show only when
   the shell needs it: `--sprint S1` for an ordinary name, while a name with

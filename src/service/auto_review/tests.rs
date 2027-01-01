@@ -116,6 +116,28 @@ impl Reviewing {
     }
 }
 
+/// Without readable settings Automatic Review waits, and does not stop the round or start
+/// anything from the previous settings.
+#[test]
+fn automatic_review_does_nothing_without_readable_settings() {
+    let mut case = Reviewing::new();
+    case.config.settings_unreadable = true;
+    let agents = case.agents(AgentStatus::Done);
+    let herdr = Herdr::new();
+    let now = case.opened + review_settle_grace() + SignedDuration::from_secs(1);
+    let progress = advance_at(
+        &mut case.store,
+        &herdr,
+        &case.board,
+        &case.config,
+        &agents,
+        now,
+    )
+    .expect("advance");
+    assert!(progress.notices.is_empty(), "{:?}", progress.notices);
+    assert_eq!(case.step(), AutoReviewStep::Reviewing);
+}
+
 /// The test sets the times, so no grace has to pass.
 #[test]
 fn grace_ending_between_the_judgment_and_the_wait_is_looked_at_again_at_once() {

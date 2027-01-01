@@ -315,7 +315,13 @@ fn watch(
         if polls > 0 {
             match Config::try_load() {
                 Ok(fresh) => config = with_flags(&fresh, args),
-                Err(error) => eprintln!("config: {error}; keeping the previous config"),
+                Err(error) => {
+                    config.settings_unreadable = true;
+                    eprintln!(
+                        "config: {error}; keeping the previous config; dispatch, queued starts \
+                         and Base Branch reporting are paused until config.toml is corrected"
+                    );
+                }
             }
         }
         match poll(store, &herdr, &config, target, &mut last_event) {

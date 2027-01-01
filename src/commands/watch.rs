@@ -205,7 +205,12 @@ fn run_once(timer: &BackgroundTimer) -> anyhow::Result<()> {
 }
 
 fn sync_once() -> anyhow::Result<()> {
-    let config = Config::try_load()?;
+    let config = Config::try_load().map_err(|error| {
+        anyhow::anyhow!(
+            "{error}; dispatch, queued starts and Base Branch reporting are paused until \
+             config.toml is corrected"
+        )
+    })?;
     let mut store = Store::open_default().context("open scrum database")?;
     sync_all_once(&mut store, &config)
 }
