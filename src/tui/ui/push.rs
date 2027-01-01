@@ -223,7 +223,9 @@ fn draw_buttons(frame: &mut Frame, view: &BoardView, dialog: &PushDialog, area: 
     let (close, go) = match &dialog.shows {
         PushShows::Plan(_) if dialog.has_choice() => ("[ Cancel ]", Some("[ Push ]")),
         PushShows::Failed { .. } => ("[ Close ]", Some("[ Try again ]")),
-        PushShows::Asking | PushShows::Plan(_) | PushShows::UnderWay(_) => ("[ Close ]", None),
+        PushShows::Asking | PushShows::Plan(_) | PushShows::UnderWay(_) | PushShows::Pushed(_) => {
+            ("[ Close ]", None)
+        }
     };
     let buttons = [(PushField::Close, close)].into_iter();
     let buttons = buttons.chain(go.map(|go| (PushField::Go, go)));

@@ -2002,6 +2002,8 @@ translations! {
         "Asking the remote what it lacks…" => "正在询问远程还缺什么……",
         "Nothing is pushed before you have confirmed it." => "你确认之前不会推送任何内容。",
         "Pushing {} to {} since {}" => "正在将 {}推送到 {}，从 {} 开始",
+        "Pushed {} to {}" => "已将 {}推送到 {}",
+        "Merged meanwhile and not pushed yet: {}" => "期间又合并了 {}，还没有推送",
         "It goes on while you use the board, and also if you close it. The status line says what has come of it." => {
             "推送期间可以照常使用看板，关闭看板也不会中断。结果会显示在状态栏。"
         }

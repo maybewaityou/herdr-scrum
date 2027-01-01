@@ -904,10 +904,14 @@ tap in the same place goes on by a tenth of the way to the next place of the bar
 
 The push goes on in the background while you use the board, and is done to its end if you close the
 board or its pane. The header says `pushing…` meanwhile, and the line above the columns what has come
-of it. After a failure, the header says `push failed`: `>` or a click there shows the whole reason,
-with all that Git and your `pre-push` hook have written. Nothing of it is left out, however long it
-is. It is kept until you close the reason or try again. **Try again** asks the remote again, and you confirm
-what it lacks now. Once you close the reason, the header has the number again.
+of it. If the push window is open when the push ends, it stays and shows the result: how many
+commits were pushed and where, and whether anything merged meanwhile is not pushed yet; if nothing
+is left, it says that the remote has all that is merged. A failure stays there as well and shows the
+whole reason, as if `>` had opened it afterwards. `Esc` or `Enter`, or a click or tap on **Close**,
+closes it. After a failure, the header says `push failed`: `>` or a click there shows the whole
+reason, with all that Git and your `pre-push` hook have written. Nothing of it is left out, however
+long it is. It is kept until you close the reason or try again. **Try again** asks the remote again,
+and you confirm what it lacks now. Once you close the reason, the header has the number again.
 
 Everything above counts here as well, and nobody can be asked for a password while the board is on
 the screen: if Git needs one, [have it kept](#push-password) or use the command.

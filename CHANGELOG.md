@@ -102,6 +102,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- When the push window (`>`) is open while a push ends, it no longer closes: it shows how many
+  commits were pushed and where, and whether anything merged meanwhile is not pushed yet (or that
+  the remote has all that is merged). On failure it shows the same reason that `>` opens from
+  `push failed`. It closes with `Esc` or `Enter`, or with **Close** by click or tap.
 - When `config.toml` cannot be read, the background timer, the live connection, a sync, the board
   and the agent event hook now pause what depends on the settings instead of using the built-in
   defaults or the previous ones: dispatching from the Start Queue and choosing a machine, starting
