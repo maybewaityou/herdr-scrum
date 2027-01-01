@@ -85,6 +85,16 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Archived boards no longer get the Facilitator's reminders or desktop notifications from a
+  background sync. Editing a sprint so that it ends on another day announces the new end again,
+  and the Sprint Review and Retrospective reminders quote a sprint name that has spaces or other
+  shell characters in the commands they show.
+- The sprint planner no longer offers Done or Cancelled unsprinted items for reuse, and a plan
+  that reuses an item that is missing, Done or Cancelled is refused when it arrives instead of
+  when it is accepted. A message typed but not sent when a plan is accepted is kept as a draft,
+  and reopening the planner no longer replaces a newer message with an older draft.
+- The Codex planner remembers its thread after a turn that timed out or failed, so the next turn
+  goes on with the same conversation instead of starting a new one.
 - A Reviewer of an item whose worktree Herdr created without naming its path now gets the
   worktree and its commit in the brief, instead of the main checkout. The same path is named by
   `item start --dry-run` and `item review start --dry-run` when the item already has a worktree.

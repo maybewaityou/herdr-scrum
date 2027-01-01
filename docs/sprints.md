@@ -33,7 +33,9 @@ preview opens with the goal, timebox and work items.
 - `n` / Esc returns to the conversation to refine it
 - `Ctrl+L` clears the whole conversation and starts a fresh headless session
 - Esc closes the planner but keeps the conversation; `G` reopens it. A message
-  that you have not sent yet is discarded, so Esc [asks first](board.md#esc-in-a-form)
+  that you have not sent yet is discarded, so Esc [asks first](board.md#esc-in-a-form).
+  Accepting a plan closes the planner too; a message that you have not sent yet is kept as a
+  draft for the next time it opens.
 
 The planner refuses to generate while a sprint is already active; close it
 with `X` first. It does not start Herdr agents: each turn runs the selected
@@ -41,7 +43,9 @@ headless planner with the conversation, the board metadata, the unsprinted
 backlog, and (when installed) the text of the adopted workflow skill, with
 write-capable tools disabled. When the plan sets an item's `existing_key`,
 accepting the preview moves that backlog item into the new sprint instead of
-creating a duplicate. The preview also shows any [warning](machines.md#which-machines-get-new-items)
+creating a duplicate. Only open, unsprinted items are offered for reuse, and a
+plan that reuses an item that is missing or is Done or Cancelled is refused when
+the plan arrives. The preview also shows any [warning](machines.md#which-machines-get-new-items)
 that the plan would give, such as a reused item that becomes too hard for its
 machine, and it stays in the status after you accept.
 
