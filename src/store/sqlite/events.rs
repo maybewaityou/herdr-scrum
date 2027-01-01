@@ -26,7 +26,9 @@ fn map_event(row: &Row<'_>) -> rusqlite::Result<ItemEvent> {
         Some(EventKind::ReworkRequested | EventKind::AutoReworkRequested) => payload
             .as_deref()
             .and_then(|payload| serde_json::from_str::<ReworkDetail>(payload).ok())
-            .filter(|detail| detail.kind.is_some() || detail.agent_kind.is_some()),
+            .filter(|detail| {
+                detail.kind.is_some() || detail.agent_kind.is_some() || detail.commit.is_some()
+            }),
         _ => None,
     };
     let by_human: bool = row.get("by_human")?;

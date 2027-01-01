@@ -43,6 +43,7 @@
 | `[machines.<name>]` `priority`、`assign`、`max_difficulty` | 哪些机器接新的工作项,哪台优先,最难接受哪一档 | [哪些机器接新的工作项](machines.zh-CN.md#哪些机器接新的工作项) |
 | `[machines.<name>]` `hand_over_after_mins` | 一台机器离线多少分钟以后,由其他机器接着做它的工作项;不写就从不转交 | [机器离线太久时](machines.zh-CN.md#机器离线太久时) |
 | `[machines.<name>]` `alias` | 看板上显示这台机器用的别名,1 到 20 个显示列;只用于显示,在主机上设一次,每台电脑都生效 | [机器别名](machines.zh-CN.md#机器别名) |
+| `[machines.<name>]` `color` | 这台机器在看板上的颜色:`cyan`、`sky`、`blue`、`violet`、`lavender`、`pink` 或 `#rrggbb`(默认由看板分配);在主机上设一次,每台电脑都生效 | [机器颜色](machines.zh-CN.md#机器颜色) |
 | `[facilitator]` `enabled`、`standup_at`、`approval_after_mins`、`impediment_after_hours`、`aging_after_hours` | 提醒与障碍升级 | [Facilitator](facilitator-and-notifications.zh-CN.md#facilitator推动者) |
 | `[notifications]` `enabled`、`command` | 桌面通知 | [通知](facilitator-and-notifications.zh-CN.md#通知) |
 | `[backup]` `dir`、`interval_hours`、`keep` | 自动备份 | [备份与恢复](commands.zh-CN.md#备份与恢复) |

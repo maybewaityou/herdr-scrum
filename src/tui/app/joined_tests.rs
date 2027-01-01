@@ -7,6 +7,9 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyModifiers};
 use jiff::{SignedDuration, Timestamp};
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
+use ratatui::style::Color;
 
 use super::targets::Target;
 use super::test_support::*;
@@ -527,6 +530,70 @@ fn the_board_of_another_machine_has_the_aliases_from_there_and_none_from_here() 
     );
     app.reload();
     assert_eq!(app.view.display_name("mini"), "Mine");
+}
+
+/// Settings in which these Machines have these colours.
+fn with_colors(colors: &[(&str, &str)]) -> Config {
+    let mut config = Config::default();
+    for (name, color) in colors {
+        let machine = config.machines.entry(name.to_string()).or_default();
+        machine.color = Some(color.to_string());
+    }
+    config
+}
+
+/// The colour in which the board has `text` on the screen.
+fn color_on_screen(app: &App, text: &str) -> Color {
+    let mut terminal = Terminal::new(TestBackend::new(200, 50)).expect("terminal");
+    let frame = terminal.draw(|frame| ui::draw(frame, &app.view));
+    let buffer = frame.expect("draw").buffer;
+    let found = buffer.content.iter().enumerate().find(|(start, _)| {
+        let cells = buffer.content[*start..].iter().map(|cell| cell.symbol());
+        cells.take(text.chars().count()).collect::<String>() == text
+    });
+    found.unwrap_or_else(|| panic!("no {text:?}")).1.fg
+}
+
+/// As with the aliases.
+#[test]
+fn the_board_of_another_machine_has_the_colors_from_there_and_none_from_here() {
+    let mut both = Joining::new();
+    let new = NewItem {
+        machine: Some("mini".to_string()),
+        ..sample_new_item("work")
+    };
+    let item = both.mac.store.create_item(both.demo.id, &new, None);
+    let key = item.expect("an item").key;
+    both.mac
+        .store
+        .move_item(both.demo.id, &key, Status::Ready)
+        .expect("ready");
+    both.check_in();
+    let here = with_colors(&[("mac", "#010203"), ("mini", "#040506")]);
+    let mut app = open_here(&both, here);
+    let usual = color_on_screen(&app, "▣ mini");
+    assert_ne!(usual, Color::Rgb(4, 5, 6), "not the one from here");
+
+    // The window stays open while it is chosen there, and changed, and taken back.
+    for (chosen, shown) in [
+        (&[("mini", "#123456")][..], Color::Rgb(0x12, 0x34, 0x56)),
+        (&[("mini", "#654321")], Color::Rgb(0x65, 0x43, 0x21)),
+        (&[("mac", "#654321")], usual),
+        (&[], usual),
+    ] {
+        let there = with_colors(chosen);
+        both.check_in_with(&there);
+        assert!(app.reload_if_changed(), "{chosen:?}");
+        assert_eq!(color_on_screen(&app, "▣ mini"), shown, "{chosen:?}");
+        both.check_in_with(&there);
+        assert!(!app.reload_if_changed(), "no copy without a change");
+    }
+
+    // What the settings here would refuse, an older or a wrong program there may send.
+    both.check_in_with(&with_colors(&[("mini", "red")]));
+    assert!(app.reload_if_changed());
+    assert_eq!(color_on_screen(&app, "▣ mini"), usual);
+    assert_eq!(app.view.machine_colors, [].into());
 }
 
 #[test]
