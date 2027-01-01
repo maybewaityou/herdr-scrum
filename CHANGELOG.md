@@ -91,8 +91,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - If an item is moved out of Ready or Review while its agent is still starting, the agent no
   longer receives its brief; the launch is checked again before the brief is sent.
 - A handed-over item that waits for the last work of another machine keeps its first place in
-  the Start Queue while that work is on its way, and the queue counts it in the number of items
-  ahead.
+  the Start Queue while that work is on its way, also when an item is queued after it: that item
+  waits for room instead of starting in its place, here or at the machine that the queue chose
+  for the handed-over item. The wait and the kept place end with the time limit for the last
+  work, as before, and the queue counts the item in the number of items ahead.
 - A Reviewer stays with the worktree of an item whose branch is there, also after the board's
   `workspace_mode` was changed from `worktree` to `shared`.
 - The Start Queue of a joined machine now shows an item whose machine was sent away as waiting

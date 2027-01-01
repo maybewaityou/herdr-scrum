@@ -412,14 +412,12 @@ fn queue_in_tx(
     let mut at_work = at_work_here(tx, board_id)?;
     for (_, queued) in chosen_queue(tx, board_id, rules, false)? {
         // Those for other Machines need no room here, and leave the queue when they are
-        // dispatched.
+        // dispatched. One that waits for its last work keeps its place here meanwhile, but
+        // it is not started yet.
         let has_room = request.limit.is_none_or(|limit| at_work < limit);
-        let is_for_here = match queued.choice {
-            Some(_) => here.is_some() && queued.next_machine() == here.as_deref(),
-            None => queued.destination.is_none() && queued.waits_for_room(),
-        };
-        let is_turn = has_room && is_for_here;
-        at_work += u32::from(is_turn);
+        let holds_place = queued.holds_place_here(here.as_deref());
+        let is_turn = has_room && holds_place && !queued.awaits_work();
+        at_work += u32::from(has_room && holds_place);
         if !items.iter().any(|item| item.id == queued.item_id) {
             continue;
         }
