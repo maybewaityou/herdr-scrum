@@ -359,6 +359,7 @@ pub(super) fn report_incoming(
         }
         None => {
             auto_review::forget_not_prepared(store, &after)?;
+            store.review_is_due(after.id)?;
             request_auto_review(store, board, config, &after, &mut outcome);
             store.settle_incoming(after.id, report.message)?;
         }

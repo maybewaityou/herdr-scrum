@@ -201,6 +201,7 @@ mod tests {
         "auto_review",
         "item_finalize",
         "merge_ahead",
+        "item.review_due",
         // What the board has to do with other Machines. See also v43 of the schema.
         "item.branch",
         "shared_board",
