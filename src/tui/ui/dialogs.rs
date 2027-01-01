@@ -124,22 +124,24 @@ pub(super) fn draw_done_modal(
     } = evidence;
     let width = area.width.saturating_sub(4).min(72);
     let inner_width = usize::from(width.saturating_sub(2)).max(1);
-    let mut lines = vec![
-        Line::from(fill("Accept {} as Done?", &[key])),
-        Line::from(tr(if *agent_approved {
-            "Agent review approved; verify the acceptance criteria."
-        } else {
-            match completion {
-                Some(Completion::Reported { .. }) => {
-                    "Agent reported completion; verify the acceptance criteria."
-                }
-                Some(Completion::Missing) => {
-                    "The agent stopped without a report; verify the acceptance criteria."
-                }
-                None => "Verify the acceptance criteria.",
+    let mut lines = vec![Line::from(fill("Accept {} as Done?", &[key]))];
+    // Why it cannot be accepted as it is stays at the top, where every window shows it.
+    if let (None, Some(why)) = (open_checks, obstacle) {
+        lines.push(Line::styled(*why, Style::default().fg(red())));
+    }
+    lines.push(Line::from(tr(if *agent_approved {
+        "Agent review approved; verify the acceptance criteria."
+    } else {
+        match completion {
+            Some(Completion::Reported { .. }) => {
+                "Agent reported completion; verify the acceptance criteria."
             }
-        })),
-    ];
+            Some(Completion::Missing) => {
+                "The agent stopped without a report; verify the acceptance criteria."
+            }
+            None => "Verify the acceptance criteria.",
+        }
+    })));
     if !acceptance.is_empty() {
         let mut heading = tr("Acceptance criteria").to_string();
         if acceptance.is_judged() {
@@ -176,11 +178,6 @@ pub(super) fn draw_done_modal(
             lines.extend(hint.map(|(hint, color)| Line::styled(hint, Style::default().fg(color))));
         }
     }
-    if let (None, Some(why)) = (open_checks, obstacle) {
-        lines.push(Line::from(""));
-        lines.push(Line::styled(*why, Style::default().fg(yellow())));
-    }
-
     let lines = wrapped(lines, inner_width);
     let height = u16::try_from(lines.len() + 2).unwrap_or(u16::MAX);
     let height = height.min(area.height);

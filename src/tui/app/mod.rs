@@ -97,7 +97,7 @@ pub use self::forms::{
 // Only the UI tests name these directly.
 pub use self::away::AwayDialog;
 #[cfg(test)]
-pub use self::forms::{PlannedOutcome, PlannedStart, SprintChoice};
+pub use self::forms::{PlannedOutcome, PlannedStart, SprintChoice, TextTarget};
 pub use self::keymap::{KeyAction, Keymap};
 pub use self::machine_form::{MachineField, MachineForm};
 #[cfg(test)]

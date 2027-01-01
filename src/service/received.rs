@@ -17,6 +17,7 @@ use super::PreparationStep;
 use super::bundle::{self, Bundle, BundleError, Destination};
 use super::earlier_work::EarlierWork;
 use super::finalize::{branch_is_merged, rev_parse};
+use super::herdr_runs::recognize_link;
 use super::incoming::move_branch;
 use super::joined_boards::{get_newest, open_copy};
 use super::leftovers::Leftovers;
@@ -381,7 +382,13 @@ fn start(
 /// The steps belong to the Herdr session in which `watch install` was run last, and an earlier
 /// agent can be in another one. It would go on in the same worktree, so the sessions in which one
 /// was started are asked as well. If one that runs does not answer, that is an error.
-fn stop_agents(store: &Store, herdr: &Herdr, board: &Board, item: &Item) -> anyhow::Result<bool> {
+fn stop_agents(
+    store: &mut Store,
+    herdr: &Herdr,
+    board: &Board,
+    item: &Item,
+) -> anyhow::Result<bool> {
+    let item = &recognize_link(store, herdr, item)?;
     let is_linked = item.linked_to().is_some();
     let linked_to = store.other_session_of_item(item.id)?.filter(|_| is_linked);
     let is_linked_here = is_linked && linked_to.is_none();
@@ -392,6 +399,7 @@ fn stop_agents(store: &Store, herdr: &Herdr, board: &Board, item: &Item) -> anyh
     others.extend(linked_to.clone().filter(|socket| !others.contains(socket)));
     for socket in others {
         let there = Herdr::in_session(&socket);
+        let item = &recognize_link(store, &there, item)?;
         let is_linked_there = linked_to.as_ref() == Some(&socket);
         let closed = match there.agents() {
             Ok(list) => close_agents(store, &there, board, item, &list.agents, is_linked_there),
@@ -879,8 +887,8 @@ esac
             close.map(str::to_string).collect()
         }
 
-        fn stop_agents(&self) -> anyhow::Result<bool> {
-            let Clones { store, board, .. } = &self.clones;
+        fn stop_agents(&mut self) -> anyhow::Result<bool> {
+            let Clones { store, board, .. } = &mut self.clones;
             stop_agents(store, &Herdr::new(), board, &self.item)
         }
     }
@@ -920,11 +928,11 @@ esac
     #[test]
     fn an_earlier_agent_in_another_herdr_session_is_closed_as_well() {
         for is_linked in [true, false] {
-            let again = Again::new(is_linked);
+            let mut again = Again::new(is_linked);
             assert_eq!(again.stop_agents().expect("stop"), is_linked);
             assert_eq!(again.closed(), ["old pane close w1:p1"], "{is_linked}");
 
-            let again = Again::new(is_linked);
+            let mut again = Again::new(is_linked);
             again.session_is("old", "ended");
             assert_eq!(again.stop_agents().expect("it has ended"), is_linked);
             assert_eq!(again.closed(), [""; 0], "{is_linked}");
