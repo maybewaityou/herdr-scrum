@@ -198,7 +198,8 @@ when it does not run.
   Between two attempts it waits for a second at first, and for up to a minute later on.
 - If the hub refuses only the event stream for good, while the rest still answers, the live
   connection goes on with the other requests. It tries the stream again after a minute, then with
-  pauses that double up to an hour, and connects by itself once the stream answers again.
+  pauses that double up to an hour, and connects by itself once the stream answers again. When
+  `hub status` finds the hub answering, it tries the stream again at once.
 - When the hub refuses another request for good, such as another 4xx than a temporary one, or
   what answers is not a hub for herdr-scrum, it stops asking and says why and what to do in
   `hub status`. It goes on after `hub connect` or `hub status`; an update of herdr-scrum tries
