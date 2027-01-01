@@ -1174,7 +1174,7 @@ in one SQLite transaction.
 | `boards leave [SLUG] [--json]` | End that, and delete the copy here; only when the user asks |
 | `boards delete <SLUG\|ID> [--yes] [--with-backups] [--json]` | Delete a board and all its data, after a last backup if `[backup] dir` is set; only when the user asks |
 | `doctor` | Print Herdr/plugin diagnostics, with the versions of Herdr and Git (read-only); the first line is that of `--version` |
-| `--version` | Version and commit of this build, such as `herdr-scrum 0.4.0 (6f2e672)`; only the number without Git information, `(debug)` for a debug build |
+| `--version` | Version and commit of this build, such as `herdr-scrum 0.5.0 (6f2e672)`; only the number without Git information, `(debug)` for a debug build |
 | `board [--overlay]` | **Interactive TUI**; agents must not run it. `--overlay` shows it in its one Herdr pane, which it moves to the pane with the focus |
 | `startup` | Herdr startup hook; agents must not run it |
 | `agent-event` | Herdr event hook for agent status changes; agents must not run it |

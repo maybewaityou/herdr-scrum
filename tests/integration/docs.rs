@@ -4,7 +4,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
+
+use crate::common::start;
 
 /// How a document that is also read outside of the repository, such as the Agent Skill,
 /// links to a file in it.
@@ -347,4 +350,100 @@ fn the_readme_and_the_guide_for_agents_name_every_page() {
             "AGENTS.md lacks {name}"
         );
     }
+}
+
+/// The command of `docs/updating.md` that puts a backup in place of the database. A reader
+/// gets the same one in both languages.
+fn command_for_going_back() -> String {
+    let [english, chinese] = ["updating.md", "updating.zh-CN.md"].map(|page| {
+        let text = fs::read_to_string(repository().join("docs").join(page)).expect(page);
+        let command = text
+            .split("```")
+            .filter_map(|block| block.strip_prefix("bash\n"))
+            .find(|block| block.contains("mv scrum.db*"));
+        command.expect(page).to_string()
+    });
+    assert_eq!(english, chinese);
+    english
+}
+
+/// What the files of the database in `directory` hold, in the order of their names.
+fn database(directory: &Path) -> Vec<String> {
+    ["scrum.db", "scrum.db-shm", "scrum.db-wal"]
+        .iter()
+        .filter_map(|name| fs::read_to_string(directory.join(name)).ok())
+        .collect()
+}
+
+/// What was changed since the upgrade is only in the upgraded database.
+#[test]
+fn going_back_to_an_older_version_never_loses_the_upgraded_database() {
+    let command = command_for_going_back();
+    let home = tempfile::tempdir().expect("tempdir");
+    let state = home
+        .path()
+        .join(".local/state/herdr/plugins/maybewaityou.scrum");
+    let failing = home.path().join("failing");
+    for directory in [&state, &failing] {
+        fs::create_dir_all(directory).expect("directory");
+    }
+    let fails = home.path().join("fails");
+    fs::write(&fails, "#!/bin/sh\nexit 1\n").expect("a program that fails");
+    fs::set_permissions(&fails, fs::Permissions::from_mode(0o755)).expect("executable");
+
+    let path = format!("{}:{}", failing.display(), std::env::var("PATH").unwrap());
+    let succeeds = || {
+        start("/bin/bash")
+            .args(["-c", &command])
+            .env("HOME", home.path())
+            .env("PATH", &path)
+            .output()
+            .expect("run the command")
+            .status
+            .success()
+    };
+    let upgrade = |content: &str| {
+        for name in ["scrum.db", "scrum.db-shm", "scrum.db-wal"] {
+            fs::write(state.join(name), format!("{content} {name}")).expect(name);
+        }
+        database(&state)
+    };
+    let kept = || -> BTreeSet<Vec<String>> {
+        fs::read_dir(&state)
+            .expect("state")
+            .map(|entry| entry.expect("entry").path())
+            .filter(|path| path.is_dir())
+            .map(|directory| database(&directory))
+            .filter(|files| !files.is_empty())
+            .collect()
+    };
+
+    let first = upgrade("first");
+    assert!(!succeeds(), "without the backup");
+    assert_eq!(database(&state), first, "without the backup");
+
+    let (_, rest) = command.split_once("backup=").expect("the name");
+    let backup = rest.split_whitespace().next().unwrap();
+    fs::write(state.join(backup), "backup").expect("backup");
+    for program in ["ls", "mktemp", "mv"] {
+        symlink(&fails, failing.join(program)).expect(program);
+        assert!(!succeeds(), "{program} fails");
+        assert_eq!(database(&state), first, "{program} fails");
+        fs::remove_file(failing.join(program)).expect(program);
+    }
+
+    // Somebody has gone back before, with what this page said then.
+    let earlier = state.join("upgraded");
+    fs::create_dir(&earlier).expect("upgraded");
+    fs::write(earlier.join("scrum.db"), "earlier").expect("earlier");
+    let earlier = vec!["earlier".to_string()];
+
+    assert!(succeeds());
+    assert_eq!(database(&state), ["backup"]);
+    assert_eq!(kept(), [earlier.clone(), first.clone()].into());
+
+    let second = upgrade("second");
+    assert!(succeeds(), "once more");
+    assert_eq!(database(&state), ["backup"]);
+    assert_eq!(kept(), [earlier, first, second].into());
 }
