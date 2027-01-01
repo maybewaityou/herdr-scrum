@@ -262,7 +262,7 @@ pub fn tab(home: &Home, command: &str) -> Command {
         .current_dir(home.path("demo"))
         .env_clear()
         .env("HOME", home.temp.path())
-        .env("FAKE_HERDR_TEST_PID", std::process::id().to_string())
+        .env("HERDR_SCRUM_TEST_PID", std::process::id().to_string())
         .env("HERDR_SOCKET_PATH", "/sessions/work/herdr.sock")
         .env(
             "PATH",
