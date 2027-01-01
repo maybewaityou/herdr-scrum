@@ -11,7 +11,9 @@ use super::forms::{
     StartMode,
 };
 use super::view::PromptPreview;
-use super::{App, BoardView, KeyAction, Keymap, SpawnKind, StartResult, WorkerUpdate};
+use super::{
+    App, BoardView, FormField, KeyAction, Keymap, Modal, SpawnKind, StartResult, WorkerUpdate,
+};
 use crate::domain::{EventKind, Item, Message, QueuedStart, Status, short_commit};
 use crate::herdr::Herdr;
 use crate::service::quota;
@@ -250,7 +252,11 @@ impl App {
             return false;
         };
         let label = ui::tr(kind.label());
-        self.view.error(status_text!("{}: {}…", key, label));
+        let error = status_text!("{}: {}…", key, label);
+        match self.view.active_modal() {
+            Some(modal) if modal.is_form() => self.form_failed(modal, error, None),
+            _ => self.view.error(error),
+        }
         true
     }
 
@@ -500,6 +506,7 @@ impl App {
             mode: StartMode::Start,
             plan: planned(starts),
         });
+        self.view.clear_form_problem(Modal::StartForm);
     }
 
     /// Say how to take items out of the Start Queue that are all in it already: whoever
@@ -623,6 +630,7 @@ impl App {
             mode: StartMode::Review,
             plan: Vec::new(),
         });
+        self.view.clear_form_problem(Modal::StartForm);
     }
 
     pub(super) fn open_agent_dropdown(&mut self) {
@@ -645,6 +653,7 @@ impl App {
         let Some(form) = self.view.start_form.clone() else {
             return;
         };
+        self.view.clear_form_problem(Modal::StartForm);
         match form.mode {
             StartMode::Start => self.run_queued_start(&form),
             StartMode::Review => self.run_review(&form),
@@ -656,8 +665,11 @@ impl App {
     fn run_queued_start(&mut self, form: &StartForm) {
         let kind = form.agent_kind.trim().to_string();
         if kind.is_empty() {
-            self.view
-                .error(status_text!("start: agent kind is required"));
+            self.form_failed(
+                Modal::StartForm,
+                status_text!("start: agent kind is required"),
+                Some(FormField::Start(StartField::Agent)),
+            );
             return;
         }
         // A worker of this board may be starting one that is in the queue.
@@ -801,7 +813,7 @@ impl App {
 
     fn start_failed(&mut self, error: &anyhow::Error) {
         let why = one_line(&self.explain(error));
-        self.view.error(status_text!("start: {}", why));
+        self.form_failed(Modal::StartForm, status_text!("start: {}", why), None);
     }
 
     /// The briefs of the items that would start now, and what the others wait for.
@@ -868,13 +880,16 @@ impl App {
     fn run_review(&mut self, form: &StartForm) {
         let agent_kind = form.agent_kind.trim().to_string();
         if agent_kind.is_empty() {
-            self.view
-                .error(status_text!("review: agent kind is required"));
+            self.form_failed(
+                Modal::StartForm,
+                status_text!("review: agent kind is required"),
+                Some(FormField::Start(StartField::Agent)),
+            );
             return;
         }
         let failed = |app: &mut Self, error: &anyhow::Error| {
             let why = one_line(&app.explain(error));
-            app.view.error(status_text!("review: {}", why));
+            app.form_failed(Modal::StartForm, status_text!("review: {}", why), None);
         };
         // Something may have changed the items while the form was open.
         let items = match self.review_target(&form.item_keys) {
@@ -1111,16 +1126,21 @@ impl App {
             form.text = saved;
         }
         self.view.prompt_form = Some(form);
+        self.view.clear_form_problem(Modal::PromptForm);
         self.view.info(status_text!("prompt: type a message"));
     }
 
     pub(super) fn submit_prompt(&mut self) {
+        self.view.clear_form_problem(Modal::PromptForm);
         let Some(form) = &self.view.prompt_form else {
             return;
         };
         if form.text.trim().is_empty() {
-            self.view
-                .error(status_text!("prompt: a message is required"));
+            self.form_failed(
+                Modal::PromptForm,
+                status_text!("prompt: a message is required"),
+                None,
+            );
             return;
         }
         let key = form.item_key.clone();

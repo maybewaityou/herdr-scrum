@@ -297,6 +297,8 @@ pub enum CheckRun {
     /// it. Whoever asks for the checks themselves gets an error instead: they would take
     /// it for a pass.
     NotNeeded,
+    /// `config.toml` cannot be read: the round was given back and waits for the next sync.
+    Paused,
 }
 
 /// Who asks for the checks, and how a failure is treated.
@@ -331,6 +333,23 @@ pub fn check_item(
         CheckRequest::ByHand { all: true } => (None, OnFailure::Continue),
         CheckRequest::ByHand { all: false } => (None, OnFailure::Stop),
     };
+    if let Some(id) = automatic
+        && config.settings_unreadable
+    {
+        let Some(round) = store
+            .current_check(item.id)?
+            .filter(|round| round.id == id && round.state == CheckState::Pending)
+        else {
+            return Ok(CheckRun::NotNeeded);
+        };
+        store.unclaim_check(round.id)?;
+        let _ = writeln!(
+            out,
+            "{key} waits for its DoD checks: config.toml cannot be read; the next sync runs \
+             them once the file is corrected"
+        );
+        return Ok(CheckRun::Paused);
+    }
     let round = match automatic {
         Some(id) => store.current_check(item.id)?.filter(|it| it.id == id),
         None => Some(request_by_hand(store, board, config, &item, caller_pane)?),

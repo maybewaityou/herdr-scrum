@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use crate::auto_review::{Board, succeeded};
 use crate::common::{
-    end_session, git, list_agents, open_workspace, record_worktree, track_workspaces,
+    end_session, git, list_agents, open_workspace, record_worktree, track_workspaces, write_config,
 };
 use crate::unread_output::nobody;
 
@@ -269,6 +269,56 @@ fn an_item_waits_until_the_one_before_it_is_merged() {
     }
     assert_eq!(queue.events(2, "auto_accepted").len(), 1);
     assert_eq!(queue.board.notifications(), "");
+}
+
+/// The tab for S-2 was opened just before `config.toml` became unreadable. It starts no
+/// Finalizer with the default settings, says why and gives the turn back; once the file is
+/// readable again, the next sync merges S-2.
+#[test]
+fn a_merge_tab_with_an_unreadable_config_gives_the_turn_back_until_it_is_fixed() {
+    let queue = Queue::new(2, ACCEPT);
+    let started = queue.accept(1);
+    assert!(started.contains("finalize started for S-1"), "{started}");
+    queue.approve(2);
+    succeeded(queue.board.run_tab());
+    queue.agents(&[(1, "working")]);
+    let finished = queue.finish(1);
+    assert!(
+        finished.contains("S-2: its turn to be merged"),
+        "{finished}"
+    );
+    assert_eq!(queue.turns(), ["S-2"]);
+
+    let config = queue.board.temp.path().join("config/config.toml");
+    let saved = fs::read_to_string(&config).expect("config");
+    write_config(&queue.board.temp.path().join("config"), "broken = [");
+    let transcript = succeeded(queue.board.run_tab());
+    assert!(
+        transcript.contains("config.toml cannot be read"),
+        "{transcript}"
+    );
+    assert_eq!(
+        queue.finalizers(),
+        ["S-1"],
+        "no Finalizer starts with default settings"
+    );
+    assert_eq!(queue.states(), ["completed", "queued"]);
+    assert_eq!(queue.status(2), "review");
+
+    write_config(&queue.board.temp.path().join("config"), &saved);
+    queue.board.ok(&["sync"]);
+    assert_eq!(
+        queue.turns(),
+        ["S-2", "S-2"],
+        "the next sync takes the turn up again"
+    );
+    let transcript = succeeded(queue.board.run_tab());
+    assert!(
+        transcript.contains("finalize-demo-s-2 merges S-2"),
+        "{transcript}"
+    );
+    assert_eq!(queue.finalizers(), ["S-1", "S-2"]);
+    assert_eq!(queue.states(), ["completed", "pending"]);
 }
 
 /// Several people and processes accept at once.

@@ -292,8 +292,13 @@ fn how_machines_are_shown_is_set_on_the_main_machine() {
     for key in [KeyCode::Tab, KeyCode::Tab, KeyCode::Enter] {
         press(&mut app, key);
     }
-    let form = app.view.machine_form.as_ref().expect("the form");
-    assert_eq!(form.problem, refused);
+    assert_eq!(
+        app.view
+            .form_problem_text(Modal::MachineForm)
+            .map(|text| text.to_string())
+            .as_deref(),
+        Some(refused)
+    );
     assert_eq!(fs::read_to_string(&path).expect("read"), before);
 }
 

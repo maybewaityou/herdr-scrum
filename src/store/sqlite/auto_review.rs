@@ -834,6 +834,17 @@ impl Store {
         Ok(())
     }
 
+    /// Give a claimed step back to the next sync while `config.toml` cannot be read,
+    /// keeping the tab on record so that the next attempt closes it.
+    pub fn unclaim_auto_review(&self, review: &AutoReview) -> Result<(), StoreError> {
+        self.conn.execute(
+            "UPDATE auto_review SET opened_at = NULL
+             WHERE id = ?1 AND step = ?2 AND opened_at IS NOT NULL AND superseded_at IS NULL",
+            params![review.id, review.step.as_str()],
+        )?;
+        Ok(())
+    }
+
     pub fn set_auto_review_tab(
         &self,
         id: i64,

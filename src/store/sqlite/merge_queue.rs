@@ -211,6 +211,17 @@ impl Store {
         Ok(())
     }
 
+    /// Give a claimed round back to the Merge Queue while `config.toml` cannot be read,
+    /// keeping the tab on record so that the next sync closes it.
+    pub fn unclaim_merge(&self, id: i64) -> Result<(), StoreError> {
+        self.conn.execute(
+            "UPDATE item_finalize SET opened_at = NULL, due_at = NULL
+             WHERE id = ?1 AND state = 'queued' AND opened_at IS NOT NULL",
+            [id],
+        )?;
+        Ok(())
+    }
+
     /// Take down since when it is the turn of a round that this Herdr session does not
     /// start.
     pub fn merge_is_due(&self, id: i64) -> Result<(), StoreError> {
@@ -245,7 +256,7 @@ impl Store {
             "SELECT f.id, f.item_id, f.start_workspace_id, f.start_tab_id FROM item_finalize f
              JOIN item i ON i.id = f.item_id
              WHERE i.board_id = ?1 AND f.start_tab_id IS NOT NULL
-               AND f.state <> 'queued' AND {here}
+               AND (f.state <> 'queued' OR f.opened_at IS NULL) AND {here}
              ORDER BY f.id"
         ))?;
         let rows = stmt.query_map(params![board_id, this_server()], |row| {

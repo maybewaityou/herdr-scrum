@@ -490,6 +490,20 @@ pub fn run(
     let Some(_alive) = Alive::hold_in_turn(store, &lock_name(id))? else {
         return Err(anyhow!("another process already prepares {key}"));
     };
+    if config.settings_unreadable {
+        if let Some(ahead) = store
+            .merge_ahead(id)?
+            .filter(|it| it.state == AheadState::Starting && it.agent.is_none())
+        {
+            store.forget_ahead(ahead.id)?;
+        }
+        let _ = writeln!(
+            out,
+            "{key} is not prepared ahead: config.toml cannot be read; the next sync prepares it \
+             again once the file is corrected"
+        );
+        return Ok(());
+    }
     let herdr = Herdr::new();
     if let Err(error) = start(store, &herdr, board, config, key, id, out) {
         let why = format!("{error:#}");
