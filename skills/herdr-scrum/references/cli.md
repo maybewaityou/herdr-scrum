@@ -1136,6 +1136,7 @@ in one SQLite transaction.
 | `import github --repo OWNER/REPO [--label L] [--state open\|all] [--limit N] [--sprint S] [--dry-run] [--json]` | Import issues via `gh` |
 | `backup [--out FILE] [--json]` | Versioned full-board backup, including sprint/event history, burndowns and follow-ups; `--out` replaces a regular file as a whole or not at all and writes a symbolic link, pipe or device through (read-only) |
 | `restore --from FILE\|- --as-slug SLUG [--repo-root PATH] [--dry-run] [--json]` | Restore a backup into a new board; the slug and item keys must be in the usual shape; Herdr links, queues, results of checks and reviews, and what other machines have are not restored |
+| `push [--dry-run\|--yes] [--json]` | [Push](#push) what is merged into the Base Branch; only when the user asks, also with `--yes`; `--dry-run` only shows it |
 | `sync [--watch] [--interval D] [--notify] [--capture] [--json]` | Map Herdr agent states onto linked items |
 | `watch install\|uninstall` | Set up or remove the background timer, with the live connection if there is a hub; a human decides that |
 | `watch status [--json]` | Whether the background timer and the live connection work, and when the timer last ran (read-only) |
@@ -1713,6 +1714,52 @@ merges and tests the next item on top of the commit of the current one, in a che
   merged in the ordinary way. Its branch and worktree have not changed.
 - The history has `preparing_ahead`, then `prepared_ahead` or `prepare_ahead_failed`, and
   `prepared_ahead_void` with the reason if it did not count.
+
+### `push`
+
+Sends the commits of the Base Branch that the remote lacks. It is the user's decision each time, and
+`--yes` does not change that: pass it only if they have asked for this push. Nothing else of
+herdr-scrum pushes.
+
+- It asks the remote where its branch is, then prints the commits, the items and where they go.
+  `--dry-run` ends there. Without `--yes` it asks once in the terminal; without a terminal it
+  pushes nothing and exits with 1.
+- It pushes exactly the commit that it has shown, never with force, and without tags. What was
+  merged meanwhile is left for the next push.
+- The remote and its branch come from Git: `branch.<name>.pushRemote`, `remote.pushDefault` or the
+  upstream. herdr-scrum has no setting for it.
+- It exits with 1 and pushes nothing if no remote is set, if the remote has commits that the Base
+  Branch lacks, if it does not answer within a minute, if Git would need a password, or if the
+  `pre-push` hook or the remote refuses. The message says what the user can do. Do not do it for
+  them: no merge, no `--force`, no `git push`.
+- What Git and the hook write goes to stderr as it is, without a user name or a password from the
+  address. A push that takes longer than 30 minutes is ended, the hook included.
+- It is refused for a [joined board](#machines): only its main machine pushes.
+- The history of each item gets a `pushed` event, such as `Ann pushed it to origin/main at 80fc2be`.
+  It begins with `an agent of` if the command ran in the pane of an agent of the board.
+
+With `--json`, stdout has only this, also if there is nothing to push (`commits` is 0):
+
+```json
+{
+  "board": "my-repo",
+  "branch": "main",
+  "commit": "80fc2bed...",
+  "remote": "origin",
+  "addresses": ["github.com:me/my-repo.git"],
+  "remote_branch": "main",
+  "remote_commit": "1a2b3c4d...",
+  "commits": 5,
+  "items": [{ "key": "S-12", "title": "Retry failed uploads", "status": "done" }],
+  "pushed": true,
+  "left": { "commits": 0, "items": [] }
+}
+```
+
+`remote_commit` is `null` if the push creates the branch. `left` is what was merged after the plan
+was made, and is missing if nothing was pushed. An item is listed if the board has merged it, if a
+merge commit names its branch, or if it is Done and its branch is among the commits; `status` is
+where the board shows it.
 
 ### `sync`
 

@@ -64,7 +64,7 @@ herdr-scrum item start S-1 S-2 S-3 --queue
 确认以后,Agent 建好这些工作项并全部排队,之后就可以关掉它。每一项都由看板按[上面](#排队启动)的规则启动。
 
 - 由哪台机器做由你决定,Agent 只提出建议;你[写明了哪些机器优先](machines.zh-CN.md#由队列选机器)时,它就留给队列去选。
-- 接受工作项(除非看板开启了[自动接受](review-and-merge.zh-CN.md#自动接受automatic-acceptance))、增加新的工作项和推送,也仍然由你决定。
+- 接受工作项(除非看板开启了[自动接受](review-and-merge.zh-CN.md#自动接受automatic-acceptance))、增加新的工作项和[推送](review-and-merge.zh-CN.md#推送已合并的工作),也仍然由你决定。
 - [技能](../skills/herdr-scrum/SKILL.md#split-requirements-and-queue-all-the-work)里写明了 Agent 怎样做,并有一个用两台机器的例子。
 
 ### 来自另一台机器的工作项
