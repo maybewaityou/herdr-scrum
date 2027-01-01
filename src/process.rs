@@ -89,8 +89,8 @@ fn leave_out_own_git_settings(command: &mut Command) {
 }
 
 /// On macOS, `/usr/bin/git` is a program that looks for Git every time, which takes longer than
-/// most of what the tests have Git do. Let them, and whatever they start, find Git itself. What
-/// the test itself sets stays.
+/// most of what the tests have Git do. Let them find Git itself, unless a test sets where to
+/// look for it. Every other program gets the `PATH` of the tests as it is.
 #[cfg(test)]
 fn find_git_itself(command: &mut Command) {
     use std::ffi::OsString;
@@ -113,8 +113,11 @@ fn find_git_itself(command: &mut Command) {
         std::env::join_paths(all).ok()
     });
 
-    let has_own = command.get_envs().any(|(known, _)| known == "PATH");
-    if let Some(path) = WITH_GIT.as_ref().filter(|_| !has_own) {
+    let has_own = || command.get_envs().any(|(known, _)| known == "PATH");
+    if command.get_program() != "git" || has_own() {
+        return;
+    }
+    if let Some(path) = &*WITH_GIT {
         command.env("PATH", path);
     }
 }

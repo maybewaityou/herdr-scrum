@@ -728,13 +728,7 @@ pub(super) mod tests {
                 let is_over = || is_over.load(Ordering::Relaxed);
                 // Its own minute step is an hour away, so only the events and the step that
                 // asked for another copy soon bring a copy about.
-                live_connection::run_with_minute(
-                    &mut store,
-                    Config::default,
-                    is_over,
-                    |_| {},
-                    Duration::from_secs(3600),
-                )
+                live_connection::run_in_a_hurry(&mut store, is_over)
             });
             // Somebody opens the board, which is an event.
             wait_until("the event stream", || hub.streams() == 1);

@@ -265,22 +265,21 @@ fn run_at(
     keep_connected(store, pace, step, has_news, is_replaced, say)
 }
 
-/// Like [`run`], with an own minute step. A unit test gives it a long one, so that only
-/// events, asks and wakes bring a step about, and waits with a guard that only keeps a broken
-/// test from hanging.
+/// Like [`run`], for the unit tests of what it brings about. Its minute is an hour, so that only
+/// events, asks and wakes lead to a step, and it does not hesitate as long before one. Whoever
+/// waits for it needs a limit only to keep a broken test from hanging.
 #[cfg(test)]
-pub(super) fn run_with_minute(
+pub(super) fn run_in_a_hurry(
     store: &mut Store,
-    config: impl Fn() -> Config,
     is_replaced: impl Fn() -> bool,
-    say: impl FnMut(&str),
-    minute: Duration,
 ) -> anyhow::Result<End> {
     let pace = Pace {
-        minute,
+        minute: Duration::from_secs(3600),
+        least: Duration::from_millis(50),
+        wake: Duration::from_millis(50),
         ..Pace::REAL
     };
-    run_at(store, config, is_replaced, say, pace)
+    run_at(store, Config::default, is_replaced, |_| {}, pace)
 }
 
 /// The pace of the real process. Integration tests make the minute long, so that only the

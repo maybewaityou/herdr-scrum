@@ -331,7 +331,7 @@ fn with_live_connection(computer: &Computer, test: impl FnOnce()) {
         let live = scope.spawn(|| {
             let mut store = Store::open(&database).expect("open");
             let is_over = || is_over.load(Ordering::Relaxed);
-            live_connection::run(&mut store, Config::default, is_over, |_| {})
+            live_connection::run_in_a_hurry(&mut store, is_over)
         });
         let result = catch_unwind(AssertUnwindSafe(|| {
             wait_until("connected", || {
