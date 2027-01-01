@@ -1045,9 +1045,14 @@ fn a_dry_run_of_a_worktree_start_names_its_worktree() {
         &["item", "start", "S-1", "--dry-run", "--json"],
     );
 
-    assert_eq!(planned["worktree_path"], worktree, "{planned}");
+    let planned_worktree = planned["worktree_path"].as_str().expect("a worktree");
+    assert_eq!(
+        fs::canonicalize(planned_worktree).expect("planned worktree"),
+        fs::canonicalize(worktree).expect("started worktree"),
+        "{planned}"
+    );
     let prompt = planned["prompt"].as_str().expect("a brief");
-    assert!(prompt.contains(worktree), "{prompt}");
+    assert!(prompt.contains(planned_worktree), "{prompt}");
 }
 
 #[test]

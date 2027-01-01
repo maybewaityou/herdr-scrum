@@ -4028,10 +4028,8 @@ mod tests {
     }
 
     impl Repository {
-        fn new() -> Self {
-            let dir = tempfile::tempdir().expect("tempdir");
-            let herdr = dir.path().join("herdr");
-            let script = r#"#!/bin/sh
+        fn script() -> &'static str {
+            r#"#!/bin/sh
 echo "$*" >> "${0%/*}/calls"
 case "$1 $2" in
   "worktree list") echo '{"result":{"source":{"source_workspace_id":"w1"},"worktrees":[]}}' ;;
@@ -4047,8 +4045,13 @@ case "$1 $2" in
   "agent "*) echo '{"result":{"agent":{}}}' ;;
   *) echo '{"result":{}}' ;;
 esac
-"#;
-            write_fake(&herdr, script);
+"#
+        }
+
+        fn new() -> Self {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let herdr = dir.path().join("herdr");
+            write_fake(&herdr, Self::script());
             TEST_HERDR_BIN.set(herdr.to_string_lossy().into_owned());
             let mut repository = Self {
                 commits: Default::default(),
@@ -4078,8 +4081,7 @@ esac
 
         /// Herdr does not say where it has created the worktree.
         fn omit_worktree_path(&self) {
-            let herdr = self.dir.path().join("herdr");
-            let script = std::fs::read_to_string(&herdr).expect("fake herdr");
+            let script = Self::script();
             let without_path = script.replace(
                 r#"printf '{"result":{"workspace":{"workspace_id":"w8"},"root_pane":{"pane_id":"w8:p1"},"worktree":{"path":"%s"}}}' "$new" ;;"#,
                 r#"printf '{"result":{"workspace":{"workspace_id":"w8"},"root_pane":{"pane_id":"w8:p1"}}}' ;;"#,
@@ -4088,7 +4090,7 @@ esac
                 without_path, script,
                 "the script says where the worktree is"
             );
-            std::fs::write(&herdr, without_path).expect("write fake herdr");
+            write_fake(self.dir.path().join("herdr"), without_path);
         }
 
         /// What Herdr was asked to create so far.
@@ -4318,10 +4320,13 @@ esac
 
         let started = request_review(&mut store, &board, &item, &options).expect("review");
 
-        let worktree = repository.worktree();
-        let worktree = worktree.to_str().expect("UTF-8");
-        assert_eq!(started.worktree_path.as_deref(), Some(worktree));
-        assert!(started.prompt.contains(worktree), "{}", started.prompt);
+        let let_worktree = std::fs::canonicalize(repository.worktree()).expect("its worktree");
+        let reported = started.worktree_path.as_deref().expect("a worktree path");
+        assert_eq!(
+            std::fs::canonicalize(reported).expect("the reported path"),
+            let_worktree
+        );
+        assert!(started.prompt.contains(reported), "{}", started.prompt);
         let round = store.current_review(item.id).unwrap().unwrap();
         assert_eq!(
             round.commit.as_deref(),
