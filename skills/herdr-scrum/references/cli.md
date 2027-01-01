@@ -492,9 +492,10 @@ machine](#start-on-another-machine).
   its alias, use its real `name` in commands. Set it on the main machine of a shared board only:
   the other computers show what is set there, whatever their own `config.toml` says.
 - `[machines.NAME] color = "violet"` changes only the colour of the machine on the board: `cyan`,
-  `sky`, `blue`, `violet`, `lavender`, `pink` or `"#rrggbb"`, in any case; anything else makes the
-  whole `config.toml` invalid. Without it the board gives the machine a colour. Like `alias`, set
-  it on the main machine only. No command shows it.
+  `sky`, `blue`, `violet`, `lavender`, `pink`, `teal`, `mint`, `indigo`, `purple`, `magenta`, `rose`,
+  `coral`, `orange`, `brown`, `silver` or `"#rrggbb"`, in any case; anything else makes the whole
+  `config.toml` invalid. Without it the board gives the machine one of the first six. Like `alias`,
+  set it on the main machine only. No command shows it.
 - `machine` is the name or `null`, in `item show --json`, `item list --json` and
   `sprint current --json`. The table of `item list` has the column `MACHINE` only if one of
   the listed items has a machine.
@@ -1973,7 +1974,7 @@ max_difficulty = "medium" # the hardest items that it takes: easy | medium | har
 assign = false            # this machine gets no new items
 # alias = "VPS 主机"      # only what the board shows; commands still use vps. Set it on the
                           # main machine: joined boards show what is set there
-# color = "violet"        # on the board: cyan | sky | blue | violet | lavender | pink | "#rrggbb";
+# color = "violet"        # on the board: one of the 16 names under Machines, or "#rrggbb";
                           # set on the main machine, like alias
 
 [backup]
