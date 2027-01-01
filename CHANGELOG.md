@@ -13,8 +13,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   `review` for Reviewers and `finalize` for Finalizers. So easy items can do with a lower reasoning
   effort or another model. They come after the ones of `[agent_args]`. Each item of a start gets
   its own, by the difficulty that it has when its agent starts, and `--agent-arg` replaces both
-  tables. On another machine, the tables there and the difficulty of the item count. Without the
-  new table, all agents get the same arguments as before.
+  tables. On another machine, the tables there and the difficulty of the item count. A list or a
+  string written directly under `[extra_agent_args]`, such as `claude = ["--effort", "high"]`, is
+  reported with its line and says to write a `[extra_agent_args.claude]` section with those keys.
+  Without the new table, all agents get the same arguments as before.
 - When the board ends an agent, the programs that it has left running in the background end with
   it, also those without a terminal: when an item is taken back, here or on another machine, when
   it is cancelled or Done, and when the tab of a Reviewer or Finalizer closes. Until now they could
@@ -692,8 +694,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
   did not run and the one that stopped them, and gives the `--all` command. A check that did
   not run has no result: it counts neither as passed nor as failed; `item show`, `item show
   --json` (`check_passed: null`) and the details show it as `[ ]`. `item check --json` lists
-  them in `not_run`. Automatic Review's checks and those of accepting an item still run every
-  check, so that the item goes back to its agent with all failures at once. The task brief
+  them in `not_run`. The total on the last line of the output and the one in the item's history
+  count them as well, and the history note ends with `; not run: N` (`3 条没有运行` in Chinese),
+  such as `2/6 DoD checks passed on 1a2b3c4; failed: clippy; not run: 3`; a run in which every
+  check ran reads as before. Automatic Review's checks and those of accepting an item still run
+  every check, so that the item goes back to its agent with all failures at once. The task brief
   says that `item check` stops at the first failure.
 - The tests of a debug build no longer wait out fixed times that they do not check: the
   settle grace of agents, Reviewers and Finalizers, the interval between two copies of a

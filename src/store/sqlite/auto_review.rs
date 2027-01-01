@@ -1722,7 +1722,7 @@ mod tests {
         store.start_auto_review(item.id, None, CHECKING).unwrap();
         let round = store.current_check(item.id).unwrap().expect("a round");
         assert!(store.begin_check(round.id).unwrap());
-        assert!(store.finish_check(&round, &[]).unwrap());
+        assert!(store.finish_check(&round, &[], 0).unwrap());
 
         store.start_auto_review(item.id, None, CHECKING).unwrap();
         let fresh = store.current_check(item.id).unwrap().expect("a round");

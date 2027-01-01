@@ -1149,6 +1149,16 @@ translations! {
         "{}/{} DoD checks passed on {}; failed: {}" => {
             "完成定义的校验通过 {}/{}，提交 {}；未通过：{}"
         }
+        "{}/{} DoD checks passed; failed: {}; not run: {}" => {
+            "完成定义的校验通过 {}/{}；未通过：{}；{} 条没有运行"
+        }
+        "{}/{} DoD checks passed on {}; failed: {}; not run: {}" => {
+            "完成定义的校验通过 {}/{}，提交 {}；未通过：{}；{} 条没有运行"
+        }
+        "{}/{} DoD checks passed; not run: {}" => "完成定义的校验通过 {}/{}；{} 条没有运行",
+        "{}/{} DoD checks passed on {}; not run: {}" => {
+            "完成定义的校验通过 {}/{}，提交 {}；{} 条没有运行"
+        }
         // Standup, Sprint Review and Retrospective
         "Yesterday" => "昨天",
         "Today" => "今天",
@@ -1836,6 +1846,11 @@ translations! {
         "`[{}]` has no setting `{}`" => "`[{}]` 里没有 `{}` 这个设置",
         "`[{}]` has no setting `{}`; move it above the first `[...]`" => {
             "`[{}]` 里没有 `{}` 这个设置，请把它移到第一个 `[...]` 之前"
+        }
+        "`[extra_agent_args]` has no setting `{}`; write a section `[extra_agent_args.{}]` with \
+         `easy`, `medium`, `hard`, `review` or `finalize`" => {
+            "`[extra_agent_args]` 里没有 `{}` 这个设置；请写成 `[extra_agent_args.{}]` 小节，\
+             里面可以写 `easy`、`medium`、`hard`、`review` 或 `finalize`"
         }
         "`[keys] {} = {}` has no effect: a key is a single character" => {
             "`[keys] {} = {}` 不生效：按键只能是一个字符"

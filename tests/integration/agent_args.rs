@@ -166,3 +166,22 @@ fn a_wrong_name_in_the_table_is_reported_with_the_right_ones() {
         assert!(said.contains(names), "{said}");
     }
 }
+
+/// Unlike `[agent_args]`, `[extra_agent_args]` takes a section for each kind; a list or a string
+/// written directly is told which section to write.
+#[test]
+fn a_kind_written_directly_under_extra_agent_args_is_told_its_section() {
+    let expected = "`[extra_agent_args]` has no setting `claude`; write a section \
+                    `[extra_agent_args.claude]` with `easy`, `medium`, `hard`, `review` or \
+                    `finalize`";
+    for written in ["[\"--effort\", \"high\"]", "\"--effort high\""] {
+        let board = Board::with_an_item(&format!("[extra_agent_args]\nclaude = {written}\n"));
+        for args in [&["doctor"][..], &["item", "start", "S-1", "--dry-run"]] {
+            let output = board.run(args);
+            let said = String::from_utf8([output.stdout, output.stderr].concat()).expect("UTF-8");
+            assert!(said.contains(expected), "{said}");
+            // `[notifications]` comes first in the test's file.
+            assert!(said.contains("TOML parse error at line 5, "), "{said}");
+        }
+    }
+}

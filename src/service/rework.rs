@@ -889,7 +889,11 @@ mod tests {
             .request_check(board, &demo.item.key, None)
             .expect("round");
         assert!(demo.store.begin_check(round.id).expect("begin"));
-        assert!(demo.store.finish_check(&round, &results).expect("finish"));
+        assert!(
+            demo.store
+                .finish_check(&round, &results, 0)
+                .expect("finish")
+        );
 
         assert_eq!(
             demo.suggestion(AgentLanguage::English).as_deref(),

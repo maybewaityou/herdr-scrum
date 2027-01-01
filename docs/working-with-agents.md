@@ -391,6 +391,9 @@ finalize = ["--effort", "medium"]
 
 - Every name can be left out. Then nothing is added, and no effort is set for you. A wrong name
   is an error that lists the right ones.
+- Unlike `[agent_args]`, `[extra_agent_args]` does not take a list per kind directly: writing
+  `claude = [...]` under `[extra_agent_args]` is an error that says to write
+  `[extra_agent_args.claude]` with `easy`, `medium`, `hard`, `review` or `finalize`.
 - The arguments are those of the agent itself, so each kind has its own: `--effort` for `claude`,
   `--thinking` for `pi` and `omp`, `-c model_reasoning_effort=...` for `codex`. Another model for
   hard items works the same way.

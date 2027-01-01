@@ -179,7 +179,7 @@ mod tests {
                 commit: commit.map(str::to_string),
                 machine: None,
             };
-            assert!(store.finish_check(&round, &[result]).expect("finish"));
+            assert!(store.finish_check(&round, &[result], 0).expect("finish"));
         }
 
         fn ask_for_review(&mut self, commit: Option<&str>) {

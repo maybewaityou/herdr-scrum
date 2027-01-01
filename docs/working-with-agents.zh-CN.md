@@ -186,6 +186,7 @@ finalize = ["--effort", "medium"]
 | `finalize` | [收尾 Agent](review-and-merge.zh-CN.md#接受与合并),不看工作项的难度 |
 
 - 每个键都可以不写。不写就什么都不加,也不会替你设置推理强度。键名写错时会报错,并列出可以用的键名。
+- 和 `[agent_args]` 不同,`[extra_agent_args]` 下不能直接按类型写参数:在 `[extra_agent_args]` 下写 `claude = [...]` 会报错,并说明要写成 `[extra_agent_args.claude]` 小节,里面可以写 `easy`、`medium`、`hard`、`review` 或 `finalize`。
 - 这些是 Agent 自己的参数,所以每种的写法不同:`claude` 是 `--effort`,`pi` 和 `omp` 是 `--thinking`,`codex` 是 `-c model_reasoning_effort=...`。让难的工作项换一个模型也是这样写。
 - 同一个参数不要在两张表里都写。否则 Agent 会收到两次,怎样处理由它自己决定。
 - 环境变量 `CLAUDE_CODE_EFFORT_LEVEL` 优先于 `--effort`。设置了它(写在 Claude Code 的设置里也算),这里的推理强度就不起作用。
