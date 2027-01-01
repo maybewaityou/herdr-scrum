@@ -35,6 +35,17 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The Start Queue of a joined machine now shows an item whose machine was sent away as waiting
+  until that machine is back, and an item handed over from it as waiting for the last work from it,
+  as the main machine does. Copies of a board left out which machines were away and which
+  had been handed over, so joined machines showed these items as ready to start once another
+  machine had room.
+- Commits and `not_followed` notes that a machine reports in a `has` message are kept even when
+  its dispatch has already ended (for example, after the human took the item back or the
+  dispatch was withdrawn). Before, the main machine ignored such a message, while the machine
+  had recorded that it told them and did not send it again, so its base status stayed out of
+  date.
+
 - The event hook for agent status changes no longer waits while the checks or tests of an item
   run. It ends at once and holds none of Herdr's 32 plugin command slots, so other events are not
   dropped because the limit is reached. The process that ends the checks or test has the board
