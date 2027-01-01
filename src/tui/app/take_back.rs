@@ -108,13 +108,13 @@ impl App {
             }
         };
         let machine = taken.from.first().map_or("", |from| &from.machine);
-        let shown = self.config.display_name(machine).to_string();
+        let shown = self.view.display_name(machine).to_string();
         let mut status = status_text!("{} is taken back from {}; it is Ready now", key, shown);
         for (_, note) in &taken.saved {
             status.push(StatusText::in_board(&self.view, note));
         }
         for warning in taken.progress.warnings {
-            status.push(StatusText::in_config(&self.config, &warning));
+            status.push(StatusText::in_board(&self.view, &warning));
         }
         self.view.info(status);
     }

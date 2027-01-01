@@ -33,7 +33,7 @@ impl App {
             }
             Err(error) => {
                 let why = format!("{error:#}");
-                let shown = self.config.display_name(name).to_string();
+                let shown = self.view.display_name(name).to_string();
                 self.close_machines();
                 self.view.error(status_text!("{}: {}", shown, why));
             }
@@ -50,7 +50,7 @@ impl App {
 
     fn call_back(&mut self, name: &str) {
         let called = call_back(&mut self.store, name);
-        let shown = self.config.display_name(name).to_string();
+        let shown = self.view.display_name(name).to_string();
         self.close_machines();
         match called {
             Ok(_) => self
@@ -73,7 +73,7 @@ impl App {
             }
             Err(error) => {
                 let name = self.view.away.take()?.plan.machine;
-                let shown = self.config.display_name(&name).to_string();
+                let shown = self.view.display_name(&name).to_string();
                 Some(status_text!("{}: {}", shown, format_args!("{error:#}")))
             }
         }
@@ -105,7 +105,7 @@ impl App {
 
     fn send_away(&mut self, name: &str, keep: bool) {
         let sent = send_away(&mut self.store, &self.config, name, keep);
-        let shown = self.config.display_name(name).to_string();
+        let shown = self.view.display_name(name).to_string();
         self.close_machines();
         let sent = match sent {
             Ok(sent) => sent,
@@ -136,7 +136,7 @@ impl App {
             )
         };
         for warning in &sent.progress.warnings {
-            status.push(StatusText::in_config(&self.config, warning));
+            status.push(StatusText::in_board(&self.view, warning));
         }
         if !sent.is_seen_to {
             status.push(status_text!(

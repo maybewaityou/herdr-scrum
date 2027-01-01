@@ -1,10 +1,10 @@
 //! What the board says about its actions and reloads.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::ops::Deref;
 
 use super::i18n::{fill, translate};
-use crate::config::Config;
 use crate::domain::Message;
 use crate::service::LeftOpen;
 use crate::tui::app::BoardView;
@@ -34,10 +34,11 @@ impl StatusText {
         Self(super::translate_in(view, message))
     }
 
-    /// The same for a message that came from the settings of this computer.
-    pub fn in_config(config: &Config, message: &Message) -> Self {
+    /// The same with only the aliases of the Machines at hand, such as in a worker that has no
+    /// view.
+    pub fn with_aliases(aliases: &BTreeMap<String, String>, message: &Message) -> Self {
         let view = BoardView {
-            machine_aliases: config.machine_aliases(),
+            machine_aliases: aliases.clone(),
             ..BoardView::default()
         };
         Self(super::translate_in(&view, message))

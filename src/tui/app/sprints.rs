@@ -266,7 +266,7 @@ impl App {
                     message.push(status_text!(
                         "{}: {}",
                         key,
-                        StatusText::in_config(&self.config, note)
+                        StatusText::in_board(&self.view, note)
                     ));
                 }
                 match crate::service::increment::tag_increment(

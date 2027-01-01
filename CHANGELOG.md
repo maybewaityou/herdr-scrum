@@ -35,6 +35,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A machine name in the title of an item or in other text of a notification is no longer replaced
+  by the machine's alias. The alias appears only where the notification names a machine.
+- On a joined board, messages in the status line show the machines with the aliases from the copy,
+  as the rest of the board does, and not with those of this computer.
+- When `config.toml` on the main machine cannot be read for a moment, the background timer and the
+  live connection keep the aliases and colours that the copies already have and send no new copy
+  because of it. Once the file is readable again, a change arrives with the next copy.
 - Accepting an item no longer deletes a checkout of your own. If the item's worktree was gone or on a
   detached HEAD and you had its branch checked out in another directory, that directory was merged
   from and then removed, with the files in it that Git ignores. Now the item stays in Review, and the
