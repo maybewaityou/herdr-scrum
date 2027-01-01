@@ -106,12 +106,10 @@ hub: https://hub.example.com
   So it shows changes up to a minute late, and items that you start there begin later. Once that
   has lasted for two minutes, `hub status`, `doctor` and `M` on the board say so. This computer
   counts those two minutes itself, from when it first heard that the machine has no live
-  connection; if more than two and a half minutes have passed since it last asked the hub, the
-  count starts again. So a computer with neither the background timer nor a live connection
-  that only runs `hub status` now and then never sees this in `hub status` or `doctor`, and `M`
-  on the board shows it only from two minutes to two and a half minutes after the last time
-  this computer asked the hub. To see it, run `herdr-scrum watch install` on this computer, or
-  keep the board open and run `hub status` or `doctor` at least every two and a half minutes.
+  connection; a query more than two and a half minutes after the previous one starts the count
+  again. So it is never shown only if every query comes more than two and a half minutes after
+  the previous one; if the other machine stays online without a live connection, running
+  `hub status` again 125 seconds later shows it, with no board open.
   An update of the plugin, which interrupts the connection for some seconds, is not reported.
   Run `herdr-scrum watch install` on that machine; if it is still late then, `watch status`
   there says why. An older version of the hub does not know who has a live connection, so
