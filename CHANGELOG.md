@@ -6,6 +6,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `[agent_tests] max_mins` sets how many minutes the board waits for a command that an agent runs
+  in the background with `item test`, `item review test` or `item finalize test` (default 60,
+  from 1 to 1440). The setting of the machine that runs the command counts, and a command that
+  already runs follows the setting as it is read now, without a restart. Other values are refused
+  with the allowed range. `doctor` shows a value other than the default, and the task briefs name
+  it when it is not the default.
+
 ### Fixed
 
 - `retro write` and `sprint review` now write the whole document to a temporary file before they commit
@@ -16,6 +25,21 @@ intends to follow [Semantic Versioning](https://semver.org/).
   in the board's Sprint Review and Retrospective overlays wrap and scroll with the document, so both
   reasons and everything left on the board can be read in full. Any new message returns the overlay to
   the top, so it is visible however far the text was scrolled.
+- The notes of a GitHub release, printed by `scripts/release-notes.sh`, link to the files
+  of the repository under the tag of the version instead of relative paths, so that they
+  open on the release page.
+- Preparing the next item of the Merge Queue ahead (`[finalize] prepare_ahead`) and bringing
+  saved progress back after `item take-back` prefixed the Base Branch with `refs/heads/`, so a
+  Base Branch such as `origin/main` or a tag never resolved: the next item was not prepared, and
+  progress that was already merged there was put on the branch again. Sharing or joining a board
+  looked for the first commit of such a Base Branch the same way. All of them now resolve the
+  Base Branch as Git does.
+- Dispatching an item to another Machine prefixed its Base Branch with `refs/heads/` when it
+  packed the commits, so a Base Branch such as `origin/main` or a tag failed after the dispatch
+  was under way. Another Machine follows the Base Branch as a local branch: if it is a
+  remote-tracking branch or a tag, the dispatch is now refused before anything is sent, with a
+  message to set `[worktree] base_branch` to the local branch to follow; an item in the Start
+  Queue leaves the queue once, with the same reason, and is not tried again.
 - The command in [Updating and going back](docs/updating.md#go-back-to-an-older-version)
   that puts a backup in place of the database now moves only `scrum.db`, `scrum.db-wal`
   and `scrum.db-shm`, and the last two only when they exist. A backup renamed to a name

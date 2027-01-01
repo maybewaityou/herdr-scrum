@@ -18,7 +18,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::agents::{AgentStateUpdate, LINK, on_this_server, this_server, waiting_for_tests};
@@ -41,9 +41,10 @@ fn unrecorded(
     conn: &Connection,
     board_id: i64,
     updates: &[AgentStateUpdate],
+    limit: SignedDuration,
 ) -> Result<Vec<Seen>, StoreError> {
     let here = on_this_server();
-    let waiting = waiting_for_tests(conn, board_id, updates)?;
+    let waiting = waiting_for_tests(conn, board_id, updates, limit)?;
     let mut stmt = conn.prepare_cached(&format!(
         "SELECT i.id, i.pane_id, {LINK} AS link, s.status, s.herdr_socket
          FROM item i LEFT JOIN seen_agent s ON s.item_id = i.id AND s.link IS {LINK}
@@ -170,13 +171,14 @@ impl Store {
         &mut self,
         board_id: i64,
         updates: &[AgentStateUpdate],
+        limit: SignedDuration,
     ) -> Result<(), StoreError> {
-        if unrecorded(&self.conn, board_id, updates)?.is_empty() {
+        if unrecorded(&self.conn, board_id, updates, limit)?.is_empty() {
             return Ok(());
         }
         let tx = self.write_tx()?;
         // Somebody may have linked an item to another agent since.
-        for seen in unrecorded(&tx, board_id, updates)? {
+        for seen in unrecorded(&tx, board_id, updates, limit)? {
             tx.execute(
                 "INSERT INTO seen_agent (item_id, link, herdr_socket, status)
                  VALUES (?1, ?2, ?3, ?4)
@@ -466,7 +468,7 @@ mod tests {
     fn told(store: &mut Store, board: &Board, agent: Option<&str>, now: i64) -> Option<String> {
         let updates = agent.map(listed).unwrap_or_default();
         store
-            .record_seen_agents(board.id, &updates)
+            .record_seen_agents(board.id, &updates, crate::domain::DEFAULT_TEST_LIMIT)
             .expect("record");
         shown(store, board, now)
     }
@@ -537,7 +539,11 @@ mod tests {
 
         // The last one is not lost, although no sync comes back for it.
         store
-            .record_seen_agents(board.id, &listed("blocked"))
+            .record_seen_agents(
+                board.id,
+                &listed("blocked"),
+                crate::domain::DEFAULT_TEST_LIMIT,
+            )
             .expect("record");
         assert_ne!(shown(&mut store, &board, 60), says("blocked"));
         assert_eq!(shown(&mut store, &board, 70), says("blocked"));

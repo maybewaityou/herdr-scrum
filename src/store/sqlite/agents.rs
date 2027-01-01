@@ -211,8 +211,9 @@ pub(super) fn waiting_for_tests(
     conn: &Connection,
     board_id: i64,
     updates: &[AgentStateUpdate],
+    limit: SignedDuration,
 ) -> Result<Vec<(i64, i64)>, StoreError> {
-    let mut tests = running_item_tests(conn, board_id, Timestamp::now())?;
+    let mut tests = running_item_tests(conn, board_id, Timestamp::now(), limit)?;
     if tests.is_empty() {
         return Ok(tests);
     }
@@ -830,18 +831,25 @@ impl Store {
         board_id: i64,
         updates: &[AgentStateUpdate],
     ) -> Result<Vec<AgentSyncChange>, StoreError> {
-        self.apply_agent_states_at(board_id, updates, Timestamp::now())
+        self.apply_agent_states_at(
+            board_id,
+            updates,
+            Timestamp::now(),
+            crate::domain::DEFAULT_TEST_LIMIT,
+        )
     }
 
-    /// The same, with what the agents mean judged as of `now`. The event hook passes the same
-    /// moment to [`Self::agent_settles_in`], so that a stop it has to wait for is not missed.
+    /// The same, with what the agents mean judged as of `now`, and `limit` how long a test of an
+    /// agent counts. The event hook passes the same moment to [`Self::agent_settles_in`], so that a
+    /// stop it has to wait for is not missed.
     pub fn apply_agent_states_at(
         &mut self,
         board_id: i64,
         updates: &[AgentStateUpdate],
         now: Timestamp,
+        limit: SignedDuration,
     ) -> Result<Vec<AgentSyncChange>, StoreError> {
-        self.apply_agent_states_where(board_id, Agents::Here(updates), |_| true, now)
+        self.apply_agent_states_where(board_id, Agents::Here(updates), |_| true, now, limit)
     }
 
     /// The same for the items whose agents were in the Herdr session `socket`, which is
@@ -850,8 +858,15 @@ impl Store {
         &mut self,
         board_id: i64,
         socket: &str,
+        limit: SignedDuration,
     ) -> Result<Vec<AgentSyncChange>, StoreError> {
-        self.apply_agent_states_where(board_id, Agents::Gone(socket), |_| true, Timestamp::now())
+        self.apply_agent_states_where(
+            board_id,
+            Agents::Gone(socket),
+            |_| true,
+            Timestamp::now(),
+            limit,
+        )
     }
 
     /// Like `apply_agent_states`, but only for those of the items `keys` that
@@ -861,12 +876,14 @@ impl Store {
         board_id: i64,
         keys: &[&str],
         updates: &[AgentStateUpdate],
+        limit: SignedDuration,
     ) -> Result<Vec<AgentSyncChange>, StoreError> {
         self.apply_agent_states_where(
             board_id,
             Agents::Here(updates),
             |item| item.awaiting_agent_work && keys.contains(&item.key.as_str()),
             Timestamp::now(),
+            limit,
         )
     }
 
@@ -876,9 +893,10 @@ impl Store {
         agents: Agents<'_>,
         included: impl Fn(&Item) -> bool,
         now: Timestamp,
+        limit: SignedDuration,
     ) -> Result<Vec<AgentSyncChange>, StoreError> {
         let tx = self.write_tx()?;
-        let checks = developer_tests(&tx, board_id, now)?;
+        let checks = developer_tests(&tx, board_id, now, limit)?;
         let mut changes = Vec::new();
         for item in linked_items(&tx, board_id, agents)? {
             if !included(&item) {
@@ -1005,12 +1023,14 @@ impl Store {
 
     /// The same for what the agents run with `item test`: the items, each with a test that goes on
     /// according to the database. An item whose agent runs several is there several times.
+    /// `limit` is how long a test counts.
     pub fn agents_waiting_for_tests(
         &self,
         board_id: i64,
         updates: &[AgentStateUpdate],
+        limit: SignedDuration,
     ) -> Result<Vec<(i64, i64)>, StoreError> {
-        waiting_for_tests(&self.conn, board_id, updates)
+        waiting_for_tests(&self.conn, board_id, updates, limit)
     }
 
     /// How long until `apply_agent_states_at` accepts that the agent in `pane_id`
@@ -1023,8 +1043,9 @@ impl Store {
         pane_id: &str,
         updates: &[AgentStateUpdate],
         now: Timestamp,
+        limit: SignedDuration,
     ) -> Result<Option<SettlesIn>, StoreError> {
-        let checks = developer_tests(&self.conn, board_id, now)?;
+        let checks = developer_tests(&self.conn, board_id, now, limit)?;
         let pane_id = Some(pane_id);
         let mut longest: Option<SettlesIn> = None;
         for item in linked_items(&self.conn, board_id, Agents::Here(updates))? {
@@ -1638,13 +1659,24 @@ mod tests {
 
         // The decision still sees the grace: the agent has not stopped.
         let changes = store
-            .apply_agent_states_at(board.id, std::slice::from_ref(&update), before)
+            .apply_agent_states_at(
+                board.id,
+                std::slice::from_ref(&update),
+                before,
+                crate::domain::DEFAULT_TEST_LIMIT,
+            )
             .expect("fresh idle sync");
         assert!(changes.is_empty());
 
         // The grace ends before the wait is worked out: look again at once, not never.
         let wait = store
-            .agent_settles_in(board.id, "w9:p1", std::slice::from_ref(&update), after)
+            .agent_settles_in(
+                board.id,
+                "w9:p1",
+                std::slice::from_ref(&update),
+                after,
+                crate::domain::DEFAULT_TEST_LIMIT,
+            )
             .expect("settle time");
         assert_eq!(
             wait.and_then(|wait| wait.wait()),
@@ -1653,12 +1685,23 @@ mod tests {
 
         // That next look moves the item, and afterwards there is nothing to wait for.
         let changes = store
-            .apply_agent_states_at(board.id, std::slice::from_ref(&update), after)
+            .apply_agent_states_at(
+                board.id,
+                std::slice::from_ref(&update),
+                after,
+                crate::domain::DEFAULT_TEST_LIMIT,
+            )
             .expect("settled idle sync");
         assert_eq!(changes.len(), 1);
         assert_eq!(changes[0].to, Status::Review);
         let wait = store
-            .agent_settles_in(board.id, "w9:p1", std::slice::from_ref(&update), after)
+            .agent_settles_in(
+                board.id,
+                "w9:p1",
+                std::slice::from_ref(&update),
+                after,
+                crate::domain::DEFAULT_TEST_LIMIT,
+            )
             .expect("settle time");
         assert_eq!(wait, None);
     }

@@ -1265,7 +1265,9 @@ mod tests {
         link_in_session(&store, away.id, ELSEWHERE);
         assert_eq!(store.awaited_sessions().expect("list"), [""; 0]);
         let elsewhere = ELSEWHERE.expect("a session");
-        let changes = store.apply_gone_session(board.id, elsewhere).expect("sync");
+        let changes = store
+            .apply_gone_session(board.id, elsewhere, crate::domain::DEFAULT_TEST_LIMIT)
+            .expect("sync");
         assert_eq!(changes.len(), 0);
         link_in_session(&store, away.id, None);
         assert_eq!(contents(&store), before);
