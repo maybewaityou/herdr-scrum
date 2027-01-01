@@ -168,14 +168,14 @@ impl Tips {
 }
 
 /// The refs of the local branches merged into `base`, from one `git branch --merged`; `None`
-/// if Git could not say.
+/// if Git could not say. Git resolves `base` by whatever name it has: a local branch, a
+/// remote-tracking branch or a tag.
 fn merged_branches(repo: &Path, base: &str) -> Option<HashSet<String>> {
-    let into = format!("refs/heads/{base}");
     let mut command = Command::new("git");
     command
         .arg("-C")
         .arg(repo)
-        .args(["branch", "--merged", &into, "--format=%(refname)"]);
+        .args(["branch", "--merged", base, "--format=%(refname)"]);
     let output = process::output(&mut command).ok()?;
     if !output.status.success() {
         return None;
@@ -336,6 +336,64 @@ mod tests {
             assert_eq!(commit, checked);
             let changes = found.counted.changes.get(&item.id);
             (changes.map(|changes| changes.added), commit)
+        }
+    }
+
+    /// The Base Branch is whatever Git resolves by its name: a local branch, a remote-tracking
+    /// branch or a tag. Only a name that Git cannot resolve counts as not merged.
+    #[test]
+    fn the_base_branch_is_whatever_git_resolves() {
+        let mut desk = Desk::new(1);
+        desk.remove_worktrees();
+        desk.config = toml::from_str("workspace_mode = \"shared\"").expect("config");
+        let repo = desk.repo();
+        let branch = desk.branch(&desk.items[0]);
+        let work = rev_parse(&repo, &full_name(&branch)).expect("work");
+        let main = rev_parse(&repo, "main").expect("main");
+        run(&repo, &["branch", "release", &main]);
+        run(&repo, &["update-ref", "refs/remotes/origin/main", &main]);
+        run(&repo, &["tag", "v1", &main]);
+
+        for base in ["main", "release", "origin/main", "v1"] {
+            desk.items[0].base_branch = Some(base.to_string());
+            let tips = Tips::of(&desk.board, &desk.items, None).expect("tips");
+            let item = &desk.items[0];
+            assert!(
+                tips.branch_has_unmerged_commits(&desk.board, item),
+                "{base} lacks the work"
+            );
+            assert_eq!(
+                tips.mode_of_the_work(&desk.board, item, WorkspaceMode::Shared),
+                WorkspaceMode::Worktree,
+                "{base}"
+            );
+        }
+        desk.items[0].base_branch = Some("no-such-base".to_string());
+        let tips = Tips::of(&desk.board, &desk.items, None).expect("tips");
+        let item = &desk.items[0];
+        assert!(
+            tips.branch_has_unmerged_commits(&desk.board, item),
+            "a name Git cannot resolve counts as not merged"
+        );
+
+        // Once each of them has the work, Git sees it as merged.
+        run(&repo, &["update-ref", "refs/heads/release", &work]);
+        run(&repo, &["update-ref", "refs/remotes/origin/main", &work]);
+        run(&repo, &["tag", "-f", "v1", &work]);
+        run(&repo, &["update-ref", "refs/heads/main", &work]);
+        for base in ["main", "release", "origin/main", "v1"] {
+            desk.items[0].base_branch = Some(base.to_string());
+            let tips = Tips::of(&desk.board, &desk.items, None).expect("tips");
+            let item = &desk.items[0];
+            assert!(
+                !tips.branch_has_unmerged_commits(&desk.board, item),
+                "{base} has the work"
+            );
+            assert_eq!(
+                tips.mode_of_the_work(&desk.board, item, WorkspaceMode::Shared),
+                WorkspaceMode::Shared,
+                "{base}"
+            );
         }
     }
 

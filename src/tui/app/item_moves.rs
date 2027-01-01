@@ -285,7 +285,6 @@ impl App {
 
     pub(super) fn apply_archive(&mut self, keys: Vec<String>, restoring: Vec<String>) {
         let herdr = Herdr::new();
-        let mode = self.workspace_mode();
         let mut groups = [
             (ArchiveAction::Toggle, Vec::new()),
             (ArchiveAction::Archive, Vec::new()),
@@ -314,8 +313,14 @@ impl App {
             if subset.is_empty() {
                 continue;
             }
-            let outcome =
-                archive_items(&herdr, &mut self.store, &self.board, &subset, action, mode);
+            let outcome = archive_items(
+                &herdr,
+                &mut self.store,
+                &self.board,
+                &subset,
+                action,
+                &self.config,
+            );
             let ArchiveOutcome {
                 results: part,
                 left_open: part_left_open,

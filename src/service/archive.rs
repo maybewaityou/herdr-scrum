@@ -1,12 +1,13 @@
 //! Archiving and restoring items one by one, with the tabs and badges that go with them.
 
-use crate::config::WorkspaceMode;
+use crate::config::Config;
 use crate::domain::{Board, Item};
 use crate::herdr::Herdr;
 use crate::store::{Store, StoreError};
 
 use super::badges::refresh_workspace_summary;
 use super::release::{LeftOpen, release_item};
+use super::worktree::mode_of_the_work_in;
 
 /// Which way a batch of keys goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,7 +55,8 @@ pub struct ArchiveOutcome {
 /// the others.
 ///
 /// An archived item releases its managed tab, then clears the link to it; when clearing
-/// fails, the item stays archived and the result carries the error. The board's badges are
+/// fails, the item stays archived and the result carries the error. `config` is that of
+/// this computer; an item is released in the mode of its work. The board's badges are
 /// refreshed at the end, also when some item failed.
 pub fn archive_items(
     herdr: &Herdr,
@@ -62,7 +64,7 @@ pub fn archive_items(
     board: &Board,
     keys: &[String],
     action: ArchiveAction,
-    configured: WorkspaceMode,
+    config: &Config,
 ) -> ArchiveOutcome {
     let mut results = Vec::with_capacity(keys.len());
     let mut left_open = LeftOpen::default();
@@ -113,7 +115,7 @@ pub fn archive_items(
         }
         match store.archive_item(board.id, key) {
             Ok(mut item) => {
-                let mode = configured.for_item(&before);
+                let mode = mode_of_the_work_in(store, board, config, &before);
                 release_item(herdr, store, &before, mode, &mut left_open);
                 let mut unlink_error = None;
                 if has_links(&item) {
@@ -132,7 +134,7 @@ pub fn archive_items(
             }),
         }
     }
-    refresh_workspace_summary(herdr, store, board, configured);
+    refresh_workspace_summary(herdr, store, board, config.workspace_mode_for(&board.slug));
     ArchiveOutcome { results, left_open }
 }
 
@@ -176,13 +178,14 @@ mod tests {
             )
             .expect("trigger");
 
+        let config: Config = toml::from_str("workspace_mode = \"shared\"").expect("config");
         let outcome = archive_items(
             &Herdr::new(),
             &mut store,
             &board,
             std::slice::from_ref(&item.key),
             ArchiveAction::Archive,
-            WorkspaceMode::Shared,
+            &config,
         );
         let [ArchiveResult::Archived { item, unlink_error }] = outcome.results.as_slice() else {
             panic!("{:?}", outcome.results);

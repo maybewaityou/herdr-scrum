@@ -136,8 +136,9 @@ pub(super) fn branch_has_unmerged_commits(
         return true;
     }
     let head = format!("refs/heads/{branch}");
-    let into = format!("refs/heads/{base}");
-    match branch_is_merged(repo, &head, &into) {
+    // Git resolves the Base Branch by whatever name it has: a local branch, a remote-tracking
+    // branch or a tag. If it cannot, the work counts as not merged, so nothing is deleted.
+    match branch_is_merged(repo, &head, &base) {
         Ok(merged) => !merged,
         Err(_) => true,
     }
@@ -1039,6 +1040,95 @@ branch refs/heads/scrum/demo/s-12
         assert_eq!(main_checkout_branch(listing).as_deref(), Some("feat/login"));
         let detached = listing.replacen("branch refs/heads/feat/login", "detached", 1);
         assert_eq!(main_checkout_branch(&detached), None);
+    }
+
+    /// The Base Branch is whatever Git resolves by that name: a local branch, a remote-tracking
+    /// branch or a tag. Only a name that Git cannot resolve counts as not merged.
+    #[test]
+    fn the_base_branch_is_whatever_git_resolves() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = std::fs::canonicalize(dir.path()).expect("canonical");
+        let repo = root.join("repo");
+        repository(&repo);
+        let mut store = Store::open_in_memory().expect("store");
+        let board = store
+            .get_or_create_board("demo", "Demo", Some(&repo))
+            .expect("board");
+        let new = crate::service::moves::tests::new_item("work");
+        let item = store.create_item(board.id, &new, None).expect("item");
+        let branch = crate::service::start::worktree_branch(&board, &item);
+        let checkout = root.join("wt");
+        git(
+            &repo,
+            &["worktree", "add", "-q", "-b", &branch, path(&checkout)],
+        );
+        std::fs::write(checkout.join("work.txt"), "work\n").expect("write");
+        git(&checkout, &["add", "."]);
+        git(&checkout, &["commit", "-q", "-m", "work"]);
+        let work = rev_parse(&repo, &format!("refs/heads/{branch}")).expect("work commit");
+        git(&repo, &["worktree", "remove", path(&checkout)]);
+
+        git(&repo, &["branch", "release"]);
+        git(&repo, &["update-ref", "refs/remotes/origin/main", "main"]);
+        git(&repo, &["tag", "v1", "main"]);
+        let with_base = |base: &str| Item {
+            base_branch: Some(base.to_string()),
+            ..item.clone()
+        };
+        for base in ["main", "release", "origin/main", "v1"] {
+            assert!(
+                branch_has_unmerged_commits(&board, &with_base(base), None),
+                "{base} lacks the work"
+            );
+            assert_eq!(
+                mode_of_the_work(
+                    &store,
+                    &board,
+                    &with_base(base),
+                    WorkspaceMode::Shared,
+                    None
+                ),
+                WorkspaceMode::Worktree,
+                "{base}"
+            );
+        }
+        assert!(
+            branch_has_unmerged_commits(&board, &with_base("no-such-base"), None),
+            "a name Git cannot resolve counts as not merged"
+        );
+        assert_eq!(
+            mode_of_the_work(
+                &store,
+                &board,
+                &with_base("no-such-base"),
+                WorkspaceMode::Shared,
+                None
+            ),
+            WorkspaceMode::Worktree
+        );
+
+        // Once each of them has the work, Git sees it as merged.
+        git(&repo, &["branch", "-f", "release", &work]);
+        git(&repo, &["update-ref", "refs/remotes/origin/main", &work]);
+        git(&repo, &["tag", "-f", "v1", &work]);
+        git(&repo, &["update-ref", "refs/heads/main", &work]);
+        for base in ["main", "release", "origin/main", "v1"] {
+            assert!(
+                !branch_has_unmerged_commits(&board, &with_base(base), None),
+                "{base} has the work"
+            );
+            assert_eq!(
+                mode_of_the_work(
+                    &store,
+                    &board,
+                    &with_base(base),
+                    WorkspaceMode::Shared,
+                    None
+                ),
+                WorkspaceMode::Shared,
+                "{base}"
+            );
+        }
     }
 
     #[test]

@@ -35,12 +35,7 @@ fn cancel(args: SprintCancelArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
     let board = resolve_board(&mut store, ctx)?.board;
     let EndedSprint { summary, saved } = flow::cancel_sprint(&mut store, &board, &args.reason)?;
-    release_carryover(
-        &store,
-        &board,
-        &summary.carryover,
-        ctx.config.workspace_mode_for(&board.slug),
-    );
+    release_carryover(&store, &board, &summary.carryover, ctx.config);
 
     if args.json {
         println!("{}", serde_json::to_string_pretty(&summary)?);
@@ -82,10 +77,11 @@ fn release_carryover(
     store: &Store,
     board: &crate::domain::Board,
     carryover: &[crate::domain::Item],
-    mode: crate::config::WorkspaceMode,
+    config: &crate::config::Config,
 ) {
     let herdr = Herdr::new();
-    warn_left_open(&release_items(&herdr, store, carryover, mode));
+    let mode = config.workspace_mode_for(&board.slug);
+    warn_left_open(&release_items(&herdr, store, board, carryover, config));
     refresh_workspace_summary(&herdr, store, board, mode);
 }
 
@@ -475,12 +471,7 @@ fn close(args: SprintCloseArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         }
     };
 
-    release_carryover(
-        &store,
-        &board,
-        &summary.carryover,
-        ctx.config.workspace_mode_for(&board.slug),
-    );
+    release_carryover(&store, &board, &summary.carryover, ctx.config);
 
     if args.json {
         let mut payload = serde_json::to_value(&summary)?;
