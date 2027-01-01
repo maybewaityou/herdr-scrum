@@ -24,6 +24,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
   settings](https://github.com/maybewaityou/herdr-scrum/blob/main/docs/configuration.md#all-settings)
   in the documentation has a row for each setting, with what it can be and its default. `config list`
   prints the same descriptions.
+### Fixed
+
+- The command in [Updating and going back](docs/updating.md#go-back-to-an-older-version)
+  that puts a backup in place of the database now moves only `scrum.db`, `scrum.db-wal`
+  and `scrum.db-shm`, and the last two only when they exist. A backup renamed to a name
+  that starts with `scrum.db`, such as `scrum.db.bak`, stays where it is and can be used
+  as the backup.
 
 ## [0.5.0] - 2027-01-01
 
