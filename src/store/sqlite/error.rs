@@ -44,6 +44,10 @@ pub enum StoreError {
         reason: String,
     },
 
+    /// The fields that an edit sets, and that somebody else has changed since it began.
+    #[error("changed on the board in the meantime: {0}")]
+    ChangedMeanwhile(String),
+
     #[error("board not found: {0}")]
     BoardNotFound(String),
 
@@ -112,6 +116,12 @@ pub enum StoreError {
 
     #[error("item {key} references sprint id {sprint_id} that is not in the backup")]
     UnknownSprintReference { key: String, sprint_id: i64 },
+
+    #[error("a burndown snapshot references sprint id {0} that is not in the backup")]
+    UnknownSnapshotSprint(i64),
+
+    #[error("sprint id {sprint_id} has two burndown snapshots of {day} in the backup")]
+    DuplicateSnapshot { sprint_id: i64, day: String },
 
     #[error("backup events reference an unknown item key: {0}")]
     UnknownEventItem(String),

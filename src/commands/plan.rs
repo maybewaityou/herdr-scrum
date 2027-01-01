@@ -11,8 +11,8 @@ use crate::commands::context::{Ctx, open_board};
 use crate::commands::refusal::with_advice;
 use crate::domain::{Board, Difficulty, Message, ShownItem};
 use crate::service::{
-    SprintPlan, guard_plan_machines, parse_plan, plan_warnings, requirements_doc_path,
-    save_requirements_doc, validate_requirements_document,
+    AcceptedPlan, PlanTarget, SprintPlan, accept_plan, guard_plan_machines, parse_plan,
+    plan_warnings, requirements_doc_path, validate_requirements_document,
 };
 
 pub fn run(args: PlanArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
@@ -128,50 +128,22 @@ pub fn run(args: PlanArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         return Ok(());
     }
 
-    let document_path = match (document_target.as_deref(), repo_root.as_deref()) {
-        (Some(_), Some(root)) => {
-            let document = plan
-                .requirements
-                .as_deref()
-                .expect("document target implies a requirements document");
-            let path = save_requirements_doc(root, &name, document)?;
-            Some(display_path(&path, Some(root)))
-        }
-        _ => None,
+    let document_root = document_target.as_deref().map(|_| {
+        repo_root
+            .as_deref()
+            .expect("document target implies a repository root")
+    });
+    let target = match args.mode {
+        PlanMode::New => PlanTarget::New,
+        PlanMode::Append => PlanTarget::Append,
     };
-
-    let new_items = plan.new_items();
-    let reused = plan.reused_items();
-    let planned = match args.mode {
-        PlanMode::New => store.start_sprint_with_plan(
-            board.id,
-            &name,
-            plan.days,
-            plan.goal.as_deref(),
-            &new_items,
-            &reused,
-        ),
-        PlanMode::Append => store.append_items_to_sprint(board.id, &new_items, &reused),
-    };
-    let (sprint, created, reused) = planned.map_err(|error| with_advice(error.into()))?;
-    // Reused backlog items keep their own row, so their goal flag is applied
-    // after the plan lands.
-    let mut reused = reused;
-    for item in plan.items.iter().filter(|item| item.goal_item) {
-        if let Some(key) = &item.existing_key {
-            let updated = store.set_goal_item(board.id, key, true)?;
-            if let Some(slot) = reused
-                .iter_mut()
-                .find(|candidate| candidate.key == updated.key)
-            {
-                *slot = updated;
-            }
-        }
-    }
-    let sprint = match document_path.as_deref() {
-        Some(path) => store.set_sprint_requirements(board.id, sprint.id, Some(path))?,
-        None => sprint,
-    };
+    let AcceptedPlan {
+        sprint,
+        created,
+        reused,
+        requirements_path: document_path,
+    } = accept_plan(&mut store, &board, &plan, target, &name, document_root)
+        .map_err(with_advice)?;
 
     if args.json {
         let payload = serde_json::json!({

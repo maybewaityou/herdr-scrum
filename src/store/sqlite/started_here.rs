@@ -509,9 +509,11 @@ mod tests {
             board_name: "Demo".to_string(),
             board_repo_root: None,
             sprints: Vec::new(),
+            sprint_snapshots: Vec::new(),
             events: events.collect::<BTreeMap<_, _>>(),
             items: items.to_vec(),
             events_by_human: None,
+            event_sprints: BTreeMap::new(),
             dependencies: Vec::new(),
             product_goals: Vec::new(),
             follow_ups: Vec::new(),
@@ -571,23 +573,12 @@ mod tests {
     }
 
     fn edit_machine(store: &mut Store, board: &Board, key: &str, machine: Option<Option<String>>) {
-        let item = item(store, board, key);
         let edit = ItemEdit {
-            title: "another title".to_string(),
-            kind: item.kind,
-            priority: item.priority,
-            points: item.points,
-            difficulty: item.difficulty,
-            description: item.description,
-            acceptance: item.acceptance,
-            labels: item.labels,
-            external_ref: item.external_ref,
-            due_on: None,
-            estimate_minutes: None,
-            spent_minutes: None,
+            title: Some("another title".to_string()),
             machine,
+            ..ItemEdit::default()
         };
-        store.update_item(board.id, key, &edit).expect("edit");
+        store.update_item(board.id, key, &edit, None).expect("edit");
     }
 
     fn queue_at(store: &mut Store, board: &Board, key: &str, at: StartAt<'_>) {

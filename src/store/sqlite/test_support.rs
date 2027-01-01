@@ -1,6 +1,7 @@
 //! Fixtures shared by the store tests.
 
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{LazyLock, Mutex, PoisonError};
 
@@ -9,6 +10,8 @@ use rusqlite::{Connection, params};
 
 use super::Store;
 use super::agents::this_server;
+use super::delete_board::ROWS_OF_A_BOARD;
+use super::delete_board::tests::board_with_everything;
 use super::finalize::NewFinalize;
 use super::reviews::NewReview;
 use crate::domain::{
@@ -58,10 +61,135 @@ pub(super) fn v1_database(path: &Path) {
         .expect("v1 schema");
 }
 
+/// Create a database as version 0.3.0 left it, with two boards and their history.
+pub(super) fn v20_database(path: &Path) {
+    let conn = Connection::open(path).expect("open v20");
+    conn.execute_batch("PRAGMA foreign_keys = ON;")
+        .expect("foreign keys");
+    conn.execute_batch(include_str!("../../../tests/fixtures/scrum-v20.sql"))
+        .expect("v20 database");
+}
+
 pub(super) fn board(store: &mut Store) -> Board {
     store
         .get_or_create_board("demo", "Demo", None)
         .expect("board")
+}
+
+/// A [`board_with_everything`] whose own row, sprints, items and all that is about them have
+/// something else than the default in each column, if only in one row.
+pub fn board_with_every_column(store: &mut Store, slug: &str) -> Board {
+    let board = board_with_everything(store, slug);
+    let id = board.id;
+    let sprint = format!("(SELECT MIN(id) FROM sprint WHERE board_id = {id})");
+    let parent = format!("(SELECT id FROM item WHERE board_id = {id} AND key = 'S-1')");
+    let child = format!("(SELECT id FROM item WHERE board_id = {id} AND key = 'S-2')");
+    store
+        .conn
+        .execute_batch(&format!(
+            "UPDATE board SET repo_root = '/repo/{slug}', archived_at = '2026-12-30',
+                              workspace_id = 'w1'
+               WHERE id = {id};
+             UPDATE sprint SET goal = 'ship', velocity_points = 5, closed_at = '2026-12-28',
+                               requirements_path = 'docs/s1.md', capacity_points = 8,
+                               committed_points = 7, goal_met = 'partial', goal_note = 'half',
+                               goal_items_done = 1, goal_items_total = 2, cancel_reason = 'late',
+                               scope_added_points = 3, scope_removed_points = 2,
+                               review_held_at = '2026-12-27', retro_held_at = '2026-12-28'
+               WHERE id = {sprint};
+             INSERT INTO sprint (board_id, name, starts_on, ends_on, state, created_at)
+               VALUES ({id}, 's2', '', '', 'active', '');
+             INSERT INTO sprint_snapshot VALUES (last_insert_rowid(), '2026-12-28', 4, 1);
+             UPDATE item SET description = 'how', acceptance = 'when', priority = 1, points = 3,
+                             workspace_id = 'w1', pane_id = 'w1:p1', tab_id = 'w1:t1',
+                             agent_name = 'agent', blocked_by = 'human', labels = '[\"api\"]',
+                             external_ref = 'gh:1', completed_at = '2026-12-28', rank = 7,
+                             awaiting_agent_work = 1, due_on = '2026-12-31',
+                             estimate_minutes = 60, spent_minutes = 30, goal_item = 1,
+                             base_branch = 'main', machine = 'air', always_worktree = 1,
+                             branch = 'scrum/there/s-1', difficulty = 'hard',
+                             agent_waiting_since = '2026-12-28'
+               WHERE id = {parent};
+             UPDATE item SET labels = '[]' WHERE id = {child};
+             UPDATE item_event SET from_status = 'ready', to_status = 'in_progress', note = 'go',
+                                   by_human = 1, announced_at = '2026-12-28'
+               WHERE item_id = {parent};
+             INSERT INTO item_event (item_id, at, kind, payload_json)
+               VALUES ({parent}, '', 'added_to_sprint', json_object('sprint_id', {sprint})),
+                      ({child}, '', 'removed_from_sprint', json_object('sprint_id', {sprint})),
+                      ({child}, '', 'rework_requested',
+                       '{{\"kind\":\"review\",\"agent_kind\":\"claude\"}}');
+             UPDATE item_dependency SET unmerged_branch = 'scrum/there/s-1', unmerged_base = 'main'
+               WHERE blocked_id = {child};
+             UPDATE follow_up SET agent = 'agent', settled_at = '2026-12-28'
+               WHERE item_id = {parent};
+             UPDATE product_goal SET state = 'achieved', closed_at = '2026-12-28', note = 'yes'
+               WHERE board_id = {id};"
+        ))
+        .expect("a value in every column");
+    store.board_by_id(id).expect("look up").expect("the board")
+}
+
+/// What one column has in the rows of a board, in SQL.
+#[derive(Debug, PartialEq, Eq)]
+pub struct StoredColumn {
+    /// What it has if nobody says anything else.
+    pub default: String,
+    pub values: Vec<String>,
+}
+
+/// The columns of all tables with rows of a board, by their table and name, such as
+/// `item.title`. The id of a row is given as its place among those of the board, such as `item#2`:
+/// two boards with the same content have the same columns.
+pub fn columns_of_board(store: &Store, board: &Board) -> BTreeMap<String, StoredColumn> {
+    let strings = |sql: &str, params: &[&dyn rusqlite::ToSql]| -> Vec<Vec<String>> {
+        let mut stmt = store.conn.prepare(sql).expect(sql);
+        let columns = stmt.column_count();
+        let rows = stmt.query_map(params, |row| (0..columns).map(|at| row.get(at)).collect());
+        rows.expect(sql).collect::<Result<_, _>>().expect(sql)
+    };
+    let place = |table: &str, id: &str| {
+        let (_, those_of_the_board) = ROWS_OF_A_BOARD
+            .iter()
+            .find(|(name, _)| *name == table)
+            .expect("a table of the board");
+        format!(
+            "'{table}#' || (SELECT COUNT(*) FROM {table} AS other
+                            WHERE ({those_of_the_board}) AND other.id <= {id})"
+        )
+    };
+    let mut found = BTreeMap::new();
+    for (table, those_of_the_board) in ROWS_OF_A_BOARD {
+        let columns = "SELECT c.name, COALESCE(c.dflt_value, 'NULL'), COALESCE(k.\"table\", '')
+                       FROM pragma_table_info(?1) c
+                       LEFT JOIN pragma_foreign_key_list(?1) k ON k.\"from\" = c.name";
+        for column in strings(columns, &[table]) {
+            let [name, default, refers_to] = &column[..] else {
+                unreachable!("three columns");
+            };
+            let own = format!("row_.{name}");
+            let value = match (name.as_str(), refers_to.as_str()) {
+                ("payload_json", _) => {
+                    let sprint = format!("json_extract({own}, '$.sprint_id')");
+                    let place = place("sprint", &sprint);
+                    format!("iif({sprint} IS NULL, quote({own}), {place})")
+                }
+                ("id", "") => place(table, &own),
+                (_, "") => format!("quote({own})"),
+                (_, other) => format!("iif({own} IS NULL, 'NULL', {})", place(other, &own)),
+            };
+            let values = format!(
+                "SELECT {value} FROM {table} AS row_ WHERE {those_of_the_board} ORDER BY rowid"
+            );
+            let default = strings(&format!("SELECT quote({default})"), &[]).remove(0);
+            let column = StoredColumn {
+                default: default.concat(),
+                values: strings(&values, &[&board.id]).concat(),
+            };
+            found.insert(format!("{table}.{name}"), column);
+        }
+    }
+    found
 }
 
 /// Connect to the Hub as in [`HubLink::sample`].
