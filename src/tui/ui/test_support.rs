@@ -238,6 +238,8 @@ pub(super) fn pending_finalize(item_id: i64) -> ItemFinalize {
         note: None,
         finished_at: None,
         reviewed_commit: None,
+        accepted_commit: None,
+        reports: 0,
         merge_commit: None,
     }
 }

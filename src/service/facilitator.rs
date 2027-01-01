@@ -17,7 +17,9 @@ use crate::domain::facilitator::{
     approval_escalation_due, cadence_due, date_key, escalation_due, format_lasted, offline_work,
     refine_due, standup_due,
 };
-use crate::domain::{AgentRole, Board, EventKind, Item, Message, Sprint, Status};
+use crate::domain::{
+    AgentRole, Board, EventKind, Item, KeyAction, Keymap, Message, Sprint, Status,
+};
 use crate::herdr::Agent;
 use crate::store::{ItemFilter, SprintFilter, Store};
 
@@ -138,12 +140,13 @@ pub fn facilitate(
         last_finished: last_finished.as_ref(),
         last_activity,
     };
+    let keymap = Keymap::from_config(&config.keys);
     for due in cadence_due(&input, &marks) {
         store.set_facilitator_mark(board.id, due.mark_key, &due.mark_value)?;
         notices.push(notice(
             board,
             NoticeKind::Reminder,
-            NoticeText::plain(reminder_text(&due.reminder)),
+            NoticeText::plain(reminder_text(&due.reminder, &keymap)),
         ));
     }
     let step = RefineStep {
@@ -656,7 +659,7 @@ fn render_digest(
     parts.join("\n")
 }
 
-fn reminder_text(reminder: &Reminder) -> String {
+fn reminder_text(reminder: &Reminder, keymap: &Keymap) -> String {
     match reminder {
         Reminder::SprintEndsSoon { sprint, ends_today } => format!(
             "sprint {sprint} ends {}; hold the Sprint Review (`herdr-scrum sprint review`) and \
@@ -669,13 +672,13 @@ fn reminder_text(reminder: &Reminder) -> String {
             review,
             retro,
         } => {
-            let sprint = super::finalize::shell_quote(sprint);
+            let quoted = super::finalize::shell_quote(sprint);
             let mut missing = Vec::new();
             if *review {
-                missing.push(format!("`herdr-scrum sprint review --sprint {sprint}`"));
+                missing.push(format!("`herdr-scrum sprint review --sprint {quoted}`"));
             }
             if *retro {
-                missing.push(format!("`herdr-scrum retro write --sprint {sprint}`"));
+                missing.push(format!("`herdr-scrum retro write --sprint {quoted}`"));
             }
             let what = match (review, retro) {
                 (true, true) => "Sprint Review and Retrospective have",
@@ -687,9 +690,15 @@ fn reminder_text(reminder: &Reminder) -> String {
                 missing.join(", ")
             )
         }
-        Reminder::NoActiveSprint => "no sprint is active; plan the next one (`G` in the board, \
-                                     or `herdr-scrum sprint start`)"
-            .to_string(),
+        Reminder::NoActiveSprint => {
+            let command = "`herdr-scrum sprint start`";
+            match keymap.key(KeyAction::Planner) {
+                Some(key) => format!(
+                    "no sprint is active; plan the next one (`{key}` in the board, or {command})"
+                ),
+                None => format!("no sprint is active; plan the next one ({command})"),
+            }
+        }
     }
 }
 
@@ -1043,6 +1052,7 @@ mod tests {
                 head_ref: Some("scrum/demo/s-1"),
                 worktree_path: None,
                 source_checkout: None,
+                accepted_commit: None,
                 auto_review: None,
                 chosen_agent: None,
             })
@@ -1457,13 +1467,52 @@ mod tests {
     }
 
     #[test]
+    fn the_no_sprint_reminder_names_the_configured_planner_key() {
+        for (binding, expected) in [
+            (
+                "planner = \"K\"",
+                "no sprint is active; plan the next one (`K` in the board, or \
+                 `herdr-scrum sprint start`)",
+            ),
+            (
+                "plan = \"Z\"\nplanner = \"P\"",
+                "no sprint is active; plan the next one (`P` in the board, or \
+                 `herdr-scrum sprint start`)",
+            ),
+            (
+                "planner = \"\\t\"",
+                "no sprint is active; plan the next one (`herdr-scrum sprint start`)",
+            ),
+        ] {
+            let (mut store, board) = fixture();
+            item_in(&mut store, &board, "work", &[Status::Ready]);
+            let config: Config = toml::from_str(&format!("[keys]\n{binding}\n")).expect("config");
+            let notices = facilitate(
+                &mut store,
+                &board,
+                &settings(),
+                &config,
+                Timestamp::now(),
+                &TimeZone::UTC,
+                &[],
+            )
+            .expect("facilitate");
+            let reminder = notices
+                .iter()
+                .find(|notice| notice.kind == NoticeKind::Reminder)
+                .expect("a reminder");
+            assert_eq!(reminder.body, expected, "{binding}");
+        }
+    }
+
+    #[test]
     fn a_sprint_name_with_spaces_is_quoted_in_the_reminder_commands() {
         let reminder = Reminder::HoldSprintEvents {
             sprint: "Sprint One".to_string(),
             review: true,
             retro: true,
         };
-        let text = reminder_text(&reminder);
+        let text = reminder_text(&reminder, &Keymap::default());
         assert!(
             text.contains("`herdr-scrum sprint review --sprint 'Sprint One'`"),
             "{text}"
@@ -1472,6 +1521,42 @@ mod tests {
             text.contains("`herdr-scrum retro write --sprint 'Sprint One'`"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn the_reminder_text_keeps_the_sprint_name_unquoted() {
+        let text = reminder_text(
+            &Reminder::HoldSprintEvents {
+                sprint: "Sprint One".to_string(),
+                review: true,
+                retro: true,
+            },
+            &Keymap::default(),
+        );
+        assert!(text.starts_with("sprint Sprint One is over"), "{text}");
+        assert!(
+            text.contains("`herdr-scrum sprint review --sprint 'Sprint One'`"),
+            "{text}"
+        );
+        assert!(
+            text.contains("`herdr-scrum retro write --sprint 'Sprint One'`"),
+            "{text}"
+        );
+
+        let text = reminder_text(
+            &Reminder::HoldSprintEvents {
+                sprint: "O'Brien".to_string(),
+                review: true,
+                retro: false,
+            },
+            &Keymap::default(),
+        );
+        assert!(text.starts_with("sprint O'Brien is over"), "{text}");
+        assert!(
+            text.contains("`herdr-scrum sprint review --sprint 'O'\\''Brien'`"),
+            "{text}"
+        );
+        assert!(!text.contains("retro write"), "{text}");
     }
 
     #[test]

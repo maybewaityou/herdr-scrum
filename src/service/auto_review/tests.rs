@@ -1,4 +1,5 @@
-//! Tests for the settle grace of a Reviewer in Automatic Review.
+//! Tests for the settle grace of a Reviewer in Automatic Review, and for what is left of a
+//! process that was killed while it started one.
 
 use super::*;
 use crate::domain::{AgentStatus, ItemKind, NewItem, Status};
@@ -19,7 +20,22 @@ struct Reviewing {
 
 impl Reviewing {
     fn new() -> Self {
-        let mut store = Store::open_in_memory().expect("store");
+        let mut case = Self::asking(Store::open_in_memory().expect("store"));
+        let auto = case.review();
+        case.start_reviewer(&auto);
+        let store = &mut case.store;
+        store
+            .step_auto_review(&auto, NextStep::Reviewing { commit: None }, true)
+            .expect("start reviewing");
+        let review = case.review();
+        assert_eq!(review.step, AutoReviewStep::Reviewing);
+        let opened = review.opened_at.as_deref().expect("opened at");
+        case.opened = opened.parse::<Timestamp>().expect("time");
+        case
+    }
+
+    /// The same before it has a Reviewer.
+    fn asking(mut store: Store) -> Self {
         let board = store
             .get_or_create_board("demo", "Demo", None)
             .expect("board");
@@ -49,14 +65,24 @@ impl Reviewing {
         for status in [Status::Ready, Status::InProgress, Status::Review] {
             store.move_item(board.id, &item.key, status).expect("move");
         }
-        let auto = store
+        store
             .start_auto_review(item.id, None, FirstStep::Asking)
             .expect("automatic review");
-        store
+        Self {
+            store,
+            board,
+            config,
+            item,
+            opened: Timestamp::now(),
+        }
+    }
+
+    fn start_reviewer(&mut self, auto: &AutoReview) {
+        self.store
             .start_review(NewReview {
                 auto_review: Some(auto.id),
-                board_id: board.id,
-                key: &item.key,
+                board_id: self.board.id,
+                key: &self.item.key,
                 reviewer_agent: REVIEWER,
                 agent_kind: "claude",
                 instead_of: None,
@@ -70,27 +96,6 @@ impl Reviewing {
                 settled: &[],
             })
             .expect("review round");
-        store
-            .step_auto_review(&auto, NextStep::Reviewing { commit: None }, true)
-            .expect("start reviewing");
-        let review = store
-            .current_auto_review(item.id)
-            .expect("look up")
-            .expect("automatic review");
-        assert_eq!(review.step, AutoReviewStep::Reviewing);
-        let opened = review
-            .opened_at
-            .as_deref()
-            .expect("opened at")
-            .parse::<Timestamp>()
-            .expect("time");
-        Self {
-            store,
-            board,
-            config,
-            item,
-            opened,
-        }
     }
 
     fn agents(&self, status: AgentStatus) -> Vec<AgentStateUpdate> {
@@ -101,12 +106,13 @@ impl Reviewing {
         }]
     }
 
+    fn review(&self) -> AutoReview {
+        let review = self.store.current_auto_review(self.item.id);
+        review.expect("look up").expect("automatic review")
+    }
+
     fn step(&self) -> AutoReviewStep {
-        self.store
-            .current_auto_review(self.item.id)
-            .expect("look up")
-            .expect("automatic review")
-            .step
+        self.review().step
     }
 }
 
@@ -228,5 +234,49 @@ fn a_review_that_has_stopped_does_not_look_again() {
             reviewer_settles_in(&case.store, &case.config, &case.board, PANE, &agents, later)
                 .expect("settle time");
         assert_eq!(wait, None, "a stopped review must not be looked at again");
+    }
+}
+
+/// A Reviewer that was there before another one was to be asked is not that other one. A process
+/// that lives sees to all of that itself.
+#[test]
+fn only_the_reviewer_of_a_process_that_was_killed_is_taken_up() {
+    for (is_alive, is_over, expected) in [
+        (false, false, AutoReviewStep::Reviewing),
+        (false, true, AutoReviewStep::Stopped),
+        (true, false, AutoReviewStep::Asking),
+    ] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = Store::open(&dir.path().join("scrum.db")).expect("store");
+        let mut case = Reviewing::asking(store);
+        let claimed = case.store.claim_auto_review(&case.review());
+        assert!(claimed.expect("claim"));
+        let auto = case.review();
+        let lock = lock_name(auto.id);
+        // The system releases the lock of a process that is killed, and the file stays.
+        let held = Alive::hold(&case.store, &lock).expect("lock");
+        let held = match is_alive {
+            true => Some(held),
+            false => {
+                drop(held);
+                let file = dir.path().join(format!("scrum.{lock}.lock"));
+                std::fs::write(file, "").expect("leave the file");
+                None
+            }
+        };
+        case.start_reviewer(&auto);
+        if is_over {
+            let (board, key) = (case.board.id, &case.item.key);
+            let cancelled = case.store.cancel_review(board, key, None, None);
+            cancelled.expect("cancel");
+        }
+
+        let agents = case.agents(AgentStatus::Working);
+        let herdr = Herdr::new();
+        let (store, board) = (&mut case.store, &case.board);
+        let now = Timestamp::now();
+        advance_at(store, &herdr, board, &case.config, &agents, now).expect("advance");
+        assert_eq!(case.step(), expected, "alive: {is_alive}, over: {is_over}");
+        drop(held);
     }
 }

@@ -83,9 +83,13 @@ desktop notifications about its items.
   or cancel the sprint; with `[sprint] auto_close = true` a sync closes it, so
   there is no reminder. From the day after a sprint closes, once a day
   until its Sprint Review (`sprint review`) and Retrospective (`retro write`)
-  are held; a cancelled sprint only needs the Retro. These reminders stop when
+  are held; a cancelled sprint only needs the Retro. These reminders keep the
+  sprint name as it is in their text and quote it only inside the commands
+  they show. They stop when
   the next sprint starts and never block starting it. Without an active sprint
-  the board is reminded once a day. Reminders that need no active sprint only
+  the board is reminded once a day, naming the key bound to `planner` under
+  `[keys]` for planning the next one, or only `herdr-scrum sprint start` when
+  it has no key. Reminders that need no active sprint only
   go to boards with item activity in the last 7 days.
 
 Writing the document of a Sprint Review or Retrospective, in the CLI or the TUI,
@@ -109,7 +113,7 @@ for you](board.md#your-turn) in any case. Two settings decide what you are told:
 | An agent stopped without a report, or ran `item block` | `[notifications] enabled` |
 | Automatic Review stopped, for example because no Rework is left | `[notifications] enabled` |
 | A review that you started ended with a rejection or without a verdict | `[notifications] enabled` |
-| The merge of an accepted item failed, unless the item [goes back to its agent](review-and-merge.md#unmerged) for it, or [Automatic Acceptance](review-and-merge.md#automatic-acceptance) could not accept an approved one | `[notifications] enabled` |
+| The merge of an accepted item failed, unless the item [goes back to its agent](review-and-merge.md#unmerged) for it or [new work is reviewed first](review-and-merge.md#reported-during-a-merge), or [Automatic Acceptance](review-and-merge.md#automatic-acceptance) could not accept an approved one | `[notifications] enabled` |
 | A Finalizer [stopped without a result](review-and-merge.md#when-a-finalizer-stops-without-a-result) | `[notifications] enabled` |
 | An item from the [start queue](working-with-agents.md#items-that-start-by-themselves) could not be started | `[notifications] enabled` |
 | An item could not be started [on another machine](machines.md#start-an-item-on-another-machine) | `[notifications] enabled` |
