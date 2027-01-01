@@ -143,12 +143,13 @@ impl App {
             last_line: None,
         });
         scroll.last_event = came.read;
-        let changed = step != 0 && self.go_on_with(&mut scroll, step, came.read);
-        self.scroll = Some(scroll);
-        if changed {
-            // Something else is under the pointer now, also where the selection stays.
+        if step != 0 {
+            // Turning the wheel starts a new click, even where it scrolls nothing, such as
+            // at the end of a list or over an empty column.
             self.last_click = None;
         }
+        let changed = step != 0 && self.go_on_with(&mut scroll, step, came.read);
+        self.scroll = Some(scroll);
         changed
     }
 
@@ -1732,5 +1733,36 @@ mod tests {
         assert_eq!(desk.app.view.status, "no item selected");
         desk.click(at, 2100);
         assert_ne!(desk.app.view.status, "no item selected");
+    }
+    #[test]
+    fn a_wheel_that_scrolls_nothing_makes_the_next_click_a_new_one() {
+        // Over an empty column the wheel does nothing, but it is still a turn of the wheel.
+        let mut desk = Desk::new(3);
+        let at = desk.card(DONE, 0)[0];
+        assert!(desk.click(at, 0));
+        assert!(!desk.mouse(ScrollDown, over(READY), 100));
+        assert!(!desk.click(at, 200));
+        assert_eq!(desk.expanded(), None);
+
+        // At the end of a list, where a double click would act on the selected entry.
+        let mut desk = Desk::new(3);
+        desk.app.view.move_picker = Some(crate::tui::app::MovePicker {
+            item_key: "S-1".to_string(),
+            from: Status::Backlog,
+            options: vec![Status::Ready, Status::Cancelled],
+            selected: 1,
+        });
+        let at = desk.cells(Target::Entry(1))[0];
+        assert!(!desk.click(at, 0), "the last entry is selected already");
+        assert!(!desk.mouse(ScrollDown, at, 100), "it is the last entry");
+        assert!(!desk.click(at, 200), "it only selects the entry again");
+        assert_eq!(desk.app.view.active_modal(), Some(Modal::MovePicker));
+        let item = desk
+            .app
+            .store
+            .get_item(desk.app.board.id, "S-1")
+            .expect("read")
+            .expect("the item");
+        assert_eq!(item.status, Status::Backlog, "it was not moved");
     }
 }
