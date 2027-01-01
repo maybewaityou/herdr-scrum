@@ -9,8 +9,7 @@ use anyhow::anyhow;
 use serde::{Deserialize, Serialize};
 
 use super::bundle::git;
-use super::diff::shell_word;
-use super::finalize::{checkout_on, rev_parse};
+use super::finalize::{checkout_on, rev_parse, shell_word};
 use super::follow::count;
 use super::refusal::Refusal;
 use super::remote::{Failure, Remote, own_name};

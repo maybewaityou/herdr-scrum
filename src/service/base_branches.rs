@@ -18,7 +18,7 @@ use jiff::{SignedDuration, Timestamp};
 
 use super::bundle::{self, Bundle, BundleError, Destination, is_commit_id};
 use super::file_lock::FileLock;
-use super::finalize::{branch_is_merged, rev_parse};
+use super::finalize::{branch_is_merged, rev_parse, shell_word};
 use super::follow::{self, FastForward, FilesLeft, WriteFailed, count, fast_forward};
 use super::git_version::{self, GitTooOld};
 use super::held_branch::NoAnswer;
@@ -590,7 +590,7 @@ pub fn not_followed_text(not_followed: &NotFollowed, machine: &str) -> NotFollow
             Message::new("the history was rewritten on the main machine", []),
             Message::new(
                 "on {} run `git reset --keep hub/{}` if you need none of the old commits",
-                [machine.to_string(), branch.to_string()],
+                [machine.to_string(), shell_word(branch)],
             ),
         ),
         not_followed::UNCOMMITTED_CHANGES => (

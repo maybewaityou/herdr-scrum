@@ -7,7 +7,7 @@ use std::process::Command;
 
 use anyhow::{Context, anyhow};
 
-use super::finalize::{git, shell_quote};
+use super::finalize::{git, shell_word};
 use super::refusal::Refusal;
 use super::start::{expand_prompt_template, worktree_branch};
 use super::tips::Tips;
@@ -241,17 +241,6 @@ fn merged_commits(
             "{} was merged without a merge commit, so its changes cannot be told from others",
             item.key
         )),
-    }
-}
-
-/// `text` as one word of a shell command. It is quoted only if it has to be, so
-/// that a placeholder usually works inside the user's own quotes as well.
-pub(super) fn shell_word(text: &str) -> String {
-    let plain = |c: char| c.is_alphanumeric() || "-_./+@%:,=".contains(c);
-    if !text.is_empty() && text.chars().all(plain) {
-        text.to_string()
-    } else {
-        shell_quote(text)
     }
 }
 

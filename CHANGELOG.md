@@ -85,6 +85,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Agent briefs of tasks, reviews, reworks and finalizes, and the advice after a rewritten
+  history, quote a branch or reference name that the shell would split or expand, such as one
+  with a quote, `$` or `;`; ordinary names stay as they are. The English and Chinese briefs
+  both do this.
 - In a low window, such as a tablet with the on-screen keyboard, the forms scroll their fields:
   the field with the keys is always in sight, the wheel, a touch scroll and the keys scroll the
   others, and the buttons stay visible at the bottom. The sprint planner keeps the line being
