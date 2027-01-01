@@ -1150,7 +1150,7 @@ mod tests {
             dir.path(),
             &["init", "-q", "--bare", "-b", "main", path(&push)],
         );
-        set("remote.origin.pushurl", &path(&push));
+        set("remote.origin.pushurl", path(&push));
         assert_eq!(
             tracking_branch(&repo, "main").expect("settings"),
             None,
@@ -1173,12 +1173,12 @@ mod tests {
             dir.path(),
             &["init", "-q", "--bare", "-b", "main", path(&other)],
         );
-        set("remote.origin.pushurl", &path(&other));
+        set("remote.origin.pushurl", path(&other));
         assert_eq!(tracking_branch(&repo, "main").expect("settings"), None);
 
         // The fetch address itself needs no separate record.
         let origin = dir.path().join("origin.git");
-        set("remote.origin.pushurl", &path(&origin));
+        set("remote.origin.pushurl", path(&origin));
         assert_eq!(
             tracking_branch(&repo, "main").expect("settings").as_deref(),
             Some("refs/remotes/origin/main")
