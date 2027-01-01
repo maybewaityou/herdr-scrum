@@ -1731,7 +1731,7 @@ pub struct SyncArgs {
     #[arg(long)]
     pub watch: bool,
 
-    /// Watch interval: 500ms, 10s, 1m (default 10s, minimum 1s, maximum 1h)
+    /// Watch interval: 1s, 10s, 1m (default 10s, minimum 1s, maximum 1h)
     #[arg(long, value_name = "DURATION")]
     pub interval: Option<String>,
 
