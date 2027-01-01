@@ -22,6 +22,37 @@ fn open(desk: &Desk) -> Screen {
     Screen::show(board, desk.root())
 }
 
+/// Wait until the board has written how the push it began has ended. The remote gets the
+/// commits before that, and a board that opens in between still shows the push as under way.
+fn wait_until_the_push_has_ended(desk: &Desk) {
+    let state = desk.root().join("state");
+    wait_until("the board has recorded how the push ended", || {
+        let Ok(entries) = fs::read_dir(&state) else {
+            return false;
+        };
+        entries
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .any(|path| {
+                let name = path.file_name().and_then(|name| name.to_str());
+                if !name
+                    .is_some_and(|name| name.starts_with("scrum.push-") && name.ends_with(".json"))
+                {
+                    return false;
+                }
+                let Ok(text) = fs::read_to_string(path) else {
+                    return false;
+                };
+                let Ok(record) = serde_json::from_str::<serde_json::Value>(&text) else {
+                    return false;
+                };
+                record
+                    .get("outcome")
+                    .is_some_and(|outcome| !outcome.is_null())
+            })
+    });
+}
+
 /// The human puts a finger on `text`, which is on the screen.
 fn tap(board: &mut Screen, text: &str) {
     board.wait_to_see(text);
@@ -66,6 +97,7 @@ fn a_push_goes_on_without_the_board() {
 
     fs::write(path("go"), "").expect("let it go on");
     wait_until("the push arrives", || desk.there() == here);
+    wait_until_the_push_has_ended(&desk);
     let mut board = open(&desk);
     board.send(">");
     board.wait_to_see("origin/main has all that is merged");
