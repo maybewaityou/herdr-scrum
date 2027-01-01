@@ -93,7 +93,7 @@ Claude Code 和 Codex 需要在插件状态目录下保存少量状态,以记住
 - 设置 `"machine": "mini"` 可把工作项分配给一台[机器](commands.zh-CN.md#机器),复用的工作项也可以。不写时,新工作项没有机器,复用的保持原来的分配。
 - `"kind"` 是 `--kind` 接受的[类型](commands.zh-CN.md#类型)之一,不写就是 `task`。
 - `"difficulty"` 是 `easy`、`medium` 或 `hard`,见[难度](commands.zh-CN.md#难度)。复用的工作项不写时保持原来的难度,写 `"none"` 则清除。如果计划改动了复用工作项的难度,使它超过了它那台机器的[上限](machines.zh-CN.md#哪些机器接新的工作项),修改照样保存;预览、实际执行和 `--json` 的 `warnings` 都会提醒。
-- `--dry-run` 只校验并打印预览,包括哪些项会被复用以及每项等待什么。
+- `--dry-run` 只校验并打印预览,包括哪些项会被复用以及每项等待什么。它会像实际执行一样检查冲刺名称:去掉首尾空白后不能为空,也不能与其他冲刺重名。
 - 试运行的文字和 `--json`、看板上的计划预览都会显示每项的 `"id"` 和依赖。应用后的 `--json` 会在等待其他工作项的工作项上加上解析为编号的 `depends_on`。
 - 不带 `--dry-run` 时,先写需求文档,再在同一个 SQLite 事务中写入冲刺、其全部工作项、这些工作项的依赖、冲刺目标项和文档关联。若需求文档保存失败,不会向看板写入任何内容,为它新建且仍为空的目录会被删除,原来就有的目录不动;若写入看板失败,什么都不留下,刚写入的文档也会被删除,若是这次创建的 `docs/requirements` 和 `docs` 目录也一并清理。new 模式会拒绝已有活跃冲刺;append 模式要求存在活跃冲刺。
 - `--name` 默认 `sprint-YYYY-MM-DD`;`--days` 覆盖计划中的 `days`(append 模式不接受 `--name`/`--days`)。冲刺名称会去掉首尾空白，不能为空，也不能和其他冲刺重名，无论用哪种方式开始、计划或编辑冲刺。
@@ -108,7 +108,7 @@ herdr-scrum boards goal show            # 当前目标与历史(--json)
 herdr-scrum boards goal achieve --note "v1 已发布"   # 或:abandon
 ```
 
-只有在当前目标被标记为达成或放弃后才能设置新目标;已结束的目标作为历史保留(也包含在备份中)。放得下时,TUI 标题栏显示当前目标(`◆`);冲刺规划器会被要求服务于它,`sprint review` 报告也会列出。
+只有在当前目标被标记为达成或放弃后才能设置新目标;目标内容不能为空。已结束的目标作为历史保留(也包含在备份中)。放得下时,TUI 标题栏显示当前目标(`◆`);冲刺规划器会被要求服务于它,`sprint review` 报告也会列出。
 
 ## 冲刺目标(Sprint Goal)
 
@@ -139,7 +139,7 @@ enforce = "warn"                     # off | warn(默认)| block
 ## 时间盒、范围与流动
 
 - **关闭**:`sprint close` 会把未完成的冲刺工作项返回 Backlog,并记录速率。已归档的未完成项保持归档(保留原冲刺与状态),并在关闭摘要中单独报告,不会被重新打开。在另一台机器上的工作项会被[收回](machines.zh-CN.md#收回工作项),取消冲刺时也一样。
-- **取消冲刺**:`sprint cancel --reason "..."` 在冲刺目标失效时提前结束当前冲刺。未完成项回到 Backlog(记录 `sprint_cancelled` 事件),已完成项保留在该冲刺中;被取消的冲刺不记录速率,预测与 `report velocity` 都会忽略它。
+- **取消冲刺**:`sprint cancel --reason "..."` 在冲刺目标失效时提前结束当前冲刺。未完成项回到 Backlog(记录 `sprint_cancelled` 事件),已完成项保留在该冲刺中;被取消的冲刺不记录速率,预测与 `report velocity` 都会忽略它。已关闭或已取消的冲刺不能编辑;`sprint edit` 会说明它处在哪种状态。
 - **范围变更**:加入或移出冲刺会记录 `added_to_sprint` / `removed_from_sprint` 事件。关闭冲刺时会按本地日期冻结第一天之后新增或移出的点数(`scope_added_points`、`scope_removed_points`);已关闭的冲刺保留当时记下的数字。`sprint close` 会打印它们,`report velocity` 在 *Committed*(最终范围)旁增加 *Scope change* 列。燃尽报告增加范围列与燃起图(`report burndown`;TUI 的 `B` 图表增加范围线),避免把新增工作误读为交付变慢。
 - **时间盒**:超过结束日期的活跃冲刺会在 TUI 标题栏(`已超期 N 天 · 按 X 关闭`)与 `sync` 中提示(`sync --watch` 每小时重复一次;后台定时任务写入它的日志)。[Facilitator](facilitator-and-notifications.zh-CN.md#facilitator推动者) 每天通知你一次。配置
 
@@ -190,7 +190,7 @@ tag = true             # 关闭冲刺时给 base 分支打 tag
 
 ### 回顾
 
-`retro write` 把回顾写入 `docs/retro/<冲刺名>.md`(或用 `--out`)。开头是看板记录的数据:日期、目标、容量、承诺点数、速率、关闭时剩余点数、已完成和退回 Backlog 的工作项、每次退回返工(Rework)与阻塞(Impediment)及其原因,以及各阶段耗时。"What went well / What to improve / Action items"小节留给你的笔记。已有文件不会被覆盖,除非传 `--force`;在终端中可用 `--edit` 在[你的编辑器](board.zh-CN.md#使用编辑器)里打开。
+`retro write` 把回顾写入 `docs/retro/<冲刺名>.md`(或用 `--out`)。开头是看板记录的数据:日期、目标、容量、承诺点数、速率、关闭时剩余点数、已完成和退回 Backlog 的工作项、每次退回返工(Rework)与阻塞(Impediment)及其原因,以及各阶段耗时。被取消的冲刺不记录速率,因此它的回顾没有 Velocity 这一行。"What went well / What to improve / Action items"小节留给你的笔记。已有文件不会被覆盖,除非传 `--force`;在终端中可用 `--edit` 在[你的编辑器](board.zh-CN.md#使用编辑器)里打开。
 
 加上 `--draft`,规划后端(`[sprint_planner]`)会根据看板记录起草这些笔记,并在你的编辑器中打开,确认后才写入文档。标记为 `[x]` 的行动项会进入 Product Backlog,其余只列在文档中。如果你选择不写入,或者文档无法写入,笔记会保留下来,下次 `retro write --draft` 从这份笔记继续,不再请规划器重新起草。没有终端或使用 `--json` 时只输出草稿。`--from FILE`(`-` 表示标准输入)写入这种格式的笔记。
 
