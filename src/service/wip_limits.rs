@@ -1,9 +1,11 @@
 //! The WIP limits of a board (`[wip_limits]`): In Progress has one on each Machine, Review
 //! has one for the whole board.
 
+use std::collections::BTreeMap;
+
 use crate::config::Config;
 use crate::domain::{Board, Item, Message, Status};
-use crate::store::{Store, StoreError};
+use crate::store::{AtWork, Store, StoreError};
 
 /// More items than a limit allows.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -13,8 +15,8 @@ pub struct ExceededLimit {
     pub machine: Option<String>,
     pub count: u32,
     pub limit: u32,
-    /// Whether `count` also includes items that were dispatched to that Machine and have not
-    /// started there yet.
+    /// Whether `count` also includes items that have not started there yet: dispatched to that
+    /// Machine, or being started here from the Start Queue.
     pub includes_dispatched: bool,
 }
 
@@ -39,40 +41,47 @@ pub(super) fn limit_here(store: &Store, config: &Config) -> Result<Option<u32>, 
 }
 
 /// The limits that the board exceeds: In Progress here, then on the other Machines by name,
-/// then Review.
+/// then Review. In Progress counts items that are [at work](crate::store::Store::at_work_by_machine):
+/// In Progress, and those that will be in a moment.
 pub fn exceeded_limits(
     store: &Store,
     board: &Board,
     config: &Config,
 ) -> Result<Vec<ExceededLimit>, StoreError> {
     let mut exceeded = Vec::new();
-    let mut check = |status, machine, count, limit: Option<u32>| {
+    let mut check = |status, machine, count, limit: Option<u32>, includes_dispatched| {
         if let Some(limit) = limit.filter(|limit| count > *limit) {
             exceeded.push(ExceededLimit {
                 status,
                 machine,
                 count,
                 limit,
-                includes_dispatched: false,
+                includes_dispatched,
             });
         }
     };
-    for (machine, count) in store.in_progress_by_machine(board.id)? {
+    for (machine, work) in store.at_work_by_machine(board.id)? {
         let limit = match &machine {
             Some(name) => config.wip_limits.in_progress_on(Some(name)),
             None => limit_here(store, config)?,
         };
-        check(Status::InProgress, machine, count, limit);
+        check(
+            Status::InProgress,
+            machine,
+            work.count(),
+            limit,
+            work.includes_not_started(),
+        );
     }
     let in_review = store.count_items_in_column(board.id, Status::Review)?;
     let limit = config.wip_limits.limit_for(Status::Review);
-    check(Status::Review, None, in_review, limit);
+    check(Status::Review, None, in_review, limit, false);
     Ok(exceeded)
 }
 
-/// The In Progress limits that the `items` exceed after they were started or unblocked. For
-/// another Machine, items that were dispatched there and have not started count as well, as
-/// they do for the Start Queue.
+/// The In Progress limits that the `items` exceed after they were started or unblocked. The
+/// count is the same as in [`exceeded_limits`]: items In Progress, and those that will be in a
+/// moment, on this computer as well as on another Machine.
 pub fn exceeded_by_work(
     store: &Store,
     board: &Board,
@@ -91,30 +100,23 @@ pub fn exceeded_by_work(
     }
     // This computer first, then the other Machines by name, as in `exceeded_limits`.
     machines.sort();
-    let here = store.in_progress_by_machine(board.id)?;
+    let at_work: BTreeMap<Option<String>, AtWork> = store.at_work_by_machine(board.id)?;
     let mut exceeded = Vec::new();
     for machine in machines {
-        let (limit, count, includes_dispatched) = match &machine {
-            Some(name) => (
-                config.wip_limits.in_progress_on(Some(name)),
-                store.at_work_on(board.id, name)?,
-                true,
-            ),
-            None => (
-                limit_here(store, config)?,
-                here.get(&None).copied().unwrap_or(0),
-                false,
-            ),
+        let work = at_work.get(&machine).copied().unwrap_or_default();
+        let limit = match &machine {
+            Some(name) => config.wip_limits.in_progress_on(Some(name)),
+            None => limit_here(store, config)?,
         };
         if let Some(limit) = limit
-            && count > limit
+            && work.count() > limit
         {
             exceeded.push(ExceededLimit {
                 status: Status::InProgress,
                 machine,
-                count,
+                count: work.count(),
                 limit,
-                includes_dispatched,
+                includes_dispatched: work.includes_not_started(),
             });
         }
     }
@@ -148,9 +150,10 @@ pub(super) fn exceeded_by_move(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::MachineRules;
     use crate::service::moves::tests::new_item;
-    use crate::service::{MoveOptions, MoveOutcome, move_many, move_one};
-    use crate::store::connect_to_sample_hub;
+    use crate::service::{MoveOptions, MoveOutcome, move_many, move_one, unblock_item};
+    use crate::store::{NewQueuedStart, StartAt, connect_to_sample_hub};
 
     /// This computer is `mini`. In Progress are two of its items, one of which nobody has
     /// assigned, and three of `air`. One of each is in Review, and one of each in Ready:
@@ -349,5 +352,274 @@ mod tests {
         let config = limits("in_progress = 3\nmachines.air = 1");
         let moved = move_one(&mut store, &board, &config, "S-8", target, OFFLINE);
         assert_eq!(texts(moved.expect("move")), [""; 0]);
+    }
+
+    fn air_board() -> (Store, Board) {
+        let mut store = Store::open_in_memory().expect("store");
+        let board = store
+            .get_or_create_board("demo", "Demo", None)
+            .expect("board");
+        connect_to_sample_hub(&mut store);
+        store.share_board(board.id, "b_1").expect("share");
+        (store, board)
+    }
+
+    /// An item of `machine`, moved through `statuses`.
+    fn item_on(
+        store: &mut Store,
+        board: &Board,
+        machine: Option<&str>,
+        statuses: &[Status],
+    ) -> String {
+        let mut new = new_item("work");
+        new.machine = machine.map(str::to_string);
+        let item = store.create_item(board.id, &new, None).expect("item");
+        for status in statuses {
+            store.move_item(board.id, &item.key, *status).expect("move");
+        }
+        item.key
+    }
+
+    /// Dispatch the Ready item `key` to `machine`, where its agent has not started yet.
+    fn dispatch_to(store: &mut Store, board: &Board, key: &str, machine: &str) {
+        use crate::domain::dispatch::{NewDispatch, StartPayload};
+        use crate::test_dispatch::TestDispatch;
+
+        let start = TestDispatch {
+            key: key.to_string(),
+            ..TestDispatch::default()
+        };
+        let start: StartPayload = serde_json::from_value(start.start()).expect("a start");
+        let dispatched = store.in_one_transaction(|handling| {
+            handling.dispatch(NewDispatch {
+                board_id: board.id,
+                machine,
+                start: &start,
+                file: None,
+                replaces: None,
+                turn: None,
+            })
+        });
+        dispatched.expect("dispatch");
+    }
+
+    /// `air` has a limit of 2, two items In Progress and one dispatched there that has not
+    /// started yet. Everywhere that counts, `air` counts 3 and says that the dispatched item
+    /// is included.
+    #[test]
+    fn another_machine_counts_what_was_dispatched_to_it_everywhere() {
+        const OFFLINE: MoveOptions = MoveOptions {
+            force: false,
+            undo: false,
+            skip_herdr: true,
+            accepting: None,
+            say_ahead: None,
+        };
+        let config = limits("in_progress = 5\nmachines.air = 2");
+        let air = "air has 3 item(s) In Progress or on their way; the WIP limit there is 2";
+        let texts = |warnings: &[Message]| -> Vec<String> {
+            warnings.iter().map(Message::to_string).collect()
+        };
+
+        let (mut store, board) = air_board();
+        for _ in 0..2 {
+            item_on(
+                &mut store,
+                &board,
+                Some("air"),
+                &[Status::Ready, Status::InProgress],
+            );
+        }
+        let sent = item_on(&mut store, &board, Some("air"), &[Status::Ready]);
+        dispatch_to(&mut store, &board, &sent, "air");
+        let exceeded = exceeded_limits(&store, &board, &config).expect("limits");
+        assert_eq!(exceeded.len(), 1);
+        assert_eq!(
+            (
+                exceeded[0].machine.as_deref(),
+                exceeded[0].count,
+                exceeded[0].limit,
+                exceeded[0].includes_dispatched,
+            ),
+            (Some("air"), 3, 2, true)
+        );
+        assert_eq!(exceeded[0].warning().to_string(), air);
+
+        // What was started or unblocked on `air` warns with the same count.
+        let item = store.get_item(board.id, &sent).unwrap().unwrap();
+        let worked = exceeded_by_work(&store, &board, &config, &[item]).expect("limits");
+        assert_eq!(worked, exceeded);
+
+        // A move to In Progress counts one In Progress, one dispatched, and the moved one.
+        let (mut store, board) = air_board();
+        item_on(
+            &mut store,
+            &board,
+            Some("air"),
+            &[Status::Ready, Status::InProgress],
+        );
+        let sent = item_on(&mut store, &board, Some("air"), &[Status::Ready]);
+        dispatch_to(&mut store, &board, &sent, "air");
+        let waiting = item_on(&mut store, &board, Some("air"), &[Status::Ready]);
+        let moved = move_one(
+            &mut store,
+            &board,
+            &config,
+            &waiting,
+            Status::InProgress,
+            OFFLINE,
+        )
+        .expect("move");
+        assert_eq!(texts(&moved.warnings), [air]);
+
+        // The same for the warning after a Rework, which goes through `exceeded_by_move`.
+        let (mut store, board) = air_board();
+        item_on(
+            &mut store,
+            &board,
+            Some("air"),
+            &[Status::Ready, Status::InProgress],
+        );
+        let sent = item_on(&mut store, &board, Some("air"), &[Status::Ready]);
+        dispatch_to(&mut store, &board, &sent, "air");
+        let returning = item_on(
+            &mut store,
+            &board,
+            Some("air"),
+            &[Status::Ready, Status::InProgress, Status::Review],
+        );
+        let before = store.get_item(board.id, &returning).unwrap().unwrap();
+        store
+            .move_items(
+                board.id,
+                std::slice::from_ref(&returning),
+                Status::InProgress,
+            )
+            .expect("back to In Progress");
+        let mut outcome = MoveOutcome::default();
+        crate::service::moves::push_flow_warnings(
+            &store,
+            &board,
+            &config,
+            std::slice::from_ref(&before),
+            Status::InProgress,
+            &mut outcome,
+        );
+        assert_eq!(texts(&outcome.warnings), [air]);
+
+        // And after an unblock: one In Progress, one blocked, and one dispatched before it.
+        let (mut store, board) = air_board();
+        item_on(
+            &mut store,
+            &board,
+            Some("air"),
+            &[Status::Ready, Status::InProgress],
+        );
+        let sent = item_on(&mut store, &board, Some("air"), &[Status::Ready]);
+        dispatch_to(&mut store, &board, &sent, "air");
+        let blocked = item_on(
+            &mut store,
+            &board,
+            Some("air"),
+            &[Status::Ready, Status::InProgress],
+        );
+        store
+            .block_item(board.id, &blocked, None, None)
+            .expect("block");
+        let unblocked =
+            unblock_item(&mut store, &board, &config, &blocked, None, None).expect("unblock");
+        assert_eq!(texts(&unblocked.warnings), [air]);
+    }
+
+    /// An item that this computer's Start Queue is starting counts as well, and the warning
+    /// says so; without one, it does not.
+    #[test]
+    fn what_is_starting_here_counts_as_well() {
+        let mut store = Store::open_in_memory().expect("store");
+        let board = store
+            .get_or_create_board("demo", "Demo", None)
+            .expect("board");
+        item_on(
+            &mut store,
+            &board,
+            None,
+            &[Status::Ready, Status::InProgress],
+        );
+        let starting = item_on(&mut store, &board, None, &[Status::Ready]);
+        let waiting = item_on(&mut store, &board, None, &[Status::Ready]);
+        let request = NewQueuedStart {
+            agent: "claude",
+            agent_args: None,
+            limit: Some(2),
+        };
+        let keys = [starting, waiting];
+        let queued = store
+            .queue_starts_at(
+                board.id,
+                &keys,
+                StartAt::Assigned,
+                &MachineRules::default(),
+                request,
+            )
+            .expect("queue");
+        assert!(queued[0].1.is_starting() && !queued[1].1.is_starting());
+
+        let item = store.get_item(board.id, &keys[0]).unwrap().unwrap();
+        let config = limits("in_progress = 1");
+        let exceeded = exceeded_limits(&store, &board, &config).expect("limits");
+        assert_eq!(exceeded.len(), 1);
+        assert_eq!(
+            (
+                exceeded[0].machine.as_deref(),
+                exceeded[0].count,
+                exceeded[0].limit,
+                exceeded[0].includes_dispatched,
+            ),
+            (None, 2, 1, true)
+        );
+        let warning =
+            "In Progress has 2 item(s), including those still starting; the WIP limit is 1";
+        assert_eq!(exceeded[0].warning().to_string(), warning);
+        let worked =
+            exceeded_by_work(&store, &board, &config, std::slice::from_ref(&item)).expect("limits");
+        assert_eq!(
+            texts(
+                &worked
+                    .iter()
+                    .map(ExceededLimit::warning)
+                    .collect::<Vec<_>>()
+            ),
+            [warning]
+        );
+
+        // Within the limit there is nothing to say.
+        let within = limits("in_progress = 2");
+        assert!(
+            exceeded_limits(&store, &board, &within)
+                .expect("limits")
+                .is_empty()
+        );
+
+        // Once it is not being started any more, only what is In Progress counts, and the
+        // warning does not say that anything has not started.
+        store.release_start(queued[0].1.id).expect("release");
+        let config = limits("in_progress = 0");
+        let exceeded = exceeded_limits(&store, &board, &config).expect("limits");
+        assert_eq!(
+            (
+                exceeded[0].count,
+                exceeded[0].includes_dispatched,
+                exceeded[0].warning().to_string(),
+            ),
+            (
+                1,
+                false,
+                "In Progress has 1 item(s); the WIP limit is 0".to_string(),
+            )
+        );
+    }
+
+    fn texts(messages: &[Message]) -> Vec<String> {
+        messages.iter().map(Message::to_string).collect()
     }
 }

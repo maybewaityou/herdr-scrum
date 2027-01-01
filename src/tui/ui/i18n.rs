@@ -1831,6 +1831,9 @@ translations! {
         "In Progress has {} item(s); the WIP limit is {}" => {
             "“进行中”有 {} 个工作项；WIP 上限是 {}"
         }
+        "In Progress has {} item(s), including those still starting; the WIP limit is {}" => {
+            "“进行中”有 {} 个工作项，其中有的还在启动；WIP 上限是 {}"
+        }
         "In Progress has {} item(s) on {}; the WIP limit there is {}" => {
             "“进行中”有 {} 个工作项在 {} 上；那里的 WIP 上限是 {}"
         }

@@ -163,6 +163,76 @@ pub(super) fn record_machine(
     Ok(())
 }
 
+/// How many items of a board are at work on one Machine: those In Progress there, and those
+/// that will be in a moment.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AtWork {
+    /// Items In Progress there.
+    pub in_progress: u32,
+    /// Items that are about to be In Progress there: dispatched there and not started yet, or
+    /// being started here from the Start Queue.
+    pub on_their_way: u32,
+}
+
+impl AtWork {
+    /// All items that take up room there.
+    pub fn count(self) -> u32 {
+        self.in_progress + self.on_their_way
+    }
+
+    /// Whether the count includes items that have not started there yet.
+    pub fn includes_not_started(self) -> bool {
+        self.on_their_way > 0
+    }
+}
+
+/// SQL: one row per Machine with how many items of the board `?1` are at work there, in the
+/// columns `machine`, `in_progress` and `on_their_way`. `machine` is NULL for this computer,
+/// which also counts the items that nobody has assigned and those whose agent the Start Queue
+/// is starting. On another Machine, items count that were dispatched there and have not
+/// started yet. Archived items count nowhere.
+pub(super) const AT_WORK_ROWS: &str = "SELECT
+        CASE WHEN i.machine IS NULL OR i.machine = (SELECT name FROM hub) THEN NULL
+             ELSE i.machine END AS machine,
+        SUM(CASE WHEN i.status = 'in_progress' THEN 1 ELSE 0 END) AS in_progress,
+        SUM(CASE WHEN i.status = 'in_progress' THEN 0 ELSE 1 END) AS on_their_way
+    FROM item i
+    WHERE i.board_id = ?1 AND i.archived_at IS NULL
+      AND (i.status = 'in_progress'
+           OR EXISTS (SELECT 1 FROM dispatch d
+                      WHERE d.item_id = i.id AND d.ended_at IS NULL AND d.started_at IS NULL
+                        AND i.machine IS NOT NULL
+                        AND i.machine IS NOT (SELECT name FROM hub))
+           OR EXISTS (SELECT 1 FROM queued_start s
+                      WHERE s.item_id = i.id AND s.state = 'queued'
+                        AND s.opened_at IS NOT NULL
+                        AND (i.machine IS NULL OR i.machine = (SELECT name FROM hub))))
+    GROUP BY 1";
+
+/// See [`Store::at_work_by_machine`].
+pub(super) fn at_work_by_machine(
+    conn: &Connection,
+    board_id: i64,
+) -> Result<BTreeMap<Option<String>, AtWork>, StoreError> {
+    let query = format!("SELECT machine, in_progress, on_their_way FROM ({AT_WORK_ROWS})");
+    let mut stmt = conn.prepare_cached(&query)?;
+    let rows = stmt.query_map([board_id], |row| {
+        Ok((
+            row.get::<_, Option<String>>(0)?,
+            AtWork {
+                in_progress: row.get(1)?,
+                on_their_way: row.get(2)?,
+            },
+        ))
+    })?;
+    let mut counts = BTreeMap::new();
+    for row in rows {
+        let (machine, work) = row?;
+        counts.insert(machine, work);
+    }
+    Ok(counts)
+}
+
 impl Store {
     /// Assign the items to `machine`, or to none: all of them, or none if one is refused.
     pub fn assign_items(
@@ -201,28 +271,15 @@ impl Store {
         guard_new_items(&self.conn, names.iter().map(Option::as_deref))
     }
 
-    /// How many items of the board are In Progress on each Machine, without archived ones.
-    /// `None` stands for this computer, where also those are that nobody has assigned.
-    pub fn in_progress_by_machine(
+    /// How many items of the board are at work on each Machine, without archived ones. `None`
+    /// stands for this computer, where also those are that nobody has assigned and those whose
+    /// agent the Start Queue is starting. On another Machine, items count as well that were
+    /// dispatched there and have not started yet.
+    pub fn at_work_by_machine(
         &self,
         board_id: i64,
-    ) -> Result<BTreeMap<Option<String>, u32>, StoreError> {
-        let hub = self.hub()?;
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT machine, COUNT(*) FROM item
-             WHERE board_id = ?1 AND status = 'in_progress' AND archived_at IS NULL
-             GROUP BY machine",
-        )?;
-        let rows = stmt.query_map([board_id], |row| {
-            Ok((row.get::<_, Option<String>>(0)?, row.get::<_, u32>(1)?))
-        })?;
-        let mut counts = BTreeMap::new();
-        for row in rows {
-            let (machine, count) = row?;
-            let is_elsewhere = |name: &String| !hub.as_ref().is_some_and(|hub| hub.is_this(name));
-            *counts.entry(machine.filter(is_elsewhere)).or_default() += count;
-        }
-        Ok(counts)
+    ) -> Result<BTreeMap<Option<String>, AtWork>, StoreError> {
+        at_work_by_machine(&self.conn, board_id)
     }
 
     /// The keys of the items that are [being worked on](Item::is_being_worked_on) on each

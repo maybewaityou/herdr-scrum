@@ -262,9 +262,10 @@ points; you pick the number with `item edit KEY --points N`.
 by `sprint current` but does not block anything. WIP limits are configured in
 `[wip_limits]`; exceeding them prints a warning on `item move`, a plain `item start`
 (without `--queue`) and `item unblock`, and in the TUI status line, but never blocks
-them. Archived items do not count. Only the [start
-queue](working-with-agents.md#items-that-start-by-themselves) keeps to `in_progress`: it
-starts the next item once fewer are In Progress.
+them. Archived items do not count. Warnings, the board and the [start
+queue](working-with-agents.md#items-that-start-by-themselves) all use one count, see
+below. Only the start queue keeps to `in_progress`: it starts the next item once the
+count on its machine is below the limit.
 
 ```toml
 [wip_limits]
@@ -275,19 +276,24 @@ review = 5
 mini = 2
 ```
 
-- `in_progress` is how many items of a board may be In Progress on each of your
+- `in_progress` is how many items of a board may be at work on each of your
   [machines](commands.md#machines), because agents only slow each other down on the same
   computer. `[wip_limits.machines]` gives a machine a number of its own, which can also be
   the one that this computer has in the [hub](machines.md).
+- The count is the same everywhere, on this computer and on another machine: the items In
+  Progress there, plus those that will be in a moment. On this computer those are the items
+  whose agent the start queue is starting; on another machine, the items dispatched there
+  that have not started yet.
 - Items that are not assigned count for this computer, like those that are assigned to it.
   Without a hub this computer has no name, so every assigned item counts for the machine that
   it names. If nothing is assigned to another machine, the limit is that of the whole board.
 - A move warns about the machine of the item that you move. The status line lists every
   machine with too many items, others by name: `WIP over: In Progress mini 3/2`.
 - A plain `item start` and `item unblock` warn about the machines of their items, once for
-  each machine in a batch, and the board shows the warning after `s` and `u` too. For
-  another machine, items that were dispatched there and have not started yet count as
-  well: `mini has 2 item(s) In Progress or on their way; the WIP limit there is 1`.
+  each machine in a batch, and the board shows the warning after `s` and `u` too. When the
+  count includes items that have not started yet, the warning says so: for another machine,
+  `mini has 2 item(s) In Progress or on their way; the WIP limit there is 1`; here,
+  `In Progress has 2 item(s), including those still starting; the WIP limit is 1`.
   `--queue` keeps to the limit and does not warn. When the agent of an item dispatched to
   this computer runs `item unblock` here, nothing is said: its main machine keeps the
   count.

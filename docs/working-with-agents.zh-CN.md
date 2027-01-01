@@ -45,7 +45,7 @@ herdr-scrum item start S-1 S-2 S-3 --queue
 
 现在就能启动的马上启动,其余的进入启动队列。在看板上,标记几项后按 `s`:对话框写明哪些马上启动、其余各在等什么,确认后就会排队。你没有选的工作项从不自动启动([ADR 0004](adr/0004-queued-items-start-by-themselves.md))。
 
-- 工作项[依赖](commands.zh-CN.md#依赖)的各项全部 Done,而且这台电脑上 In Progress 的数量少于 [`[wip_limits] in_progress`](sprints.zh-CN.md#容量与-wip-上限) 时启动。其他机器上的工作项不占这里的名额,它们等的是[那里的空位](machines.zh-CN.md#给其他机器的工作项排队)。有几台机器时,也可以[由队列选](machines.zh-CN.md#由队列选机器)在哪台上启动。没有设置这个上限时只等依赖。要超出上限启动,运行不加 `--queue` 的 `item start`;超出那台机器的上限时它会提醒一句。
+- 工作项[依赖](commands.zh-CN.md#依赖)的各项全部 Done,而且这台电脑上[在途的工作项](sprints.zh-CN.md#容量与-wip-上限)少于 `[wip_limits] in_progress` 时启动:In Progress 的,加上启动队列正在启动 Agent 的。其他机器上的工作项不占这里的名额,它们等的是[那里的空位](machines.zh-CN.md#给其他机器的工作项排队)。有几台机器时,也可以[由队列选](machines.zh-CN.md#由队列选机器)在哪台上启动。没有设置这个上限时只等依赖。要超出上限启动,运行不加 `--queue` 的 `item start`;超出那台机器的上限时它会提醒一句。
 - 所依赖的各项还必须已经合并,这样工作项的 worktree 里才有它们的改动。[收尾 Agent](review-and-merge.zh-CN.md#接受与合并) 会先合并,再把工作项移到 Done。没有配置它时,你一接受就是 Done,分支由你自己合并;在那之前,后面的工作项留在队列里:「排队等待启动 · 等 scrum/demo/s-1(S-1)合并进 main」。合并以后(包括 fast-forward),下一次同步就会启动它。以你本地仓库里、等待的那一项的[基础分支](#基础分支)为准,所以在 GitHub 上合并以后要先拉取。没有自己分支的工作项不会让别的项等待:它不是在 `worktree` 模式下做的,或者你已经删除了它的分支。
 - 用 squash 或 cherry-pick 合并时,Git 看不出分支已经合并。这时用 `herdr-scrum item start S-2` 启动等待的那一项,或者删除 S-1 的分支,等它的各项就都会继续。详情、`item show` 和排队的命令也会这样提示。不加 `--queue` 的 `item start` 从不等待合并,只在还没合并时提醒一次。
 - 先排队的先启动:在命令行按 key 的顺序,在看板上从上到下。还在等依赖的工作项不挡住后面的。

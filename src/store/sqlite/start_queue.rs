@@ -15,7 +15,7 @@ use super::hand_over::find_awaiting;
 use super::hub::hub_link;
 use super::items::query_item;
 use super::machine_choice::{chosen_queue, claim_chosen};
-use super::machines::assign_in_tx;
+use super::machines::{AT_WORK_ROWS, assign_in_tx, at_work_by_machine};
 use super::received::is_not_started;
 use super::{Store, UnusedTab, clean_text, now_rfc3339};
 use crate::domain::machine_choice::count_ahead;
@@ -24,20 +24,20 @@ use crate::domain::{
     StartState, Status, event_note,
 };
 
-/// SQL: how many agents of the board `?1` are at work on this computer or about to be: the
-/// items that are In Progress, and those of the queue whose agent is being started. Those
-/// of other Machines, see [`Store::is_this_machine`], take up no room here.
-const AT_WORK: &str = "(SELECT COUNT(*) FROM item i
-                        WHERE i.board_id = ?1 AND i.archived_at IS NULL
-                          AND (i.machine IS NULL OR i.machine = (SELECT name FROM hub))
-                          AND (i.status = 'in_progress'
-                               OR EXISTS (SELECT 1 FROM queued_start s
-                                          WHERE s.item_id = i.id AND s.state = 'queued'
-                                            AND s.opened_at IS NOT NULL)))";
-
+/// How many items are at work on this computer: In Progress here, and those whose agent the
+/// Start Queue is starting. Items of other Machines, see [`Store::is_this_machine`], take up
+/// no room here.
 pub(super) fn at_work_here(conn: &Connection, board_id: i64) -> Result<u32, StoreError> {
-    let mut stmt = conn.prepare_cached(&format!("SELECT {AT_WORK}"))?;
-    Ok(stmt.query_row([board_id], |row| row.get(0))?)
+    let work = at_work_by_machine(conn, board_id)?;
+    Ok(work.get(&None).copied().unwrap_or_default().count())
+}
+
+/// SQL: how many items are at work on this computer, for the board `?1`.
+fn at_work_here_query() -> String {
+    format!(
+        "COALESCE((SELECT in_progress + on_their_way FROM ({AT_WORK_ROWS}) \
+          WHERE machine IS NULL), 0)"
+    )
 }
 
 /// The list that a `column` has as JSON.
@@ -564,7 +564,7 @@ impl Store {
         let Some(limit) = limit else {
             return Ok(true);
         };
-        let query = format!("SELECT {AT_WORK} + ?2 < ?3");
+        let query = format!("SELECT {} + ?2 < ?3", at_work_here_query());
         let has_room = self
             .conn
             .query_row(&query, params![board_id, reserved, limit], |row| row.get(0))?;
@@ -586,7 +586,8 @@ impl Store {
             &format!(
                 "UPDATE queued_start SET opened_at = ?2, herdr_socket = ?3
                  WHERE id = ?4 AND state = 'queued' AND opened_at IS NULL
-                   AND (?5 IS NULL OR {AT_WORK} + ?6 < ?5)"
+                   AND (?5 IS NULL OR {} + ?6 < ?5)",
+                at_work_here_query()
             ),
             params![board_id, now_rfc3339(), this_server(), id, limit, reserved],
         )?;
@@ -738,6 +739,7 @@ mod tests {
     use super::*;
 
     use crate::domain::{Automation, Board, EventKind, UnmergedWork};
+    use crate::store::sqlite::AtWork;
     use crate::store::sqlite::test_support::*;
     use crate::store::{AgentStateUpdate, NewAgentLink};
 
@@ -863,10 +865,14 @@ mod tests {
             store.move_item(board.id, key, Status::InProgress).unwrap();
         }
         let has_room = |store: &Store, limit| store.has_room(board.id, Some(limit), 0).unwrap();
-        let elsewhere = |name: &str, count| (Some(name.to_string()), count);
+        let at_work = |count: u32| AtWork {
+            in_progress: count,
+            on_their_way: 0,
+        };
+        let elsewhere = |name: &str, count| (Some(name.to_string()), at_work(count));
 
         // Without a name of its own, nothing is assigned to this computer.
-        let counts = store.in_progress_by_machine(board.id).unwrap();
+        let counts = store.at_work_by_machine(board.id).unwrap();
         assert_eq!(
             Vec::from_iter(counts),
             [elsewhere("air", 2), elsewhere("mini", 1)]
@@ -874,8 +880,11 @@ mod tests {
         assert!(has_room(&store, 1));
 
         connect_to_sample_hub(&mut store);
-        let counts = store.in_progress_by_machine(board.id).unwrap();
-        assert_eq!(Vec::from_iter(counts), [(None, 1), elsewhere("air", 2)]);
+        let counts = store.at_work_by_machine(board.id).unwrap();
+        assert_eq!(
+            Vec::from_iter(counts),
+            [(None, at_work(1)), elsewhere("air", 2)]
+        );
         assert!(!has_room(&store, 1) && has_room(&store, 2));
 
         store
@@ -887,6 +896,15 @@ mod tests {
                 "S-4 starting its agent",
                 "S-5 queued to start · next once In Progress has room",
             ]
+        );
+        // The one that is being started here counts, too.
+        let counts = store.at_work_by_machine(board.id).unwrap();
+        assert_eq!(
+            counts.get(&None).copied(),
+            Some(AtWork {
+                in_progress: 1,
+                on_their_way: 1,
+            })
         );
         let last = entry(&store, &board, "S-5").unwrap().id;
         // The one that is being started here has its place already.

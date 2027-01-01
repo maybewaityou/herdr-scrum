@@ -86,6 +86,7 @@ pub use self::hand_over::{HandOver, NotThere, WentOn, WorkGoesOn};
 pub use self::items::{ItemEdit, ItemFilter, ReorderTarget};
 pub use self::joined_boards::NewJoin;
 pub use self::leftovers::AgentPane;
+pub use self::machines::AtWork;
 pub use self::merge_ahead::{AheadAgent, BuiltOn, NewMergeAhead};
 pub use self::merge_queue::NewMerge;
 pub use self::messages::Handling;

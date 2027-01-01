@@ -49,6 +49,7 @@ pub(crate) const TEMPLATES: &[&str] = &[
     "{} has {} item(s) In Progress or on their way; the WIP limit there is {}",
     "Review has {} item(s); the WIP limit is {}",
     "In Progress has {} item(s); the WIP limit is {}",
+    "In Progress has {} item(s), including those still starting; the WIP limit is {}",
     "{} is offline; it gets the reason once it is back",
     TOO_HARD_BY_NOW,
     "{} depends on work that is not in {} as far as Git can tell: {}",
@@ -355,6 +356,12 @@ pub(crate) fn wip_limit(
     }
     if status == Status::Review {
         own_warning!("Review has {} item(s); the WIP limit is {}", count, limit)
+    } else if includes_dispatched {
+        own_warning!(
+            "In Progress has {} item(s), including those still starting; the WIP limit is {}",
+            count,
+            limit
+        )
     } else {
         own_warning!(
             "In Progress has {} item(s); the WIP limit is {}",

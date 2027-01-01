@@ -12,25 +12,25 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use super::Store;
 use super::error::StoreError;
+use super::hub::hub_link;
+use super::machines::at_work_by_machine;
 use super::messages::Handling;
 use super::start_queue::start_queue;
 
-/// How many items of a board are In Progress on the other Machine called `machine`, or were
-/// dispatched there and are about to be. The latter are still Ready.
+/// How many items of a board are at work on the other Machine called `machine`: In Progress
+/// there, or dispatched there and about to start. The latter are still Ready.
 pub(super) fn at_work_on(
     conn: &Connection,
     board_id: i64,
     machine: &str,
 ) -> Result<u32, StoreError> {
-    let mut stmt = conn.prepare_cached(
-        "SELECT COUNT(*) FROM item i
-         WHERE i.board_id = ?1 AND i.machine = ?2 AND i.archived_at IS NULL
-           AND (i.status = 'in_progress'
-                OR EXISTS (SELECT 1 FROM dispatch d
-                           WHERE d.item_id = i.id AND d.ended_at IS NULL
-                             AND d.started_at IS NULL))",
-    )?;
-    Ok(stmt.query_row(params![board_id, machine], |row| row.get(0))?)
+    let hub = hub_link(conn)?;
+    let machine = match hub.as_ref().is_some_and(|hub| hub.is_this(machine)) {
+        true => None,
+        false => Some(machine.to_string()),
+    };
+    let work = at_work_by_machine(conn, board_id)?;
+    Ok(work.get(&machine).copied().unwrap_or_default().count())
 }
 
 /// See [`Store::is_turn_to_dispatch`].
@@ -77,12 +77,6 @@ impl Store {
         limit: Option<u32>,
     ) -> Result<bool, StoreError> {
         is_turn(&self.conn, board_id, id, limit)
-    }
-
-    /// How many items of a board are In Progress on the other Machine called `machine`, or were
-    /// dispatched there and have not started yet.
-    pub fn at_work_on(&self, board_id: i64, machine: &str) -> Result<u32, StoreError> {
-        at_work_on(&self.conn, board_id, machine)
     }
 
     /// How many more items the other Machine called `machine` has room for, given the `limit`.

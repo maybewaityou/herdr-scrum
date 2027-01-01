@@ -230,6 +230,11 @@ fn the_wip_limit_reminds_in_chinese() {
         "air 上有 3 个工作项在进行中或已派出；那里的 WIP 上限是 2",
     );
     both(
+        wip_limit(Status::InProgress, None, 2, 1, true),
+        "In Progress has 2 item(s), including those still starting; the WIP limit is 1",
+        "“进行中”有 2 个工作项，其中有的还在启动；WIP 上限是 1",
+    );
+    both(
         wip_limit(Status::Review, None, 3, 0, false),
         "Review has 3 item(s); the WIP limit is 0",
         "“评审”有 3 个工作项；WIP 上限是 0",
