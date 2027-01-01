@@ -73,6 +73,8 @@ mod waiting;
 
 #[cfg(test)]
 mod test_support;
+#[cfg(test)]
+mod upgrading;
 
 pub use self::agent_tests::Tester;
 pub use self::agents::{AgentStateUpdate, AgentSyncChange, RecordedAgent};
