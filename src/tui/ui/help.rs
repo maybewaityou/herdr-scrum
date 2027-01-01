@@ -362,9 +362,9 @@ const BOARD_HELP: &[(&str, &[HelpEntry])] = {
                     "return Review item for rework, with the reason",
                 ),
                 (
-                    "{}",
-                    &[Done],
-                    "mark Done (human confirm; runs finalize when configured)",
+                    "{} / {}",
+                    &[Done, Push],
+                    "mark Done (you confirm; may merge) / push what is merged",
                 ),
                 (
                     "{} / {} / {}",
@@ -402,9 +402,9 @@ const BOARD_HELP: &[(&str, &[HelpEntry])] = {
                     "requirements → sprint planner / daily standup",
                 ),
                 (
-                    "{} / {} / {}",
-                    &[Burndown, Cfd, Swimlane],
-                    "burndown / cumulative flow / swimlanes",
+                    "{} / {} / {} / {}",
+                    &[Burndown, Cfd, Flow, Swimlane],
+                    "burndown / cumulative flow / flow / swimlanes",
                 ),
                 (
                     "{} / {}",

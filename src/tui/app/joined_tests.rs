@@ -220,10 +220,11 @@ fn said(app: &App) -> String {
 
 /// Panics if the last key has begun anything that changes the board, or a file.
 fn assert_only_shown(app: &App, what: &str) {
-    const OVERLAYS: [Modal; 11] = [
+    const OVERLAYS: [Modal; 12] = [
         Modal::Help,
         Modal::Burndown,
         Modal::Cfd,
+        Modal::Flow,
         Modal::Swimlane,
         Modal::SprintReview,
         Modal::Retro,
@@ -381,7 +382,7 @@ fn no_key_changes_the_board_of_another_machine() {
     }
     assert_eq!(
         opened.len(),
-        11,
+        12,
         "every overlay that only shows: {opened:?}"
     );
 

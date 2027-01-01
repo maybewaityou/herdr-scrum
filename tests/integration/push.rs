@@ -17,13 +17,13 @@ use crate::common::{
 
 /// A board whose repository has the remote `origin`, a bare repository next to it. That has the
 /// first commit of `main`, and the merge of S-1 is missing there.
-struct Desk {
+pub struct Desk {
     temp: tempfile::TempDir,
     project: PathBuf,
 }
 
 impl Desk {
-    fn new() -> Self {
+    pub fn new() -> Self {
         let temp = tempfile::tempdir().expect("tempdir");
         let project = temp.path().join("demo");
         fs::create_dir(&project).expect("mkdir");
@@ -49,11 +49,11 @@ impl Desk {
         desk
     }
 
-    fn origin(&self) -> PathBuf {
+    pub fn origin(&self) -> PathBuf {
         self.temp.path().join("origin.git")
     }
 
-    fn command(&self, args: &[&str]) -> Command {
+    pub fn command(&self, args: &[&str]) -> Command {
         let mut command = herdr_scrum();
         command
             .args(args)
@@ -80,22 +80,33 @@ impl Desk {
         self.command(args).output().expect("run herdr-scrum")
     }
 
+    /// The directory with the repository, its remote and the database.
+    pub fn root(&self) -> &Path {
+        self.temp.path()
+    }
+
+    /// Have this be the `pre-push` hook of the user.
+    pub fn set_hook(&self, script: &str) {
+        let hook = self.project.join(".git/hooks/pre-push");
+        write_script(hook, format!("#!/bin/sh\n{script}\n"));
+    }
+
     fn ok(&self, args: &[&str]) -> String {
         let output = self.run(args);
         assert!(output.status.success(), "{args:?}: {output:?}");
         String::from_utf8(output.stdout).expect("UTF-8")
     }
 
-    fn here(&self) -> String {
+    pub fn here(&self) -> String {
         git(&self.project, &["rev-parse", "main"])
     }
 
-    fn there(&self) -> String {
+    pub fn there(&self) -> String {
         git(&self.origin(), &["rev-parse", "main"])
     }
 
     /// Have `origin` be at this address instead.
-    fn set_address(&self, address: &str) {
+    pub fn set_address(&self, address: &str) {
         git_run(&self.project, &["remote", "set-url", "origin", address]);
     }
 

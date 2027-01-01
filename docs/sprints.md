@@ -65,7 +65,8 @@ fix the problem and retry. If writing the board then fails, the document is
 removed again, and so are `docs/requirements` and `docs` if the plan created them. The document
 goes into a temporary file beside its target, which is renamed to its name, so a failed write
 leaves no partial file; a temporary file that a killed save left is deleted by the next save of
-the same document once it is ten minutes old, while other files and newer temporary files stay.
+any requirements document once it is ten minutes old, while other files and newer temporary
+files stay.
 Each backend runs without write-capable tools (`pi`/`omp`
 use `--no-tools`, Claude Code uses `--tools ""`, Codex uses
 `--sandbox read-only`); the app writes the document.
@@ -181,7 +182,8 @@ file instead of a chat:
   `docs/requirements` and `docs` if the plan created them. New mode rejects an
   active sprint; append mode requires one.
 - `--name` defaults to `sprint-YYYY-MM-DD`; `--days` overrides the plan's `days`.
-  Append mode takes neither.
+  Append mode takes neither. A sprint name is trimmed and must not be empty or already used
+  by another sprint, whether a sprint is started, scheduled, edited or started from a plan.
 
 ## Product Goal
 
