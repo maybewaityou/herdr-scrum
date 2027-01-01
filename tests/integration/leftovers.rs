@@ -79,9 +79,10 @@ fn is_running(process: u32) -> bool {
     test_kill_process(pid(process)).is_ok()
 }
 
-/// Wait until the `programs` have ended for good. A program that has ended stays a zombie
-/// until its parent has taken it in, and `is_running` still sees it then; on a busy machine
-/// the parent may take a while. One that really goes on keeps the wait from ending.
+/// Wait until the `programs` have ended. A program that has ended stays a zombie until its
+/// parent has taken it in, and `is_running` still sees it then; waiting here keeps a test from
+/// failing on a program that has just been asked to end. One that really goes on keeps the
+/// wait from ending.
 #[track_caller]
 fn wait_until_gone(programs: &[u32]) {
     wait_until("the programs of the agent have ended", || {
@@ -189,7 +190,44 @@ fn read_pid(file: &Path) -> u32 {
         read = text.strip_suffix('\n').and_then(|text| text.parse().ok());
         read.is_some()
     });
-    read.expect("a process id")
+    let process = read.expect("a process id");
+    wait_until("the program has begun", || {
+        program_of(process).is_some_and(|program| !is_a_shell(&program))
+    });
+    process
+}
+
+/// The program that the process is running, as the system knows it now.
+#[cfg(target_os = "linux")]
+fn program_of(process: u32) -> Option<PathBuf> {
+    fs::read_link(format!("/proc/{process}/exe")).ok()
+}
+
+/// The same on macOS.
+#[cfg(target_os = "macos")]
+fn program_of(process: u32) -> Option<PathBuf> {
+    let mut buffer = vec![0u8; 4096];
+    let pid = libc::c_int::try_from(process).ok()?;
+    let size = unsafe {
+        libc::proc_pidpath(
+            pid,
+            buffer.as_mut_ptr().cast(),
+            u32::try_from(buffer.len()).ok()?,
+        )
+    };
+    if size <= 0 {
+        return None;
+    }
+    let path = String::from_utf8_lossy(&buffer[..size as usize]).into_owned();
+    Some(PathBuf::from(path))
+}
+
+/// Whether it is still the shell that forked the program, or the `perl` that only makes a
+/// session for it. macOS does not show the environment of a system program, so while it is
+/// one of these the board cannot tell that an agent has started it, and would leave it.
+fn is_a_shell(program: &Path) -> bool {
+    let name = program.file_name().and_then(|it| it.to_str()).unwrap_or("");
+    matches!(name, "sh" | "bash" | "dash" | "zsh") || name.starts_with("perl")
 }
 
 /// The notes of the events of this kind in the history of S-1.
