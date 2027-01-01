@@ -31,6 +31,7 @@ pub fn spawn(command: &mut Command) -> io::Result<Child> {
     #[cfg(test)]
     {
         leave_out_own_git_settings(command);
+        find_git_itself(command);
         // A test that runs in the background has signals ignored, see `test_signals`.
         crate::test_signals::restore_default_handlers(command);
         STARTED.set(STARTED.get() + 1);
@@ -84,6 +85,37 @@ fn leave_out_own_git_settings(command: &mut Command) {
         if command.get_envs().all(|(known, _)| known != name) {
             command.env(name, value);
         }
+    }
+}
+
+/// On macOS, `/usr/bin/git` is a program that looks for Git every time, which takes longer than
+/// most of what the tests have Git do. Let them, and whatever they start, find Git itself. What
+/// the test itself sets stays.
+#[cfg(test)]
+fn find_git_itself(command: &mut Command) {
+    use std::ffi::OsString;
+    use std::path::{Path, PathBuf};
+    use std::sync::LazyLock;
+
+    static WITH_GIT: LazyLock<Option<OsString>> = LazyLock::new(|| {
+        let own = std::env::var_os("PATH").filter(|_| cfg!(target_os = "macos"))?;
+        let mut all = std::env::split_paths(&own);
+        let first = all.find(|dir| dir.join("git").exists())?;
+        if first != Path::new("/usr/bin") {
+            return None;
+        }
+        let asked = Command::new("git").arg("--exec-path").output().ok()?;
+        let place = PathBuf::from(String::from_utf8(asked.stdout).ok()?.trim_end());
+        if !place.join("git").exists() {
+            return None;
+        }
+        let all = std::iter::once(place).chain(std::env::split_paths(&own));
+        std::env::join_paths(all).ok()
+    });
+
+    let has_own = command.get_envs().any(|(known, _)| known == "PATH");
+    if let Some(path) = WITH_GIT.as_ref().filter(|_| !has_own) {
+        command.env("PATH", path);
     }
 }
 
@@ -402,12 +434,12 @@ fn finish(reader: Reader) -> io::Result<Vec<u8>> {
 
 /// What `attempt` returns once its time limit is long enough. It gives `None` if the
 /// command was stopped before it got as far as the test needs. On a busy machine, only
-/// starting a shell can take seconds.
+/// starting a shell can take seconds; otherwise, a fraction of a second is enough.
 #[cfg(test)]
 pub fn with_enough_time<T>(attempt: impl Fn(Duration) -> Option<T>) -> T {
-    [1, 2, 4, 8, 16]
+    [250, 500, 1000, 2000, 4000, 8000, 16_000]
         .into_iter()
-        .find_map(|secs| attempt(Duration::from_secs(secs)))
+        .find_map(|ms| attempt(Duration::from_millis(ms)))
         .expect("it got far enough within 16 s")
 }
 

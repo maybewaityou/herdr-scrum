@@ -19,8 +19,9 @@ use crate::domain::Board;
 use crate::hub::sha256;
 use crate::process;
 use crate::service::live_connection::End;
+use crate::test_fake::write_fake;
 use crate::test_hub::{Fault, Message, TestHub};
-use crate::test_script::{for_at_most, write_script};
+use crate::test_script::for_at_most;
 
 /// More than any machine needs. It is only the limit of a wait for something that has to
 /// happen: a busy machine can take long, and a program that does nothing fails instead of
@@ -219,7 +220,7 @@ impl Notified {
         let dir = tempfile::tempdir().expect("tempdir");
         let notifier = dir.path().join("notifier");
         let calls = dir.path().join("calls");
-        write_script(
+        write_fake(
             &notifier,
             format!("#!/bin/sh\necho \"$2\" >> '{}'\n", calls.display()),
         );

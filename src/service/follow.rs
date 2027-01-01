@@ -1178,13 +1178,15 @@ fn paths(output: &[u8]) -> Vec<PathBuf> {
 mod tests {
     use super::*;
 
-    use std::sync::Barrier;
+    use std::sync::{Barrier, LazyLock};
     use std::time::UNIX_EPOCH;
 
     use crate::service::bundle::tests::{commit, everything_in, git, identify, path};
-    use crate::service::bundle::{Bundle, Destination, directory_in, pack, receive};
+    use crate::service::bundle::{Bundle, Destination, Packed, directory_in, pack, receive};
     use crate::service::held_branch::tests::{OtherGit, use_an_old_git, use_git};
+    use crate::test_fake::write_fake;
     use crate::test_script::{while_test_runs, write_script};
+    use crate::test_template::Template;
 
     /// The Main Machine, and another one whose `main` is to follow the one there.
     pub(super) struct Machines {
@@ -1196,24 +1198,52 @@ mod tests {
 
     impl Machines {
         pub(super) fn new() -> Self {
+            /// Both repositories, and the first commit.
+            static NEW: LazyLock<(Template, String)> = LazyLock::new(|| {
+                let (dir, root) = Machines::place();
+                let first = Machines::make(&root);
+                let both = Template::of(&root);
+                drop(dir);
+                (both, first)
+            });
+            let (dir, root) = Self::place();
+            let (both, first) = &*NEW;
+            both.write_to(&root);
+            let [main_machine, here] = Self::repositories(&root);
+            // The Main Machine needs it only once it commits, which does it as well. Until then,
+            // its files stay those of the template, see `merge_there`.
+            git(&here, &["update-index", "-q", "--refresh"]);
+            Self {
+                dir,
+                main_machine,
+                here,
+                first: first.clone(),
+            }
+        }
+
+        fn place() -> (tempfile::TempDir, PathBuf) {
             let dir = tempfile::tempdir().expect("tempdir");
             // Git resolves links in the paths that it lists.
             let root = dir.path().canonicalize().expect("path");
-            let [main_machine, here] = ["main-machine", "here"].map(|name| root.join(name));
-            git(&root, &["init", "-q", "-b", "main", path(&main_machine)]);
+            (dir, root)
+        }
+
+        fn repositories(root: &Path) -> [PathBuf; 2] {
+            ["main-machine", "here"].map(|name| root.join(name))
+        }
+
+        /// Have Git make both repositories in `root`. Returns the commit that they are at.
+        fn make(root: &Path) -> String {
+            let [main_machine, here] = Self::repositories(root);
+            git(root, &["init", "-q", "-b", "main", path(&main_machine)]);
             identify(&main_machine);
             fs::write(main_machine.join(".gitignore"), "*.log\n").expect("write");
             git(&main_machine, &["add", ".gitignore"]);
             commit(&main_machine, "goes");
             let first = commit(&main_machine, "first");
-            git(&root, &["clone", "-q", path(&main_machine), path(&here)]);
+            git(root, &["clone", "-q", path(&main_machine), path(&here)]);
             identify(&here);
-            Self {
-                dir,
-                main_machine,
-                here,
-                first,
-            }
+            first
         }
 
         pub(super) fn file(&self, name: &str) -> PathBuf {
@@ -1222,20 +1252,53 @@ mod tests {
 
         /// Pass on what `main` has on the Main Machine.
         fn send(&self) -> String {
-            let file = self.file("bundle");
+            let packed = self.pack();
+            self.receive(&packed)
+        }
+
+        fn pack(&self) -> Packed {
             let theirs = [self.first.clone()];
-            let packed = pack(&self.main_machine, "main", &theirs, &file).expect("pack");
+            pack(&self.main_machine, "main", &theirs, &self.file("bundle")).expect("pack")
+        }
+
+        fn receive(&self, packed: &Packed) -> String {
+            let file = self.file("bundle");
             let bundle = packed.sha256.as_deref().map(|sha256| Bundle {
                 file: &file,
                 sha256,
             });
             let to = Destination::Branch("main");
             receive(&self.here, bundle, &packed.commit, to).expect("receive");
-            packed.commit
+            packed.commit.clone()
         }
 
         /// Two commits on the Main Machine that change, add, move and delete files.
         pub(super) fn merge_there(&self) -> String {
+            /// The Main Machine before and after that, and what it sends then.
+            static MERGED: LazyLock<([Template; 2], Packed, Vec<u8>)> = LazyLock::new(|| {
+                let machines = Machines::new();
+                let there = &machines.main_machine;
+                let before = Template::of(there);
+                machines.commit_there();
+                let packed = machines.pack();
+                let sent = fs::read(machines.file("bundle")).expect("read");
+                ([before, Template::of(there)], packed, sent)
+            });
+            let there = &self.main_machine;
+            let ([before, after], packed, sent) = &*MERGED;
+            if !before.is_in(there) {
+                // The test has done something there.
+                self.commit_there();
+                return self.send();
+            }
+            fs::remove_dir_all(there).expect("remove");
+            after.write_to(there);
+            git(there, &["update-index", "-q", "--refresh"]);
+            fs::write(self.file("bundle"), sent).expect("write");
+            self.receive(packed)
+        }
+
+        fn commit_there(&self) {
             let there = &self.main_machine;
             fs::write(there.join("first"), "changed there").expect("write");
             fs::create_dir(there.join("directory")).expect("mkdir");
@@ -1245,7 +1308,6 @@ mod tests {
             git(there, &["commit", "-q", "-m", "second"]);
             git(there, &["rm", "-q", "goes"]);
             commit(there, "third");
-            self.send()
         }
 
         /// One commit there that changes and adds files, with what is staged already.
@@ -1792,7 +1854,7 @@ mod tests {
         let tree = at(here, "HEAD^{tree}");
         // Only in the checkout, not when it is tried out elsewhere before. The second way does
         // not need the index.
-        write_script(
+        write_fake(
             &script,
             format!(
                 "#!/bin/sh\n[ \"$(pwd -P)\" = '{}' ] || exec cat\n\
@@ -2070,7 +2132,7 @@ mod tests {
     pub(super) fn filter_until(machines: &Machines, checkout: &Path, over: &Path, script: &str) {
         let here = &machines.here;
         let filter = machines.file("filter");
-        write_script(
+        write_fake(
             &filter,
             format!(
                 "#!/bin/sh\n[ \"$(pwd -P)\" = '{}' ] && [ ! -e '{}' ] || exec cat\n{script}\n",
@@ -2575,7 +2637,7 @@ mod tests {
             "pre-auto-gc",
             "fsmonitor",
         ] {
-            write_script(hooks.join(hook), &refuse);
+            write_fake(hooks.join(hook), &refuse);
         }
         let new = machines.merge_there();
         fs::write(here.join("first"), "stashed").expect("write");

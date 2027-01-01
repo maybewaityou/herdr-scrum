@@ -542,7 +542,7 @@ fn wait_for_editor(editor: &mut Running) -> std::io::Result<ExitStatus> {
 mod tests {
     use super::*;
     use crate::domain::{ItemKind, NewItem};
-    use crate::test_script::write_script;
+    use crate::test_fake::write_fake;
 
     fn board() -> Board {
         let mut store = Store::open_in_memory().expect("store");
@@ -607,7 +607,7 @@ mod tests {
         let path = std::env::join_paths(&dirs).expect("a PATH");
         let install = |file: PathBuf| {
             let script = "#!/bin/sh\nprintf '%s in %s' \"${0##*/}\" \"$PATH\" > \"$1\"\n";
-            write_script(&file, script);
+            write_fake(&file, script);
         };
         let opened = |path: &CommandPath, own: &OsStr| {
             let editor = installed_editor(path, own);

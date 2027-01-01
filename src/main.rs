@@ -17,11 +17,15 @@ mod terminal;
 #[cfg(test)]
 mod test_dispatch;
 #[cfg(test)]
+mod test_fake;
+#[cfg(test)]
 mod test_hub;
 #[cfg(test)]
 mod test_script;
 #[cfg(test)]
 mod test_signals;
+#[cfg(test)]
+mod test_template;
 mod tui;
 
 use clap::Parser;

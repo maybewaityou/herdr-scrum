@@ -164,7 +164,8 @@ mod tests {
     use super::*;
 
     use crate::process::{assert_gone, pid_in, with_enough_time};
-    use crate::test_script::{for_at_most, write_script};
+    use crate::test_fake::write_fake;
+    use crate::test_script::for_at_most;
 
     /// More than any machine needs to run a small script.
     const LONG: Duration = Duration::from_secs(60);
@@ -184,7 +185,7 @@ echo '{"id":1,"result":{"userAgent":"codex"}}'
 read -r initialized
 read -r question
 "#;
-        write_script(&program, format!("{hello}{rest}\n"));
+        write_fake(&program, format!("{hello}{rest}\n"));
         read(program.to_str().expect("UTF-8"), LONG)
     }
 
@@ -275,7 +276,7 @@ esac"#
             for_at_most(600, dir.path()),
             pid.display(),
         );
-        write_script(&program, script);
+        write_fake(&program, script);
         let sleeping = with_enough_time(|limit| {
             let _ = std::fs::remove_file(&pid);
             let quota = read(program.to_str().expect("UTF-8"), limit);

@@ -1,6 +1,5 @@
 use std::cell::Cell;
 use std::sync::Arc;
-use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use jiff::{SignedDuration, Timestamp};
@@ -276,8 +275,19 @@ impl Hub {
             if pause >= self.time_left() {
                 return result;
             }
-            sleep(pause);
+            self.wait(pause);
         }
+    }
+
+    #[cfg(not(test))]
+    fn wait(&self, pause: Duration) {
+        std::thread::sleep(pause);
+    }
+
+    /// Tests only act as if so much time had passed. There are as many attempts as otherwise.
+    #[cfg(test)]
+    fn wait(&self, pause: Duration) {
+        self.deadline.set(self.deadline.get() - pause);
     }
 
     /// How much is left of its time. What was done [`Self::meanwhile`] has taken none of it.
@@ -563,7 +573,7 @@ pub(super) mod tests {
         while hub.requests().is_empty() {
             // The same guard as above: the request may be slow to be taken, not forever.
             assert!(begun.elapsed() < waited, "it has asked nobody");
-            sleep(Duration::from_millis(5));
+            std::thread::sleep(Duration::from_millis(5));
         }
         assert_eq!(hub.requests().len(), 1);
 

@@ -21,7 +21,7 @@ use crate::service::live_connection::LiveState;
 use crate::store::migrations::SCHEMA_VERSION;
 use crate::store::{EntryVerdicts, NewReport, NewReview, ReorderTarget, Store};
 use crate::test_dispatch::TestDispatch;
-use crate::test_script::write_script;
+use crate::test_fake::write_fake;
 use crate::tui::ui;
 
 /// Every key that a terminal can send, more or less.
@@ -139,7 +139,7 @@ impl Busy {
         let sent = self.dir.path().join("sent");
         let notifier = self.dir.path().join("notify.sh");
         let script = format!("#!/bin/sh\necho \"$2\" >> '{}'\n", sent.display());
-        write_script(&notifier, script);
+        write_fake(&notifier, script);
         let mut config = Config::default();
         config.sprint.auto_close = true;
         config.notifications.enabled = true;
