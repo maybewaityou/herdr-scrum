@@ -5,6 +5,7 @@ use crossterm::event::{KeyCode, KeyModifiers};
 
 use super::App;
 use super::away::is_away_key;
+use super::machine_form::is_look_key;
 use crate::domain::Item;
 use crate::service::take_back::{TakeBack, take_back};
 use crate::store::StoreError;
@@ -65,6 +66,13 @@ impl App {
         {
             let machine = there.machine.clone();
             self.send_away_or_call_back(&machine);
+            return;
+        }
+        if let Some(there) = &dialog.there
+            && is_look_key(code, modifiers)
+        {
+            let machine = there.machine.clone();
+            self.open_machine_form(&machine);
             return;
         }
         let is_there = dialog.there.is_some();
@@ -178,6 +186,19 @@ mod tests {
         assert_eq!(app.view.selected_item().expect("selected").key, key);
         press(&mut app, KeyCode::Char('M'));
         assert_eq!(app.view.active_modal(), Some(Modal::Machines));
+    }
+
+    /// The list of the Machines does not open for this item, so this is the only way from it.
+    #[test]
+    fn the_question_leads_to_how_the_machine_is_shown() {
+        let (mut app, key) = board();
+        press(&mut app, KeyCode::Char('M'));
+        app.handle_key(KeyCode::Char('e'), KeyModifiers::CONTROL);
+        let form = app.view.machine_form.as_ref().expect("the form");
+        assert_eq!(form.machine, "mini");
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(app.view.active_modal(), Some(Modal::TakeBack));
+        assert_eq!(item(&app, &key).machine.as_deref(), Some("mini"));
     }
 
     /// The next key is meant for the question, so it stays even if there is nothing to ask.

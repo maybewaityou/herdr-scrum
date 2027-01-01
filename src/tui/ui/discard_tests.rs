@@ -131,6 +131,7 @@ fn every_input_asks_before_what_was_entered_is_lost() {
         let expected = [
             Modal::Planner,
             Modal::SprintReview,
+            Modal::MachineForm,
             Modal::Machines,
             Modal::LinkForm,
             Modal::ReworkForm,

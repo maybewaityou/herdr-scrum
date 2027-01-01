@@ -23,7 +23,7 @@ use super::incoming::move_branch;
 use super::prepare::{is_free, split_paths};
 use super::snapshot::{git_path, in_repository};
 use super::start::worktree_branch;
-use super::worktree::item_worktree_path;
+use super::worktree::{guard_worktree_place, item_worktree_path};
 use crate::config::AgentLanguage;
 use crate::domain::dispatch::{Base, Continue};
 use crate::domain::{Board, EventKind, Item, Message, event_note};
@@ -242,6 +242,7 @@ impl EarlierWork {
             );
         }
         let branch = worktree_branch(board, item);
+        guard_worktree_place(store, repo, item, &branch)?;
         let worktree = item_worktree_path(board, item).filter(|path| path.is_dir());
         let mut taken = Self {
             from: Some(from.clone()),
@@ -294,7 +295,7 @@ impl EarlierWork {
                 if let Some((worktree, tip)) = worktree.as_ref().zip(tip.as_ref()) {
                     guard_ignored(worktree, tip, commit)?;
                 }
-                move_branch(board, item, repo, commit)?;
+                move_branch(store, board, item, repo, commit)?;
             }
         }
         Ok(taken)
@@ -594,13 +595,16 @@ mod tests {
             let board = store.get_or_create_board("demo", "Demo", Some(&repo));
             let board = board.expect("board");
             let item = store.create_item(board.id, &new_item("work"), None);
+            let item = item.expect("item");
+            let recorded = store.record_worktree(item.id, &worktree);
+            recorded.expect("the board has created it");
             Self {
                 _dir: dir,
                 repo,
                 worktree,
                 store,
                 board,
-                item: item.expect("item"),
+                item,
             }
         }
 

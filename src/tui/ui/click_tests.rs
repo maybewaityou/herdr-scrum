@@ -18,7 +18,7 @@ use super::wheel_tests::{Content, content};
 use super::{draw, status_text};
 use crate::service::retro::ProposedAction;
 use crate::tui::app::test_support::{SCREEN, click_on, test_app, turn_wheel};
-use crate::tui::app::{App, BoardView, Modal};
+use crate::tui::app::{App, BoardView, Modal, Target};
 
 /// Not high enough for all entries of the longer lists.
 const LOW: Rect = Rect::new(0, 0, 80, 8);
@@ -138,6 +138,11 @@ fn a_click_selects_the_entry_under_the_pointer_wherever_that_is() {
                 for row in inside.rows() {
                     for x in [row.left(), row.left() + row.width / 2, row.right() - 1] {
                         let at = Position::new(x, row.y);
+                        // The list of the Machines has buttons below it.
+                        let target = desk.app.view.targets.borrow().at(at.x, at.y);
+                        if matches!(target, Some(Target::Key(..))) {
+                            continue;
+                        }
                         // This one may have scrolled it.
                         let before = desk.overlay();
                         let rows_of = |text: &String| entry(&before, text);
@@ -397,7 +402,7 @@ enum Twice {
 use Twice::{Enter, Nothing};
 
 /// Every form with its fields as they are on the screen, in the order of Tab.
-const FORMS: [(Modal, &[(&str, Twice)]); 6] = [
+const FORMS: [(Modal, &[(&str, Twice)]); 7] = [
     (
         Modal::NewItem,
         &[
@@ -449,6 +454,15 @@ const FORMS: [(Modal, &[(&str, Twice)]); 6] = [
             ("[ Save sprint ]", Enter),
         ],
     ),
+    (
+        Modal::MachineForm,
+        &[
+            ("Alias ", Nothing),
+            ("Colour ", Enter),
+            ("[ Save ]", Enter),
+            ("[ Cancel ]", Enter),
+        ],
+    ),
 ];
 
 /// The cells of a form that belong to the field called `name`: the whole row, or only the
@@ -465,9 +479,14 @@ fn field(buffer: &Buffer, name: &str) -> Vec<Position> {
     if !name.starts_with('[') {
         return cells.collect();
     }
-    let is_blank = |at: &Position| buffer[*at].symbol() == " ";
-    let label = cells.skip_while(is_blank).take(name.len());
-    label.collect()
+    let cells: Vec<Position> = cells.collect();
+    // There can be two of them next to each other.
+    let is_label = |cells: &&[Position]| {
+        let symbols = cells.iter().map(|at| buffer[*at].symbol());
+        symbols.collect::<String>() == name
+    };
+    let label = cells.windows(name.len()).find(is_label);
+    label.expect("the label").to_vec()
 }
 
 fn form(modal: Modal) -> Desk {
@@ -586,7 +605,7 @@ fn reacting(desk: &Desk) -> Vec<Rect> {
         let rows = NAMES.iter().flat_map(|name| entry(&overlay, name));
         return rows.collect();
     }
-    let is_form = FORMS.iter().any(|(form, _)| *form == modal);
+    let is_form = FORMS.iter().any(|(form, _)| *form == modal) || modal == Modal::TakeBack;
     if !is_form && selection_lists().iter().all(|list| list.modal != modal) {
         return Vec::new();
     }

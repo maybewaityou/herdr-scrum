@@ -29,6 +29,7 @@ mod guide;
 mod help;
 mod i18n;
 mod joined;
+mod machine_form;
 mod machines;
 mod marks;
 mod modal_hints;
@@ -104,6 +105,7 @@ use self::forms::{
 use self::glide::draw_gliding;
 use self::guide::draw_guide;
 use self::help::{draw_footer, draw_help, draw_modal_footer};
+use self::machine_form::draw_machine_form;
 use self::machines::{draw_away, draw_machines, draw_take_back};
 use self::planner::{draw_planner, draw_planner_preview};
 use self::reports::{draw_retro, draw_sprint_review, draw_standup};
@@ -206,6 +208,11 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal, area: Rect) -> 
         Modal::Machines => {
             if let Some(picker) = &view.machine_picker {
                 draw_machines(frame, view, picker, asks, area);
+            }
+        }
+        Modal::MachineForm => {
+            if let Some(form) = &view.machine_form {
+                draw_machine_form(frame, view, form, asks, area);
             }
         }
         Modal::BatchMove => {

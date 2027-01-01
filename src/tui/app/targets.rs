@@ -4,11 +4,13 @@
 //! So it notes the places here, and the mouse looks them up: a click always hits what the
 //! human sees.
 
+use crossterm::event::{KeyCode, KeyModifiers};
 use ratatui::layout::{Position, Rect};
 
 use super::forms::{
     LinkField, NewItemField, ReworkField, SprintEditField, SprintField, StartField,
 };
+use super::machine_form::MachineField;
 
 /// A field or button of a form.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,6 +21,7 @@ pub enum FormField {
     NewItem(NewItemField),
     Sprint(SprintField),
     SprintEdit(SprintEditField),
+    Machine(MachineField),
 }
 
 impl FormField {
@@ -36,6 +39,8 @@ impl FormField {
             ),
             Self::Sprint(field) => matches!(field, SprintField::Days | SprintField::Goal),
             Self::SprintEdit(field) => field != SprintEditField::Save,
+            // Enter opens the list of the colours.
+            Self::Machine(field) => field == MachineField::Alias,
         }
     }
 }
@@ -49,6 +54,9 @@ pub enum Target {
     /// An entry in the list of an overlay, by its row there.
     Entry(usize),
     Field(FormField),
+    /// A button that belongs to no form, or a hint in the footer: one click is this key. There
+    /// is nothing to select first.
+    Key(KeyCode, KeyModifiers),
 }
 
 impl Target {
@@ -56,7 +64,7 @@ impl Target {
     pub(super) fn column(self) -> Option<usize> {
         match self {
             Self::Card(column, _) | Self::Column(column) => Some(column),
-            Self::Entry(_) | Self::Field(_) => None,
+            Self::Entry(_) | Self::Field(_) | Self::Key(..) => None,
         }
     }
 }

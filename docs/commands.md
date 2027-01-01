@@ -188,6 +188,10 @@ herdr-scrum plan --from plan.json --mode append
 herdr-scrum requirements list --json
 herdr-scrum requirements show sprint-2026-12-10
 
+# Push what is merged, after one confirmation (see review-and-merge.md#push-what-is-merged)
+herdr-scrum push --dry-run
+herdr-scrum push
+
 # Standup report (Markdown, optional file)
 herdr-scrum standup
 herdr-scrum standup --since 48h --out standup.md

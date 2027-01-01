@@ -15,6 +15,8 @@ enum Accepts {
     Line,
     /// A number of at most this many digits.
     Digits(usize),
+    /// A colour as `#rrggbb`. Its first character takes the place of a name that was chosen.
+    Color,
 }
 
 /// The text of an input. Typing and pasting follow the same rules.
@@ -40,10 +42,23 @@ impl<'a> Input<'a> {
         Self { text, accepts }
     }
 
+    pub(super) fn color(text: &'a mut String) -> Self {
+        let accepts = Accepts::Color;
+        Self { text, accepts }
+    }
+
     pub(super) fn push(&mut self, character: char) {
         let fits = match self.accepts {
             Accepts::Lines | Accepts::Line => true,
             Accepts::Digits(at_most) => character.is_ascii_digit() && self.text.len() < at_most,
+            Accepts::Color if character == '#' => {
+                self.text.clear();
+                true
+            }
+            Accepts::Color => {
+                let is_number = self.text.starts_with('#') && self.text.len() < "#rrggbb".len();
+                is_number && character.is_ascii_hexdigit()
+            }
         };
         if fits {
             self.text.push(character);
@@ -51,6 +66,10 @@ impl<'a> Input<'a> {
     }
 
     pub(super) fn pop(&mut self) {
+        if self.accepts == Accepts::Color && !self.text.starts_with('#') {
+            // A name goes as a whole.
+            self.text.clear();
+        }
         self.text.pop();
     }
 
@@ -128,6 +147,7 @@ impl App {
                 Some(Input::line(&mut view.dependency_picker.as_mut()?.filter))
             }
             Some(Modal::Machines) => Some(Input::line(&mut view.machine_picker.as_mut()?.input)),
+            Some(Modal::MachineForm) => view.machine_form.as_mut()?.input(),
             None => None,
             // Named one by one, so that a new overlay has to decide.
             Some(

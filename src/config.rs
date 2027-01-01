@@ -561,12 +561,16 @@ pub struct FacilitatorConfig {
     /// Remind once when an item stays In Progress or in Review for this many hours
     /// (default 48); `0` disables the reminder.
     pub aging_after_hours: Option<u64>,
+    /// Remind once a day when fewer Ready items can start than this while the Backlog
+    /// has items (default 3); `0` disables the reminder.
+    pub refine_below: Option<usize>,
 }
 
 const DEFAULT_STANDUP_AT: jiff::civil::Time = jiff::civil::time(9, 0, 0, 0);
 const DEFAULT_APPROVAL_AFTER_MINS: u64 = 10;
 const DEFAULT_IMPEDIMENT_AFTER_HOURS: u64 = 4;
 const DEFAULT_AGING_AFTER_HOURS: u64 = 48;
+const DEFAULT_REFINE_BELOW: usize = 3;
 
 impl FacilitatorConfig {
     /// `self` with every unset field taken from `base`.
@@ -577,6 +581,7 @@ impl FacilitatorConfig {
             approval_after_mins: self.approval_after_mins.or(base.approval_after_mins),
             impediment_after_hours: self.impediment_after_hours.or(base.impediment_after_hours),
             aging_after_hours: self.aging_after_hours.or(base.aging_after_hours),
+            refine_below: self.refine_below.or(base.refine_below),
         }
     }
 
@@ -639,6 +644,7 @@ impl FacilitatorConfig {
                     DEFAULT_AGING_AFTER_HOURS as i64,
                 )),
             },
+            refine_below: self.refine_below.unwrap_or(DEFAULT_REFINE_BELOW),
         }
     }
 }
@@ -654,6 +660,9 @@ pub struct FacilitatorSettings {
     /// How long an item may stay In Progress or in Review before the human is reminded
     /// once; `None` when disabled (0 hours).
     pub aging_after: Option<jiff::SignedDuration>,
+    /// How few Ready items can start before the human is reminded to refine the Backlog;
+    /// `0` when disabled.
+    pub refine_below: usize,
 }
 
 /// The Definition of Ready: what an item needs before it may enter Ready.
@@ -1494,8 +1503,13 @@ impl Config {
                 });
             }
         };
-        let mut config: Self = toml::from_str(&raw).map_err(|source| {
-            let (place, unknown) = mistake(&raw, &source);
+        Self::parse(&raw, path)
+    }
+
+    /// The settings that the text `raw` of the file at `path` has.
+    pub fn parse(raw: &str, path: &std::path::Path) -> Result<Self, ConfigError> {
+        let mut config: Self = toml::from_str(raw).map_err(|source| {
+            let (place, unknown) = mistake(raw, &source);
             ConfigError::Parse {
                 path: path.display().to_string(),
                 line: place.and_then(|place| {
@@ -1506,7 +1520,7 @@ impl Config {
                 source: Box::new(source),
             }
         })?;
-        config.misplaced_keys = misplaced_keys(&raw);
+        config.misplaced_keys = misplaced_keys(raw);
         Ok(config)
     }
 
@@ -1819,6 +1833,31 @@ pub fn socket_path() -> PathBuf {
     }
 }
 
+/// Where Herdr creates the worktrees of all repositories, each as `REPOSITORY/BRANCH`.
+pub fn herdr_worktrees() -> PathBuf {
+    let settings = env_path("HERDR_CONFIG_PATH")
+        .unwrap_or_else(|| xdg_config_home().join("herdr").join("config.toml"));
+    herdr_worktrees_in(
+        &std::fs::read_to_string(settings).unwrap_or_default(),
+        &home_dir(),
+    )
+}
+
+/// The same for somebody with this `home` and these `settings` of Herdr. It uses the default if it
+/// cannot read them, and so does this if they name a directory that depends on where Herdr runs.
+fn herdr_worktrees_in(settings: &str, home: &Path) -> PathBuf {
+    let settings: toml::Table = toml::from_str(settings).unwrap_or_default();
+    let directory = settings
+        .get("worktrees")
+        .and_then(|worktrees| worktrees.get("directory")?.as_str());
+    let path = directory.map(|directory| match directory.strip_prefix("~/") {
+        Some(rest) => home.join(rest),
+        None => PathBuf::from(directory),
+    });
+    path.filter(|path| path.is_absolute())
+        .unwrap_or_else(|| home.join(".herdr").join("worktrees"))
+}
+
 /// What the user calls the Herdr session that listens on `socket`.
 pub fn session_name(socket: &str) -> String {
     let dir = Path::new(socket)
@@ -1932,6 +1971,22 @@ pub fn context_json() -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn herdr_creates_its_worktrees_where_its_settings_say() {
+        let home = Path::new("/home/me");
+        let place = |settings: &str| herdr_worktrees_in(settings, home);
+        let default = home.join(".herdr/worktrees");
+        let set = |directory: &str| format!("[worktrees]\ndirectory = \"{directory}\"\n");
+
+        assert_eq!(place("onboarding = false\n"), default);
+        assert_eq!(place(&set("~/trees")), home.join("trees"));
+        assert_eq!(place(&set("/trees")), Path::new("/trees"));
+        // Herdr goes on with its defaults, or where it happens to run.
+        for odd in ["not = toml = at all", "worktrees = 1", &set("trees")] {
+            assert_eq!(place(odd), default, "{odd}");
+        }
+    }
+
     use super::*;
 
     #[test]
@@ -2168,6 +2223,7 @@ mod tests {
             settings.aging_after,
             Some(jiff::SignedDuration::from_hours(48))
         );
+        assert_eq!(settings.refine_below, 3);
         assert!(Config::default().facilitator.problems().is_empty());
     }
 
@@ -2184,10 +2240,12 @@ mod tests {
             standup_at = "off"
             impediment_after_hours = 1
             aging_after_hours = 0
+            refine_below = 5
 
             [boards.quiet.facilitator]
             enabled = false
             aging_after_hours = 12
+            refine_below = 0
             "#,
         )
         .expect("config");
@@ -2200,6 +2258,7 @@ mod tests {
             global.aging_after,
             Some(jiff::SignedDuration::from_hours(48))
         );
+        assert_eq!(global.refine_below, 3);
 
         let docs = config.facilitator_for("docs");
         assert!(docs.enabled, "an override that omits `enabled` inherits it");
@@ -2207,11 +2266,17 @@ mod tests {
         assert_eq!(docs.approval_after, jiff::SignedDuration::from_mins(5));
         assert_eq!(docs.impediment_after, jiff::SignedDuration::from_hours(1));
         assert_eq!(docs.aging_after, None, "0 turns the aging reminder off");
+        assert_eq!(docs.refine_below, 5);
 
         assert!(!config.facilitator_for("quiet").enabled);
         assert_eq!(
             config.facilitator_for("quiet").aging_after,
             Some(jiff::SignedDuration::from_hours(12))
+        );
+        assert_eq!(
+            config.facilitator_for("quiet").refine_below,
+            0,
+            "0 turns the refinement reminder off"
         );
     }
 
@@ -2241,6 +2306,7 @@ mod tests {
             settings.aging_after,
             Some(jiff::SignedDuration::from_hours(48))
         );
+        assert_eq!(settings.refine_below, 3);
         assert!(
             config
                 .facilitator
@@ -3313,8 +3379,9 @@ mod tests {
                 panic!("{error}");
             };
             let expected = format!(
-                "[machines.vps] color must be one of cyan, sky, blue, violet, lavender, pink, or \
-                 like \"#a98bfb\", not \"{wrong}\""
+                "[machines.vps] color must be one of cyan, sky, blue, violet, lavender, pink, teal, \
+                 mint, indigo, purple, magenta, rose, coral, orange, brown, silver, or like \
+                 \"#a98bfb\", not \"{wrong}\""
             );
             assert_eq!(source.message(), expected, "{error}");
         }

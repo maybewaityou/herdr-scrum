@@ -96,6 +96,11 @@ fn m12_one_watcher_facilitates_every_board_without_repeating_itself() {
             .filter(|line| line.starts_with(&title) && line.contains("sprint s1 ends today"))
             .count();
         assert_eq!(ending, 1, "one sprint-ending reminder for {board}: {sent}");
+        let refine = lines
+            .iter()
+            .filter(|line| line.starts_with(&title) && line.contains("the Backlog has 1 item"))
+            .count();
+        assert_eq!(refine, 1, "one refinement reminder for {board}: {sent}");
     }
     assert!(
         !sent.contains("herdr-scrum · quiet"),
@@ -105,7 +110,7 @@ fn m12_one_watcher_facilitates_every_board_without_repeating_itself() {
         .iter()
         .filter(|line| line.starts_with("herdr-scrum · "))
         .count();
-    assert_eq!(sent_count, 4, "nothing repeated on the second poll: {sent}");
+    assert_eq!(sent_count, 6, "nothing repeated on the second poll: {sent}");
 }
 
 #[test]
@@ -187,6 +192,10 @@ fn m12_doctor_explains_how_to_turn_the_facilitator_on() {
         "{text}"
     );
     assert!(text.contains("facilitator: on (standup at 09:00"), "{text}");
+    assert!(
+        text.contains("refine when fewer than 3 items can start"),
+        "{text}"
+    );
 }
 
 /// The timer, a watcher and a `sync` by hand may all run at once, each in a
@@ -470,5 +479,196 @@ fn aging_reminders_are_off_with_zero_or_when_the_facilitator_is_off() {
         assert!(output.status.success(), "{output:?}");
         let sent = fs::read_to_string(&notifications).unwrap_or_default();
         assert!(!sent.contains("has been in progress"), "{settings}: {sent}");
+    }
+}
+
+/// Fewer Ready items can start than `refine_below` while the Backlog has items: the
+/// Facilitator reminds once a day with the counts, the top three by priority and what they
+/// miss, and changes no item.
+#[test]
+fn backlog_refinement_is_reminded_once_a_day_and_changes_no_item() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo");
+    fs::create_dir_all(&project).expect("project dir");
+    let notifications = temp.path().join("notifications");
+    let command = notifier(temp.path(), &notifications);
+    write_config(
+        &config,
+        &format!(
+            "[notifications]\ncommand = \"{command}\"\n\
+             [facilitator]\nenabled = true\nstandup_at = \"off\"\n\
+             [dor]\nrequire_acceptance = true\nrequire_points = true\n"
+        ),
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["sprint", "start", "--name", "s1", "--days", "7", "--json"],
+    );
+    for args in [
+        &[
+            "item",
+            "new",
+            "Startable",
+            "--accept",
+            "- works",
+            "--points",
+            "2",
+            "--sprint",
+            "backlog",
+            "--json",
+        ][..],
+        &[
+            "item",
+            "new",
+            "Fix login",
+            "--priority",
+            "1",
+            "--sprint",
+            "backlog",
+            "--json",
+        ],
+        &[
+            "item",
+            "new",
+            "Add search",
+            "--priority",
+            "2",
+            "--accept",
+            "- finds items",
+            "--sprint",
+            "backlog",
+            "--json",
+        ],
+        &[
+            "item",
+            "new",
+            "Clean up",
+            "--priority",
+            "3",
+            "--accept",
+            "- tidy",
+            "--points",
+            "3",
+            "--sprint",
+            "backlog",
+            "--json",
+        ],
+        &[
+            "item",
+            "new",
+            "Later",
+            "--priority",
+            "4",
+            "--accept",
+            "- later",
+            "--points",
+            "3",
+            "--sprint",
+            "backlog",
+            "--json",
+        ],
+    ] {
+        scrum_json(&state, &config, &project, args);
+    }
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-1", "ready", "--json"],
+    );
+    let before = scrum(&state, &config, &project, &["item", "list"]);
+    assert!(before.status.success(), "{before:?}");
+
+    let (herdr, log) = fake_herdr(temp.path());
+    let sync = || {
+        let args = ["sync", "--json"];
+        let output = scrum_with_fake(&state, &config, &project, &herdr, &log, None, &args);
+        assert!(output.status.success(), "{output:?}");
+    };
+    sync();
+    let sent = fs::read_to_string(&notifications).expect("notifications");
+    let body = "only 1 Ready item can start, and the Backlog has 4 items, 2 of them not meeting \
+                the Definition of Ready: S-2 Fix login (no acceptance criteria, not estimated); \
+                S-3 Add search (not estimated); S-4 Clean up; \
+                refine one with `herdr-scrum item refine KEY`";
+    let expected = format!("herdr-scrum · demo|{body}");
+    assert_eq!(
+        sent.lines().collect::<Vec<_>>(),
+        [expected.as_str()],
+        "{sent}"
+    );
+
+    sync();
+    assert_eq!(
+        fs::read_to_string(&notifications).expect("notifications"),
+        sent,
+        "at most once a day"
+    );
+    let after = scrum(&state, &config, &project, &["item", "list"]);
+    assert!(after.status.success(), "{after:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&after.stdout),
+        String::from_utf8_lossy(&before.stdout),
+        "no item changed"
+    );
+    let database = rusqlite::Connection::open(state.join("scrum.db")).expect("database");
+    let mark: String = database
+        .query_row(
+            "SELECT value FROM facilitator_mark WHERE key = 'refine'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("the refinement mark");
+    let today = jiff::ZonedDateTime::now().strftime("%Y-%m-%d").to_string();
+    assert_eq!(mark, today);
+}
+
+#[test]
+fn backlog_refinement_is_off_at_zero_and_without_an_active_sprint() {
+    for (settings, sprint) in [
+        (
+            "[facilitator]\nenabled = true\nstandup_at = \"off\"\nrefine_below = 0\n",
+            true,
+        ),
+        (
+            "[facilitator]\nenabled = true\nstandup_at = \"off\"\n",
+            false,
+        ),
+    ] {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let state = temp.path().join("state");
+        let config = temp.path().join("config");
+        let project = temp.path().join("demo");
+        fs::create_dir_all(&project).expect("project dir");
+        let notifications = temp.path().join("notifications");
+        let command = notifier(temp.path(), &notifications);
+        write_config(
+            &config,
+            &format!("[notifications]\ncommand = \"{command}\"\n{settings}"),
+        );
+        if sprint {
+            scrum_json(
+                &state,
+                &config,
+                &project,
+                &["sprint", "start", "--name", "s1", "--days", "7", "--json"],
+            );
+        }
+        scrum_json(
+            &state,
+            &config,
+            &project,
+            &["item", "new", "later", "--sprint", "backlog", "--json"],
+        );
+        let (herdr, log) = fake_herdr(temp.path());
+        let args = ["sync", "--json"];
+        let output = scrum_with_fake(&state, &config, &project, &herdr, &log, None, &args);
+        assert!(output.status.success(), "{output:?}");
+        let sent = fs::read_to_string(&notifications).unwrap_or_default();
+        assert!(!sent.contains("the Backlog has"), "{settings}: {sent}");
     }
 }
