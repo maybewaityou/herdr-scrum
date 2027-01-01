@@ -177,7 +177,7 @@ pub(super) fn checkout_in(
         reopen: match own {
             // Herdr may create worktrees somewhere else by now than where the board recorded
             // this one, so the worktree of the board goes back to the place on record.
-            Some(own) if own.is_known() => own.restore(repo),
+            Some(own) if own.recorded => own.restore(repo),
             _ => reopen_command(repo, branch),
         },
     }
@@ -190,6 +190,8 @@ pub(super) struct OwnWorktree {
     branch: String,
     /// Where it is, or where Herdr creates it.
     place: PathBuf,
+    /// Whether `place` is where the board has created it, not where Herdr creates it now.
+    recorded: bool,
     /// Whether that it was created there is on record, or at least that the board has started the
     /// item. Otherwise somebody else has made what is there.
     is_known: bool,
@@ -198,15 +200,17 @@ pub(super) struct OwnWorktree {
 impl OwnWorktree {
     pub fn of(store: &Store, repo: &Path, item: &Item, branch: &str) -> Result<Self, StoreError> {
         let recorded = store.recorded_worktree(item.id)?;
+        let is_recorded = recorded.is_some();
         // Older versions have only recorded these. A start that failed has the Base Branch, and an
         // item that came from its Main Machine has the branch.
-        let is_known = recorded.is_some()
+        let is_known = is_recorded
             || item.base_branch.is_some()
             || item.branch.is_some()
             || store.was_started(item.id)?;
         Ok(Self {
             branch: branch.to_string(),
             place: recorded.unwrap_or_else(|| herdr_worktree(repo, branch)),
+            recorded: is_recorded,
             is_known,
         })
     }
@@ -1181,6 +1185,7 @@ locked
         OwnWorktree {
             branch: branch.to_string(),
             place: place.to_path_buf(),
+            recorded: true,
             is_known: true,
         }
     }
@@ -1317,6 +1322,7 @@ locked
         );
         std::fs::write(place.join("draft"), "mine").expect("write");
         let own = OwnWorktree {
+            recorded: false,
             is_known: false,
             ..own(branch, &place)
         };
