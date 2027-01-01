@@ -364,7 +364,7 @@ pub struct ItemListArgs {
     #[arg(long, value_name = "NAME", value_parser = machine_name)]
     pub machine: Option<String>,
 
-    /// Match key, title, description, acceptance or external ref
+    /// Match key, title, description, acceptance, external ref or labels
     #[arg(long)]
     pub text: Option<String>,
 

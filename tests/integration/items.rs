@@ -288,6 +288,19 @@ fn the_help_of_item_list_names_archived_blockers_and_another_machine() {
 }
 
 #[test]
+fn the_help_of_item_list_says_text_matches_labels_too() {
+    let output = herdr_scrum()
+        .args(["item", "list", "--help"])
+        .output()
+        .expect("run");
+    let help = String::from_utf8(output.stdout).expect("utf-8");
+    assert!(
+        help.contains("acceptance, external ref or labels"),
+        "{help}"
+    );
+}
+
+#[test]
 fn external_ref_round_trips_through_new_and_edit() {
     let temp = tempfile::tempdir().expect("tempdir");
     let state = temp.path().join("state");
