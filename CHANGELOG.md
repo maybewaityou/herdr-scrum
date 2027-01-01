@@ -73,6 +73,24 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `item edit` with other fields and `--parent` or `--clear-parent` now writes either all of
+  them or none. A refused parent, such as the item itself or one that would close a cycle,
+  no longer leaves the other changes applied.
+- The heading of the `standup` document now names the local date of the report, as the
+  file the board writes already did, instead of the UTC date. In the evening west of UTC,
+  for example at UTC-5, it no longer shows the next day.
+- `standup --since` with a malformed value such as `1天` or `中` now reports the usual
+  `invalid --since` error instead of panicking.
+- `item list --not-ready` now lists only Backlog and Ready items that miss a Definition of
+  Ready rule, as the board and documentation say, instead of every unfinished or finished
+  item that has no acceptance criteria or points.
+- `item list --overdue` no longer lists Done or Cancelled items, as the documentation says
+  and as the board already behaved.
+- `sprint start` and a new sprint from `plan` now refuse an empty or already used sprint
+  name, as `sprint schedule` and `sprint edit` already did. Starting a second sprint with
+  the same name after closing one, or with the default name on the same day, no longer
+  creates two sprints that `--sprint NAME`, the review and retro documents and feedback
+  could not tell apart.
 - `Ctrl-Z` no longer changes the status of an item that another process archived since its
   move; it says to restore the item first.
 - Feedback in the Sprint Review that cannot be saved stays in the input with the reason, so
