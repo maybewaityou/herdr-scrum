@@ -82,6 +82,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `herdr-scrum push`, and the question before a push on the board, ask a remote's `pushurl` where
+  the branch is instead of the address it fetches from, so the commits listed and pushed are those
+  that the push target lacks. With several push addresses the first is the one compared with, and
+  the output says so; user names and passwords in an address stay hidden.
+- The advice about a missing password after a push failure appears only when Git could not log in.
+  When a `pre-push` hook or the remote refuses the push, or when that cannot be told, only what Git
+  says is shown. Git is asked again in English (`LC_ALL=C`) with `--dry-run --no-verify` to tell,
+  so no hook runs then and the hook of the push keeps the environment that you gave it.
 - `item edit` with other fields and `--parent` or `--clear-parent` now writes either all of
   them or none. A refused parent, such as the item itself or one that would close a cycle,
   no longer leaves the other changes applied.

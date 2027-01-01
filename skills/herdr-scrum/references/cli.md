@@ -1783,11 +1783,16 @@ it themselves with `>` on the board on the screen. Nothing else of herdr-scrum p
 - It pushes exactly the commit that it has shown, never with force, and without tags. What was
   merged meanwhile is left for the next push.
 - The remote and its branch come from Git: `branch.<name>.pushRemote`, `remote.pushDefault` or the
-  upstream. herdr-scrum has no setting for it.
+  upstream. herdr-scrum has no setting for it. When the remote has `pushurl` settings, the first
+  push address is asked where the branch is instead of the address it fetches from; with several
+  push addresses it is the one compared with, which `compared_with` names in `--json`.
 - It exits with 1 and pushes nothing if no remote is set, if the remote has commits that the Base
   Branch lacks, if it does not answer within a minute, if Git would need a password, or if the
   `pre-push` hook or the remote refuses. The message says what the user can do. Do not do it for
-  them: no merge, no `--force`, no `git push`.
+  them: no merge, no `--force`, no `git push`. The advice about a password is shown only when Git
+  could not log in; when a hook or the remote refuses, or that cannot be told, only what Git says
+  is shown. To tell, Git is asked again in English (`LC_ALL=C`) with `--dry-run --no-verify`, so
+  no hook runs then.
 - What Git and the hook write goes to stderr as it is, without a user name or a password from the
   address. A push that takes longer than 30 minutes is ended, the hook included.
 - It is refused for a [joined board](#machines): only its main machine pushes.
@@ -1813,9 +1818,10 @@ With `--json`, stdout has only this, also if there is nothing to push (`commits`
 ```
 
 `remote_commit` is `null` if the push creates the branch. `left` is what was merged after the plan
-was made, and is missing if nothing was pushed. An item is listed if the board has merged it, if a
-merge commit names its branch, or if it is Done and its branch is among the commits; `status` is
-where the board shows it.
+was made, and is missing if nothing was pushed. `compared_with` is present only when there are
+several push addresses; it is the first one, which was asked where the branch is. An item is listed
+if the board has merged it, if a merge commit names its branch, or if it is Done and its branch is
+among the commits; `status` is where the board shows it.
 
 ### `sync`
 

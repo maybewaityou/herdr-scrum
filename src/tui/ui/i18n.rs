@@ -1958,6 +1958,7 @@ translations! {
         "{} has all that is merged" => "{} 已有全部已合并的内容",
         "Push {} to {}?" => "将 {}推送到 {}？",
         "Address: {}" => "地址：{}",
+        "Compared with {} (the first push address)" => "以 {} 为准（第一个推送地址）",
         "It is at {} there." => "远程现在是 {}。",
         "It is at {} there, and then at {}." => "远程现在是 {}，推送后是 {}。",
         "There is no such branch yet; the push creates it at {}." => {
@@ -1995,8 +1996,8 @@ translations! {
         "The push to {} was ended before it was done. Try again to see whether anything has arrived." => {
             "推送到 {} 的过程被中断了。重试可以看到是否有内容已经送达。"
         }
-        "Nothing has arrived in {} on {}; what Git wrote says why ({}).\n\n{}" => {
-            "没有内容送达 {}（在 {} 上），原因见 Git 的输出（{}）。\n\n{}"
+        "Nothing has arrived in {} on {}; what Git wrote says why ({}).{}" => {
+            "没有内容送达 {}（在 {} 上），原因见 Git 的输出（{}）。{}"
         }
         "The push to {} on {} took longer than {} and was ended; the time of a `pre-push` hook counts as well. Try again to see whether anything has arrived." => {
             "推送到 {}（在 {} 上）超过了 {}，已被中止；`pre-push` 钩子用的时间也算在内。重试可以看到是否有内容已经送达。"

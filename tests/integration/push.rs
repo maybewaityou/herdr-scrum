@@ -405,3 +405,209 @@ fn is_left(file: &Path) -> bool {
     let asked = Command::new("kill").args(["-0", pid.trim()]).output();
     asked.expect("run kill").status.success()
 }
+
+/// A push address of its own, other than the address that Git fetches from, is what counts and
+/// what the push goes to.
+#[test]
+fn a_push_address_of_its_own_is_what_counts_and_receives_the_push() {
+    let desk = Desk::new();
+    let base = desk.there();
+    let merged = desk.here();
+    let project = desk.root().join("demo");
+    let pushed = desk.root().join("pushed.git");
+    let pushed_path = pushed.to_str().expect("UTF-8");
+    git_run(
+        desk.root(),
+        &["init", "-q", "--bare", "-b", "main", pushed_path],
+    );
+    let first = format!("{base}:refs/heads/main");
+    git_run(&project, &["push", "-q", pushed_path, &first]);
+    // The address that Git fetches from has everything; the push address does not.
+    git_run(&project, &["push", "-q", "origin", "main"]);
+    git_run(&project, &["config", "remote.origin.pushurl", pushed_path]);
+
+    let json: Value = serde_json::from_str(&desk.ok(&["push", "--dry-run", "--json"]))
+        .expect("only JSON on stdout");
+    assert_eq!(json["remote_commit"], base);
+    assert_eq!(json["commits"], 2);
+    assert_eq!(json["items"][0]["key"], "S-1");
+    assert_eq!(json["addresses"], json!([pushed_path]));
+    assert!(json.get("compared_with").is_none(), "{json}");
+    assert_eq!(desk.there(), merged);
+    let text = desk.ok(&["push", "--dry-run"]);
+    let at = &base[..7];
+    assert!(
+        text.contains(&format!(
+            "to:    main on origin ({pushed_path}), at {at} there"
+        )),
+        "{text}"
+    );
+    assert!(
+        text.contains("\n2 commits, with the work of 1 item:\n"),
+        "{text}"
+    );
+
+    desk.ok(&["push", "--yes"]);
+    assert_eq!(git(&pushed, &["rev-parse", "main"]), merged);
+}
+
+/// Git pushes to all of them, and the first is the one that says what is missing.
+#[test]
+fn with_several_push_addresses_the_first_is_the_one_compared_with() {
+    let desk = Desk::new();
+    let base = desk.there();
+    let merged = desk.here();
+    let project = desk.root().join("demo");
+    let first = desk.root().join("first.git");
+    let second = desk.root().join("second.git");
+    let (first_path, second_path) = (
+        first.to_str().expect("UTF-8"),
+        second.to_str().expect("UTF-8"),
+    );
+    for target in [first_path, second_path] {
+        git_run(desk.root(), &["init", "-q", "--bare", "-b", "main", target]);
+        let tip = format!("{base}:refs/heads/main");
+        git_run(&project, &["push", "-q", target, &tip]);
+    }
+    git_run(&project, &["push", "-q", "origin", "main"]);
+    for target in [first_path, second_path] {
+        git_run(
+            &project,
+            &["config", "--add", "remote.origin.pushurl", target],
+        );
+    }
+    let json: Value = serde_json::from_str(&desk.ok(&["push", "--dry-run", "--json"]))
+        .expect("only JSON on stdout");
+    assert_eq!(json["addresses"], json!([first_path, second_path]));
+    assert_eq!(json["compared_with"], first_path);
+    assert_eq!(json["remote_commit"], base);
+    assert_eq!(json["commits"], 2);
+    let text = desk.ok(&["push", "--dry-run"]);
+    assert!(
+        text.contains(&format!(
+            "compared with {first_path} (the first push address)"
+        )),
+        "{text}"
+    );
+    assert!(text.contains(&format!("at {} there", &base[..7])), "{text}");
+
+    desk.ok(&["push", "--yes"]);
+    assert_eq!(git(&first, &["rev-parse", "main"]), merged);
+    assert_eq!(git(&second, &["rev-parse", "main"]), merged);
+}
+
+/// The advice about a password comes only when Git could not log in. A hook or the remote
+/// refusing the push does not bring it, and the hook sees the environment of the user.
+#[test]
+fn a_hook_or_the_remote_refuses_without_advice_about_passwords() {
+    let desk = Desk::new();
+    let project = desk.root().join("demo");
+    let env_file = desk.root().join("hook-env");
+    desk.set_hook(&format!(
+        "echo \"$LC_ALL\" > '{}'\necho 'a test failed' >&2\nexit 1",
+        env_file.display()
+    ));
+    let mut command = desk.command(&["push", "--yes", "--json"]);
+    command.env("LC_ALL", "POSIX");
+    let says = desk.refused(command);
+    assert!(says.contains("a test failed"), "{says}");
+    assert!(
+        says.contains("nothing was pushed to main on origin"),
+        "{says}"
+    );
+    assert!(!says.contains("If a password is missing"), "{says}");
+    assert_eq!(
+        fs::read_to_string(&env_file).expect("the hook ran").trim(),
+        "POSIX"
+    );
+    fs::remove_file(project.join(".git/hooks/pre-push")).expect("remove the hook");
+
+    let hook = desk.origin().join("hooks/pre-receive");
+    fs::create_dir_all(hook.parent().expect("a directory")).expect("mkdir");
+    write_script(&hook, "#!/bin/sh\necho 'protected branch' >&2\nexit 1\n");
+    let says = desk.refused(desk.command(&["push", "--yes", "--json"]));
+    assert!(says.contains("protected branch"), "{says}");
+    assert!(!says.contains("If a password is missing"), "{says}");
+    fs::remove_file(&hook).expect("remove the remote hook");
+}
+
+/// Git says in the language of the user, so the question whether it could not log in is asked
+/// again in English, without hooks and without pushing.
+#[test]
+fn only_a_failure_to_log_in_comes_with_advice_about_passwords() {
+    let desk = Desk::new();
+    let bin = desk.root().join("bin");
+    fs::create_dir(&bin).expect("bin");
+    let real = path_with_git(&std::env::var("PATH").expect("PATH"));
+    let (log, message) = (desk.root().join("git-log"), desk.root().join("git-message"));
+    let script = format!(
+        "#!/bin/sh\ncase \" $* \" in\n  *' push '*) \
+         echo \"${{LC_ALL-unset}}|$*\" >> '{}'\n    cat '{}' >&2\n    exit 128;;\nesac\n\
+         PATH='{}' exec git \"$@\"\n",
+        log.display(),
+        message.display(),
+        real,
+    );
+    write_script(bin.join("git"), script);
+    let run = |text: &str| {
+        fs::write(&message, text).expect("message");
+        let _ = fs::remove_file(&log);
+        let mut command = desk.command(&["push", "--yes", "--json"]);
+        command
+            .env("PATH", format!("{}:{}", bin.display(), real))
+            .env("LC_ALL", "POSIX");
+        let output = command.output().expect("run herdr-scrum");
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let calls = fs::read_to_string(&log).unwrap_or_default();
+        let calls: Vec<String> = calls.lines().map(str::to_string).collect();
+        (String::from_utf8_lossy(&output.stderr).into_owned(), calls)
+    };
+
+    let (says, calls) = run("fatal: Authentication failed for 'https://host/repo.git'");
+    assert!(
+        says.contains("nothing was pushed to main on origin"),
+        "{says}"
+    );
+    assert!(says.contains("If a password is missing"), "{says}");
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    let probe = calls
+        .iter()
+        .find(|call| call.contains("--dry-run"))
+        .unwrap_or_else(|| panic!("no probe: {calls:?}"));
+    assert!(probe.starts_with("C|"), "{probe}");
+    assert!(probe.contains("--no-verify"), "{probe}");
+    let push = calls
+        .iter()
+        .find(|call| !call.contains("--dry-run"))
+        .unwrap_or_else(|| panic!("no push: {calls:?}"));
+    assert!(
+        push.starts_with("POSIX|"),
+        "the hook keeps the environment of the user: {push}"
+    );
+
+    let (says, calls) =
+        run("fatal: unable to access 'https://host/repo.git/': Could not resolve host: host");
+    assert!(
+        says.contains("nothing was pushed to main on origin"),
+        "{says}"
+    );
+    assert!(!says.contains("If a password is missing"), "{says}");
+    assert_eq!(calls.len(), 2, "{calls:?}");
+}
+
+/// What is set as a push address keeps its user and password out of everything that is shown.
+#[test]
+fn a_push_address_keeps_its_user_and_password_out_of_the_output() {
+    let desk = Desk::new();
+    let host = server_with_a_password();
+    let pushurl = format!("http://alice:s3cret@{host}/push.git");
+    let project = desk.root().join("demo");
+    git_run(&project, &["config", "remote.origin.pushurl", &pushurl]);
+    let says = desk.refused(desk.command(&["push", "--yes"]));
+    assert!(says.contains(&format!("http://{host}")), "{says}");
+    assert!(says.contains("cannot be asked where main is"), "{says}");
+    assert!(
+        !says.contains("alice") && !says.contains("s3cret"),
+        "{says}"
+    );
+}
