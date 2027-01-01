@@ -4,14 +4,14 @@ use std::fs::{self, File};
 use std::io;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
-use std::process::{Command, Output, Stdio};
+use std::process::{Output, Stdio};
 
 use rustix::fs::OFlags;
 use serde_json::{Value, json};
 
 use crate::common::{
     command_with_fake, fake_herdr, herdr_scrum, keep_settle_grace, list_agent, scrum_json,
-    scrum_json_with_fake, wait_until, write_script,
+    scrum_json_with_fake, start, wait_until, write_script,
 };
 
 #[test]
@@ -453,7 +453,7 @@ fn watch_while_the_board_is_replaced(more: &[&str]) -> (Output, Value, Value) {
     // later poll. This one makes it wait until somebody writes it.
     fs::create_dir(path("its-config")).expect("config dir");
     let config = path("its-config").join("config.toml");
-    let made = Command::new("mkfifo").arg(&config).status();
+    let made = start("mkfifo").arg(&config).status();
     assert!(made.expect("run mkfifo").success());
     let once_it_reads = || -> File {
         let mut end = None;

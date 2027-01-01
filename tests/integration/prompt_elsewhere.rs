@@ -2,7 +2,6 @@
 //! two computers with a state directory each, and a stand-in for the hub between them.
 
 use std::fs::{self, File};
-use std::process::Command;
 use std::thread::sleep;
 use std::time::Duration;
 
@@ -10,7 +9,7 @@ use jiff::SignedDuration;
 use rusqlite::Connection;
 use serde_json::Value;
 
-use crate::common::{git_init, wait_until, write_script};
+use crate::common::{git_init, start, wait_until, write_script};
 use crate::screen::Screen;
 use crate::test_dispatch::{AGENT, TestDispatch, dispatched, received};
 use crate::test_hub::TestHub;
@@ -377,7 +376,7 @@ fn a_message_that_may_have_arrived_is_not_sent_again() {
     wait_until("asked", || pair.lines("asked").len() == 1);
     // As when the computer is switched off: none of the three is left.
     let processes = pair.lines("processes").concat();
-    let killed = Command::new("kill")
+    let killed = start("kill")
         .arg("-9")
         .args(processes.split_whitespace())
         .status();

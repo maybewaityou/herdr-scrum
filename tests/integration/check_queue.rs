@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::auto_review::{AUTO, Board, PANE, succeeded};
-use crate::common::{PATIENCE, git, git_init, list_agent, wait_until};
+use crate::common::{PATIENCE, git, git_init, list_agent, start, wait_until};
 use crate::screen::Screen;
 
 /// A check that goes on while `hold-NAME` exists next to the repository NAME.
@@ -146,7 +146,7 @@ impl Run {
     fn signal(mut self, signal: &str) {
         let mut child = self.0.take().expect("a process");
         let pid = child.id();
-        let kill = Command::new("kill")
+        let kill = start("kill")
             .args(["-s", signal, &pid.to_string()])
             .status();
         assert!(kill.expect("kill").success());
