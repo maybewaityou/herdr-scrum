@@ -1046,8 +1046,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - If `item finalize finish` was interrupted after it had merged an item and removed its worktree,
   accepting the item again moved it to Done, but its branch stayed and the merge was missing in the
   history of the item. Now the branch is deleted and the merge recorded, and the finalizer is told
-  that there is nothing left to merge or to test. Running `finish` again in the same place did all
-  of that before, but left the workspace of the item open; it closes now.
+  that there is nothing left to merge or to test, also if you have unlinked the item. Running
+  `finish` again in the same place did all of that before, but left the workspace of the item open;
+  it closes now.
+- After such an interruption, `item finalize finish` removed any other worktree that was on the
+  branch of the item by then, with the files in it that Git ignores and without a warning. It also
+  removed one of another branch in the directory where the worktree of the item had been. Both stay
+  now, and a warning names them.
 - The WIP limit `[wip_limits] in_progress` is counted the same way everywhere now: the items
   In Progress on a machine, plus those that will be in a moment. On this computer those are the
   items whose agent the start queue is starting; on another machine, the items dispatched there

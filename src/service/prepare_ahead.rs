@@ -525,7 +525,7 @@ fn start(
         ..options
     };
     let settings = config.finalize_for(&board.slug);
-    let target = target_to_merge(herdr, board, &item, &settings, &options)?
+    let target = target_to_merge(store, herdr, board, &item, &settings, &options)?
         .filter(|target| is_target_of(target, &round))
         .ok_or_else(|| anyhow!("its branch or its Base Branch is not what it was"))?;
 
@@ -742,7 +742,7 @@ pub(super) fn take_over(
     let settings = config.finalize_for(&board.slug);
     while let Some(ahead) = wait_for(store, herdr, repo, round, out)? {
         // What is wrong with it is for the ordinary start to say.
-        let target = target_to_merge(herdr, board, item, &settings, options);
+        let target = target_to_merge(store, herdr, board, item, &settings, options);
         let Some(target) = target.ok().flatten().filter(|it| is_target_of(it, round)) else {
             give_up(store, herdr, repo, &ahead, AHEAD_NOT_QUEUED, out)?;
             return Ok(None);

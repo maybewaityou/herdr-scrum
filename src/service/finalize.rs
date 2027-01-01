@@ -165,9 +165,10 @@ impl FinalizeFinish {
 
 /// Resolve the merge/cleanup target for an item.
 ///
-/// `None` means there is nothing for a finalizer to do: no worktree and no Herdr
-/// surfaces. Boards without a repository also resolve to `None`.
-pub fn finalize_target(
+/// `None` means there is nothing for a finalizer to do: no worktree, no branch that is
+/// merged already and no Herdr surfaces. Boards without a repository also resolve to `None`.
+fn finalize_target(
+    store: &Store,
     herdr: &Herdr,
     board: &Board,
     item: &Item,
@@ -187,16 +188,32 @@ pub fn finalize_target(
 
     let branch = worktree_branch(board, item);
     let listed = herdr.worktree_list(&repo_root).ok();
-    let worktree = listed.as_ref().and_then(|listed| {
-        listed
-            .worktrees
-            .iter()
-            .find(|entry| entry.branch.as_deref() == Some(branch.as_str()))
-            .cloned()
-    });
-    if worktree.is_none() && !has_link {
-        return Ok(None);
-    }
+    let base = || started_base_branch(&repo_root, item, settings.base_branch.as_deref());
+    let merged_into = || {
+        let tip = rev_parse(&repo_root, &format!("refs/heads/{branch}"))?;
+        let base = base().ok()?;
+        let is_merged = branch_is_merged(&repo_root, &tip, &format!("refs/heads/{base}"));
+        is_merged.unwrap_or(false).then_some(base)
+    };
+    let mut on_branch = listed
+        .iter()
+        .flat_map(|listed| &listed.worktrees)
+        .filter(|entry| entry.branch.as_ref() == Some(&branch));
+    let round = store.current_finalize(item.id)?;
+    let worktree = match round.filter(|round| round.head_ref.as_ref() == Some(&branch)) {
+        None => on_branch.next(),
+        // Once a round has merged the branch and removed its worktree, whatever else is on the
+        // branch is somebody else's.
+        Some(round) => {
+            let path = round.worktree_path.as_deref().map(Path::new);
+            let is_its_own = |entry: &&WorktreeEntry| {
+                path.is_some_and(|path| same_path(path, Path::new(&entry.path)))
+            };
+            let own = on_branch.clone().find(is_its_own);
+            own.or_else(|| on_branch.next().filter(|_| merged_into().is_none()))
+        }
+    };
+    let worktree = worktree.cloned();
 
     let source = listed
         .as_ref()
@@ -205,17 +222,14 @@ pub fn finalize_target(
         .map(PathBuf::from)
         .unwrap_or_else(|| repo_root.clone());
 
-    let base = || started_base_branch(&repo_root, item, settings.base_branch.as_deref());
     let base_ref = match &worktree {
         Some(_) => Some(base()?),
-        None => rev_parse(&repo_root, &format!("refs/heads/{branch}"))
-            .and_then(|tip| Some((tip, base().ok()?)))
-            .filter(|(tip, base)| {
-                let base = format!("refs/heads/{base}");
-                branch_is_merged(&repo_root, tip, &base).unwrap_or(false)
-            })
-            .map(|(_, base)| base),
+        None => merged_into(),
     };
+    // A merged branch is left to delete, and the merge to record, also if the item has lost its link.
+    if base_ref.is_none() && !has_link {
+        return Ok(None);
+    }
 
     Ok(Some(FinalizeTarget {
         repo: repo_root,
@@ -243,7 +257,7 @@ pub fn request_finalize(
 ) -> anyhow::Result<Option<Merge>> {
     store.guard_decided_here(item)?;
     let herdr = Herdr::new();
-    let Some(target) = target_to_merge(&herdr, board, item, settings, options)? else {
+    let Some(target) = target_to_merge(store, &herdr, board, item, settings, options)? else {
         return Ok(None);
     };
     store.guard_unattended(item)?;
@@ -290,7 +304,7 @@ pub(super) fn start_queued(
     options: &FinalizeOptions,
 ) -> anyhow::Result<StartOutcome> {
     let herdr = Herdr::new();
-    let target = target_to_merge(&herdr, board, item, settings, options)?;
+    let target = target_to_merge(store, &herdr, board, item, settings, options)?;
     let target = target.filter(|it| it.branch.is_some() || round.head_ref.is_none());
     // It would go to Done, and nobody is looking who could tell that nothing was merged.
     let target = target.ok_or_else(|| {
@@ -303,6 +317,7 @@ pub(super) fn start_queued(
 
 /// [`finalize_target`], for an item in Review.
 pub(super) fn target_to_merge(
+    store: &Store,
     herdr: &Herdr,
     board: &Board,
     item: &Item,
@@ -312,7 +327,7 @@ pub(super) fn target_to_merge(
     if item.status != Status::Review {
         return Err(outside_review(item).into());
     }
-    let target = finalize_target(herdr, board, item, settings)?;
+    let target = finalize_target(store, herdr, board, item, settings)?;
     if options.auto_review.is_some() && target.as_ref().is_none_or(|it| it.worktree.is_none()) {
         guard_unmerged_branch(board, item)?;
     }
@@ -1111,8 +1126,11 @@ pub(super) fn rev_parse(repo: &std::path::Path, reference: &str) -> Option<Strin
     (!commit.is_empty()).then_some(commit)
 }
 
-/// Remove an item's checkout, which is at `path` or on `branch`, and return the workspace Herdr
+/// Remove an item's checkout, which is at `path` and on `branch`, and return the workspace Herdr
 /// has open for it, unless others are at work in there.
+///
+/// An earlier attempt may have removed it. Then another checkout on the branch is somebody else's,
+/// and so is one of another branch that is at `path` by now: both stay.
 ///
 /// This is only the first half of `herdr worktree remove`, which also closes the
 /// workspace and so would kill a finalizer in there before Done is recorded.
@@ -1124,12 +1142,20 @@ pub(super) fn remove_worktree(
     branch: Option<&str>,
     warnings: &mut Vec<String>,
 ) -> anyhow::Result<Option<String>> {
-    let Some(repo) = board.repo_root.as_deref().map(PathBuf::from) else {
+    let (Some(repo), Some(path)) = (board.repo_root.as_deref().map(PathBuf::from), path) else {
         return Ok(None);
     };
     // Others may be starting at the moment, and could stumble over what is half removed.
     // The merge is done, so it is not worth failing if they take long.
     let _alone = hold_worktrees(&repo, REMOVAL_LIMIT).ok();
+    let registered = registered_at(&repo, path)?;
+    if let Some(on) = &registered
+        && on.as_deref() != branch
+    {
+        let on = on.as_deref().unwrap_or("no branch");
+        warnings.push(format!("worktree {path} stays: it is on {on} by now"));
+        return Ok(None);
+    }
     let listed = match herdr.worktree_list(&repo) {
         Ok(listed) => Some(listed),
         Err(error) => {
@@ -1137,24 +1163,13 @@ pub(super) fn remove_worktree(
             None
         }
     };
-    // The path comes first: the branch may be checked out elsewhere as well, and
-    // that checkout is not the item's.
     let entry = listed.as_ref().and_then(|listed| {
-        let worktrees = &listed.worktrees;
-        worktrees
-            .iter()
-            .find(|entry| path == Some(entry.path.as_str()))
-            .or_else(|| {
-                worktrees
-                    .iter()
-                    .find(|entry| branch.is_some() && entry.branch.as_deref() == branch)
-            })
+        let mut worktrees = listed.worktrees.iter();
+        worktrees.find(|entry| same_path(Path::new(&entry.path), Path::new(path)))
     });
     let Some(entry) = entry else {
         // Herdr no longer knows the worktree; make sure Git does not either.
-        if let Some(path) = path
-            && worktree_registered(&repo, path)?
-        {
+        if registered.is_some() {
             git_worktree_remove(&repo, path)?;
         }
         return Ok(None);
@@ -1164,7 +1179,7 @@ pub(super) fn remove_worktree(
         return Ok(None);
     }
 
-    if worktree_registered(&repo, &entry.path)? {
+    if registered.is_some() {
         git_worktree_remove(&repo, &entry.path)?;
     } else {
         warnings.push(format!("worktree {} was already gone", entry.path));
@@ -1688,6 +1703,24 @@ pub(super) fn worktree_registered(repo: &Path, path: &str) -> anyhow::Result<boo
     Ok(git_worktree_paths(repo)?
         .iter()
         .any(|entry| same_path(entry, target)))
+}
+
+/// What Git has checked out in the worktree at `path`: a branch, or `Some(None)` for a detached HEAD.
+/// `None` if there is no worktree.
+fn registered_at(repo: &Path, path: &str) -> anyhow::Result<Option<Option<String>>> {
+    let listing = git(repo, &["worktree", "list", "--porcelain"])?;
+    let listing = String::from_utf8_lossy(&listing);
+    let mut entries = listing.split("\n\n");
+    let entry = entries.find(|entry| {
+        let first = entry.lines().next();
+        let place = first.and_then(|line| line.strip_prefix("worktree "));
+        place.is_some_and(|place| same_path(Path::new(place), Path::new(path)))
+    });
+    Ok(entry.map(|entry| {
+        let mut lines = entry.lines();
+        let branch = lines.find_map(|line| line.strip_prefix("branch refs/heads/"));
+        branch.map(ToString::to_string)
+    }))
 }
 
 /// Git canonicalises worktree paths (`/var/...` may be reported as

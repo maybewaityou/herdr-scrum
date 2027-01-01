@@ -423,7 +423,8 @@ case "$1" in
           line_of "$state/earlier_worktrees"
           printf '{"id":"cli:worktree:list","result":{"type":"worktree_list","source":{"repo_root":"/tmp/repo","source_workspace_id":"w1"},"worktrees":[%s{"path":"%s","branch":%s,"label":"%s","open_workspace_id":%s,"is_linked_worktree":true,"is_bare":false,"is_detached":%s,"is_prunable":%s}]}}\n' "$line" "$path" "$branch_json" "$label" "$open" "$detached" "$prunable"
         else
-          echo '{"id":"cli:worktree:list","result":{"type":"worktree_list","source":{"repo_root":"/tmp/repo","source_workspace_id":"w1"},"worktrees":[]}}'
+          line_of "$state/earlier_worktrees"
+          printf '{"id":"cli:worktree:list","result":{"type":"worktree_list","source":{"repo_root":"/tmp/repo","source_workspace_id":"w1"},"worktrees":[%s]}}\n' "${line%,}"
         fi
         ;;
       create|open)

@@ -263,6 +263,25 @@ impl WorktreeItem {
         git_run(&self.project, &["commit", "--quiet", "-m", file]);
     }
 
+    /// The human checks out the item's branch in a second place, with a file there that Git
+    /// ignores. Returns that file.
+    fn check_out_elsewhere(&self) -> PathBuf {
+        let second = self.project.with_file_name("second");
+        let path = second.to_str().expect("utf-8");
+        let add = ["worktree", "add", "--quiet", "--force", path];
+        git_run(&self.project, &[&add[..], &[Self::BRANCH]].concat());
+        // Herdr may list it before the item's own.
+        let entry = serde_json::json!({
+            "path": path, "branch": Self::BRANCH, "is_linked_worktree": true,
+        });
+        let listed = self.checkout.with_file_name("earlier_worktrees");
+        fs::write(listed, format!("{entry},")).expect("list it");
+        fs::write(self.project.join(".git/info/exclude"), "local.env\n").expect("ignore it");
+        let file = second.join("local.env");
+        fs::write(&file, "mine\n").expect("write my file");
+        file
+    }
+
     fn status(&self) -> String {
         let shown = self.json(&["item", "show", "S-1", "--json"]);
         shown["item"]["status"]
@@ -387,18 +406,6 @@ fn a_branch_that_cannot_be_deleted_is_only_a_warning() {
         fs::create_dir_all(hook.parent().unwrap()).expect("hooks");
         write_script(&hook, script);
     };
-    let second_checkout = |item: &WorktreeItem| {
-        let path = item.project.with_file_name("second");
-        let path = path.to_str().expect("utf-8");
-        let add = ["worktree", "add", "--quiet", "--force", path];
-        git_run(&item.project, &[&add[..], &[WorktreeItem::BRANCH]].concat());
-        // Herdr may list it before the item's own.
-        let entry = serde_json::json!({
-            "path": path, "branch": WorktreeItem::BRANCH, "is_linked_worktree": true,
-        });
-        let listed = item.checkout.with_file_name("earlier_worktrees");
-        fs::write(listed, format!("{entry},")).expect("list it");
-    };
     for changed in [true, false] {
         let item = WorktreeItem::in_review();
         item.accept_and_merge();
@@ -407,7 +414,7 @@ fn a_branch_that_cannot_be_deleted_is_only_a_warning() {
             late_commit(&item);
             "it has changed since"
         } else {
-            second_checkout(&item);
+            item.check_out_elsewhere();
             "it is checked out in"
         };
 
@@ -568,87 +575,201 @@ fn a_worktree_finalizer_records_done_before_its_workspace_closes() {
     assert!(item.herdr_calls().ends_with("workspace close w8\n"));
 }
 
-/// What the human does about a merge that was interrupted.
-#[derive(Debug, Clone, Copy)]
-enum GoOn {
-    /// The finalizer still is there and runs its last command again.
-    FinishAgain,
-    /// It is gone as well, so the human accepts the item once more.
-    AcceptAgain,
+/// S-1, whose `item finalize finish` was killed after the merge and before Done.
+struct Interrupted {
+    item: WorktreeItem,
+    /// The commit that `main` got.
+    merge: String,
 }
 
-/// Have `item finalize finish` killed at the call of `herdr` that `killed_at` names, which comes
-/// after the merge, `go_on` from there, and check that nothing of the item is left.
-///
-/// `has_worktree` says whether the worktree is still there when it is killed.
-fn finish_after_an_interruption(killed_at: &str, has_worktree: bool, go_on: GoOn) {
-    let item = WorktreeItem::in_review();
-    let before = item.tip("main");
-    item.accept_and_merge();
-    let work = item.tip(WorktreeItem::BRANCH);
-    let state = item.checkout.with_file_name("");
-    fs::write(state.join("killed_at"), format!("{killed_at}\n")).expect("have it killed");
-
-    let killed = item.finish();
-
-    assert_eq!(killed.status.signal(), Some(9), "{go_on:?}: {killed:?}");
-    let merge = item.tip("main");
-    assert_eq!(item.tip("main^1"), before, "{go_on:?}: not merged");
-    assert_eq!(item.tip("main^2"), work, "{go_on:?}");
-    assert_eq!(item.worktree_exists(), has_worktree, "{go_on:?}");
-    assert!(item.branch_exists(), "{go_on:?}");
-    assert_eq!(item.status(), "review", "{go_on:?}");
-    assert_eq!(item.finalize()["state"], "pending", "{go_on:?}");
-    if !has_worktree {
-        // The real Herdr asks Git, which does not list a removed worktree.
-        fs::remove_file(state.join("worktree_path")).expect("forget it");
+impl Interrupted {
+    fn with_worktree() -> Self {
+        Self::killed_at("worktree list", true)
     }
 
-    let output = match go_on {
-        GoOn::FinishAgain if has_worktree => item.finish(),
-        GoOn::FinishAgain => item.finish_from_removed_worktree(),
-        GoOn::AcceptAgain => {
-            item.json(&["item", "finalize", "cancel", "S-1", "--json"]);
-            if has_worktree {
-                item.accept_and_merge();
-            } else {
-                // The brief has nothing to merge.
-                item.json(&["item", "move", "S-1", "done", "--json"]);
-            }
-            item.finish()
-        }
-    };
+    fn without_worktree() -> Self {
+        // Herdr is asked for the workspace of the worktree once that is gone.
+        let interrupted = Self::killed_at("workspace list", false);
+        // The real Herdr asks Git, which does not list a removed worktree.
+        let listed = interrupted.item.checkout.with_file_name("worktree_path");
+        fs::remove_file(listed).expect("forget it");
+        interrupted
+    }
 
-    assert_eq!(item.status(), "done", "{go_on:?}: {output:?}");
-    assert_eq!(item.tip("main"), merge, "{go_on:?}: merged twice");
-    assert!(!item.worktree_exists(), "{go_on:?}: {output:?}");
-    assert!(!item.branch_exists(), "{go_on:?}: {output:?}");
-    let finalize = item.finalize();
-    assert_eq!(finalize["state"], "completed", "{go_on:?}");
-    assert_eq!(finalize["merge_commit"], merge, "{go_on:?}");
-    let calls = item.herdr_calls();
-    assert!(
-        calls.ends_with("workspace close w8\n"),
-        "{go_on:?}: {calls}"
-    );
-    let printed: Value = serde_json::from_slice(&output.stdout).expect("a complete result");
-    assert_eq!(printed["warnings"], serde_json::json!([]), "{go_on:?}");
+    /// Killed at this call of `herdr`.
+    fn killed_at(call: &str, has_worktree: bool) -> Self {
+        let item = WorktreeItem::in_review();
+        let before = item.tip("main");
+        item.accept_and_merge();
+        let work = item.tip(WorktreeItem::BRANCH);
+        let killed_at = item.checkout.with_file_name("killed_at");
+        fs::write(killed_at, format!("{call}\n")).expect("have it killed");
+
+        let output = item.finish();
+
+        assert_eq!(output.status.signal(), Some(9), "not killed: {output:?}");
+        assert_eq!(item.tip("main^1"), before, "not merged");
+        assert_eq!(item.tip("main^2"), work);
+        assert_eq!(item.worktree_exists(), has_worktree);
+        assert!(item.branch_exists());
+        assert_eq!(item.status(), "review");
+        assert_eq!(item.finalize()["state"], "pending");
+        let merge = item.tip("main");
+        Self { item, merge }
+    }
+
+    /// The finalizer is gone as well, so the human ends its round to accept the item once more.
+    fn cancel(&self) {
+        let cancel = ["item", "finalize", "cancel", "S-1", "--json"];
+        self.item.json(&cancel);
+    }
+
+    /// Without its worktree, the brief has nothing to merge.
+    fn accept(&self) {
+        self.item.json(&["item", "move", "S-1", "done", "--json"]);
+        let calls = self.item.herdr_calls();
+        let brief = calls.rfind("agent prompt finalize-").expect("a brief");
+        assert!(!calls[brief..].contains("git -C "), "{calls}");
+    }
+
+    /// The item is Done with the merge that it had. Returns the warnings.
+    fn assert_done(&self, output: &Output) -> Vec<String> {
+        let item = &self.item;
+        assert_eq!(item.status(), "done", "{output:?}");
+        assert_eq!(item.tip("main"), self.merge, "merged twice");
+        let finalize = item.finalize();
+        assert_eq!(finalize["state"], "completed");
+        assert_eq!(finalize["merge_commit"], self.merge);
+        let printed: Value = serde_json::from_slice(&output.stdout).expect("a complete result");
+        serde_json::from_value(printed["warnings"].clone()).expect("warnings")
+    }
+
+    fn assert_clean(&self, output: &Output) {
+        assert_eq!(self.assert_done(output), [""; 0]);
+        assert!(!self.item.worktree_exists());
+        assert!(!self.item.branch_exists());
+    }
+
+    fn assert_workspace_closed_last(&self) {
+        let calls = self.item.herdr_calls();
+        assert!(calls.ends_with("workspace close w8\n"), "{calls}");
+    }
+
+    /// `file` is in a checkout of the item's branch that is none of its own.
+    fn assert_kept(&self, file: &Path, warnings: &[String]) {
+        assert_eq!(fs::read_to_string(file).expect("my file"), "mine\n");
+        let checkout = file.parent().expect("its checkout");
+        let on = git(checkout, &["symbolic-ref", "--short", "HEAD"]);
+        assert_eq!(on, WorktreeItem::BRANCH);
+        let kept = "was not deleted: it is checked out in";
+        assert!(warnings.iter().any(|it| it.contains(kept)), "{warnings:?}");
+    }
 }
 
 /// The merge cannot be taken back, so whoever goes on has to find it and do the rest.
 #[test]
-fn a_finish_killed_after_the_merge_can_go_on() {
-    for go_on in [GoOn::FinishAgain, GoOn::AcceptAgain] {
-        finish_after_an_interruption("worktree list", true, go_on);
-    }
+fn a_finish_killed_after_the_merge_can_run_again() {
+    let interrupted = Interrupted::with_worktree();
+
+    let output = interrupted.item.finish();
+
+    interrupted.assert_clean(&output);
+    interrupted.assert_workspace_closed_last();
 }
 
 #[test]
-fn a_finish_killed_after_the_worktree_was_removed_can_go_on() {
-    for go_on in [GoOn::FinishAgain, GoOn::AcceptAgain] {
-        // Herdr is asked for the workspace of the worktree once that is gone.
-        finish_after_an_interruption("workspace list", false, go_on);
-    }
+fn an_item_whose_finish_was_killed_after_the_merge_can_be_accepted_again() {
+    let interrupted = Interrupted::with_worktree();
+
+    interrupted.cancel();
+    interrupted.item.accept_and_merge();
+    let output = interrupted.item.finish();
+
+    interrupted.assert_clean(&output);
+    interrupted.assert_workspace_closed_last();
+}
+
+#[test]
+fn a_finish_killed_after_it_removed_the_worktree_can_run_again() {
+    let interrupted = Interrupted::without_worktree();
+
+    let output = interrupted.item.finish_from_removed_worktree();
+
+    interrupted.assert_clean(&output);
+    interrupted.assert_workspace_closed_last();
+}
+
+#[test]
+fn an_item_whose_finish_was_killed_after_it_removed_the_worktree_can_be_accepted_again() {
+    let interrupted = Interrupted::without_worktree();
+
+    interrupted.cancel();
+    interrupted.accept();
+    let output = interrupted.item.finish();
+
+    interrupted.assert_clean(&output);
+    interrupted.assert_workspace_closed_last();
+}
+
+/// Its agent may be gone as well, and then the human takes its link away.
+#[test]
+fn an_unlinked_item_whose_finish_was_killed_can_be_accepted_again() {
+    let interrupted = Interrupted::without_worktree();
+
+    interrupted.cancel();
+    interrupted.item.json(&["item", "unlink", "S-1", "--json"]);
+    interrupted.accept();
+    let output = interrupted.item.finish();
+
+    interrupted.assert_clean(&output);
+}
+
+/// The worktree of the item is gone, so what is checked out by now belongs to the human.
+#[test]
+fn a_finish_that_runs_again_keeps_the_checkouts_of_others() {
+    let interrupted = Interrupted::without_worktree();
+    let item = &interrupted.item;
+    let file = item.check_out_elsewhere();
+    // Another branch, where the worktree was.
+    let place = item.checkout.to_str().expect("utf-8");
+    let add = ["worktree", "add", "--quiet", "-b", "mine", place];
+    git_run(&item.project, &add);
+    fs::write(item.checkout.join("local.env"), "mine\n").expect("write my file");
+
+    let output = item.finish();
+
+    let warnings = interrupted.assert_done(&output);
+    interrupted.assert_kept(&file, &warnings);
+    assert!(item.checkout.join("local.env").exists());
+    let stays = format!("worktree {place} stays: it is on mine by now");
+    assert!(warnings.contains(&stays), "{warnings:?}");
+}
+
+#[test]
+fn an_item_that_is_accepted_again_keeps_the_checkouts_of_others() {
+    let interrupted = Interrupted::without_worktree();
+    interrupted.cancel();
+    interrupted.accept();
+    let file = interrupted.item.check_out_elsewhere();
+
+    let output = interrupted.item.finish();
+
+    let warnings = interrupted.assert_done(&output);
+    interrupted.assert_kept(&file, &warnings);
+}
+
+/// It looks like the worktree of the item, which is on the same branch.
+#[test]
+fn an_item_that_is_accepted_again_does_not_take_the_checkout_of_others_for_its_own() {
+    let interrupted = Interrupted::without_worktree();
+    interrupted.cancel();
+    let file = interrupted.item.check_out_elsewhere();
+    interrupted.accept();
+
+    let output = interrupted.item.finish();
+
+    let warnings = interrupted.assert_done(&output);
+    interrupted.assert_kept(&file, &warnings);
 }
 
 /// The board follows the user, so it often is where the item is.
