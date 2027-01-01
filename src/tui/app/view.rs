@@ -2174,6 +2174,7 @@ fn visible_event_note(event: &ItemEvent) -> Option<&str> {
             | "auto_done_failed"
             | "finalize_failed"
             | "finalize_stopped"
+            | "extra_changes"
             | "rework_requested"
             | "auto_rework_requested"
             | "dod_checked"

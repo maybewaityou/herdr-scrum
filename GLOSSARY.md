@@ -107,6 +107,10 @@ _Avoid_: Merge train, merge lock, backlog of merges
 Said of the next item in the **Merge Queue** if a **Finalizer** has merged and tested it on top of the item that is still being merged, in a checkout of its own. It only counts if the **Base Branch** becomes exactly what was tested; then nothing but the merge is left. Until that is known, it is no failure of the item if something goes wrong. In Chinese it is 提前准备.
 _Avoid_: Speculative merge, preparation (that is what makes a worktree ready), pre-merge
 
+**Extra Changes**:
+What a merge commit changes in files that Git merges without a conflict, so that it is not about resolving one. They are merged like the rest. Only a merge commit that is newer than the acceptance is looked at, and the history of the item names the files. They are never **Your Turn**. In Chinese it is 额外改动.
+_Avoid_: Evil merge, foreign changes, smuggled changes
+
 **Push**:
 Sending the commits of the **Base Branch** that a remote lacks to it, from the **Main Machine** and after the human has confirmed this one push. It is the last step of the way of an item, after Done, and the only one that others see. It never happens by itself and is never forced. In Chinese it is 推送.
 _Avoid_: Publish, release, deploy, sync (that is about agents and the **Hub**)

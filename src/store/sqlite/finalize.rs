@@ -877,19 +877,26 @@ impl Store {
         board_id: i64,
         live: &[AgentStateUpdate],
     ) -> Result<Vec<(String, ItemFinalize)>, StoreError> {
-        self.record_stopped_finalizers_at(board_id, live, Timestamp::now())
+        self.record_stopped_finalizers_at(
+            board_id,
+            live,
+            Timestamp::now(),
+            crate::domain::DEFAULT_TEST_LIMIT,
+        )
     }
 
-    /// The same, judged as of `now`. The event hook passes the same moment to
-    /// [`Self::finalizer_settles_in`], so that a stop it has to wait for is not missed.
+    /// The same, judged as of `now`, with `limit` how long a test counts. The event hook passes
+    /// the same moment to [`Self::finalizer_settles_in`], so that a stop it has to wait for is not
+    /// missed.
     pub fn record_stopped_finalizers_at(
         &mut self,
         board_id: i64,
         live: &[AgentStateUpdate],
         now: Timestamp,
+        limit: SignedDuration,
     ) -> Result<Vec<(String, ItemFinalize)>, StoreError> {
         let mut stopped = Vec::new();
-        let tests = AgentTests::load(&self.conn, board_id, now)?;
+        let tests = AgentTests::load(&self.conn, board_id, now, limit)?;
         for (key, finalize) in self.pending_finalizes(board_id, Agents::Here(live))? {
             let Some(agent) = find_finalizer(&finalize, live) else {
                 continue;
@@ -960,6 +967,7 @@ impl Store {
         pane_id: &str,
         live: &[AgentStateUpdate],
         now: Timestamp,
+        limit: SignedDuration,
     ) -> Result<Option<SettlesIn>, StoreError> {
         let rests = |finalize: &ItemFinalize| {
             find_finalizer(finalize, live).is_some_and(|agent| {
@@ -968,7 +976,7 @@ impl Store {
         };
         // One that is still being started normally gets its brief long before the limit.
         let grace = review_settle_grace();
-        let tests = AgentTests::load(&self.conn, board_id, now)?;
+        let tests = AgentTests::load(&self.conn, board_id, now, limit)?;
         let mut longest: Option<SettlesIn> = None;
         for (_, finalize) in self.pending_finalizes(board_id, Agents::Here(live))? {
             if finalize.has_stopped() || !rests(&finalize) {
@@ -1572,7 +1580,13 @@ mod tests {
         let wait = |store: &Store, board_id: i64, pane: &str, status: &str| {
             let live = finalizer(status);
             let wait = store
-                .finalizer_settles_in(board_id, pane, &live, Timestamp::now())
+                .finalizer_settles_in(
+                    board_id,
+                    pane,
+                    &live,
+                    Timestamp::now(),
+                    crate::domain::DEFAULT_TEST_LIMIT,
+                )
                 .unwrap();
             wait.and_then(|wait| wait.wait()).map(|wait| wait.as_secs())
         };
@@ -1631,7 +1645,13 @@ mod tests {
             let board = board(&mut store);
             finalizing(&mut store, board.id);
             let wait = |store: &Store, pane: &str| {
-                let wait = store.finalizer_settles_in(board.id, pane, &live, Timestamp::now());
+                let wait = store.finalizer_settles_in(
+                    board.id,
+                    pane,
+                    &live,
+                    Timestamp::now(),
+                    crate::domain::DEFAULT_TEST_LIMIT,
+                );
                 wait.expect("settle time")
             };
             age(&store, "briefed_at", 5);
@@ -1672,13 +1692,24 @@ mod tests {
 
         // The decision still sees the grace: the Finalizer has not stopped.
         let stopped = store
-            .record_stopped_finalizers_at(board.id, &live, before)
+            .record_stopped_finalizers_at(
+                board.id,
+                &live,
+                before,
+                crate::domain::DEFAULT_TEST_LIMIT,
+            )
             .expect("record stopped");
         assert!(stopped.is_empty());
 
         // The grace ends before the wait is worked out: look again at once, not never.
         let wait = store
-            .finalizer_settles_in(board.id, "w20:p1", &live, after)
+            .finalizer_settles_in(
+                board.id,
+                "w20:p1",
+                &live,
+                after,
+                crate::domain::DEFAULT_TEST_LIMIT,
+            )
             .expect("settle time");
         assert_eq!(
             wait.and_then(|wait| wait.wait()),
@@ -1687,11 +1718,17 @@ mod tests {
 
         // That next look stops it, and afterwards there is nothing to wait for.
         let stopped = store
-            .record_stopped_finalizers_at(board.id, &live, after)
+            .record_stopped_finalizers_at(board.id, &live, after, crate::domain::DEFAULT_TEST_LIMIT)
             .expect("record stopped");
         assert_eq!(stopped.len(), 1);
         let wait = store
-            .finalizer_settles_in(board.id, "w20:p1", &live, after)
+            .finalizer_settles_in(
+                board.id,
+                "w20:p1",
+                &live,
+                after,
+                crate::domain::DEFAULT_TEST_LIMIT,
+            )
             .expect("settle time");
         assert_eq!(wait, None);
     }

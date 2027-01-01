@@ -15,7 +15,8 @@ use serde_json::Value;
 
 use crate::auto_review::succeeded;
 use crate::common::{
-    git, list_agents, wait_until, while_test_runs, with_git, write_config, write_script,
+    can_merge_again, git, list_agents, wait_until, while_test_runs, with_git, write_config,
+    write_script,
 };
 use crate::merge_queue::{ACCEPT, FINALIZE, Queue, WORKTREE, developer_pane};
 
@@ -246,6 +247,34 @@ fn nothing_is_prepared_unless_the_settings_want_it() {
     assert_eq!(ahead.queue.round(2)["prepared_ahead"], Value::Null);
     let shown = ahead.queue.board.ok(&["item", "show", "S-2"]);
     assert!(shown.contains("queued to be merged · 1 ahead"), "{shown}");
+}
+
+/// It is merged without a Finalizer that could say so.
+#[test]
+fn what_the_merge_of_a_prepared_item_also_changes_is_in_its_history() {
+    let ahead = Ahead::new(2, "");
+    ahead.test(1);
+    ahead.queue.everybody_syncs();
+    ahead.start(2);
+    ahead.merge_the_one_before(2);
+    let place = ahead.place(2);
+    fs::write(place.join("also"), "more").expect("write");
+    git(&place, &["add", "also"]);
+    git(&place, &["commit", "-q", "--amend", "--no-edit"]);
+    let commit = git(&place, &["rev-parse", "--short=7", "HEAD"]);
+    ahead.report(2, "finish");
+    ahead.finish(1);
+
+    let transcript = ahead.turn(2);
+
+    assert_eq!(ahead.queue.status(2), "done");
+    if !can_merge_again() {
+        return;
+    }
+    let note = format!("merge commit {commit} also changes files that had no conflict: also; see");
+    assert!(transcript.contains(&note), "{transcript}");
+    let extra = &ahead.queue.show(2)["extra_changes"];
+    assert_eq!(extra[0]["files"], serde_json::json!(["also"]), "{extra}");
 }
 
 #[test]
@@ -974,6 +1003,65 @@ fn other_commits_on_the_base_branch_still_count_when_the_finalizer_stopped() {
     ahead.assert_untouched(2, &second);
     let void = ahead.queue.events(2, "prepared_ahead_void");
     assert_eq!(void, ["main has new commits"]);
+}
+
+/// The Base Branch can be a remote-tracking branch or a tag: the next item is prepared ahead
+/// and what was prepared counts when its turn comes.
+#[test]
+fn the_next_item_is_prepared_ahead_with_a_remote_branch_or_tag() {
+    for (base, reference) in [
+        ("origin/main", "refs/remotes/origin/main"),
+        ("v1", "refs/tags/v1"),
+    ] {
+        let config = format!("{AHEAD}[boards.demo.worktree]\nbase_branch = \"{base}\"\n");
+        let queue = Queue::new(2, &config);
+        // Both items are at the same commit, which the Base Branch is at as well.
+        git(
+            &queue.checkout(2),
+            &["reset", "--quiet", "--hard", "scrum/demo/s-1"],
+        );
+        let work = git(&queue.board.project, &["rev-parse", "scrum/demo/s-1"]);
+        git(&queue.board.project, &["update-ref", reference, &work]);
+        queue.accept(1);
+        queue.accept(2);
+        assert_eq!(queue.states(), ["pending", "queued"], "{base}");
+        queue.agents(&[(1, "working")]);
+        let ahead = Ahead { queue, items: 2 };
+        assert_eq!(ahead.queue.round(2)["base_ref"], base);
+
+        ahead.test(1);
+        assert_eq!(ahead.state(2), "starting", "{base}");
+        let command = ahead.queue.board.tab_commands().pop().expect("a tab");
+        let wanted = " item finalize prepare S-2 --id ";
+        assert!(command.contains(wanted), "{base}: {command}");
+        let transcript = ahead.start(2);
+        assert!(
+            transcript.contains("preparing S-2 ahead, on top of S-1 at "),
+            "{base}: {transcript}"
+        );
+        assert_eq!(ahead.state(2), "preparing", "{base}");
+        ahead.merge_the_one_before(2);
+        ahead.report(2, "finish");
+        assert_eq!(ahead.state(2), "ready", "{base}");
+
+        ahead.finish(1);
+        let transcript = ahead.turn(2);
+        assert!(
+            transcript.contains("S-2 was prepared ahead: merged and moved to Done"),
+            "{base}: {transcript}"
+        );
+        assert_eq!(
+            ahead.queue.states()[..2],
+            ["completed", "completed"],
+            "{base}"
+        );
+        assert_eq!(ahead.queue.status(2), "done", "{base}");
+        assert_eq!(
+            ahead.queue.events(2, "prepared_ahead_void"),
+            [""; 0],
+            "{base}"
+        );
+    }
 }
 
 /// Stand-ins for `rm`, which only do something else with the files of a checkout.

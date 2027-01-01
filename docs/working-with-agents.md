@@ -327,6 +327,14 @@ branch: if the Base Branch is a remote-tracking branch or a tag and the item's w
 merged there yet, accepting the item is refused with a message to set `base_branch` to a local
 branch; the remote-tracking branch or tag is never changed.
 
+Preparing the next item of the Merge Queue ahead and bringing saved progress back after
+`item take-back` resolve the Base Branch as Git does as well. A dispatch to another Machine
+needs a local branch, because that Machine follows the Base Branch as a branch of its own: if
+the Base Branch is a remote-tracking branch or a tag, the item is refused before anything is
+sent, with a message to set `[worktree] base_branch` to the local branch to follow. An item in
+the Start Queue is given up the same way: it leaves the queue once, the human hears why, and
+nobody tries again.
+
 Other computers that show the board of this one [get the new commits of this
 branch](machines.md#the-base-branch-on-every-machine) by themselves.
 
@@ -636,9 +644,12 @@ herdr-scrum --board demo item test S-1 -- ./measure.sh
 - The output and the exit code are those of the command. It runs in any case: if the board cannot
   take it down, for example because the item is already in Review, an agent that ends its turn
   counts as stopped, as it does without `item test`.
-- A command that takes longer than an hour does not keep the item In Progress any more, but goes
-  on itself. What else runs in the pane, such as a server that the agent has left running, never
-  counts: the board cannot tell it from something that the agent waits for.
+- A command counts for `[agent_tests] max_mins` (default 60 minutes; 1 to 1440). After that it does
+  not keep the item In Progress any more, but goes on itself. The same setting counts for the tests
+  of a Reviewer and a Finalizer. On the machine that runs the command, its own setting counts; a
+  command that already runs follows the setting as it is read now, without a restart. What else
+  runs in the pane, such as a server that the agent has left running, never counts: the board
+  cannot tell it from something that the agent waits for.
 
 An item that you hand back to its agent, with `item move KEY in-progress`,
 `item unblock` or `item rework`, stays In Progress until the agent has worked on

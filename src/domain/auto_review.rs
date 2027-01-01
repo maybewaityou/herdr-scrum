@@ -421,6 +421,7 @@ mod tests {
                     to_status: Some(*to),
                     note: None,
                     edit: None,
+                    extra_changes: None,
                     rework: None,
                 })
                 .collect();

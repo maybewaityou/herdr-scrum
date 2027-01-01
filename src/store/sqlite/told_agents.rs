@@ -229,13 +229,19 @@ impl Store {
         board_id: i64,
         updates: &[AgentStateUpdate],
         open_checks: &HashMap<i64, OpenCheck>,
+        limit: SignedDuration,
     ) -> Result<bool, StoreError> {
-        self.tell_states(board_id, Agents::Here(updates), open_checks)
+        self.tell_states(board_id, Agents::Here(updates), open_checks, limit)
     }
 
     /// The same for the agents that were in the Herdr session `socket`, which is gone.
-    pub fn tell_gone_session(&mut self, board_id: i64, socket: &str) -> Result<bool, StoreError> {
-        self.tell_states(board_id, Agents::Gone(socket), &HashMap::new())
+    pub fn tell_gone_session(
+        &mut self,
+        board_id: i64,
+        socket: &str,
+        limit: SignedDuration,
+    ) -> Result<bool, StoreError> {
+        self.tell_states(board_id, Agents::Gone(socket), &HashMap::new(), limit)
     }
 
     fn tell_states(
@@ -243,13 +249,14 @@ impl Store {
         board_id: i64,
         agents: Agents<'_>,
         open_checks: &HashMap<i64, OpenCheck>,
+        limit: SignedDuration,
     ) -> Result<bool, StoreError> {
         let told = told_before(&self.conn, board_id)?;
         if told.is_empty() {
             return Ok(false);
         }
         let now = Timestamp::now();
-        let checks = developer_tests(&self.conn, board_id, now)?;
+        let checks = developer_tests(&self.conn, board_id, now, limit)?;
         let mut news = Vec::new();
         for item in linked_items(&self.conn, board_id, agents)? {
             let Some(before) = told.get(&item.id) else {
@@ -706,7 +713,12 @@ mod tests {
     fn sync(store: &mut Store, board: &Board, status: Option<&str>) -> bool {
         let updates = listed(status);
         store.apply_agent_states(board.id, &updates).expect("sync");
-        let told = store.tell_agent_states(board.id, &updates, &HashMap::new());
+        let told = store.tell_agent_states(
+            board.id,
+            &updates,
+            &HashMap::new(),
+            crate::domain::DEFAULT_TEST_LIMIT,
+        );
         told.expect("tell")
     }
 
@@ -840,8 +852,16 @@ mod tests {
         link_in_session(&store, id, Some(session));
         let elsewhere = sync(&mut store, &board, Some("working"));
         assert!(!elsewhere, "an agent here is somebody else's");
-        assert!(store.tell_gone_session(board.id, session).expect("tell"));
-        assert!(!store.tell_gone_session(board.id, session).expect("tell"));
+        assert!(
+            store
+                .tell_gone_session(board.id, session, crate::domain::DEFAULT_TEST_LIMIT)
+                .expect("tell")
+        );
+        assert!(
+            !store
+                .tell_gone_session(board.id, session, crate::domain::DEFAULT_TEST_LIMIT)
+                .expect("tell")
+        );
         assert_eq!(told(&store, &dispatch), [status("gone")]);
     }
 
@@ -1052,7 +1072,12 @@ mod tests {
         let updates = listed(Some("blocked"));
         let id = store.heard_items().expect("items")[0];
         let checks = HashMap::from([(id, RUNNING)]);
-        let tell = store.tell_agent_states(board.id, &updates, &checks);
+        let tell = store.tell_agent_states(
+            board.id,
+            &updates,
+            &checks,
+            crate::domain::DEFAULT_TEST_LIMIT,
+        );
         assert!(tell.expect("tell"));
         assert_eq!(
             told(&store, &dispatch),

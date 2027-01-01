@@ -10,9 +10,10 @@ use rusqlite::Connection;
 use serde_json::Value;
 
 use crate::common::{
-    add_pane, close_surface, command_with_fake, fake_herdr, finalize_token_from_log, git, git_init,
-    git_run, herdr_scrum, item_in_review_with_fake, path_with_git, scrum_json,
-    scrum_json_with_fake, scrum_with_fake, with_git, write_config, write_script,
+    add_pane, can_merge_again, close_surface, command_with_fake, fake_herdr,
+    finalize_token_from_log, git, git_init, git_run, herdr_scrum, item_in_review_with_fake,
+    path_with_git, scrum_json, scrum_json_with_fake, scrum_with_fake, with_git, write_config,
+    write_script,
 };
 
 #[test]
@@ -1743,4 +1744,144 @@ fn an_item_that_was_merged_without_a_merge_commit_is_among_what_is_pushed() {
     let shown = item.json(&["item", "show", "S-1", "--json"]);
     let last = shown["events"].as_array().and_then(|all| all.last());
     assert_eq!(last.expect("an event")["kind"], "pushed", "{shown}");
+}
+
+impl WorktreeItem {
+    /// While it is being merged, `main` moves on, and its Finalizer merges that. Whatever `more`
+    /// does in the checkout gets into the same commit.
+    fn merge_with(&self, theirs: &str, more: &str) {
+        self.commit_on_main(theirs);
+        self.merge_as_briefed();
+        let commit = format!("{more}; git add -A && git commit -q --amend --no-edit");
+        let output = self.shell(&commit).output().expect("run the command");
+        assert!(output.status.success(), "{commit}: {output:?}");
+    }
+
+    /// The notes of the history about Extra Changes.
+    fn extra_changes_in_history(&self) -> Vec<String> {
+        let shown = self.json(&["item", "show", "S-1", "--json"]);
+        let events = shown["events"].as_array().expect("events").iter();
+        let extra = events.filter(|event| event["kind"] == "extra_changes");
+        extra
+            .map(|event| event["note"].as_str().expect("a note").to_string())
+            .collect()
+    }
+}
+
+#[test]
+fn the_human_hears_which_files_a_merge_commit_also_changes() {
+    if !can_merge_again() {
+        return;
+    }
+    let item = WorktreeItem::in_review();
+    item.json(&["item", "move", "S-1", "done", "--json"]);
+    item.merge_with(
+        "theirs.txt",
+        "echo more > also.txt; echo more >> theirs.txt",
+    );
+    let commit = item.tip(WorktreeItem::BRANCH);
+
+    // It ends together with its workspace, so its exit status says nothing.
+    let output = item.finish();
+
+    assert_eq!(item.status(), "done", "{output:?}");
+    assert_eq!(git(&item.project, &["show", "main:also.txt"]), "more");
+    let printed: Value = serde_json::from_slice(&output.stdout).expect("json");
+    let command = format!(
+        "git -C {} show --remerge-diff {}",
+        printed["finalize"]["source_checkout"]
+            .as_str()
+            .expect("a directory"),
+        &commit[..12]
+    );
+    let expected = serde_json::json!([{
+        "commit": commit,
+        "files": ["also.txt", "theirs.txt"],
+        "more": 0,
+        "command": command,
+    }]);
+    assert_eq!(printed["extra_changes"], expected);
+    assert_eq!(printed["warnings"], serde_json::json!([]));
+    for args in [&["item", "show"][..], &["item", "finalize", "show"]] {
+        let shown = item.json(&[args, &["S-1", "--json"]].concat());
+        assert_eq!(shown["extra_changes"], expected, "{args:?}");
+    }
+    let note = format!(
+        "merge commit {} also changes files that had no conflict: also.txt, theirs.txt; \
+         see `{command}`",
+        &commit[..7]
+    );
+    assert_eq!(item.extra_changes_in_history(), [note.as_str()]);
+    for args in [&["item", "show"][..], &["item", "finalize", "show"]] {
+        let shown = item.run(&[args, &["S-1"]].concat());
+        let shown = String::from_utf8_lossy(&shown.stdout).into_owned();
+        assert_eq!(shown.matches(&note).count(), 1, "{args:?}: {shown}");
+    }
+    let shown = item.shell(&command).output().expect("run the command");
+    let shown = String::from_utf8_lossy(&shown.stdout).into_owned();
+    assert_eq!(shown.matches("\n+more").count(), 2, "{shown}");
+}
+
+/// The human has seen what the item had when they accepted it, a merge with more changes included.
+#[test]
+fn nothing_is_said_about_an_accepted_merge_and_one_as_git_makes_it() {
+    let item = WorktreeItem::in_review();
+    item.commit_on_main("earlier.txt");
+    let merge = "git merge -q --no-commit main; echo more > also.txt; git add -A; git commit -qm m";
+    let output = item.shell(merge).output().expect("merge");
+    assert!(output.status.success(), "{output:?}");
+    item.json(&["item", "move", "S-1", "done", "--json"]);
+    item.merge_with("theirs.txt", "true");
+
+    let finish = item
+        .report_command("finish", "merged")
+        .replace(" --json", "");
+    let output = item.shell(&finish).output().expect("finish");
+
+    assert_eq!(item.status(), "done", "{output:?}");
+    let printed = String::from_utf8_lossy(&output.stdout);
+    assert!(printed.starts_with("S-1 merged and finalized; moved to Done\nnote: merged\n"));
+    for said in [&output.stdout, &output.stderr] {
+        let said = String::from_utf8_lossy(said);
+        assert!(!said.contains("merge commit"), "{said}");
+    }
+    assert_eq!(item.extra_changes_in_history(), [""; 0]);
+}
+
+#[test]
+fn an_item_is_merged_if_git_cannot_look_for_extra_changes() {
+    let real = with_git("sh").args(["-c", "command -v git"]).output();
+    let real = String::from_utf8(real.expect("run sh").stdout).expect("utf-8");
+    for (case, warnings) in [
+        ("--version) echo 'git version 2.34.1'; exit 0", 0),
+        ("merge-tree) echo 'no merge today' >&2; exit 128", 1),
+    ] {
+        let item = WorktreeItem::in_review();
+        item.json(&["item", "move", "S-1", "done", "--json"]);
+        item.merge_with("theirs.txt", "echo more > also.txt");
+        let bin = item.temp.path().join("old");
+        fs::create_dir(&bin).expect("mkdir");
+        let script = format!(
+            "#!/bin/sh\ncase \"$1\" in {case};; esac\nexec '{}' \"$@\"\n",
+            real.trim()
+        );
+        write_script(bin.join("git"), &script);
+
+        let path = format!("{}:{}", bin.display(), path_with_git("/usr/bin:/bin"));
+        let mut finish = item.shell(&item.report_command("finish", "merged"));
+        let output = finish.env("PATH", path).output().expect("finish");
+
+        assert_eq!(item.status(), "done", "{case}: {output:?}");
+        assert_eq!(git(&item.project, &["show", "main:also.txt"]), "more");
+        assert_eq!(item.extra_changes_in_history(), [""; 0], "{case}");
+        let printed: Value = serde_json::from_slice(&output.stdout).expect("json");
+        assert_eq!(printed["extra_changes"], serde_json::json!([]));
+        let said = printed["warnings"].as_array().expect("warnings");
+        assert_eq!(said.len(), warnings, "{case}: {said:?}");
+        if let Some(said) = said.first().and_then(Value::as_str) {
+            let why = "were not checked for changes beyond the merge: git merge-tree failed: \
+                       no merge today";
+            assert!(said.contains(why), "{said}");
+        }
+    }
 }

@@ -1,6 +1,7 @@
 //! What the agent briefs say about the Completion Report: how a Developer
 //! Agent gives one, and what the Reviewer learns from it.
 
+use super::agent_tests::limit_sentence;
 use crate::config::AgentLanguage;
 use crate::domain::{Completion, FollowUp, hanging, quoted};
 
@@ -13,8 +14,15 @@ pub(super) fn report_instructions(
     board_slug: &str,
     key: &str,
     language: &AgentLanguage,
+    max_mins: u64,
 ) -> String {
     let item = format!("{scrum} --board {board_slug} item");
+    let limit = limit_sentence(language, max_mins);
+    let limit = if limit.is_empty() {
+        limit
+    } else {
+        format!("  {limit}\n")
+    };
     if language.is_chinese() {
         format!(
             "\
@@ -28,7 +36,8 @@ pub(super) fn report_instructions(
 {item} unblock {key}\n\
 - 停下之前必须运行上述命令之一，否则看板会把工作项移到 Review，并标明没有完工报告（Completion Report）。\n\
 - 放到后台、并且要等它结束的命令这样运行，等它时结束这一轮就不算停下（`item check` 不用）：\n  \
-{item} test {key} -- <命令>\n"
+{item} test {key} -- <命令>\n\
+{limit}"
         )
     } else {
         format!(
@@ -43,7 +52,8 @@ Once you have the answer, run this before you continue:\n  \
 {item} unblock {key}\n\
 - Always run one of these commands before you stop. Otherwise the board moves the item to Review and marks it as having no Completion Report.\n\
 - Start a background command that you will wait for like this, and ending your turn until it is through does not count as stopping (not needed for `item check`):\n  \
-{item} test {key} -- <command>\n"
+{item} test {key} -- <command>\n\
+{limit}"
         )
     }
 }
@@ -105,7 +115,13 @@ mod tests {
     #[test]
     fn both_languages_give_the_same_commands() {
         for language in [AgentLanguage::English, AgentLanguage::Chinese] {
-            let text = report_instructions("'/opt/scrum'", "demo", "S-12", &language);
+            let text = report_instructions(
+                "'/opt/scrum'",
+                "demo",
+                "S-12",
+                &language,
+                crate::config::DEFAULT_AGENT_TEST_MAX_MINS,
+            );
             for command in [
                 "\n  '/opt/scrum' --board demo item move S-12 review --summary \"...\"\n",
                 "\n  '/opt/scrum' --board demo item block S-12 --reason \"...\"\n",
@@ -117,6 +133,28 @@ mod tests {
                 assert!(text.contains(command), "{command} in {text}");
             }
             assert!(text.starts_with("- ") && text.ends_with('\n'), "{text}");
+        }
+    }
+
+    #[test]
+    fn the_brief_names_the_configured_agent_test_limit_only_when_it_is_set() {
+        for language in [AgentLanguage::English, AgentLanguage::Chinese] {
+            let default = report_instructions(
+                "/opt/scrum",
+                "demo",
+                "S-12",
+                &language,
+                crate::config::DEFAULT_AGENT_TEST_MAX_MINS,
+            );
+            assert!(
+                !default.contains("90")
+                    && !default.contains("分钟")
+                    && !default.contains("minutes"),
+                "{default}"
+            );
+            let longer = report_instructions("/opt/scrum", "demo", "S-12", &language, 90);
+            assert!(longer.contains("90"), "{longer}");
+            assert!(longer.len() > default.len(), "{longer}");
         }
     }
 

@@ -34,7 +34,9 @@ Install Herdr, herdr-scrum and your agents inside WSL, and keep the repositories
 **Every machine needs Git 2.30 or newer**, which Debian 11 has, for example. With an older one,
 the [base branch](#the-base-branch-on-every-machine) of a board from another machine may not
 follow, and nobody has tried the rest. `herdr-scrum doctor` prints the version and warns if it is
-too old.
+too old. Git 2.38 or newer also finds the [extra changes of merge
+commits](review-and-merge.md#extra-changes); with an older one, `doctor` says that they are not
+looked for. Only the main machine of a board needs it for that, because it does the merging.
 
 ## Connect the first machine
 
