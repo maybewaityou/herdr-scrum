@@ -148,7 +148,8 @@ herdr-scrum item start S-1 S-2 S-3
 # Start now what can start, and the rest once its dependencies are Done and there is room
 herdr-scrum item start S-1 S-2 S-3 --queue
 herdr-scrum item unqueue S-3            # it stays Ready
-# Native agent args go after `--`; repeat --agent-arg for more than one
+# Native agent args are the value of --agent-arg (they may start with -); repeat it for more
+# than one
 herdr-scrum item start S-1 --agent claude --agent-arg --dangerously-skip-permissions
 
 # Return a Review item for Rework: status, message to the agent and history in one

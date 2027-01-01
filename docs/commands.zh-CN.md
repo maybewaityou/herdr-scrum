@@ -134,7 +134,7 @@ herdr-scrum item start S-1 S-2 S-3
 # 能启动的马上启动,其余的等依赖完成、有空位时启动
 herdr-scrum item start S-1 S-2 S-3 --queue
 herdr-scrum item unqueue S-3            # 取消排队,它留在 Ready
-# 原生的 Agent 参数放在 `--` 之后;多个参数请重复 --agent-arg
+# 原生的 Agent 参数写在 --agent-arg 后面(可以以 - 开头);多个参数重复写 --agent-arg
 herdr-scrum item start S-1 --agent claude --agent-arg --dangerously-skip-permissions
 
 # 把 Review 工作项退回返工(Rework):改状态、通知 Agent、写入历史一步完成
