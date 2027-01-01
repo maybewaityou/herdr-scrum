@@ -808,6 +808,7 @@ mod tests {
         pane_id: "w9:p1",
         agent_name: "scrum-s-1",
         kind: "claude",
+        agent_session: None,
     };
 
     fn ready_items<const N: usize>(store: &mut Store, board: &Board) -> [String; N] {

@@ -31,6 +31,9 @@ pub struct AgentLinkPayload {
     pub herdr_socket: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_kind: Option<String>,
+    /// What the agent calls its session, as Herdr said it when the link was made.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_session: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -305,6 +308,7 @@ sampled!(EditPayload {
 sampled!(AgentLinkPayload {
     herdr_socket: String,
     agent_kind: Option<String>,
+    agent_session: Option<String>,
 });
 #[cfg(test)]
 sampled!(AgentSyncPayload {

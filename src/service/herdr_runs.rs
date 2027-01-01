@@ -24,7 +24,7 @@ use crate::herdr::{Agent, Herdr, HerdrError, Pane, Workspace};
 use crate::process_list;
 use crate::store::{
     HerdrRun, IdOf, RecordedId, SeenAgent, SeenWorkspace, SeenWorkspaces, Store, StoreError,
-    workspace_of,
+    original_id, workspace_of,
 };
 
 /// Find out whether Herdr has started again since somebody looked, and if so, have the ids that
@@ -87,6 +87,93 @@ pub(super) fn recognize_link(
     Ok(item)
 }
 
+/// The session of the agent that runs in `pane_id`, if Herdr lists it and says.
+pub(super) fn session_in_pane(herdr: &Herdr, pane_id: &str) -> Option<String> {
+    let agents = herdr.agents().ok()?;
+    agents
+        .agents
+        .into_iter()
+        .find(|agent| agent.pane_id.as_deref() == Some(pane_id))
+        .and_then(|agent| agent_session(&agent))
+}
+
+/// What Herdr lists of the agent that is linked to an item.
+pub(super) struct RunningAgent {
+    /// The agent that is confirmed to be the one that the item is linked to.
+    pub same: Option<Agent>,
+    /// Another agent that has its name or pane, when it is not the same one.
+    pub other: Option<Agent>,
+}
+
+/// Find the agent linked to `item` among those that Herdr lists now.
+///
+/// It is the same if its session is the one that was recorded with the link, or if it runs in the
+/// pane of the item, which [`recognize_link`] keeps only while it is confirmed to be the item's.
+/// A name alone does not count: people give names, and another agent can have the same later.
+/// `other` is such an agent, when one runs and the agent of the item cannot be confirmed.
+pub(super) fn running_agent(
+    store: &mut Store,
+    herdr: &Herdr,
+    item: &Item,
+) -> anyhow::Result<RunningAgent> {
+    let socket = herdr.socket().to_string_lossy().into_owned();
+    let before = store.herdr_run(&socket)?;
+    let session = match store.linked_agent_session(item.id)? {
+        Some(session) => Some(session),
+        None => seen_session(before.as_ref(), item),
+    };
+    let item = recognize_link(store, herdr, item)?;
+    let agents = herdr.agents().context("read herdr agents")?.agents;
+    let pane = item
+        .pane_id
+        .as_deref()
+        .filter(|pane| !pane.starts_with("gone:"));
+    let same = match &session {
+        Some(session) => agents
+            .iter()
+            .find(|agent| agent_session(agent).as_deref() == Some(session.as_str()))
+            .cloned(),
+        None => pane.and_then(|pane| {
+            agents
+                .iter()
+                .find(|agent| agent.pane_id.as_deref() == Some(pane))
+                .cloned()
+        }),
+    };
+    let other = match &same {
+        Some(_) => None,
+        None => {
+            let name = item.agent_name.as_deref();
+            let linked_pane = item.pane_id.as_deref().map(original_id);
+            agents
+                .iter()
+                .find(|agent| {
+                    (name.is_some() && agent.name.as_deref() == name)
+                        || (linked_pane.is_some() && agent.pane_id.as_deref() == linked_pane)
+                })
+                .cloned()
+        }
+    };
+    Ok(RunningAgent { same, other })
+}
+
+/// The session on record for the pane of `item`, before Herdr was recognized again.
+fn seen_session(run: Option<&HerdrRun>, item: &Item) -> Option<String> {
+    let run = run?;
+    let pane = original_id(item.pane_id.as_deref()?);
+    let workspace = item
+        .workspace_id
+        .as_deref()
+        .map(original_id)
+        .unwrap_or_else(|| workspace_of(pane));
+    run.workspaces
+        .get(workspace)?
+        .agents
+        .get(pane)?
+        .session
+        .clone()
+}
+
 /// Take down how the workspaces with something on record look in `run`, for the time when Herdr
 /// has started again: the human can have given them or the `agents` in them other names.
 pub(super) fn remember(
@@ -97,6 +184,13 @@ pub(super) fn remember(
 ) -> Result<(), StoreError> {
     let socket = herdr.socket().to_string_lossy().into_owned();
     let recorded = store.recorded_ids(&socket)?;
+    let sessions: Vec<(String, String)> = agents
+        .iter()
+        .filter_map(|agent| Some((agent.pane_id.clone()?, agent_session(agent)?)))
+        .collect();
+    if !store.is_copy() {
+        store.record_linked_agent_sessions(&socket, &sessions)?;
+    }
     let seen = if recorded.is_empty() {
         SeenWorkspaces::new()
     } else {
@@ -140,11 +234,16 @@ fn seen(open: &[Workspace], agents: &[Agent], recorded: &[&RecordedId]) -> SeenW
 }
 
 fn identity(agent: &Agent) -> SeenAgent {
-    let session = agent.agent_session.as_ref();
     SeenAgent {
         name: agent.name.clone().filter(|name| !name.is_empty()),
-        session: session.and_then(|session| session.value.clone()),
+        session: agent_session(agent),
     }
+}
+
+/// What the agent calls its own session, as Herdr reports it.
+pub(super) fn agent_session(agent: &Agent) -> Option<String> {
+    let session = agent.agent_session.as_ref()?;
+    session.value.clone().filter(|value| !value.is_empty())
 }
 
 /// What Herdr has open now.

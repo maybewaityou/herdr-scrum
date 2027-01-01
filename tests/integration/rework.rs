@@ -6,12 +6,12 @@ use std::path::PathBuf;
 use std::process::{Output, Stdio};
 
 use rusqlite::Connection;
-use serde_json::Value;
+use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use crate::common::{
     fake_herdr, git, git_init, git_run, herdr_scrum, item_in_review_with_fake, list_agent,
-    review_token_from_log, scrum_with_fake, write_config,
+    list_agents_as, review_token_from_log, scrum_with_fake, write_config,
 };
 use crate::screen::Screen;
 
@@ -201,6 +201,92 @@ fn a_running_agent_gets_the_reason_from_stdin() {
         events[0]["note"],
         "The retry has no test.\nUse `backoff`, not $SLEEP."
     );
+}
+
+/// The name is given by hand, and another agent of the same name must not get the reason.
+#[test]
+fn the_reason_does_not_go_to_another_agent_with_the_same_name() {
+    let demo = Demo::worktree();
+    let agent = |pane: &str, session: &str| {
+        json!({
+            "agent": "claude", "name": "claude", "pane_id": pane, "agent_status": "idle",
+            "agent_session": { "value": session },
+        })
+    };
+    list_agents_as(&demo.log, vec![agent("w1:p1", "old")]);
+    demo.json(&[
+        "item", "link", "S-1", "--pane", "w1:p1", "--agent", "claude", "--json",
+    ]);
+    list_agents_as(&demo.log, vec![agent("w1:p2", "new")]);
+    fs::write(&demo.log, "").expect("forget the calls so far");
+
+    let outcome = demo.json(&["item", "rework", "S-1", "no tests", "--json"]);
+
+    assert_eq!(outcome["item"]["status"], "in_progress");
+    assert!(outcome["started"].is_object(), "{outcome}");
+    let warnings = outcome["warnings"].as_array().expect("warnings");
+    assert!(
+        warnings.iter().any(|warning| warning
+            .as_str()
+            .unwrap_or_default()
+            .contains("another agent")),
+        "{warnings:?}"
+    );
+    let calls = demo.herdr_calls();
+    assert!(!calls.contains("agent prompt claude"), "{calls}");
+    let brief = outcome["started"]["prompt"].as_str().expect("brief");
+    assert!(brief.contains("no tests"), "{brief}");
+}
+
+/// The agent is the same when its session is the same, whatever it is called now.
+#[test]
+fn the_reason_reaches_the_same_agent_after_it_is_renamed() {
+    let demo = Demo::worktree();
+    let agent = |name: &str, pane: &str, session: &str| {
+        json!({
+            "agent": "claude", "name": name, "pane_id": pane, "agent_status": "done",
+            "agent_session": { "value": session },
+        })
+    };
+    list_agents_as(&demo.log, vec![agent("claude", "w1:p1", "old")]);
+    demo.json(&[
+        "item", "link", "S-1", "--pane", "w1:p1", "--agent", "claude", "--json",
+    ]);
+    list_agents_as(&demo.log, vec![agent("helper", "w1:p1", "old")]);
+    fs::write(&demo.log, "").expect("forget the calls so far");
+
+    let outcome = demo.json(&["item", "rework", "S-1", "no tests", "--json"]);
+
+    assert!(outcome["started"].is_null(), "{outcome}");
+    let calls = demo.herdr_calls();
+    assert!(calls.contains("agent prompt helper"), "{calls}");
+    assert!(calls.contains("no tests"), "{calls}");
+}
+
+/// A moved tab leaves the pane and the session, which still show that it is the same agent.
+#[test]
+fn the_reason_reaches_the_same_agent_after_it_moved_to_another_tab() {
+    let demo = Demo::worktree();
+    let agent = |tab: &str| {
+        json!({
+            "agent": "claude", "name": "claude", "pane_id": "w1:p1",
+            "tab_id": tab, "agent_status": "done",
+            "agent_session": { "value": "old" },
+        })
+    };
+    list_agents_as(&demo.log, vec![agent("w1:t1")]);
+    demo.json(&[
+        "item", "link", "S-1", "--pane", "w1:p1", "--tab", "w1:t1", "--agent", "claude", "--json",
+    ]);
+    list_agents_as(&demo.log, vec![agent("w1:t2")]);
+    fs::write(&demo.log, "").expect("forget the calls so far");
+
+    let outcome = demo.json(&["item", "rework", "S-1", "no tests", "--json"]);
+
+    assert!(outcome["started"].is_null(), "{outcome}");
+    let calls = demo.herdr_calls();
+    assert!(calls.contains("agent prompt claude"), "{calls}");
+    assert!(calls.contains("no tests"), "{calls}");
 }
 
 #[test]

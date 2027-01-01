@@ -605,7 +605,7 @@ fn start(
         name: &plan.agent,
         target: &spawn,
     };
-    boot.start()?;
+    let _ = boot.start()?;
     // Booting takes a while.
     let is_wanted = |ahead: Option<MergeAhead>| ahead.is_some_and(|it| it.state.is_open());
     if !is_wanted(store.merge_ahead(id)?) {

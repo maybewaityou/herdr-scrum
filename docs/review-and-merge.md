@@ -366,10 +366,14 @@ item to In Progress, tells the Developer Agent why, and keeps the whole reason i
 the item's history as a `rework_requested` event. `--from-file FILE` reads the
 reason from a file, `-` from stdin.
 
-- If the item's agent is still running, it gets the reason as a message.
-- If it is gone, a new agent starts where the work is; in `worktree` mode that is
-  the same worktree. Its brief lists every reason so far. `--agent` and
-  `--agent-arg` choose the agent, as for `item start`.
+- If the item's agent is still running and can be confirmed as the same one (see
+  [Send a message to an agent](working-with-agents.md#send-a-message-to-an-agent)), it gets the
+  reason as a message.
+- If it is gone, or another agent has its name or pane and nothing confirms that it is the
+  same one, a new agent starts where the work is; in `worktree` mode that is the same
+  worktree. Its brief lists every reason so far. `--agent` and `--agent-arg` choose the
+  agent, as for `item start`. When another agent had its name or pane, the command and the
+  board say why the new one gets the reason.
 - If it is Waiting for Approval, nothing happens: answer it first, then return
   the item again. A second agent would work on the same files.
 

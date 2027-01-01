@@ -670,7 +670,7 @@ fn start_finalizer(
         let key = item.key.clone();
         return Err(Refusal::MergeCancelled { key }.into());
     }
-    if let Err(error) = started.and_then(|()| boot.brief(&plan.prompt)) {
+    if let Err(error) = started.and_then(|_| boot.brief(&plan.prompt)) {
         if is_waiting(&error) {
             // The tab of a finished round is closed.
             let _ = store.clear_finalize_tab(round.id);

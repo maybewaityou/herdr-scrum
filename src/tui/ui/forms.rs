@@ -852,6 +852,10 @@ pub(super) fn draw_rework_form(
     let recipient = match &form.recipient {
         Recipient::Linked(agent) => fill("To: {} (still running)", &[agent]),
         Recipient::New => tr("To: a new agent, with all earlier reasons").to_string(),
+        Recipient::Replaced(other) => fill(
+            "To: a new agent, with all earlier reasons ({} is another agent)",
+            &[other],
+        ),
         Recipient::Elsewhere(machine) => fill("To: the agent on {}", &[view.display_name(machine)]),
         Recipient::InsteadOf(machine) => fill(
             "To: a new agent on another machine, because {} is away",
@@ -1457,6 +1461,15 @@ mod tests {
         let empty = screen(&view);
         assert!(empty.contains("To: a new agent"), "{empty}");
         assert!(empty.contains("type the reason"), "{empty}");
+
+        let form = view.rework_form.as_mut().unwrap();
+        form.recipient = Recipient::Replaced("claude".to_string());
+        let replaced = screen(&view);
+        assert!(
+            replaced
+                .contains("To: a new agent, with all earlier reasons (claude is another agent)"),
+            "{replaced}"
+        );
     }
 
     #[test]

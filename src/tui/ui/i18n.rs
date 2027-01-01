@@ -1513,6 +1513,9 @@ translations! {
             "发给：另一台机器上新启动的 Agent，因为 {} 已离开"
         }
         "To: a new agent, with all earlier reasons" => "发给：新启动的 Agent，附历次退回原因",
+        "To: a new agent, with all earlier reasons ({} is another agent)" => {
+            "发给：新启动的 Agent，附历次退回原因（{} 是另一个 Agent）"
+        }
         "(empty)" => "（空）",
         "(empty: type the reason, or write it in $EDITOR)" => {
             "（空：直接输入原因，或在 $EDITOR 中编写）"
@@ -1697,6 +1700,9 @@ translations! {
         "{} is back In Progress; {} goes on with it" => "{} 已回到进行中，由 {} 继续",
         "{} is offline; it gets the reason once it is back" => {
             "{} 离线；恢复连接后会收到原因"
+        }
+        "the linked agent of {} is gone; {} is another agent, so a new one gets the reason" => {
+            "{} 关联的 Agent 已经不在；{} 是另一个 Agent，所以改由新启动的 Agent 接收退回原因"
         }
         "{} is back In Progress; sent the reason to {}" => "{} 已回到进行中；原因已发给 {}",
         "{} is back In Progress; started {} with the reason" => {
@@ -2690,6 +2696,12 @@ translations! {
         }
         "{} stays in Review: cannot tell whether its agent is still running: {}" => {
             "{} 留在“评审”：无法判断它的 Agent 是否还在运行：{}"
+        }
+        "{}'s linked agent {} is not running; nothing was sent" => {
+            "{} 关联的 Agent {} 没有在运行；什么也没有发出"
+        }
+        "{}'s linked agent {} is not running; {} is another agent, so nothing was sent to it" => {
+            "{} 关联的 Agent {} 没有在运行；{} 是另一个 Agent，所以没有发给它"
         }
         "cannot find a free agent name (tried {}, {}-2..{}-20)" => {
             "找不到可用的 Agent 名称（已试过 {}、{}-2 到 {}-20）"

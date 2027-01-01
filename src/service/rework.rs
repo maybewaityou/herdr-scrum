@@ -23,7 +23,6 @@ use super::completion::report_instructions;
 use super::dod::work_commit;
 use super::finalize::{own_command, shell_word};
 use super::finish_steps::FinishSteps;
-use super::herdr_runs::recognize_link;
 use super::moves::{
     MoveOptions, MoveOutcome, guard_blockers, merge_next, push_flow_warnings, settle_move,
 };
@@ -44,6 +43,9 @@ pub enum Recipient {
     Linked(String),
     /// There is no agent to send anything to, so a new one has to start.
     New,
+    /// Another agent has the name or pane of the linked one, which cannot be taken for it. A
+    /// new one starts.
+    Replaced(String),
     /// The Machine with this name, where the item is. It finds out by itself which of the two
     /// it is over there.
     Elsewhere(String),
@@ -104,32 +106,39 @@ pub fn rework_recipient(
             Recipient::Elsewhere(machine)
         });
     }
-    let new = |store: &Store| guard_assignment(store, item).map(|()| Recipient::New);
+    let new = |store: &Store, recipient| guard_assignment(store, item).map(|()| recipient);
     if item.pane_id.is_none() && item.agent_name.is_none() {
-        return new(store);
+        return new(store, Recipient::New);
     }
     // Here, its pane is somebody else's. The human takes the item to this session.
     if !store.is_in_this_session(item.id)? {
-        return new(store);
+        return new(store, Recipient::New);
     }
 
     let herdr = Herdr::new();
     let unknown = || Refusal::AgentUnknown {
         key: item.key.clone(),
     };
-    let item = &recognize_link(store, &herdr, item).with_context(unknown)?;
-    let running = herdr.agents().with_context(unknown)?;
-    // The pane is the better match: an agent can be renamed.
-    let in_pane =
-        |agent: &&crate::herdr::Agent| item.pane_id.is_some() && agent.pane_id == item.pane_id;
-    let by_name =
-        |agent: &&crate::herdr::Agent| item.agent_name.is_some() && agent.name == item.agent_name;
-    let agents = &running.agents;
-    let Some(agent) = agents.iter().find(in_pane).or(agents.iter().find(by_name)) else {
-        return new(store);
+    let look = super::herdr_runs::running_agent(store, &herdr, item).with_context(unknown)?;
+    let Some(agent) = look.same else {
+        if let Some(other) = look.other {
+            let other = other
+                .name
+                .clone()
+                .filter(|name| !name.is_empty())
+                .or_else(|| other.pane_id.clone())
+                .unwrap_or_default();
+            return new(store, Recipient::Replaced(other));
+        }
+        return new(store, Recipient::New);
     };
-    let Some(target) = agent.name.clone().or_else(|| agent.pane_id.clone()) else {
-        return new(store);
+    let Some(target) = agent
+        .name
+        .clone()
+        .filter(|name| !name.is_empty())
+        .or_else(|| agent.pane_id.clone())
+    else {
+        return new(store, Recipient::New);
     };
     if agent.status() == AgentStatus::Blocked {
         return Err(waiting_for_approval(item, target).into());
@@ -203,10 +212,20 @@ pub fn rework_item(
         Recipient::Linked(agent) => {
             tell_linked_agent(store, board, config, before, agent, rework, options)
         }
-        Recipient::New => {
+        Recipient::New | Recipient::Replaced(_) => {
+            let replaced = match &recipient {
+                Recipient::Replaced(other) => Some(other.clone()),
+                _ => None,
+            };
             let mut started = start_rework(store, board, &before, rework, options, report)?;
             let mut outcome = MoveOutcome::default();
             outcome.warn(started.warning.take());
+            if let Some(other) = replaced {
+                outcome.warn(Some(super::warnings::linked_agent_replaced(
+                    &before.key,
+                    &other,
+                )));
+            }
             push_flow_warnings(
                 store,
                 board,

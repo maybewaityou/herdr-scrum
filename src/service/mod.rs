@@ -47,6 +47,7 @@ pub mod increment;
 pub mod joined_boards;
 pub mod leaving;
 pub mod leftovers;
+mod link;
 pub mod live_connection;
 mod machine_choice;
 pub mod machine_look;
@@ -147,6 +148,7 @@ pub use finalize::{FinalizeOptions, Merge, finish_finalize, shell_quote};
 pub use focus::{CopyHere, FocusError, focus_item};
 pub use follow_up::file_follow_up;
 pub use herdr_runs::recognize;
+pub use link::link_item;
 pub use machine_choice::{chosen_queue, settling_since};
 pub use messages::prompts::{PassedOn, deliver_prompts};
 pub use moves::{

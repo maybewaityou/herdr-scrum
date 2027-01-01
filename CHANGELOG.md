@@ -6,6 +6,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- `item prompt` and `item rework` no longer send a message to another agent that has taken the
+  name or pane of the item's agent. An agent counts as the same when it is in the item's pane or
+  has the recorded agent session, so a renamed agent, one in another tab, and one whose session
+  Herdr restored after a restart still get it. If nothing confirms it, `item prompt` sends
+  nothing and says why, and `item rework` starts a new agent and says why.
+
 ## [0.5.0] - 2027-01-01
 
 What is new since 0.4.0, in short:

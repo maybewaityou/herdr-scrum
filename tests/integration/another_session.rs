@@ -545,6 +545,13 @@ fn an_agent_in_another_session_is_not_prompted() {
     assert_eq!(board.events("prompted"), 0);
 
     let work = Session::work(&board);
+    let item = board.show()["item"].clone();
+    list_agent(
+        &work.log,
+        item["agent_name"].as_str().expect("an agent"),
+        item["pane_id"].as_str().expect("a pane"),
+        "idle",
+    );
     work.ok(&prompt);
     assert_eq!(work.calls(&["agent prompt"]).len(), 1);
 
@@ -585,6 +592,13 @@ fn a_prompt_to_a_session_that_has_ended_says_how_to_go_on_here() {
             play.ok(&command.split(' ').collect::<Vec<_>>());
         }
         assert_eq!(self::status(&board), "in_progress", "{status}");
+        let item = board.show()["item"].clone();
+        list_agent(
+            &play.log,
+            item["agent_name"].as_str().expect("an agent"),
+            item["pane_id"].as_str().expect("a pane"),
+            "idle",
+        );
         play.ok(&["item", "prompt", "S-1", "go on"]);
     }
 }

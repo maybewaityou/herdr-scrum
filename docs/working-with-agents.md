@@ -568,6 +568,13 @@ opens a form for the message and sends it in the background. If it does not arri
 the board says why, and `p` brings the text back until a message for that item has
 arrived or you quit the board.
 
+It sends only to an agent that can be confirmed as the one linked to the item: it is in the
+item's pane, which Herdr still gives to the item, or it has the agent session that was
+recorded with the link. A name alone does not count, because people give names and another
+agent can have the same one later. An agent that was renamed, moved to another tab, or whose
+session Herdr has restored is still the same. If nothing confirms the linked agent, nothing
+is sent and the command or the board says why.
+
 If the agent works on [another machine](machines.md#write-to-an-agent-there), the message
 goes there, and the command says where that is. It does not wait for the agent to get it.
 
@@ -811,6 +818,12 @@ the item. To keep the agent after such a mistake, link it again with `item link`
 
 If you have given a workspace or an agent another name, the board knows that from the next sync
 on. When you update from a version that did not look for this yet, it does the same once.
+
+Which agent is the one linked to an item is decided apart from this. When an item is linked or
+started, the board records the agent session that Herdr reports, and the next sync fills it in
+if it was not known yet. An agent counts as the same only if it is in the item's pane or has
+that session; a name alone never shows it. Another agent that takes the name or pane of the old
+one gets nothing: `item prompt` says why, and `item rework` starts a new agent and says why.
 
 ## Badges in the Herdr sidebar
 

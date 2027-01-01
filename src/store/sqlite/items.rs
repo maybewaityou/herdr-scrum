@@ -571,6 +571,7 @@ impl Store {
                     EventPayload::AgentLink(AgentLinkPayload {
                         herdr_socket: this_server(),
                         agent_kind: None,
+                        agent_session: None,
                     })
                     .to_json_for(EventKind::Created)
                 })
