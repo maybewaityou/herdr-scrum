@@ -46,6 +46,7 @@ pub enum KeyAction {
     ToggleExpand,
     Burndown,
     Cfd,
+    Flow,
     Swimlane,
     SprintReview,
     Retro,
@@ -79,6 +80,7 @@ impl KeyAction {
             | Self::ToggleExpand
             | Self::Burndown
             | Self::Cfd
+            | Self::Flow
             | Self::Swimlane
             | Self::SprintReview
             | Self::Retro
@@ -153,6 +155,7 @@ pub struct Keymap {
     toggle_expand: char,
     burndown: char,
     cfd: char,
+    flow: char,
     swimlane: char,
     sprint_review: char,
     retro: char,
@@ -208,6 +211,7 @@ impl Default for Keymap {
             toggle_expand: 'z',
             burndown: 'B',
             cfd: 'F',
+            flow: 'Q',
             swimlane: 'W',
             sprint_review: 'I',
             retro: 'T',
@@ -226,6 +230,7 @@ impl Default for Keymap {
 /// keys; see [`Keymap::give_way`]. Every new action belongs here.
 const LATER_ACTIONS: &[KeyAction] = &[
     KeyAction::Push,
+    KeyAction::Flow,
     KeyAction::EditConfig,
     KeyAction::Assign,
     KeyAction::Boards,
@@ -243,6 +248,7 @@ const LATER_ACTIONS: &[KeyAction] = &[
 /// [`Keymap::bind`]. So a change of the order changes the keys of users.
 const KEY_NAMES: &[(&str, KeyAction)] = &[
     ("push", KeyAction::Push),
+    ("flow", KeyAction::Flow),
     ("edit_config", KeyAction::EditConfig),
     ("assign", KeyAction::Assign),
     ("boards", KeyAction::Boards),
@@ -460,6 +466,7 @@ impl Keymap {
             KeyAction::ToggleExpand => self.toggle_expand,
             KeyAction::Burndown => self.burndown,
             KeyAction::Cfd => self.cfd,
+            KeyAction::Flow => self.flow,
             KeyAction::Swimlane => self.swimlane,
             KeyAction::SprintReview => self.sprint_review,
             KeyAction::Retro => self.retro,
@@ -528,6 +535,7 @@ impl Keymap {
             KeyAction::ToggleExpand => self.toggle_expand = character,
             KeyAction::Burndown => self.burndown = character,
             KeyAction::Cfd => self.cfd = character,
+            KeyAction::Flow => self.flow = character,
             KeyAction::Swimlane => self.swimlane = character,
             KeyAction::SprintReview => self.sprint_review = character,
             KeyAction::Retro => self.retro = character,
