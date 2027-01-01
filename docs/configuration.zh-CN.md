@@ -20,6 +20,7 @@
 | `default_board` | 命令不带 `--board` 时使用的看板 | [选择看板](commands.zh-CN.md#选择看板) |
 | `default_sprint_days` | 新冲刺的长度,1 到 31 天(默认 14) | |
 | `default_agent_kind`、`[agent_args]` | 启动哪种 Agent,带什么参数 | [Agent 类型与参数](working-with-agents.zh-CN.md#agent-类型与参数) |
+| `[extra_agent_args.<类型>]` `easy`、`medium`、`hard`、`review`、`finalize` | 按工作项的难度,以及给审核者和收尾 Agent 再加的参数(默认没有) | [Agent 类型与参数](working-with-agents.zh-CN.md#extra-agent-args) |
 | `workspace_mode` | Agent 在哪里工作:`shared`、`per-item` 或 `worktree` | [工作区模式](working-with-agents.zh-CN.md#工作区模式) |
 | `agent_language` | 任务简报和 Agent 回复的语言 | [语言](working-with-agents.zh-CN.md#语言) |
 | `[start]` `prompt_template`、`prompt_template_file` | 自己的任务简报模板 | [任务简报](working-with-agents.zh-CN.md#任务简报) |

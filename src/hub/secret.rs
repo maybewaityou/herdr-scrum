@@ -1,3 +1,6 @@
+//! The token and the key of a Machine, in a type that keeps them out of what is printed for
+//! debugging.
+
 use std::fmt;
 use std::fs::File;
 use std::io::{self, Read};

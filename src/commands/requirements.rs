@@ -1,3 +1,5 @@
+//! `requirements`: listing and showing the requirements documents that are saved in the repository.
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 

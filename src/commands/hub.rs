@@ -1,3 +1,6 @@
+//! `hub`: connecting this computer to the Hub, inviting and revoking Machines, and how the
+//! connection is.
+
 use std::io::{BufRead, IsTerminal, Read, Write};
 
 use anyhow::{Context, bail};

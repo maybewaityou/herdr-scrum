@@ -1,3 +1,5 @@
+//! `restore`: a new board from what `backup` has written.
+
 use std::collections::{BTreeMap, HashSet};
 use std::io::Read;
 

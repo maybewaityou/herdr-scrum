@@ -1,3 +1,5 @@
+//! What the CLI and the TUI can do, with the same guards and side effects for both.
+
 pub mod agent_tests;
 mod arrived_reports;
 mod assign;

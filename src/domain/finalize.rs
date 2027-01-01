@@ -1,3 +1,5 @@
+//! A round in which a Finalizer merges an accepted item, from the Merge Queue to its result.
+
 use serde::{Deserialize, Serialize};
 
 use super::{EventKind, ItemEvent, Message, PreparedAhead};

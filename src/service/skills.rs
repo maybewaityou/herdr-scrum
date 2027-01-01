@@ -1,3 +1,5 @@
+//! Finding the installed skills for writing requirements, whose way of working the planner follows.
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
