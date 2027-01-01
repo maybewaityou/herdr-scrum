@@ -7,7 +7,8 @@ How an item gets from its agent's report to Done. The agent hands it in with a
 and may ask [another agent for a review](#agent-review). Then you [accept](#accept-and-merge)
 the item, which can also merge it, or return it for [Rework](#rework).
 [Automatic Review](#automatic-review) and [Automatic Acceptance](#automatic-acceptance) take
-these steps without you.
+these steps without you. What is merged stays on this computer until you
+[push](#push-what-is-merged) it.
 
 ## Completion Report
 
@@ -727,8 +728,8 @@ auto_done = false
 
 This means that work gets into the Base Branch before you have looked at it; [ADR
 0003](adr/0003-an-approval-can-accept-and-merge.md) has the reasons and the price.
-Pushing is still up to you, and so is starting the next item. `doctor` shows for which
-boards it is on.
+[Pushing](#push-what-is-merged) is still up to you, and so is starting the next item. `doctor`
+shows for which boards it is on.
 
 - Only what was reviewed is accepted. With a new commit since the review, or uncommitted
   changes in the checkout, the item waits for you, and the finalizer may add nothing but
@@ -766,6 +767,57 @@ boards it is on.
   Herdr, the next sync opens the tab.
 - The history (`auto_accepted`), `item show` and the details say that an item was
   accepted automatically, and which commit had been approved.
+
+## Push what is merged
+
+Merged work is only in the Base Branch of this computer. Nothing pushes it by itself, neither the
+board nor an agent; [ADR 0007](adr/0007-a-human-confirms-every-push.md) says why. When you want
+it on GitHub or another remote, run:
+
+```bash
+herdr-scrum push             # show what is missing there, ask once, push
+herdr-scrum push --dry-run   # only show it
+herdr-scrum push --yes       # do not ask
+```
+
+It asks the remote where the branch is, and lists how many commits are missing there, which items
+they belong to, and which branch of which remote they go to:
+
+```text
+board: my-repo
+from:  main, at 80fc2be
+to:    main on origin (github.com:me/my-repo.git), at 1a2b3c4 there
+
+5 commits, with the work of 2 items:
+  S-12 Retry failed uploads
+  S-14 Show the order number
+
+Push 5 commits to origin/main? [y/N]
+```
+
+- Exactly the commit that it shows is pushed. What is merged while you read stays here, and the
+  end of the output says how much that is. Tags do not go along.
+- Nothing is ever forced. If the remote has commits that the Base Branch lacks, nothing is pushed,
+  and the command to merge them is shown. It does not merge them itself.
+- Where to push is up to Git: the `pushRemote` of the Base Branch, or its upstream. If neither is
+  set, the command that sets it is shown.
+- Your `pre-push` hook runs as always. You see its output, and it can refuse the push.
+- Without a terminal, as in a script, it pushes only with `--yes`. An agent may run it only if you
+  have asked for the push.
+- It works on the [main machine](machines.md#share-a-board) of the board only.
+
+An item also counts if you have merged its branch by hand. One that you squashed is not
+recognised, but its commits are counted. The history of each item says who pushed it, when, to
+which branch and up to which commit. With `--json` you get the same for a script; `pushed` says
+whether anything was pushed, and `left` what was merged meanwhile.
+
+<a id="push-password"></a>Git does not ask for a password, so that the command never waits for an
+answer that nobody gives. If a key of `ssh` has a passphrase, run `ssh-add` first. For an `https`
+address, have a [credential helper](https://git-scm.com/docs/gitcredentials) keep the password, or
+run `GIT_TERMINAL_PROMPT=1 herdr-scrum push` in a terminal. If you have set `GIT_SSH_COMMAND`,
+`GIT_SSH` or `core.sshCommand`, that is used as it is. The remote gets a minute to answer, and the
+push with your hook 30 minutes. If it fails, you see what Git says, but without the user name and
+the password if the address has them.
 
 ## Follow-ups
 

@@ -8,6 +8,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `herdr-scrum push` pushes what is merged into the Base Branch. It asks the remote where its branch
+  is, lists the commits, the items and where they go, asks once, and pushes exactly the commit that
+  it has shown; what is merged meanwhile stays for the next time. `--dry-run` only shows it, `--yes`
+  does not ask, and `--json` is for scripts. It never forces a push and merges nothing: if the remote
+  has other commits, or Git has no remote for the branch, it says what to do. Git asks for no
+  password, each step has a limit, and a user name or password in the address is never shown. The
+  history of each item says who pushed it, when and up to which commit. Neither the board nor an
+  agent pushes by itself, and [ADR 0007](docs/adr/0007-a-human-confirms-every-push.md) says why.
 - Facilitator: `[facilitator] aging_after_hours` (default 48, `0` turns it off, and a board can
   override it) reminds the human once per visit when an item has stayed In Progress or in Review
   for too long, with the same time in status as `report aging`. It stays quiet while a review,
