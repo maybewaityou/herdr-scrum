@@ -57,7 +57,7 @@ desktop notifications about its items.
 - **Backlog refinement**: with an active sprint, when fewer Ready items can
   start than `refine_below` (default 3; `0` turns it off) while the Backlog has
   items, the human is reminded once a day. What can start is what
-  `item list --ready` shows: every dependency is Done or Cancelled, and the item
+  `item list --ready` shows: every dependency is Done, Cancelled or archived, and the item
   is not in the start queue, on its way to another machine, or assigned to one.
   The reminder says how many Ready items can start and how many items are in
   the Backlog and, when a Definition of Ready is configured, how many of them

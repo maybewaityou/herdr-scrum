@@ -4,6 +4,7 @@
 use std::fs;
 
 use crate::auto_review::{Board, succeeded};
+use crate::common::herdr_scrum;
 use crate::start_queue::{ONE, Queue};
 
 const COMMON: &str = "[agent_args]\nclaude = [\"--yes\"]\npi = [\"--pi\"]\n";
@@ -183,5 +184,26 @@ fn a_kind_written_directly_under_extra_agent_args_is_told_its_section() {
             // `[notifications]` comes first in the test's file.
             assert!(said.contains("TOML parse error at line 5, "), "{said}");
         }
+    }
+}
+
+/// The help says that `--agent-arg` takes the value itself; a `--` before it would make the
+/// argument an item key instead.
+#[test]
+fn the_help_names_agent_arg_as_the_value_not_after_a_double_dash() {
+    for command in [
+        vec!["item", "start"],
+        vec!["item", "rework"],
+        vec!["item", "review", "start"],
+        vec!["item", "finalize", "start"],
+    ] {
+        let output = herdr_scrum()
+            .args(&command)
+            .arg("--help")
+            .output()
+            .expect("run");
+        let help = String::from_utf8(output.stdout).expect("UTF-8");
+        assert!(help.contains("--agent-arg"), "{command:?}: {help}");
+        assert!(!help.contains("after `--`"), "{command:?}: {help}");
     }
 }
