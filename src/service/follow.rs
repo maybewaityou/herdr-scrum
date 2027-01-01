@@ -580,6 +580,9 @@ impl Step {
     /// If the process is killed at any moment, [`recover`] can tell from the [`Record`]s what has
     /// to be put back, and removes the locks.
     fn take(&self, directories: &[Temporary]) -> Result<(), Failure> {
+        // Before Git writes any file: what a half-written checkout needs is told by the old
+        // files, not by what is there after it failed.
+        let needed = room::needed_by_disk(self, directories);
         let mut branch = self.hold_branch(limit())?;
         if on_branch(worktrees(&self.repo)?, &self.reference) != self.checkouts {
             return Err(anyhow!("somebody is switching to {} now", self.reference).into());
@@ -607,6 +610,8 @@ impl Step {
             let written = self.write(checkout, &record);
             begun.push(Begun { files, record });
             written.map_err(|error| {
+                let error =
+                    room::explain_write(error, self, checkout, directory, directories, &needed);
                 self.put_back(&begun, finished, write_failed(error), directories)
             })?;
         }
