@@ -19,7 +19,7 @@ use super::bundle::Destination;
 use super::dod::changes;
 use super::finalize::{branch_is_merged, delete_branch, git, remove_worktree, rev_parse};
 use super::live_connection;
-use super::messages::stop::{herdr_of, stop_agent};
+use super::messages::stop::{board_slug, herdr_of, stop_agent};
 use super::notify::{notification_title, notify};
 use super::received_rework;
 use super::start::worktree_branch;
@@ -28,7 +28,7 @@ use crate::config::Config;
 use crate::domain::dispatch::ReceivedDispatch;
 use crate::domain::{Board, Item, Message, event_note};
 use crate::process;
-use crate::store::Store;
+use crate::store::{Store, StoreError};
 
 /// The lock of the process that cleans up. One does it for all items.
 const LOCK: &str = "hub-clean-up";
@@ -62,53 +62,75 @@ pub struct Kept {
     pub why: String,
 }
 
-/// Clean up after the items that are Done or cancelled at their Main Machines, and say what has
-/// become of each. Nothing happens if another process is at it.
-pub fn clean_up(store: &mut Store, config: &Config) -> anyhow::Result<Vec<(String, CleanedUp)>> {
-    let mut all = Vec::new();
-    let Some(_alive) = hold(store)? else {
-        return Ok(all);
-    };
-    let mut seen: Vec<String> = Vec::new();
-    loop {
-        // Others may have arrived meanwhile.
-        let finished = store.finished_elsewhere()?.into_iter();
-        let next = { finished }.find(|(_, received)| !seen.contains(&received.id));
-        let Some((item, received)) = next else {
-            break;
-        };
-        seen.push(received.id.clone());
-        let outcome = finish(store, config, &item, &received)?;
-        all.push((item.key, outcome));
-    }
-    if !all.is_empty() {
-        // An item may have been dispatched again, which waits for this.
-        live_connection::wake(store);
-    }
-    Ok(all)
+/// An item that is Done or cancelled at its Main Machine, and what became of it here when this
+/// computer cleaned up before leaving or disconnecting.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cleaned {
+    /// The slug of its board, as its Main Machine calls it.
+    pub board: String,
+    pub key: String,
+    pub outcome: CleanedUp,
 }
 
-fn hold(store: &Store) -> io::Result<Option<Alive>> {
+/// The items that are Done or cancelled at their Main Machines and still have something to do
+/// here, on all boards or only on the board `board_id`.
+pub(super) fn due(
+    store: &Store,
+    board_id: Option<i64>,
+) -> Result<Vec<(Item, ReceivedDispatch)>, StoreError> {
+    let mut due = store.finished_elsewhere()?;
+    if let Some(board_id) = board_id {
+        due.retain(|(item, _)| item.board_id == board_id);
+    }
+    Ok(due)
+}
+
+/// Take the lock that the process which cleans up holds. `None` when another process is at it,
+/// so that this one must not touch an agent or a worktree of an item that is finished elsewhere.
+pub(super) fn hold(store: &Store) -> io::Result<Option<Alive>> {
     Alive::hold(store, LOCK)
 }
 
-fn finish(
+/// Stop the agent of an item that is finished elsewhere, if there still is one. Returns why it
+/// could not be stopped yet.
+pub(super) fn stop_agent_of(
+    store: &Store,
+    item: &Item,
+    received: &ReceivedDispatch,
+) -> Result<(), String> {
+    // The agent that a Rework starts needs the worktree. Its item is not in Review any more, so
+    // it is closed again at the end of that, and the next step finds nobody.
+    if received_rework::is_at_it(store, received) {
+        return Err("an agent is just being started for its Rework".to_string());
+    }
+    // It would go on writing to what is removed here.
+    stop_agent(store, item).map_err(|error| format!("{error:#}"))
+}
+
+/// Why the agent of an item could not be stopped, with where its worktree and its branch stay.
+pub(super) fn why_with_place(store: &Store, item: &Item, why: &str) -> Result<String, StoreError> {
+    let Some(board) = store.board_by_id(item.board_id)? else {
+        return Ok(why.to_string());
+    };
+    let branch = worktree_branch(&board, item);
+    Ok(match item_worktree_path(&board, item) {
+        Some(path) => format!(
+            "{why}; its worktree {} and its branch {branch} stay here",
+            path.display()
+        ),
+        None => format!("{why}; its branch {branch} stays here"),
+    })
+}
+
+/// Clean up after an item whose agent has stopped: remove what only this computer has no need
+/// for, keep what only it has, mark the item as finished here, and tell the human if something
+/// stays.
+pub(super) fn after_stopping(
     store: &mut Store,
     config: &Config,
     item: &Item,
     received: &ReceivedDispatch,
 ) -> anyhow::Result<CleanedUp> {
-    // The agent that a Rework starts needs the worktree. Its item is not in Review any more, so
-    // it is closed again at the end of that, and the next step finds nobody.
-    if received_rework::is_at_it(store, received) {
-        return Ok(CleanedUp::NotYet(
-            "an agent is just being started for its Rework".to_string(),
-        ));
-    }
-    // It would go on writing to what is removed here.
-    if let Err(error) = stop_agent(store, item) {
-        return Ok(CleanedUp::NotYet(format!("{error:#}")));
-    }
     let board = store.board_by_id(item.board_id)?;
     let kept = match &board {
         Some(board) => remove(store, board, item, received)?,
@@ -136,6 +158,87 @@ fn finish(
     Ok(CleanedUp::Kept(kept))
 }
 
+/// The items that were handled here for a forced disconnect, where each is cleaned up on its own
+/// as far as that works. An item whose agent cannot be stopped stays as it is.
+pub(super) fn give_up(store: &mut Store, config: &Config) -> anyhow::Result<Vec<Cleaned>> {
+    let finished = due(store, None)?;
+    if finished.is_empty() {
+        return Ok(Vec::new());
+    }
+    let Some(_alive) = hold(store)? else {
+        // Another process is cleaning up. Do not touch what it has in its hands; tell the human
+        // where each item is.
+        let mut all = Vec::with_capacity(finished.len());
+        for (item, _) in finished {
+            let why = why_with_place(store, &item, "another `hub clean-up` is still running")?;
+            all.push(Cleaned {
+                board: board_slug(store, item.board_id)?,
+                key: item.key.clone(),
+                outcome: CleanedUp::NotYet(why),
+            });
+        }
+        return Ok(all);
+    };
+    // Another process may have finished some of them between the first look and the lock.
+    let finished = due(store, None)?;
+    let mut all = Vec::with_capacity(finished.len());
+    for (item, received) in finished {
+        let board = board_slug(store, item.board_id)?;
+        let outcome = match stop_agent_of(store, &item, &received) {
+            Ok(()) => after_stopping(store, config, &item, &received)?,
+            Err(why) => CleanedUp::NotYet(why_with_place(store, &item, &why)?),
+        };
+        all.push(Cleaned {
+            board,
+            key: item.key.clone(),
+            outcome,
+        });
+    }
+    if !all.is_empty() {
+        // An item may have been dispatched again, which waits for this.
+        live_connection::wake(store);
+    }
+    Ok(all)
+}
+
+/// Clean up after the items that are Done or cancelled at their Main Machines, and say what has
+/// become of each. Nothing happens if another process is at it.
+pub fn clean_up(store: &mut Store, config: &Config) -> anyhow::Result<Vec<(String, CleanedUp)>> {
+    let mut all = Vec::new();
+    let Some(_alive) = hold(store)? else {
+        return Ok(all);
+    };
+    let mut seen: Vec<String> = Vec::new();
+    loop {
+        // Others may have arrived meanwhile.
+        let finished = store.finished_elsewhere()?.into_iter();
+        let next = { finished }.find(|(_, received)| !seen.contains(&received.id));
+        let Some((item, received)) = next else {
+            break;
+        };
+        seen.push(received.id.clone());
+        let outcome = finish(store, config, &item, &received)?;
+        all.push((item.key, outcome));
+    }
+    if !all.is_empty() {
+        // An item may have been dispatched again, which waits for this.
+        live_connection::wake(store);
+    }
+    Ok(all)
+}
+
+fn finish(
+    store: &mut Store,
+    config: &Config,
+    item: &Item,
+    received: &ReceivedDispatch,
+) -> anyhow::Result<CleanedUp> {
+    if let Err(why) = stop_agent_of(store, item, received) {
+        return Ok(CleanedUp::NotYet(why));
+    }
+    after_stopping(store, config, item, received)
+}
+
 /// Remove the worktree and the branch, and close the workspace.
 fn remove(
     store: &Store,
@@ -152,7 +255,7 @@ fn remove(
     let branch = worktree_branch(board, item);
     if let Some(path) = item_worktree_path(board, item) {
         let keep = |why: String| {
-            let what = format!("its worktree {}", path.display());
+            let what = format!("its worktree {} on branch {branch}", path.display());
             Ok(Some(Kept { what, why }))
         };
         if path.is_dir() && !changes(&path)?.is_empty() {
