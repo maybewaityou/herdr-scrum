@@ -603,7 +603,7 @@ esac
             let token = review.expect("a Reviewer").token;
             let (store, board, config) = (&mut self.store, &self.board, &self.config);
             let entries = EntryVerdicts::default();
-            let outcome = store
+            store
                 .finish_review(
                     board.id,
                     "S-1",
@@ -615,8 +615,7 @@ esac
                 )
                 .expect("verdict");
             let herdr = Herdr::new();
-            auto_review::after_review(store, &herdr, board, config, "S-1", &outcome.review)
-                .expect("go on");
+            auto_review::after_review(store, &herdr, board, config, "S-1").expect("go on");
         }
 
         /// Let the Finalizer do what its brief says, and return the brief.
@@ -626,9 +625,9 @@ esac
             let calls = self.herdr_calls();
             let (_, brief) = calls.rsplit_once("agent prompt ").expect("a brief");
             git(&self.worktree(), &["merge", "-q", "--no-edit", "main"]);
-            let (item, merge_args) = (self.item(), ["--no-ff".to_string()]);
-            let (store, board) = (&mut self.store, &self.board);
-            finish_finalize(store, board, &item, &token, None, &merge_args).expect("finish");
+            let item = self.item();
+            let (store, board, config) = (&mut self.store, &self.board, &self.config);
+            finish_finalize(store, board, config, &item, &token, None).expect("finish");
             brief.to_string()
         }
     }

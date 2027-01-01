@@ -99,6 +99,10 @@ pub fn facilitate(
     tz: &TimeZone,
     agents: &[Agent],
 ) -> anyhow::Result<Vec<Notice>> {
+    // An archived board is done with and stays quiet.
+    if board.archived_at.is_some() {
+        return Ok(Vec::new());
+    }
     let _lock = super::sync::lock(store, "facilitator").context("lock the Facilitator")?;
     let mut notices = Vec::new();
     escalate(store, board, settings, config, now, &mut notices)?;
@@ -665,6 +669,7 @@ fn reminder_text(reminder: &Reminder) -> String {
             review,
             retro,
         } => {
+            let sprint = super::finalize::shell_quote(sprint);
             let mut missing = Vec::new();
             if *review {
                 missing.push(format!("`herdr-scrum sprint review --sprint {sprint}`"));
@@ -1011,6 +1016,7 @@ mod tests {
                 head_ref: Some("scrum/demo/s-1"),
                 worktree_path: None,
                 source_checkout: None,
+                accepted_commit: None,
                 auto_review: None,
                 chosen_agent: None,
             })
@@ -1422,6 +1428,24 @@ mod tests {
 
         let again = run(&mut store, &board, morning + SignedDuration::from_hours(2));
         assert!(!kinds(&again).contains(&NoticeKind::Standup));
+    }
+
+    #[test]
+    fn a_sprint_name_with_spaces_is_quoted_in_the_reminder_commands() {
+        let reminder = Reminder::HoldSprintEvents {
+            sprint: "Sprint One".to_string(),
+            review: true,
+            retro: true,
+        };
+        let text = reminder_text(&reminder);
+        assert!(
+            text.contains("`herdr-scrum sprint review --sprint 'Sprint One'`"),
+            "{text}"
+        );
+        assert!(
+            text.contains("`herdr-scrum retro write --sprint 'Sprint One'`"),
+            "{text}"
+        );
     }
 
     #[test]
@@ -1896,6 +1920,18 @@ mod tests {
         store.move_item(board.id, &item.key, Status::Ready).unwrap();
         let notices = run(&mut store, &board, Timestamp::now());
         assert!(refine_notices(&notices).is_empty(), "{notices:?}");
+    }
+
+    #[test]
+    fn an_archived_board_gets_no_facilitator_notices() {
+        let (mut store, board) = fixture();
+        store.start_sprint(board.id, "S1", 1, None).unwrap();
+        store
+            .create_item(board.id, &new_item("later"), None)
+            .unwrap();
+        let archived = store.archive_board(board.id).unwrap();
+        let notices = run(&mut store, &archived, Timestamp::now());
+        assert!(notices.is_empty(), "{notices:?}");
     }
 
     #[test]

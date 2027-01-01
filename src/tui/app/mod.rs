@@ -105,7 +105,7 @@ pub use self::machines::{MachineChoice, MachinePicker};
 pub use self::motion::{CardPlace, Gliding, ShownCards, light_phase};
 pub use self::push::{PushDialog, PushField, PushShows};
 pub use self::take_back::TakeBackDialog;
-pub use self::targets::{FormField, Target};
+pub use self::targets::{FormField, FormView, Target};
 #[cfg(test)]
 pub use self::view::BoardList;
 pub use self::view::{
@@ -787,8 +787,7 @@ impl App {
                 }
                 progress.append(queue::advance(store, herdr, board, config));
                 // The cards show what goes well.
-                let notices = progress.notices.iter().filter(|it| it.is_problem());
-                problems.extend(notices.map(|it| StatusText::verbatim(it.to_string())));
+                problems.extend(self.problem_notices(&progress.notices));
                 let warnings = progress
                     .warnings
                     .iter()
@@ -828,6 +827,12 @@ impl App {
             Err(error) => problems.push(status_text!("timebox: {}", format_args!("{error:#}"))),
         }
         agents
+    }
+
+    /// The notices of a sync that ask for the human, as the status line shows them.
+    fn problem_notices(&self, notices: &[crate::service::auto_review::Notice]) -> Vec<StatusText> {
+        let notices = notices.iter().filter(|it| it.is_problem());
+        notices.map(|it| self.notice(it)).collect()
     }
 
     /// Read everything that is on the screen. `agents` are those that Herdr has.
@@ -1257,10 +1262,15 @@ mod tests {
         app.reload();
         assert_ne!(app.view.ignored_keys, "", "until it is corrected");
 
-        // A file that is wrong as a whole has another message, about what is in it now.
+        // A value that is not a string only means that this one entry has no effect.
         edit_config(&mut app, "[keys]\nstart = 3\n");
-        assert_eq!(app.view.ignored_keys, "");
-        assert!(app.view.notice.contains("line 2"), "{}", app.view.notice);
+        assert_eq!(app.view.notice, "", "nothing is wrong with the file");
+        assert_eq!(
+            app.view.ignored_keys.to_string(),
+            "check config.toml: `[keys] start = 3` has no effect: a key is a single character \
+             · press , to correct it"
+        );
+        assert_eq!(app.view.keymap.action_for('s'), Some(KeyAction::Start));
         // The key of an action that came later is there for the user.
         edit_config(&mut app, "[keys]\nstart = \"w\"\n");
         assert_eq!(app.view.ignored_keys, "");

@@ -94,6 +94,9 @@ pub struct TurnEvent {
     pub accepting: bool,
     /// Whether Automatic Review is about to return the item for Rework.
     pub returning: bool,
+    /// Whether its agent has reported while it was being merged, and Automatic Review has not
+    /// looked yet whether that is about anything new.
+    pub reported: bool,
 }
 
 impl TurnEvent {
@@ -155,6 +158,12 @@ impl TurnEvent {
             EventKind::AutoDoneFailed => Some(with_note("approved, but it could not be accepted")),
             // Its agent deals with it, unless Automatic Review was turned off since.
             EventKind::FinalizeFailed if by.review && self.returning => None,
+            // If there is nothing new, the next look tells them.
+            EventKind::FinalizeFailed | EventKind::FinalizeAborted
+                if by.review && self.reported =>
+            {
+                None
+            }
             EventKind::FinalizeFailed | EventKind::FinalizeAborted => {
                 Some(with_note("the merge failed"))
             }
@@ -199,6 +208,7 @@ mod tests {
             automatic: false,
             accepting: false,
             returning: false,
+            reported: false,
         }
     }
 

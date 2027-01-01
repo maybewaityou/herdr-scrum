@@ -30,7 +30,7 @@ use super::bundle::Destination;
 use super::completion::{follow_up_section, report_instructions, review_section};
 use super::dod::{PassedChecks, head};
 use super::earlier_work::EarlierWork;
-use super::finalize::own_command;
+use super::finalize::{own_command, shell_word};
 use super::finish_steps::{Finish, FinishSteps};
 use super::herdr_runs::recognize_link;
 use super::moves::guard_blockers;
@@ -40,8 +40,7 @@ use super::refusal::{NotStartable, Refusal};
 use super::release::LeftOpen;
 use super::replaced_texts;
 use super::rework::{
-    brief_section as rework_brief_section, failed_check, guard_rework, mode_of_the_work,
-    review_brief_section,
+    brief_section as rework_brief_section, failed_check, guard_rework, review_brief_section,
 };
 use super::steps::{Round, steps_instructions};
 use super::unmerged;
@@ -53,7 +52,8 @@ use super::workspaces::{
 use super::worktree::{
     BranchCheckout, CREATION_LIMIT, OwnWorktree, base_branch_for_start, branch_checkout,
     commit_for_start, configured_or_current_branch, guard_worktree_place, hold_worktrees,
-    item_worktree_path, local_branch_exists, recreate_deleted_worktree, started_base_branch,
+    item_worktree_path, local_branch_exists, mode_of_the_work, recreate_deleted_worktree,
+    restore_missing_worktree, started_base_branch,
 };
 
 /// The native arguments of a Developer Agent. They can depend on the difficulty of its item, and
@@ -484,7 +484,13 @@ fn launch(
     };
     let rework = occasion.rework();
     let requested = match occasion {
-        Occasion::Rework(_) => mode_of_the_work(store, board, item, options.workspace_mode),
+        Occasion::Rework(_) => mode_of_the_work(
+            store,
+            board,
+            item,
+            options.workspace_mode,
+            options.base_branch.as_deref(),
+        ),
         Occasion::ByHand | Occasion::Turn(_) => options.workspace_mode,
     }
     .for_item(item);
@@ -1154,7 +1160,13 @@ pub fn request_review(
     } = resolve_launch(
         board,
         item,
-        mode_of_the_work(store, board, item, options.workspace_mode),
+        mode_of_the_work(
+            store,
+            board,
+            item,
+            options.workspace_mode,
+            options.base_branch.as_deref(),
+        ),
         format!("{} · review", item_label(item)),
     )?;
     let repo = Path::new(repo_root);
@@ -1506,13 +1518,19 @@ fn build_review_prompt(
         }
     };
     let inspect = match (language.is_chinese(), branch, base_branch) {
-        (true, Some(branch), Some(base)) => format!(
-            "`git log --oneline {base}..{branch}` 和 `git diff {base}...{branch}`（`{base}` 是它的基础分支）"
-        ),
-        (false, Some(branch), Some(base)) => format!(
-            "`git log --oneline {base}..{branch}` and `git diff {base}...{branch}` \
+        (true, Some(branch), Some(base)) => {
+            let (branch_word, base_word) = (shell_word(branch), shell_word(base));
+            format!(
+                "`git log --oneline {base_word}..{branch_word}` 和 `git diff {base_word}...{branch_word}`（`{base}` 是它的基础分支）"
+            )
+        }
+        (false, Some(branch), Some(base)) => {
+            let (branch_word, base_word) = (shell_word(branch), shell_word(base));
+            format!(
+                "`git log --oneline {base_word}..{branch_word}` and `git diff {base_word}...{branch_word}` \
              (`{base}` is its Base Branch)"
-        ),
+            )
+        }
         (true, ..) => "`git log --oneline -20` 和针对分叉点的 `git diff`".to_string(),
         (false, ..) => {
             "`git log --oneline -20` and `git diff` against the branch point".to_string()
@@ -2404,11 +2422,23 @@ fn worktree_target(
         return target.map(|target| (target, warning));
     }
 
-    // Herdr may no longer list a worktree whose directory was deleted, but Git still does.
-    let recovered = recovered.or_else(|| match branch_checkout(repo, &own) {
-        BranchCheckout::Worktree(path) => Some(path),
-        _ => None,
-    });
+    // Herdr may no longer list a worktree whose directory was deleted, but Git still does. A
+    // branch whose worktree was removed goes back to the place that the board recorded, also if
+    // Herdr creates worktrees somewhere else by now.
+    let recovered = match recovered {
+        Some(path) => Some(path),
+        None => match branch_checkout(repo, &own) {
+            BranchCheckout::Worktree(path) => Some(path),
+            BranchCheckout::Missing { .. } => match own.recorded_place() {
+                Some(path) => {
+                    restore_missing_worktree(repo, branch, path)?;
+                    Some(path.to_path_buf())
+                }
+                None => None,
+            },
+            _ => None,
+        },
+    };
     let place = repository_workspace(store, herdr, board, repo, &listed)?;
     if let Some(path) = recovered {
         let path = path.display().to_string();
@@ -2830,7 +2860,7 @@ mod tests {
 
     use crate::config::TEST_HERDR_BIN;
     use crate::domain::{EditedField, Item, ItemKind, ReworkBy};
-    use crate::service::bundle::tests::identify;
+    use crate::service::bundle::tests::{branches, identify, shell};
     use crate::service::finish_steps::tests::assert_said_once;
     use crate::test_fake::write_fake;
 
@@ -4054,6 +4084,8 @@ case "$1 $2" in
       *) git -C "$4" worktree add --quiet "$new" "$6" ;;
     esac || exit 1
     printf '{"result":{"workspace":{"workspace_id":"w8"},"root_pane":{"pane_id":"w8:p1"},"worktree":{"path":"%s"}}}' "$new" ;;
+  "worktree open")
+    printf '{"result":{"workspace":{"workspace_id":"w8"},"root_pane":{"pane_id":"w8:p1"},"worktree":{"path":"%s"}}}' "$6" ;;
   "agent list") echo '{"result":{"agents":[]}}' ;;
   "agent wait") echo '{"error":{"code":"timeout","message":"timed out"}}' >&2; exit 1 ;;
   "agent "*) echo '{"result":{"agent":{}}}' ;;
@@ -4372,6 +4404,43 @@ esac
             workspace_id: None,
             created_at: "2026-12-10T00:00:00Z".to_string(),
             archived_at: None,
+        }
+    }
+
+    /// A branch name that the shell would split or expand still reaches Git as one word.
+    #[test]
+    fn the_review_brief_quotes_branches_with_shell_characters() {
+        let names = [("fix\"x", "a$b"), ("a$b", "a;b"), ("a;b", "fix\"x")];
+        for (base, branch) in names {
+            let (_dir, repo) = branches(&[base, branch]);
+            for language in [AgentLanguage::English, AgentLanguage::Chinese] {
+                let prompt = build_review_prompt(
+                    &item(),
+                    &ReviewRecord::default(),
+                    "/repo",
+                    "demo",
+                    "token",
+                    Some(branch),
+                    Some(base),
+                    &ReviewOptions {
+                        language,
+                        ..ReviewOptions::default()
+                    },
+                );
+                let commands: Vec<&str> = prompt
+                    .split('`')
+                    .skip(1)
+                    .step_by(2)
+                    .filter(|part| {
+                        part.starts_with("git log --oneline ") && part.contains("..")
+                            || part.starts_with("git diff ") && part.contains("...")
+                    })
+                    .collect();
+                assert_eq!(commands.len(), 2, "{prompt}");
+                for command in commands {
+                    shell(&repo, command);
+                }
+            }
         }
     }
 }

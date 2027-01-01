@@ -11,12 +11,13 @@ use std::rc::Rc;
 use std::thread::{self, JoinHandle};
 
 use crossterm::event::KeyCode;
+use jiff::Timestamp;
 use ratatui::text::Line;
 
 use super::App;
 use super::keymap::KeyAction;
 use super::view::scroll_by;
-use crate::service::push::{Asked, PushPlan, ask_remote};
+use crate::service::push::{Asked, Confirmed, PushPlan, ask_remote};
 use crate::service::push_apart::{self, BoardPush, Outcome, Said};
 use crate::service::unpushed::{Look, Looked, Unpushed};
 use crate::tui::ui::{self, StatusText, status_text};
@@ -51,6 +52,8 @@ pub struct PushDialog {
     pub page: Cell<u16>,
     /// What the last frames have read of the text.
     pub read: RefCell<ReadParts>,
+    /// When the question was made, so that a push that another window began after it can be told.
+    opened_at: Timestamp,
 }
 
 /// Parts of a text in lines of at most `width` columns. The board draws often, and to break them
@@ -97,6 +100,7 @@ impl PushDialog {
             goes_to: Cell::default(),
             page: Cell::default(),
             read: RefCell::default(),
+            opened_at: Timestamp::now(),
         }
     }
 
@@ -398,6 +402,24 @@ impl App {
             self.open_push();
             return;
         };
+        // Another window may have pushed exactly this while the question was open.
+        let confirmed = Confirmed::of(plan);
+        let already_pushed = push_apart::last(&self.store, &self.board).is_some_and(|last| {
+            last.began_at >= dialog.opened_at
+                && matches!(last.outcome, Some(Outcome::Pushed { .. }))
+                && last.confirmed == confirmed
+        });
+        if already_pushed {
+            let (commits, place) = (ui::commit_count(plan.unpushed.commits), plan.place());
+            self.view.push_dialog = None;
+            self.view.push = None;
+            self.view.unpushed = Unpushed::default();
+            self.look_for_unpushed();
+            self.reload_requested = true;
+            self.view
+                .info(status_text!("pushed {} to {}", commits, place));
+            return;
+        }
         let begun = push_apart::begin(&self.store, &self.board, plan);
         let (commits, place) = (ui::commit_count(plan.unpushed.commits), plan.place());
         let has_begun = begun.is_ok();
@@ -1013,6 +1035,51 @@ mod tests {
     }
 
     #[test]
+    fn the_header_waits_for_the_push_address_and_then_counts_what_push_lists() {
+        let desk = Desk::new(&["one"]);
+        let base = desk.at_origin();
+        let pushed = desk.pushed("push.git", &base);
+        desk.merge("S-1", "--no-ff");
+        // The fetch address gets everything; the push address lacks it.
+        desk.git_in(&desk.repo(), &["push", "-q", "origin", "main"]);
+        let pushurl = pushed.to_str().expect("utf8").to_string();
+        desk.set("remote.origin.pushurl", &pushurl);
+        let mut app = window(&desk);
+        assert_eq!(app.view.unpushed, Unpushed::default());
+        assert!(!shown(&app).contains("not pushed"), "{}", shown(&app));
+
+        ask(&mut app);
+        press(&mut app, KeyCode::Esc);
+        settle(&mut app);
+        let shown = shown(&app);
+        assert!(shown.contains("1 item not pushed (>)"), "{shown}");
+        assert_eq!(counted(&app), 1);
+    }
+
+    #[test]
+    fn the_header_counts_everything_when_the_push_address_has_no_branch_yet() {
+        let desk = Desk::new(&["one"]);
+        let pushed = desk.dir.path().join("push.git");
+        let pushurl = pushed.to_str().expect("utf8").to_string();
+        desk.git_in(
+            desk.dir.path(),
+            &["init", "-q", "--bare", "-b", "main", &pushurl],
+        );
+        desk.merge("S-1", "--no-ff");
+        desk.set("remote.origin.pushurl", &pushurl);
+        let mut app = window(&desk);
+        assert_eq!(app.view.unpushed, Unpushed::default());
+        assert!(!shown(&app).contains("not pushed"), "{}", shown(&app));
+
+        ask(&mut app);
+        press(&mut app, KeyCode::Esc);
+        settle(&mut app);
+        let shown = shown(&app);
+        assert!(shown.contains("1 item not pushed (>)"), "{shown}");
+        assert_eq!(counted(&app), 1);
+    }
+
+    #[test]
     fn without_a_remote_there_is_nothing_to_see_but_a_reason() {
         let desk = Desk::without_remote(&[]);
         let mut app = window(&desk);
@@ -1024,6 +1091,35 @@ mod tests {
             "{shown}"
         );
         assert!(shown.contains("remote add origin ADDRESS"), "{shown}");
+    }
+
+    /// Two windows ask; the first pushes to the end while the second still has its question
+    /// open. Confirming it does not push the same commit once more.
+    #[test]
+    fn a_question_that_another_window_has_answered_is_not_pushed_again() {
+        let desk = Desk::new(&["one"]);
+        let merged = desk.merge("S-1", "--no-ff");
+        let (mut a, mut b) = (window(&desk), window(&desk));
+        ask(&mut a);
+        ask(&mut b);
+        press(&mut a, KeyCode::Char('y'));
+        wait_for_end(&mut a);
+        assert_eq!(desk.at_origin(), merged);
+        assert_eq!(b.view.active_modal(), Some(Modal::Push));
+
+        press(&mut b, KeyCode::Char('y'));
+        assert_eq!(b.view.active_modal(), None);
+        assert_eq!(b.view.status, "pushed 2 commits to origin/main");
+        let item = desk.store.get_item(desk.board.id, "S-1").unwrap().unwrap();
+        let pushes = desk
+            .store
+            .events_for_item(item.id)
+            .unwrap()
+            .into_iter()
+            .filter(|event| event.is(crate::domain::EventKind::Pushed))
+            .count();
+        assert_eq!(pushes, 1, "the same push was recorded twice");
+        assert_eq!(desk.at_origin(), merged);
     }
 
     #[test]
@@ -1041,5 +1137,47 @@ mod tests {
             "{}",
             app.view.status
         );
+    }
+
+    #[test]
+    fn a_second_tap_does_not_hit_what_the_first_has_opened_or_closed() {
+        let desk = Desk::new(&["one"]);
+        desk.merge("S-1", "--no-ff");
+        let hook = desk.repo().join(".git/hooks/pre-push");
+        let lines = "i=1; while [ $i -le 40 ]; do echo \"test $i has passed on this computer\"; i=$((i+1)); done";
+        write_fake(&hook, format!("#!/bin/sh\n{lines}\nexit 1\n"));
+        let mut app = window(&desk);
+        ask(&mut app);
+        press(&mut app, KeyCode::Char('y'));
+        wait_for_end(&mut app);
+        assert!(shown(&app).contains("push failed (>)"));
+        let screen = Rect::new(0, 0, 60, 12);
+        let now = Instant::now();
+        // The board is drawn before the tap.
+        click_on(&mut app, screen, (0, screen.height - 1), now);
+        let at = place_of(&app, screen, Target::Push);
+        assert!(click_on(&mut app, screen, at, now));
+        let dialog = app.view.push_dialog.as_ref().expect("the reason");
+        let before = (dialog.first.get(), dialog.scroll.get());
+        assert!(
+            !click_on(&mut app, screen, at, now + Duration::from_millis(100)),
+            "a double click on the header does nothing more"
+        );
+        let dialog = app.view.push_dialog.as_ref().expect("still open");
+        assert_eq!((dialog.first.get(), dialog.scroll.get()), before);
+
+        // The chosen Close button acts on the first tap; a second one does not select the
+        // board behind it.
+        app.view.select_column(0);
+        let close = Target::Field(FormField::Push(PushField::Close));
+        let at = place_of(&app, screen, close);
+        let now = now + Duration::from_secs(1);
+        assert!(click_on(&mut app, screen, at, now));
+        assert_eq!(app.view.active_modal(), None, "closed with one tap");
+        assert!(
+            !click_on(&mut app, screen, at, now + Duration::from_millis(100)),
+            "the second tap does nothing"
+        );
+        assert_eq!(app.view.selected_col, 0, "the board behind was not clicked");
     }
 }

@@ -226,8 +226,9 @@ difficulty counts as medium.
 `hub status`, `doctor` and the list of `M` show what differs from the defaults, such as
 `priority 1`, `up to medium` or `no new items` (on the board `P1`). `hub status` and `doctor` also
 say after how long a machine [hands its items over](#when-a-machine-is-offline-for-too-long).
-`doctor` warns about a name that the hub does not know. How many items may be In Progress on a
-machine is a setting of its own, [`[wip_limits.machines]`](sprints.md#capacity-and-wip-limits).
+`doctor` warns about a name that the hub does not know when the hub answered this time. How many
+items may be In Progress on a machine is a setting of its own,
+[`[wip_limits.machines]`](sprints.md#capacity-and-wip-limits).
 
 ### Machine aliases
 
@@ -351,7 +352,8 @@ Your comments, the order and all other settings stay as they are, and if `config
 example into your dotfiles, it stays one. Nothing is written if the alias or the colour is wrong, if
 another machine has the alias already, or if `config.toml` has a mistake already; the message says
 what is wrong. On a computer that shows the board of another machine, both say that you have to do
-this on its main machine, and leave the settings here alone.
+this on its main machine, and leave the settings here alone. Reading with `hub machine NAME` there
+shows the alias and the colour from the copy even if `config.toml` here has a mistake.
 
 ### While a machine is offline
 
@@ -1305,7 +1307,9 @@ asks. Without a terminal it needs `--yes`.
   machine](#let-the-queue-choose-the-machine), whatever your settings say. The agent there is
   stopped. The next one, of the same kind, goes on from the [saved
   progress](#unfinished-work-is-saved-here), including what was not committed. If the machine is
-  online, the item first waits for the last of that, for two minutes at most. If nothing was
+  online, the item first waits for the last of that, for two minutes at most; while it waits,
+  the place that it has in the queue stays kept for it, and an item queued later waits for room
+  instead of taking that place. Once the wait is over, the queue goes on as usual. If nothing was
   saved, the work begins anew.
 - **What is in Review** stays, because its commits are here. If it is returned for Rework while the
   machine is away, another machine does that and gets the reason.

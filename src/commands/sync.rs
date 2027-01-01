@@ -592,9 +592,9 @@ pub(super) fn print_notices(notices: &[Notice], label: Option<&str>, json: bool)
     let prefix = prefix(label);
     for notice in notices {
         if json {
-            eprintln!("{prefix}{notice}");
+            eprintln!("{prefix}{}", notice.command_text());
         } else {
-            println!("{prefix}{notice}");
+            println!("{prefix}{}", notice.command_text());
         }
     }
 }
@@ -643,13 +643,13 @@ fn parse_interval(value: &str) -> anyhow::Result<Duration> {
     let number: u64 = number
         .trim()
         .parse()
-        .map_err(|_| anyhow!("invalid interval `{value}`; use 500ms, 10s, 1m or 1h"))?;
-    if number == 0 {
+        .map_err(|_| anyhow!("invalid interval `{value}`; use 1s, 10s, 1m or 1h"))?;
+    let millis = number.saturating_mul(millis_per_unit);
+    if millis < MIN_INTERVAL.as_millis() as u64 {
         return Err(anyhow!("interval must be at least 1s"));
     }
 
-    let millis = number.saturating_mul(millis_per_unit);
-    Ok(Duration::from_millis(millis).clamp(MIN_INTERVAL, MAX_INTERVAL))
+    Ok(Duration::from_millis(millis).min(MAX_INTERVAL))
 }
 
 fn format_interval(interval: Duration) -> String {
@@ -754,7 +754,7 @@ mod tests {
     fn parses_seconds_milliseconds_minutes_and_hours() {
         assert_eq!(parse_interval("10s").expect("10s"), Duration::from_secs(10));
         assert_eq!(
-            parse_interval("500ms").expect("500ms"),
+            parse_interval("1000ms").expect("1000ms"),
             Duration::from_secs(1),
             "the minimum is one second"
         );
@@ -768,6 +768,18 @@ mod tests {
             parse_interval("5").expect("bare seconds"),
             Duration::from_secs(5)
         );
+    }
+
+    #[test]
+    fn rejects_intervals_below_one_second() {
+        for value in ["500ms", "999ms"] {
+            let error = parse_interval(value).expect_err(value).to_string();
+            assert!(error.contains("at least 1s"), "{value}: {error}");
+            assert!(!error.contains("500ms"), "{value}: {error}");
+        }
+        let error = parse_interval("soon").expect_err("soon").to_string();
+        assert!(error.contains("1s"), "{error}");
+        assert!(!error.contains("500ms"), "{error}");
     }
 
     #[test]

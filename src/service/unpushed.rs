@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use super::bundle::git;
+use super::finalize::rev_parse;
 use super::remote::tracking_branch;
 use super::start::worktree_branch;
 use super::worktree::configured_or_current_branch;
@@ -150,20 +151,14 @@ impl Places {
         let Some(tracking) = tracking_branch(repo, &branch)? else {
             return Ok(None);
         };
-        let here = format!("refs/heads/{branch}");
-        let format = "--format=%(objectname) %(refname)";
-        let tips = git(repo, &["for-each-ref", format, &here, &tracking])?;
-        let tips = String::from_utf8_lossy(&tips);
-        // Git also lists what is below a name.
-        let tip = |name: &str| {
-            let mut tips = tips.lines().filter_map(|line| line.split_once(' '));
-            tips.find(|(_, found)| *found == name)
-                .map(|(commit, _)| commit.to_string())
-        };
-        Ok(tip(&here).map(|here| Self {
-            there: tip(&tracking),
+        // Where the branch is on the remote. A ref that points at a tree says that the branch
+        // was found not to be there, which no commit can be taken for.
+        let there = rev_parse(repo, &tracking);
+        let here = rev_parse(repo, &format!("refs/heads/{branch}"));
+        Ok(here.map(|here| Self {
             branch,
             here,
+            there,
         }))
     }
 }
@@ -344,6 +339,102 @@ mod tests {
         desk.merge("S-2", "--no-ff");
         let mut look = looked(&desk, Some(look)).expect("a remote");
         assert_eq!(count(&mut look, &desk), ["by others", "two"]);
+    }
+
+    #[test]
+    fn the_count_follows_the_push_address_when_it_is_another_than_the_fetch_address() {
+        let mut desk = Desk::new(&["one"]);
+        let repo = desk.repo();
+        let base = desk.at_origin();
+        let pushed = desk.dir.path().join("push.git");
+        git(
+            desk.dir.path(),
+            &["init", "-q", "--bare", "-b", "main", path(&pushed)],
+        );
+        let tip = format!("{base}:refs/heads/main");
+        git(&repo, &["push", "-q", path(&pushed), &tip]);
+        desk.merge("S-1", "--no-ff");
+        // The fetch address gets everything; the push address lacks it.
+        git(&repo, &["push", "-q", "origin", "main"]);
+        git(&repo, &["config", "remote.origin.pushurl", path(&pushed)]);
+        assert_eq!(
+            unpushed(&desk),
+            None,
+            "what Git knows of the fetch address is not the push address"
+        );
+        let plan = desk.plan().expect("a plan");
+        let shown = unpushed(&desk).expect("the push address was asked");
+        assert_eq!((shown.commits, keys(&shown)), (2, vec!["S-1"]));
+        assert_eq!(shown, plan.unpushed, "the same as a push");
+        desk.push(&plan).expect("a push");
+        assert_eq!(unpushed(&desk), Some(Unpushed::default()));
+    }
+
+    #[test]
+    fn a_push_address_that_is_the_fetch_address_is_counted_without_asking() {
+        let desk = Desk::new(&["one"]);
+        let repo = desk.repo();
+        let origin = desk.origin();
+        git(&repo, &["config", "remote.origin.pushurl", path(&origin)]);
+        desk.merge("S-1", "--no-ff");
+        let shown = unpushed(&desk).expect("the fetch address is the push address");
+        assert_eq!((shown.commits, keys(&shown)), (2, vec!["S-1"]));
+    }
+
+    #[test]
+    fn the_count_is_hidden_again_when_the_push_address_changes() {
+        let desk = Desk::new(&["one"]);
+        let repo = desk.repo();
+        let base = desk.at_origin();
+        let first = desk.dir.path().join("first.git");
+        let second = desk.dir.path().join("second.git");
+        for target in [&first, &second] {
+            git(
+                desk.dir.path(),
+                &["init", "-q", "--bare", "-b", "main", path(target)],
+            );
+            let tip = format!("{base}:refs/heads/main");
+            git(&repo, &["push", "-q", path(target), &tip]);
+        }
+        git(&repo, &["config", "remote.origin.pushurl", path(&first)]);
+        desk.merge("S-1", "--no-ff");
+        let plan = desk.plan().expect("a plan");
+        assert_eq!(unpushed(&desk).expect("asked"), plan.unpushed);
+        git(&repo, &["config", "remote.origin.pushurl", path(&second)]);
+        assert_eq!(
+            unpushed(&desk),
+            None,
+            "the other push address has not been asked"
+        );
+    }
+
+    #[test]
+    fn a_push_address_that_has_no_branch_yet_counts_everything_after_a_question() {
+        let mut desk = Desk::new(&["one"]);
+        let repo = desk.repo();
+        let pushed = desk.dir.path().join("push.git");
+        git(
+            desk.dir.path(),
+            &["init", "-q", "--bare", "-b", "main", path(&pushed)],
+        );
+        desk.merge("S-1", "--no-ff");
+        git(&repo, &["config", "remote.origin.pushurl", path(&pushed)]);
+        assert_eq!(
+            unpushed(&desk),
+            None,
+            "nothing is known of the push address yet"
+        );
+        let plan = desk.plan().expect("a plan");
+        assert_eq!(plan.remote_commit, None, "the push address has no branch");
+        let shown = unpushed(&desk).expect("the push address was asked");
+        assert_eq!(
+            (shown.commits, keys(&shown)),
+            (3, vec!["S-1"]),
+            "the first commit, the work and the merge"
+        );
+        assert_eq!(shown, plan.unpushed, "the same as a push");
+        desk.push(&plan).expect("a push");
+        assert_eq!(unpushed(&desk), Some(Unpushed::default()));
     }
 
     #[test]

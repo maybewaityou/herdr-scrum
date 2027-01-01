@@ -80,6 +80,9 @@ pub(super) struct Click {
     /// does, because the click itself may have expanded the column.
     was_expanded: bool,
     selected: Selected,
+    /// Whether the first click already did what a button says, so that a second click
+    /// within the double-click time must not hit what it has just opened or left.
+    once: bool,
 }
 
 impl Click {
@@ -143,12 +146,13 @@ impl App {
             last_line: None,
         });
         scroll.last_event = came.read;
-        let changed = step != 0 && self.go_on_with(&mut scroll, step, came.read);
-        self.scroll = Some(scroll);
-        if changed {
-            // Something else is under the pointer now, also where the selection stays.
+        if step != 0 {
+            // Turning the wheel starts a new click, even where it scrolls nothing, such as
+            // at the end of a list or over an empty column.
             self.last_click = None;
         }
+        let changed = step != 0 && self.go_on_with(&mut scroll, step, came.read);
+        self.scroll = Some(scroll);
         changed
     }
 
@@ -165,9 +169,15 @@ impl App {
         let last = self.last_click.take();
         if let Some(last) = last
             && last.is_repeated(x, y, came.after)
-            && last.selected == self.view.selected()
         {
-            return self.double_click(&last);
+            if last.once {
+                // It has already done what it says; the second tap must not hit what is
+                // under the pointer now.
+                return false;
+            }
+            if last.selected == self.view.selected() {
+                return self.double_click(&last);
+            }
         }
         let targets = self.view.targets.borrow().clone();
         let Some(target) = targets.at(x, y) else {
@@ -176,12 +186,14 @@ impl App {
         if target == Target::Push {
             // It only opens the question, so one tap is enough.
             self.handle_action(KeyAction::Push);
+            self.remember_once(x, y, came, target, targets);
             return true;
         }
         if self.view.is_chosen_button(target) {
             // Two taps do what a button says, however slow they are. The first one on the button to
             // begin with only closes the overlay, which needs no second one.
             self.handle_key(KeyCode::Enter, KeyModifiers::NONE);
+            self.remember_once(x, y, came, target, targets);
             return true;
         }
         let column = target.column();
@@ -201,8 +213,24 @@ impl App {
             targets,
             was_expanded,
             selected: self.view.selected(),
+            once: false,
         });
         changed
+    }
+
+    /// Note a click on a button that has already done what it says, so that a second tap
+    /// within the double-click time does not reach what it has opened or left.
+    fn remember_once(&mut self, x: u16, y: u16, came: Came, target: Target, targets: Targets) {
+        self.last_click = Some(Click {
+            x,
+            y,
+            at: came.read,
+            target,
+            targets,
+            was_expanded: false,
+            selected: self.view.selected(),
+            once: true,
+        });
     }
 
     /// The second click after `first`, whose target is selected already. Returns whether
@@ -277,7 +305,12 @@ impl App {
                 self.view.clamp_details_scroll();
                 Some((&self.view.details_scroll, step))
             }
-            Place::Overlay(overlay) => self.text_of(overlay, step),
+            Place::Overlay(overlay) => {
+                if self.scroll_form(overlay, step) {
+                    return true;
+                }
+                self.text_of(overlay, step)
+            }
             Place::Column(_) => None,
         };
         if let Some((offset, lines)) = text {
@@ -327,6 +360,56 @@ impl App {
             _ => return None,
         };
         Some((offset, step))
+    }
+
+    /// Scroll the fields of a form by `step` rows. The field with the keys stays in
+    /// sight: if it would leave, the nearest row that stays takes the keys. `false`
+    /// for overlays that have no rows of fields, or when there is nothing to scroll.
+    fn scroll_form(&mut self, overlay: Modal, step: i8) -> bool {
+        if !matches!(
+            overlay,
+            Modal::NewItem
+                | Modal::StartForm
+                | Modal::LinkForm
+                | Modal::SprintForm
+                | Modal::SprintEditForm
+                | Modal::MachineForm
+        ) {
+            return false;
+        }
+        let Some(form) = self.view.form_view.borrow().clone() else {
+            return false;
+        };
+        let total = u16::try_from(form.fields.len()).unwrap_or(u16::MAX);
+        let max_top = total.saturating_sub(form.visible);
+        if form.visible == 0 || max_top == 0 {
+            return false;
+        }
+        let before = form.top.min(max_top);
+        let after = before.saturating_add_signed(i16::from(step)).min(max_top);
+        if after == before {
+            return false;
+        }
+        self.view.form_scroll.borrow_mut().insert(overlay, after);
+        if let Some(view) = self.view.form_view.borrow_mut().as_mut() {
+            view.top = after;
+        }
+        let focused = match self.view.selected_in(overlay) {
+            Some(Selection::Field(field)) => Some(field),
+            _ => None,
+        };
+        if let Some(field) = focused
+            && let Some(row) = form.fields.iter().position(|it| *it == field)
+        {
+            let row = row as u16;
+            if !(after..after + form.visible).contains(&row) {
+                let nearest = row.clamp(after, after + form.visible - 1) as usize;
+                if let Some(field) = form.fields.get(nearest) {
+                    self.view.focus(*field);
+                }
+            }
+        }
+        true
     }
 
     /// Select the entry `step` rows down in the list of an overlay. `None` if it has no
@@ -1677,5 +1760,37 @@ mod tests {
         assert_eq!(desk.app.view.status, "no item selected");
         desk.click(at, 2100);
         assert_ne!(desk.app.view.status, "no item selected");
+    }
+
+    #[test]
+    fn a_wheel_that_scrolls_nothing_makes_the_next_click_a_new_one() {
+        // Over an empty column the wheel does nothing, but it is still a turn of the wheel.
+        let mut desk = Desk::new(3);
+        let at = desk.card(DONE, 0)[0];
+        assert!(desk.click(at, 0));
+        assert!(!desk.mouse(ScrollDown, over(READY), 100));
+        assert!(!desk.click(at, 200));
+        assert_eq!(desk.expanded(), None);
+
+        // At the end of a list, where a double click would act on the selected entry.
+        let mut desk = Desk::new(3);
+        desk.app.view.move_picker = Some(crate::tui::app::MovePicker {
+            item_key: "S-1".to_string(),
+            from: Status::Backlog,
+            options: vec![Status::Ready, Status::Cancelled],
+            selected: 1,
+        });
+        let at = desk.cells(Target::Entry(1))[0];
+        assert!(!desk.click(at, 0), "the last entry is selected already");
+        assert!(!desk.mouse(ScrollDown, at, 100), "it is the last entry");
+        assert!(!desk.click(at, 200), "it only selects the entry again");
+        assert_eq!(desk.app.view.active_modal(), Some(Modal::MovePicker));
+        let item = desk
+            .app
+            .store
+            .get_item(desk.app.board.id, "S-1")
+            .expect("read")
+            .expect("the item");
+        assert_eq!(item.status, Status::Backlog, "it was not moved");
     }
 }

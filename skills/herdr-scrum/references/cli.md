@@ -139,6 +139,7 @@ the item out of the sprint.
 `--estimate`, `--clear-estimate`, `--spent`, `--clear-spent`, `--goal-item`,
 `--no-goal-item`, `--json`.
 `--desc` and `--accept` take values that start with `-`, as in `item new`.
+A field and its `--clear-*` flag cannot be given in the same edit.
 
 Pass at least one flag. Without flags the command opens `$VISUAL` / `$EDITOR`, or
 else `nvim`, `vim` or `vi`; agents must never do that. What the human wrote there and could not save is kept in
@@ -813,15 +814,16 @@ for S-1. It is separate from the runtime `Blocked` status. A `plan` writes the
 dependencies of its items in the same transaction; `item depend` is for an item that is
 already on the board.
 
-- `item move <key> in-progress` and `item start <key>` fail while any blocker is
-  not Done or Cancelled. `--force` overrides the guard; use it only when the user agrees.
+- `item move <key> in-progress` and `item start <key>` fail while any blocker that is
+  not archived is not Done or Cancelled. An archived blocker no longer counts as open.
+  `--force` overrides the guard; use it only when the user agrees.
   `item start <key> --queue` [waits](#start-queue) until they are Done.
 - [Automatic Acceptance](#automatic-acceptance) leaves such an item to the human.
 - `item list --ready` leaves out items with an open blocker.
 - `item show --json` includes
   `"dependencies": {"blocked_by": ["S-1"], "blocks": ["S-7"]}`.
-- Self-dependencies, duplicate edges and cycles are rejected. Adding an edge
-  that already exists is a no-op.
+- Self-dependencies and cycles are rejected. Adding an edge that already exists
+  is a no-op.
 - Events `dependency_added` / `dependency_removed` are recorded on the blocked
   item.
 - Backups include `dependencies` as blocker/blocked item keys; restores remap
@@ -1246,7 +1248,7 @@ Backlog, so run them only when the user asks. `sprint review --print --json`
 is read-only apart from feedback and is safe for summarizing the Increment:
 `increment` (Done items meeting the DoD), `excluded` (Done but failing or
 bypassing the DoD, with `reason`), `unfinished`, `feedback`,
-[`follow_ups`](#follow-ups), `goal_progress` and `tag`.
+[`follow_ups`](#follow-ups), `goal_progress` and `tag`, which is `null` when the sprint has no tag.
 
 ### Capacity and WIP warnings
 
@@ -1440,7 +1442,9 @@ for the human, unless `[review] auto_done = true` [accepts it](#automatic-accept
 - In `worktree` mode, nothing is checked in the main checkout if the item's branch exists and
   is not checked out. `item check` and, with `enforce = "block"`, `item move <key> done` fail
   with `<key> cannot be checked: its branch has no worktree here; open it again with ...`, and
-  Automatic Review stops with that as its `note`. Run the command, then try again. If only
+  Automatic Review stops with that as its `note`. Run the command, then try again; it creates
+  the worktree again at the path that the board recorded, even if Herdr now creates worktrees
+  in another directory. If only
   the directory was deleted and Git still has the worktree on record, it is created again at
   its old path instead, with a warning that uncommitted changes that were in it are gone;
   only that registration is cleared, and a locked worktree is left alone with a refusal that
@@ -1529,6 +1533,14 @@ a human starts, with `auto` on or off. `doctor` lists the boards.
   cancel` end it, also while an item waits to be returned after a failed merge. Once the
   finalizer has started, `item review cancel` fails, and `item finalize cancel` stops the
   merge. With `auto` on, a new report starts another review.
+- <a id="reported-during-a-merge"></a>With `auto` on, a report that comes while the finalizer is
+  at work starts no review; `item move <key> review` says `<key> is being merged; Automatic Review
+  looks for new commits after that`. There is nothing to do for the agent. If the branch has
+  commits that are newer than the acceptance, by the human or automatically, `item finalize finish`
+  fails and names one, reported or not, and nothing is merged. If they come while it runs, the
+  accepted work may be merged by then; the item stays in Review all the same. What was reported is
+  checked and reviewed once the finalizer has ended its turn. Otherwise the human is told, and can
+  accept the item again. Without new commits, the merge goes on.
 - While another item is being merged, the accepted one waits in the [merge
   queue](#merge-queue), with `auto_review.step` still `accepting`. When its turn comes, the
   commit, the checkout and the dependencies are checked again. If something has changed, it
@@ -1793,6 +1805,17 @@ it themselves with `>` on the board on the screen. Nothing else of herdr-scrum p
   upstream. herdr-scrum has no setting for it. When the remote has `pushurl` settings, the first
   push address is asked where the branch is instead of the address it fetches from; with several
   push addresses it is the one compared with, which `compared_with` names in `--json`.
+- When the remote branch has commits that the Base Branch lacks, the command that merges them uses
+  the address that was asked. The user name of an `ssh` address (`git@host:path`,
+  `ssh://git@host/path`) stays in the command, because the remote needs it; a password and the user
+  name and password of other addresses, such as `https`, are never shown. The board's "not pushed"
+  count counts against the same address: when the push address differs from the fetch address, the
+  count appears only after a question or a push has learned where the branch is there; a question
+  that finds no branch there makes every commit merged into the Base Branch count as unpushed.
+  Until then it is not shown, because a `git fetch` from the fetch address says nothing about the
+  push address. What is kept of a push address contains no password, and differs with the user name
+  of an `ssh` address, so changing only that user name hides the old count until the new address is
+  asked.
 - It exits with 1 and pushes nothing if no remote is set, if the remote has commits that the Base
   Branch lacks, if it does not answer within a minute, if Git would need a password, or if the
   `pre-push` hook or the remote refuses. The message says what the user can do. Do not do it for
@@ -1904,7 +1927,7 @@ that cannot be ended or may be the human's. Do not end the latter: the human dec
 that has to outlive the item has to be started by the human. Nothing ends while the item is in
 Review.
 
-`--watch` polls on an interval (default 10s, minimum 1s) and is meant for a human who
+`--watch` polls on an interval (default 10s, minimum 1s; a shorter interval is refused) and is meant for a human who
 wants to see what happens; with `--json` it prints one NDJSON array per
 change-bearing poll and stays quiet while idle. Each poll reports every change
 that agents caused since the previous one, including those the event hook or the

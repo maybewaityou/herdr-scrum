@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use crate::config::Config;
-use crate::domain::Message;
+use crate::domain::{Assignment, Message};
 use crate::tui::ui::fill;
 
 /// Configurable single-character board actions.
@@ -60,6 +60,17 @@ pub enum KeyAction {
 }
 
 impl KeyAction {
+    /// The action that starts an agent again that waits before it takes the work of
+    /// `assignment`.
+    pub fn for_assignment(assignment: Assignment) -> Self {
+        match assignment {
+            Assignment::Start => Self::Start,
+            Assignment::Rework => Self::Rework,
+            Assignment::Review => Self::Review,
+            Assignment::Finalize => Self::Done,
+        }
+    }
+
     /// Whether the board of another Machine has this too: it changes nothing but what is on
     /// the screen here, or the settings of this computer.
     pub fn only_shows(self) -> bool {
@@ -371,11 +382,16 @@ impl Keymap {
     pub fn ignored(config: &Config) -> Vec<Message> {
         let (keymap, refused) = Self::bind(&config.keys);
         let is_action = |name: &str| KEY_NAMES.iter().any(|(action, _)| *action == name);
-        let names = config.keys.keys().map(String::as_str);
+        let names = config
+            .keys
+            .strings
+            .keys()
+            .chain(config.keys.not_strings.keys())
+            .map(String::as_str);
         let unknown = names.filter(|name| !is_action(name));
         let unknown = unknown.map(|name| (name, config.unknown_key(name)));
         let refused = refused.into_iter().map(|name| {
-            let value = &config.keys[name];
+            let value = &config.keys.strings[name];
             let entry = [name.to_string(), format!("{value:?}")];
             let holder = single_character(value).and_then(|key| keymap.action_for(key));
             let why = match holder {
@@ -393,7 +409,19 @@ impl Keymap {
             };
             (name, why)
         });
-        let by_name: BTreeMap<&str, Message> = unknown.chain(refused).collect();
+        let wrong_type = config
+            .keys
+            .not_strings
+            .iter()
+            .filter(|(name, _)| is_action(name))
+            .map(|(name, written)| {
+                let why = Message::new(
+                    "`[keys] {} = {}` has no effect: a key is a single character",
+                    [name.clone(), written.clone()],
+                );
+                (name.as_str(), why)
+            });
+        let by_name: BTreeMap<&str, Message> = unknown.chain(refused).chain(wrong_type).collect();
         by_name.into_values().collect()
     }
 
@@ -496,6 +524,24 @@ impl Keymap {
         key.unwrap_or_else(|| fill("`{}` (no key)", &[Self::name(action)]))
     }
 
+    /// How a sentence names a key: in backticks when the action has one, and as
+    /// [`Self::label`] names the action when it has none.
+    pub fn named(&self, action: KeyAction) -> String {
+        match self.key(action) {
+            Some(key) => format!("`{key}`"),
+            None => self.label(action),
+        }
+    }
+
+    /// The keys that a waiting sentence names: the one that answers the agent and the one
+    /// that starts it again, as [`Self::named`] names them.
+    pub fn waiting_keys(&self, assignment: Assignment) -> (String, String) {
+        (
+            self.named(KeyAction::Focus),
+            self.named(KeyAction::for_assignment(assignment)),
+        )
+    }
+
     fn set(&mut self, action: KeyAction, character: char) {
         match action {
             KeyAction::NewItem => self.new_item = character,
@@ -582,11 +628,11 @@ mod tests {
         );
     }
 
-    fn keys(keys: &[(&str, &str)]) -> HashMap<String, String> {
+    fn keys(keys: &[(&str, &str)]) -> crate::config::KeysConfig {
         let keys = keys
             .iter()
             .map(|(name, key)| (name.to_string(), key.to_string()));
-        keys.collect()
+        HashMap::from_iter(keys).into()
     }
 
     fn bind(bound: &[(&str, &str)]) -> Keymap {

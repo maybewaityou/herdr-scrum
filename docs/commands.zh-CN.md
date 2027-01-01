@@ -134,7 +134,7 @@ herdr-scrum item start S-1 S-2 S-3
 # 能启动的马上启动,其余的等依赖完成、有空位时启动
 herdr-scrum item start S-1 S-2 S-3 --queue
 herdr-scrum item unqueue S-3            # 取消排队,它留在 Ready
-# 原生的 Agent 参数放在 `--` 之后;多个参数请重复 --agent-arg
+# 原生的 Agent 参数写在 --agent-arg 后面(可以以 - 开头);多个参数重复写 --agent-arg
 herdr-scrum item start S-1 --agent claude --agent-arg --dangerously-skip-permissions
 
 # 把 Review 工作项退回返工(Rework):改状态、通知 Agent、写入历史一步完成
@@ -292,7 +292,7 @@ herdr-scrum doctor
 
 ### 编辑工作项
 
-`item edit` 可以修改任何状态的工作项,用参数或者在[你的编辑器](board.zh-CN.md#使用编辑器)里改;看板上按 `e` 也会打开编辑器。每次编辑改了什么,`item show` 和详情的历史里都有:
+`item edit` 可以修改任何状态的工作项,用参数或者在[你的编辑器](board.zh-CN.md#使用编辑器)里改;看板上按 `e` 也会打开编辑器。一个字段和它的 `--clear-*` 参数不能在同一次编辑里同时给出。每次编辑改了什么,`item show` 和详情的历史里都有:
 
 - `changed: points, acceptance` 写明改了哪些字段(中文界面为 `修改了:点数、验收标准`)。`changed by an agent: acceptance`(`由 Agent 修改:验收标准`)表示这次编辑来自为看板工作的 Agent 的 Herdr 窗格:为工作项启动的 Agent、审核 Agent 或收尾 Agent。其他的编辑都算你做的,包括你让自己的 Agent 做的。
 - 描述或验收标准变了时,历史会保留改之前的原文。在 `item show KEY --json` 里,它在这个事件的 `edit.before` 中,原来没有内容时是 `null`;`edit.by_human` 说明这次编辑算不算你做的。[备份](#备份与恢复)里两者都有。
@@ -314,7 +314,7 @@ herdr-scrum doctor
 
 ### 依赖
 
-`item depend` 记录两个工作项之间的静态阻塞关系。[冲刺计划](sprints.zh-CN.md#根据文件规划冲刺)会在同一个事务里写入新建和复用的工作项的依赖;已经存在于看板上的工作项用 `item depend`。只要还有阻塞项未 Done 或 Cancelled,把工作项移动到 In Progress 或启动它就会被拒绝;在 CLI 中可用 `--force` 绕过该保护,[排队启动](working-with-agents.zh-CN.md#排队启动)则会等到它们 Done 并且已经合并。这样的工作项你仍然可以接受,[自动接受](review-and-merge.zh-CN.md#自动接受automatic-acceptance)则会留给你决定。自依赖、重复边和循环都会被拒绝。它与运行时的 `Blocked` 状态不同:依赖是规划关系,不是 Agent 或人工阻塞。`item show` 会输出 `blocked_by` 与 `blocks`;TUI 用 `⛓` 标记仍有未完成阻塞项的卡片,在详情面板列出两个方向,并在阻塞项未完成时拒绝 `m` 移动到 In Progress。
+`item depend` 记录两个工作项之间的静态阻塞关系。[冲刺计划](sprints.zh-CN.md#根据文件规划冲刺)会在同一个事务里写入新建和复用的工作项的依赖;已经存在于看板上的工作项用 `item depend`。只要还有未归档的阻塞项未 Done 或 Cancelled,把工作项移动到 In Progress 或启动它就会被拒绝;已归档的阻塞项不再算作未完成。在 CLI 中可用 `--force` 绕过该保护,[排队启动](working-with-agents.zh-CN.md#排队启动)则会等到它们 Done 并且已经合并。这样的工作项你仍然可以接受,[自动接受](review-and-merge.zh-CN.md#自动接受automatic-acceptance)则会留给你决定。自依赖和循环会被拒绝;添加已有的依赖不会改变任何东西。它与运行时的 `Blocked` 状态不同:依赖是规划关系,不是 Agent 或人工阻塞。`item show` 会输出 `blocked_by` 与 `blocks`;TUI 用 `⛓` 标记仍有未完成阻塞项的卡片,在详情面板列出两个方向,并在阻塞项未完成时拒绝 `m` 移动到 In Progress。
 
 在 TUI 中,按 `a` 可以为选中的工作项做同样的事。清单列出看板里的其他工作项,显示编号、状态和标题:已经依赖的排在最前,其次是未完成的。输入文字按编号或标题过滤,用 ↑/↓ 选择,按 `Space` 添加或移除依赖,立即保存。过滤文字正好是清单里某个工作项的编号时,光标就在这个工作项上,不论还有哪些工作项匹配:输入 `S-3` 再按 `Space`,改变的就是对 S-3 的依赖,即使 S-30 排在它前面。不区分大小写,编号前后的空格也不影响。过滤文字是其他内容时,光标在第一个匹配项上。会形成循环的选择会被拒绝,并说明是哪一项已经在等当前工作项。`Ctrl-U` 清空过滤,Enter 或 `Esc` 关闭清单。
 

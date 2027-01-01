@@ -88,7 +88,7 @@ pub use self::auto_review::{FirstStep, NextStep, TakeOver, Unmerged};
 pub use self::completion::{IncomingReport, NewReport, RecordedReport};
 pub use self::dispatch_progress::Starting;
 pub use self::error::StoreError;
-pub use self::finalize::NewFinalize;
+pub use self::finalize::{FinalizeOutcome, NewFinalize};
 pub use self::focus_requests::FocusedDispatch;
 pub use self::hand_over::{HandOver, NotThere, WentOn, WorkGoesOn};
 pub use self::herdr_runs::{

@@ -82,7 +82,14 @@ fn what_is_wrong_is_refused_and_not_written() {
         (&["mini", "--alias", "M4"], "already the alias of mac"),
         (&["mini", "--alias", "mac"], "the name of another machine"),
         (&["mini", "--alias", ""], "--clear-alias removes it"),
-        (&["mini", "--color", "red"], "color must be one of cyan,"),
+        (
+            &["mini", "--alias", "a\tb"],
+            "machine mini: alias must not contain control characters",
+        ),
+        (
+            &["mini", "--color", "red"],
+            "machine mini: color must be one of cyan,",
+        ),
         (
             &["mini", "--alias", "M6", "--clear-alias"],
             "cannot be used with",
@@ -132,4 +139,48 @@ fn a_computer_that_has_joined_sends_the_human_to_the_main_machine() {
     // On the main machine it works.
     machines.mac.ok(&set);
     assert!(text(&machines.mac).ends_with("[machines.mini]\nalias = \"M6\"\n"));
+}
+
+/// How a machine is shown on a joined board comes from the copy, so a mistake in this computer's
+/// own settings does not keep the human from reading it.
+#[test]
+fn looking_at_a_machine_on_a_joined_board_does_not_need_the_local_settings() {
+    let machines = Machines::new();
+    machines
+        .mac
+        .configure("[machines.mini]\nalias = \"Mac M6\"\ncolor = \"violet\"\n");
+    let _live = machines.join_in(&machines.mini.path("demo"));
+    let mini = &machines.mini;
+    fs::write(config(mini), "[ui]\ntheem = \"dark\"\n").expect("break local config");
+
+    let look = mini.ok(&["hub", "machine", "mini"]);
+    assert_eq!(
+        look,
+        "mini\n  alias: Mac M6\n  color: violet\n  both are set on the main machine mac\n"
+    );
+    let json = json_of(mini, &["hub", "machine", "mini", "--json"]);
+    assert_eq!(
+        json,
+        json!({
+            "name": "mini",
+            "alias": "Mac M6",
+            "color": "violet",
+            "main_machine": "mac",
+            "changed": false,
+        })
+    );
+}
+
+#[test]
+fn clearing_the_last_setting_of_a_machine_written_with_dots_succeeds() {
+    let home = Home::new();
+    fs::write(
+        config(&home),
+        "machines.mini.alias = \"M6\"\nmachines.mini.color = \"violet\"\n\
+         [ui]\nlocale = \"zh\"\n",
+    )
+    .expect("write");
+    let shown = home.ok(&["hub", "machine", "mini", "--clear-alias", "--clear-color"]);
+    assert_eq!(shown, "mini\n  alias: none\n  color: automatic\n");
+    assert_eq!(text(&home), "[ui]\nlocale = \"zh\"\n");
 }
