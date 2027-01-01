@@ -49,7 +49,8 @@ fn start(args: ReviewStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 
     // Arguments are for one kind of agent, so whoever gives some has chosen the configured one.
     let mut options = if args.agent.is_none() && args.agent_args.is_empty() {
-        ReviewOptions::for_next(ctx.config, &board)
+        let recorded = store.last_shortage()?;
+        ReviewOptions::for_next(ctx.config, &board, recorded.as_ref())
     } else {
         ReviewOptions::from_config(ctx.config, &board, args.agent)
     };
