@@ -31,14 +31,26 @@ fn answer(board: &Board) {
 }
 
 /// The one sentence that has it all: which agent, in which repository, and what to do.
+/// On the command line and where there are no keys, it names the commands.
 fn assert_says(text: &str, agent: &str, then: &str) {
+    let (_, rest) = text
+        .split_once(&format!("{agent} claude is Waiting for Approval in "))
+        .unwrap_or_else(|| panic!("{agent} in {text}"));
+    let what = format!("demo; answer it (`item focus S-1`), then {then}");
+    let sentence = rest.lines().next().expect("a sentence");
+    assert!(sentence.contains(&what), "{what} in {text}");
+    assert!(!text.contains("agent start"), "no command: {text}");
+}
+
+/// The note that the history keeps, with the default keys. The board and the command
+/// line replace them when they show it.
+fn assert_stored(text: &str, agent: &str, then: &str) {
     let (_, rest) = text
         .split_once(&format!("{agent} claude is Waiting for Approval in "))
         .unwrap_or_else(|| panic!("{agent} in {text}"));
     let what = format!("demo; answer it (`f` on the board), then {then}");
     let sentence = rest.lines().next().expect("a sentence");
     assert!(sentence.contains(&what), "{what} in {text}");
-    assert!(!text.contains("agent start"), "no command: {text}");
 }
 
 fn calls(board: &Board, start: &str) -> Vec<String> {
@@ -84,7 +96,7 @@ fn automatic_review_says_who_waits_and_goes_on_after_one_step() {
         board.report();
         let transcript = succeeded(board.run_tab());
 
-        let then = "start the review again (`v`)";
+        let then = "start the review again (`item review start S-1`)";
         assert_says(&transcript, "the Reviewer", then);
         assert_eq!(board.step(), "stopped", "{timing}");
         assert_eq!(board.review()["state"], "cancelled", "{timing}");
@@ -130,9 +142,13 @@ fn a_review_the_human_starts_ends_the_same_way() {
         agents_wait(&board, timing);
         let error = board.fails(&["item", "review", "start", "S-1"]);
 
-        let then = "start the review again (`v`)";
+        let then = "start the review again (`item review start S-1`)";
         assert_says(&error, "the Reviewer", then);
-        assert_says(&events(&board, "review_cancelled")[0], "the Reviewer", then);
+        assert_stored(
+            &events(&board, "review_cancelled")[0],
+            "the Reviewer",
+            "start the review again (`v`)",
+        );
         assert!(calls(&board, "agent prompt").is_empty(), "{timing}");
         assert!(calls(&board, "tab close").is_empty(), "{timing}");
         assert_eq!(board.notifications(), sent, "they have seen the error");
@@ -156,10 +172,14 @@ fn a_developer_agent_that_waits_leaves_the_item_in_ready() {
             agents_wait(&board, timing);
             let error = board.fails(&["item", "start", "S-1"]);
 
-            let then = "start the item again (`s`)";
+            let then = "start the item again (`item start S-1`)";
             assert_says(&error, "the Developer Agent", then);
             let noted = events(&board, "start_failed");
-            assert_says(&noted[0], "the Developer Agent", then);
+            assert_stored(
+                &noted[0],
+                "the Developer Agent",
+                "start the item again (`s`)",
+            );
             let item = &board.show()["item"];
             assert_eq!(item["status"], "ready", "{mode} {timing}");
             assert!(item["agent_name"].is_null(), "{mode} {timing}");
@@ -185,7 +205,11 @@ fn a_new_agent_for_a_rework_that_waits_leaves_the_item_in_review() {
         let rework = ["item", "rework", "S-1", "no tests"];
         let error = board.fails(&rework);
 
-        assert_says(&error, "the Developer Agent", "return the item again (`w`)");
+        assert_says(
+            &error,
+            "the Developer Agent",
+            "return the item again (`item rework S-1 \"reason\"`)",
+        );
         assert_eq!(board.show()["item"]["status"], "review", "{timing}");
         assert!(calls(&board, "agent prompt").is_empty(), "{timing}");
 
@@ -204,10 +228,10 @@ fn a_finalizer_that_waits_leaves_the_item_in_review() {
         board.report();
         agents_wait(&board, timing);
         let done = ["item", "move", "S-1", "done"];
-        let then = "accept the item again (`d`)";
+        let then = "accept the item again (`item move S-1 done`)";
         assert_says(&board.fails(&done), "the Finalizer", then);
         let noted = events(&board, "finalize_cancelled");
-        assert_says(&noted[0], "the Finalizer", then);
+        assert_stored(&noted[0], "the Finalizer", "accept the item again (`d`)");
         assert!(calls(&board, "agent prompt").is_empty(), "{timing}");
         board.age("item_finalize", "finished_at", 10);
         board.ok(&["sync"]);
@@ -243,7 +267,11 @@ fn a_brief_that_herdr_refuses_to_type_is_no_different() {
     fs::create_dir_all(blocked.parent().unwrap()).expect("fake herdr state dir");
     fs::write(blocked, "").expect("block prompts");
     let error = board.fails(&["item", "start", "S-1"]);
-    assert_says(&error, "the Developer Agent", "start the item again (`s`)");
+    assert_says(
+        &error,
+        "the Developer Agent",
+        "start the item again (`item start S-1`)",
+    );
     assert_eq!(board.show()["item"]["status"], "ready");
 }
 
@@ -256,6 +284,24 @@ fn what_the_human_uses_the_agent_for_is_not_closed() {
     fs::write(herdr_state(&board, "pane_status"), "working").expect("status");
     board.ok(&["item", "start", "S-1"]);
     assert!(calls(&board, "pane close").is_empty());
+}
+
+#[test]
+fn the_command_line_names_the_commands_that_answer_a_waiting_agent() {
+    let board = Board::new("");
+    board.configure("[keys]\nfocus = \"g\"\nreview = \"x\"\n");
+    board.report();
+    agents_wait(&board, "early");
+    let error = board.fails(&["item", "review", "start", "S-1"]);
+    assert!(error.contains("`item focus S-1`"), "{error}");
+    assert!(error.contains("`item review start S-1`"), "{error}");
+    assert!(!error.contains("(`f`"), "{error}");
+    assert!(!error.contains("(`v`"), "{error}");
+    let shown = board.ok(&["item", "show", "S-1"]);
+    assert!(shown.contains("`item focus S-1`"), "{shown}");
+    assert!(shown.contains("`item review start S-1`"), "{shown}");
+    assert!(!shown.contains("(`f`"), "{shown}");
+    assert!(!shown.contains("(`v`"), "{shown}");
 }
 
 #[test]

@@ -460,7 +460,9 @@ most useful ones stay, and `?` and the quit key (`q` by default) are always ther
 cards](#cards) and lists all keys as `[keys]` binds them, in two columns from 116 columns on;
 `no key` stands for an action that has [left its key to another one](configuration.md#keys), or
 is bound to something no key sends, such as a tab, and the name to set under `[keys]` is behind
-it. While you type a filter, or a form or another overlay is open, the footer shows the keys for
+it. Messages that tell what to do with an item whose agent is Waiting for Approval name the
+keys bound in `[keys]` as well, also in the details and the history, and name an action
+without a key as `no key`. While you type a filter, or a form or another overlay is open, the footer shows the keys for
 that instead, and the one that ends or closes it is always there. The line above the columns
 shows what an action came to, or why a key did nothing, until you press the next key. What a
 background start or merge reports while a form or another overlay is open appears once that is

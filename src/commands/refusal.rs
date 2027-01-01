@@ -2,9 +2,31 @@
 
 use anyhow::anyhow;
 
-use crate::domain::Status;
-use crate::service::{NotStartable, Refusal, Unsaved};
+use crate::domain::{Status, Waiting};
+use crate::service::{GivenUp, NotStartable, Refusal, Unsaved};
 use crate::store::StoreError;
+
+/// What a waiting agent's note says on the command line, where there are no keys: the
+/// commands that answer it and that start it again.
+pub fn waiting_commands_in(text: &str, key: &str) -> String {
+    Waiting::commands_in(text, key)
+}
+
+/// Turn a waiting agent's error into the commands of the command line, where there are no
+/// keys. Other errors stay as they are.
+pub fn waiting_command(error: anyhow::Error, key: &str) -> anyhow::Error {
+    if let Some(waiting) = error.downcast_ref::<Waiting>() {
+        return anyhow::Error::msg(waiting.command_text(key));
+    }
+    if let Some(GivenUp(why)) = error.downcast_ref() {
+        let text = why.to_string();
+        let said = Waiting::commands_in(&text, key);
+        if said != text {
+            return anyhow::Error::msg(said);
+        }
+    }
+    error
+}
 
 /// [`with_advice`] for `item start`, which can also wait for the dependencies.
 pub fn with_start_advice(error: anyhow::Error) -> anyhow::Error {

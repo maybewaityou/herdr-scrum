@@ -96,6 +96,16 @@ intends to follow [Semantic Versioning](https://semver.org/).
   and reopening the planner no longer replaces a newer message with an older draft.
 - The Codex planner remembers its thread after a turn that timed out or failed, so the next turn
   goes on with the same conversation instead of starting a new one.
+- When an agent is Waiting for Approval, the details, the history and the status line name the
+  keys bound in `[keys]` for `focus` and `start`, `rework`, `review` or `done`, and name an
+  action without a key as `no key`; notes stored before still show the keys of today. The
+  command line, tab transcripts and notifications have no keys and name the commands, such as
+  `item focus S-1` and `item review start S-1`, instead of the default keys.
+- When Herdr had been told to create worktrees in another directory and the worktree of an
+  item whose path the board had recorded was removed, `item check` and accepting gave `herdr
+  worktree create`, which created it at the new directory, and the next refusal only then moved
+  it back. The command now creates the worktree again where the board recorded it, quoted so
+  that a path with spaces, quotes and Chinese can be run as it is.
 - Agent briefs of tasks, reviews, reworks and finalizes, and the advice after a rewritten
   history, quote a branch or reference name that the shell would split or expand, such as one
   with a quote, `$` or `;`; ordinary names stay as they are. The English and Chinese briefs

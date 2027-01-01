@@ -1,10 +1,10 @@
 //! TUI translations, chosen once before the first draw.
 
 use crate::domain::{
-    AGENT_CHECKING, AGENT_QUEUED, EditedField, EventKind, ItemEvent, ItemFinalize, Message, Rework,
-    ReworkBy, ReworkKind, Shortage, Status, Value, Wording, ordinal,
+    AGENT_CHECKING, AGENT_QUEUED, Assignment, EditedField, EventKind, ItemEvent, ItemFinalize,
+    Message, Rework, ReworkBy, ReworkKind, Shortage, Status, Value, Wording, ordinal,
 };
-use crate::tui::app::Lasted;
+use crate::tui::app::{Keymap, Lasted};
 use crate::tui::ui::details::format_timestamp;
 
 /// Localized label for a status, for use in TUI messages.
@@ -126,6 +126,56 @@ pub fn translate_with(message: &Message, machine: &dyn Fn(&str) -> Option<String
 
 /// For the reports that the service writes: the TUI shows them in its own language.
 pub(super) const WORDING: Wording = Wording::new(translate);
+
+/// The waiting sentence of `assignment`, with the keys that `keymap` binds. An action
+/// without a key is named as the card names it.
+pub(super) fn waiting_message(
+    keymap: &Keymap,
+    assignment: Assignment,
+    agent: &str,
+    repo: &str,
+) -> Message {
+    let (answer, again) = keymap.waiting_keys(assignment);
+    assignment.waiting_message(agent, repo, &answer, &again)
+}
+
+/// Replace the keys in a waiting sentence of `message`, also when it is the value of
+/// another message, as the history of Automatic Review has it.
+pub(super) fn with_waiting_keys(message: &mut Message, keymap: &Keymap) {
+    if let Some(assignment) = Assignment::ALL
+        .into_iter()
+        .find(|assignment| assignment.waiting() == message.template)
+    {
+        let (answer, again) = keymap.waiting_keys(assignment);
+        if message.values.len() >= 4 {
+            message.values[2] = Value::Text(answer);
+            message.values[3] = Value::Text(again);
+        }
+    }
+    for value in &mut message.values {
+        match value {
+            Value::Message(message) => with_waiting_keys(message, keymap),
+            Value::Joined { messages, .. } => {
+                for message in messages {
+                    with_waiting_keys(message, keymap);
+                }
+            }
+            Value::Text(_) => {}
+        }
+    }
+}
+
+/// `text` with a waiting sentence at its end written with the keys of `keymap`.
+pub fn waiting_keys_in_text(text: &str, keymap: &Keymap) -> String {
+    match crate::domain::Waiting::ending(text) {
+        Some((before, waiting)) => {
+            let message =
+                waiting_message(keymap, waiting.assignment, &waiting.agent, &waiting.repo);
+            format!("{before}{}", translate(&message))
+        }
+        None => text.to_string(),
+    }
+}
 
 /// The state of an agent, as Herdr names it, or that it waits for the checks of its item or for
 /// their turn.
@@ -777,20 +827,20 @@ translations! {
         "{} rejected it" => "{} 已驳回",
         "cannot start a Reviewer: {}" => "无法启动审核者：{}",
         "the Developer Agent {} is Waiting for Approval in {}; \
-         answer it (`f` on the board), then start the item again (`s`)" => {
-            "实现 Agent {} 正在 {} 等待你确认；请先回答它（看板上按 `f`），再重新启动工作项（`s`）"
+         answer it ({} on the board), then start the item again ({})" => {
+            "实现 Agent {} 正在 {} 等待你确认；请先回答它（看板上按 {}），再重新启动工作项（{}）"
         }
         "the Developer Agent {} is Waiting for Approval in {}; \
-         answer it (`f` on the board), then return the item again (`w`)" => {
-            "实现 Agent {} 正在 {} 等待你确认；请先回答它（看板上按 `f`），再重新退回工作项（`w`）"
+         answer it ({} on the board), then return the item again ({})" => {
+            "实现 Agent {} 正在 {} 等待你确认；请先回答它（看板上按 {}），再重新退回工作项（{}）"
         }
         "the Reviewer {} is Waiting for Approval in {}; \
-         answer it (`f` on the board), then start the review again (`v`)" => {
-            "审核者 {} 正在 {} 等待你确认；请先回答它（看板上按 `f`），再重新开始审核（`v`）"
+         answer it ({} on the board), then start the review again ({})" => {
+            "审核者 {} 正在 {} 等待你确认；请先回答它（看板上按 {}），再重新开始审核（{}）"
         }
         "the Finalizer {} is Waiting for Approval in {}; \
-         answer it (`f` on the board), then accept the item again (`d`)" => {
-            "收尾 Agent {} 正在 {} 等待你确认；请先回答它（看板上按 `f`），再重新接受工作项（`d`）"
+         answer it ({} on the board), then accept the item again ({})" => {
+            "收尾 Agent {} 正在 {} 等待你确认；请先回答它（看板上按 {}），再重新接受工作项（{}）"
         }
         "{} waits for you: {}" => "等你确认：{}（{}）",
         "{} waits for you" => "等你确认：{}",
