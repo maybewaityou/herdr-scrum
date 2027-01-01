@@ -1209,7 +1209,7 @@ starts them without the variables of your shell.
 | The clock differs from that of the hub by more than 5 minutes | Have both computers set their time automatically. |
 | A message is not signed with the key of your machines | If the machine that is named was invited by an earlier first machine, revoke it and invite it again. If not, somebody has changed the message in the hub: find out who can get at it. |
 | A machine does not understand a message | Update herdr-scrum on both computers. |
-| The hub has refused a message, or a file that came with one is damaged or lost | Update the hub and herdr-scrum. The text names the item that the message is about. |
+| The hub has refused a message, or a file that came with one is damaged or lost | Update the hub and herdr-scrum. The text names the item that the message is about. A damaged file is downloaded again after 1 minute, then with a pause that doubles each time, up to 1 hour; once it is whole, the message is handled as usual. |
 | Unfinished work was not sent, or not saved | The text says why. If a large file is the reason and does not belong into the repository, add it to `.gitignore`. |
 | The live connection does not run | Run `herdr-scrum watch install`. Until then, changes arrive once a minute. |
 | The signature of a copy is wrong | As for a message that is not signed with the key of your machines. |

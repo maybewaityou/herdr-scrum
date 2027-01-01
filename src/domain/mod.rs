@@ -63,7 +63,7 @@ pub use dod::{
     CheckFailure, DodCheckResult, DodEntryStatus, DodItem, DodStatus, Enforce, parse_dod_verdicts,
 };
 pub use event::{EventKind, ItemEvent};
-pub use failure::Failure;
+pub use failure::{Failure, FailureKind};
 pub use finalize::{ChosenAgent, FinalizeState, ItemFinalize};
 pub use focus_request::{
     ANSWER_MAY_TAKE, AskedFocus, AskedState, FOCUS, FOCUS_VALID_FOR, FOCUSED, FocusAnswerPayload,
