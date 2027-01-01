@@ -19,7 +19,7 @@ use super::machine_form::MachineForm;
 use super::machines::MachinePicker;
 use super::motion::Motion;
 use super::take_back::TakeBackDialog;
-use super::targets::Targets;
+use super::targets::{FormView, Targets};
 use super::{PendingOperation, PushDialog, SpawnKind};
 use crate::domain::dispatch::Dispatch;
 use crate::domain::{
@@ -713,6 +713,11 @@ pub struct BoardView {
     /// selected one in view. Two lists that scroll in their own way have it elsewhere:
     /// [`DependencyPicker::top`] and [`FollowUpsView::scroll`].
     pub list_tops: RefCell<HashMap<Modal, usize>>,
+    /// Where the fields of each open form are scrolled to, in rows below their header.
+    /// Drawing keeps it in range and moves it so that the field with the keys is visible.
+    pub form_scroll: RefCell<HashMap<Modal, u16>>,
+    /// The fields of the form on top as the last frame drew them, for the wheel.
+    pub form_view: RefCell<Option<FormView>>,
     /// What a click can hit in the last frame.
     pub targets: RefCell<Targets>,
     /// Whether a card glides to another column and is highlighted there, and a light moves over
