@@ -10,7 +10,7 @@ use crate::domain::{HubLink, HubStop, Presence};
 use crate::service::joined_boards::CopyTrouble;
 use crate::service::live_connection::LiveState;
 use crate::store::migrations::SCHEMA_VERSION;
-use crate::tui::app::{JoinedView, Lasted};
+use crate::tui::app::{BoardView, JoinedView, Lasted};
 
 /// How new copies come in, as far as this computer knows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,13 +61,13 @@ pub(super) fn copy_is_current(joined: &JoinedView, now: Timestamp) -> bool {
     supply(joined, now) == Supply::Works
 }
 
-pub fn joined_label(joined: &JoinedView, now: Timestamp) -> JoinedLabel {
-    let machine = &joined.main_machine;
+pub fn joined_label(view: &BoardView, joined: &JoinedView, now: Timestamp) -> JoinedLabel {
+    let machine = view.display_name(&joined.main_machine).to_string();
     let read_only = tr("read-only").to_string();
     let supply = supply(joined, now);
     let lasted = |lasted| lasted_label(Lasted::of(lasted));
 
-    let mut main = fill("main machine {}", &[machine]);
+    let mut main = fill("main machine {}", &[&machine]);
     let mut name = machine.clone();
     let state = match supply {
         Supply::Works => None,
@@ -129,8 +129,8 @@ pub(super) fn clock(at: Timestamp, now: Timestamp) -> String {
 }
 
 /// What has to be done here before there is anything new.
-pub(super) fn joined_problem(joined: &JoinedView) -> Option<StatusText> {
-    let machine = &joined.main_machine;
+pub(super) fn joined_problem(view: &BoardView, joined: &JoinedView) -> Option<StatusText> {
+    let machine = view.display_name(&joined.main_machine);
     match joined.hub.as_ref().and_then(|hub: &HubLink| hub.stopped) {
         Some(HubStop::Revoked) => {
             return Some(status_text!(
@@ -185,7 +185,7 @@ pub(super) fn joined_problem(joined: &JoinedView) -> Option<StatusText> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tui::app::{BoardView, NoCards};
+    use crate::tui::app::NoCards;
     use crate::tui::ui::draw;
     use crate::tui::ui::i18n::{Locale, TEST_LOCALE};
     use crate::tui::ui::test_support::*;
@@ -343,10 +343,29 @@ mod tests {
                 assert!(title.contains(&format!("demo · {label}  ·  ")), "{title}");
                 assert!(status.starts_with(problem), "{status}");
                 if problem.is_empty() {
-                    assert!(joined_problem(joined(&mut view)).is_none(), "{status}");
+                    let joined = view.joined.as_ref().expect("joined");
+                    assert!(joined_problem(&view, joined).is_none(), "{status}");
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_main_machine_has_its_alias_wherever_it_is_named() {
+        let mut view = joined_board();
+        let alias = ("mac".to_string(), "Big Mac".to_string());
+        view.machine_aliases.extend([alias]);
+        assert!(header(&view, 200)[0].contains("· main machine Big Mac · 3s ago"));
+        joined(&mut view).trouble = Some(CopyTrouble::WrongSignature);
+        assert!(header(&view, 200)[1].contains("so it is not from Big Mac"));
+        // The Hub knows it by its name.
+        let now = view.now;
+        let shown = joined(&mut view);
+        shown.trouble = None;
+        let main = &mut shown.hub.as_mut().expect("connected").machines[0];
+        main.online = false;
+        main.last_seen_at = Some(now - MINUTE * 5);
+        assert!(header(&view, 200)[0].contains("· main machine Big Mac offline 5m ·"));
     }
 
     #[test]
@@ -465,7 +484,7 @@ mod tests {
         let mut view = joined_board();
         let is_warning = |view: &BoardView| {
             let joined = view.joined.as_ref().expect("joined");
-            joined_label(joined, view.now).is_warning
+            joined_label(view, joined, view.now).is_warning
         };
         assert!(!is_warning(&view));
         joined(&mut view).made_at = None;

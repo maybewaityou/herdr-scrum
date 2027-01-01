@@ -262,7 +262,7 @@ fn title_line(view: &BoardView, width: usize) -> Line<'static> {
     title.push_span(GAP);
     let mut room = Room(width.saturating_sub(title.width() + taken));
     let joined = view.joined.as_ref().and_then(|joined| {
-        let label = joined_label(joined, view.now);
+        let label = joined_label(view, joined, view.now);
         let least = name.min(LEAST) + dot;
         let mut texts = label.texts.iter();
         let text = texts.find(|text| Span::raw(*text).width() + least <= room.0)?;
@@ -440,7 +440,8 @@ fn status_line(view: &BoardView, width: usize) -> Line<'static> {
         after.push((fill("{} marked", &[count]), Style::default().fg(green())));
     }
     after.push((operations(&view.pending), Style::default().fg(yellow())));
-    let problem = view.joined.as_ref().and_then(joined_problem);
+    let joined = view.joined.as_ref();
+    let problem = joined.and_then(|joined| joined_problem(view, joined));
     after.push((problem.unwrap_or_default().to_string(), style(true)));
     after.push((view.notice.to_string(), style(view.notice_is_error)));
     after.push((offline_machines(view), Style::default().fg(yellow())));
@@ -4588,17 +4589,6 @@ pub(super) mod tests {
             );
         }
         TEST_LOCALE.set(None);
-    }
-
-    #[test]
-    fn a_joined_board_shows_the_real_names_of_its_machines() {
-        let mut view = assigned_cards(["mini", "m4-pro"]);
-        view.machine_aliases
-            .insert("mini".to_string(), "M6 主机".to_string());
-        show_joined(&mut view, "mac");
-        assert_eq!(view.machine_alias("mini"), None);
-        assert_eq!(view.display_name("mini"), "mini");
-        assert_eq!(states(&view)[0], "    ▣ mini");
     }
 
     #[test]

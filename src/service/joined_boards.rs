@@ -1032,9 +1032,14 @@ pub(crate) mod tests {
 
         /// What each Machine does at least once a minute.
         pub fn check_in(&mut self) {
+            self.check_in_with(&Config::default());
+        }
+
+        /// The same with these settings on the Main Machine.
+        pub fn check_in_with(&mut self, config: &Config) {
             let_a_minute_pass(&self.mac);
             self.mini.check_in().expect("check in");
-            self.mac.check_in().expect("check in");
+            hub::check_in(&mut self.mac.store, config).expect("check in");
             self.mini.check_in().expect("check in");
         }
 

@@ -2,7 +2,7 @@
 
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 69;
+pub const SCHEMA_VERSION: i64 = 70;
 
 pub fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -427,6 +427,11 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
         )?;
         conn.execute_batch(SCHEMA_V69)?;
         conn.pragma_update(None, "user_version", 69)?;
+    }
+
+    if version < 70 {
+        conn.execute_batch(SCHEMA_V70)?;
+        conn.pragma_update(None, "user_version", 70)?;
     }
 
     Ok(())
@@ -1949,4 +1954,18 @@ const SCHEMA_V69_COLUMNS: &[(&str, &str, &str)] = &[
 
 const SCHEMA_V69: &str = "
 CREATE INDEX IF NOT EXISTS idx_finalizer_test_item ON finalizer_test(item_id);
+";
+
+/// v70 (M20) has the copies of a board say what the human calls the Machines on its Main Machine.
+///
+/// It is what the settings there said when the last copy was made. They belong to the computer and
+/// not to a board, so every copy has all of them, and deleting a board changes nothing. The
+/// settings are not backed up or restored, and neither is this.
+///
+/// Without a rowid, the same aliases make the same bytes, in whatever order they were written.
+const SCHEMA_V70: &str = "
+CREATE TABLE IF NOT EXISTS machine_alias (
+  name TEXT PRIMARY KEY,
+  alias TEXT NOT NULL
+) WITHOUT ROWID;
 ";

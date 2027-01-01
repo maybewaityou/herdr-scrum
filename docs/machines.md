@@ -255,8 +255,15 @@ alias = "M6 主机"
 - Commands, `[machines.NAME]` and `[wip_limits.machines]`, `machine` in JSON, the history of an
   item, task briefs and messages between machines keep the real name, and take no alias as
   input. A machine keeps the colour that its name gives it, and the filter `/` finds items by
-  both the alias and the real name. A joined board of another machine keeps the real names.
+  both the alias and the real name.
 - A change to the alias counts at the next refresh of an open board, without reopening it.
+
+**With several computers, set the aliases only on the main machine.** Each [copy](#share-a-board) of
+a board has them, so the board looks the same on every computer that has joined it. A change arrives
+with the next copy, and the board there need not be reopened. A joined board never goes by the
+aliases in the `config.toml` of the computer that shows it: those count for the boards of that
+computer itself, and for its `hub status` and notifications. If the main machine has an older
+herdr-scrum whose copies have no aliases, the board shows the real names.
 
 ### While a machine is offline
 
@@ -338,7 +345,8 @@ boards are shared.
 
 **What a copy contains.** Everything about this board: its items with their texts and
 history, comments, reports, reviews and sprints, the paths of its repository and
-worktrees, and [how its agents are](#open-a-board-on-another-machine). It has nothing of
+worktrees, and [how its agents are](#open-a-board-on-another-machine). It also has all [machine
+aliases](#machine-aliases) that are set on this computer. It has nothing of
 your other boards, no files of the repository, and none of the tokens with which
 reviewers and finalizers answer. The copy is signed, so that a machine
 notices if somebody has changed it, but it is not encrypted: whoever runs the hub can read

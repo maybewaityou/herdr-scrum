@@ -83,6 +83,7 @@ mod sessions;
 pub mod shared_boards;
 mod shell;
 mod shown_agents;
+mod shown_aliases;
 pub mod skills;
 mod snapshot;
 pub mod sprint_events;
@@ -162,6 +163,7 @@ pub use running_build::RunningBuild;
 #[cfg(test)]
 pub use running_build::test_support::install as install_plugin;
 pub use scope::{ScopeChange, ScopeSkip, apply_scope_change, scope_change};
+pub use shown_aliases::aliases_in_copy;
 pub use skills::detect_workflow;
 pub use standup::{
     StandupItem, StandupReport, attach_sprint_goal, build_standup_report, machines_elsewhere,

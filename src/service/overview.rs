@@ -5,9 +5,11 @@ use std::collections::HashSet;
 use jiff::Timestamp;
 
 use super::joined_boards::{self, CopyOnHand};
-use super::your_turns;
+use super::{aliases_in_copy, your_turns};
 use crate::config::Config;
-use crate::domain::{Board, JoinedBoard, SharedBoard, Sprint, SprintProgress, Status};
+use crate::domain::{
+    Board, JoinedBoard, SharedBoard, Sprint, SprintProgress, Status, machine_display_name,
+};
 use crate::store::{Store, StoreError};
 
 #[derive(Debug, Clone)]
@@ -29,10 +31,19 @@ pub struct BoardOverview {
 #[derive(Debug, Clone)]
 pub struct JoinedOverview {
     pub joined: JoinedBoard,
+    /// The alias of its Main Machine, if the copy has one.
+    pub main_alias: Option<String>,
     /// When the copy was made that the numbers are from. `None` if there is none here.
     pub made_at: Option<Timestamp>,
     /// Why there is no newer one, or none.
     pub trouble: Option<String>,
+}
+
+impl JoinedOverview {
+    /// How the Main Machine is shown to the human. The CLI keeps to its name.
+    pub fn main_machine_shown(&self) -> &str {
+        machine_display_name(&self.joined.main_machine, self.main_alias.as_deref())
+    }
 }
 
 /// This only reads, so it leaves out what opening the board would change, such as the
@@ -78,8 +89,13 @@ pub fn joined_overview(
         name: overview.board.name,
         ..own
     };
+    let main_alias = match copy {
+        Some(copy) => aliases_in_copy(copy.store)?.remove(&joined.main_machine),
+        None => None,
+    };
     overview.joined = Some(JoinedOverview {
         joined,
+        main_alias,
         made_at: copy.map(|copy| copy.made_at),
         trouble,
     });

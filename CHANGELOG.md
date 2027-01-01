@@ -19,7 +19,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
   `[machines.NAME]` and `[wip_limits.machines]`, `machine` in JSON, history, task briefs and
   messages between machines keep the real name and accept no alias. A machine keeps the colour of
   its name, the filter `/` finds both the alias and the real name, and a change counts at the next
-  refresh of an open board. A joined board of another machine keeps the real names.
+  refresh of an open board.
+- The aliases need to be set only on the main machine: its copies of a board have them, so the board
+  looks the same on every computer, also in the header and in the list of boards. A change there
+  arrives with the next copy, and an alias that stays the same does not cause one. A joined board
+  goes by these aliases only, not by those in the `config.toml` of the computer that shows it. The
+  database moves to schema v70, so update the plugin on all machines: an older version cannot open
+  the new copies and says so.
 - The history says what an edit of an item has changed: `changed: points, acceptance`, or `changed
   by an agent: acceptance` if it came from the pane of an agent that works for a board. If the
   description or the acceptance criteria have changed, it keeps the text from before, which

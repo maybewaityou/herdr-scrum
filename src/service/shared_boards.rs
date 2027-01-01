@@ -19,9 +19,9 @@ use serde_json::json;
 use super::hub::{self, connection, limit, record_stop};
 use super::messages::Exchange;
 use super::repo_board::missing_repo;
-use super::shown_agents;
 use super::take_back::guard_nothing_elsewhere;
 use super::worktree::configured_or_current_branch;
+use super::{shown_agents, shown_aliases};
 use crate::config::Config;
 use crate::domain::{Board, FailureKind, SharedBoard, copy_interval};
 use crate::hub::{COPY_FORMAT, Hub, HubError, ListedBoard, Signed, sha256};
@@ -193,7 +193,9 @@ pub(super) fn hand_over_copies(
         let Some(board) = store.shared_board(id)? else {
             continue;
         };
-        let mut done = shown_agents::show(store, exchange.config, id)
+        let mut done = shown_aliases::show(store, exchange.config)
+            .map_err(anyhow::Error::from)
+            .and_then(|()| shown_agents::show(store, exchange.config, id))
             .and_then(|()| step.keep_current(store, exchange, &board, as_of.as_deref()));
         if as_of.is_some() && done.as_ref().is_err_and(is_bad_request) {
             // The clock of the Hub may have been set back since it was asked for the time.
@@ -647,6 +649,42 @@ pub(super) mod tests {
         add_item(&mut mac.store, &demo, "four");
         assert_eq!(mac.check_in().expect("check in"), None);
         assert_eq!(hub.copies("demo").len(), 3);
+    }
+
+    /// The settings are read for every step, and nothing says that they have changed.
+    #[test]
+    fn an_alias_makes_another_copy_only_when_it_changes() {
+        let hub = TestHub::start();
+        let (mut mac, demo) = main_machine(&hub);
+        add_item(&mut mac.store, &demo, "one");
+        hub.watch("demo", true);
+        let called = |alias: Option<&str>| {
+            let mut config = Config::default();
+            let machine = config.machines.entry("mini".to_string()).or_default();
+            machine.alias = alias.map(str::to_string);
+            config
+        };
+        let steps = [
+            (None, 1),
+            (Some("M6"), 2),
+            (Some("M6"), 2),
+            (Some("M4"), 3),
+            (Some("M4"), 3),
+            (None, 4),
+            (None, 4),
+        ];
+        for (alias, copies) in steps {
+            let config = called(alias);
+            let_a_minute_pass(&mac);
+            hub::check_in(&mut mac.store, &config).expect("check in");
+            assert_eq!(hub.copies("demo").len(), copies, "{alias:?}");
+            // Nor does another process that does the same.
+            let mut again = Store::open(&mac.dir.path().join("scrum.db")).expect("open");
+            let sent = uploads(&hub);
+            let_a_minute_pass(&mac);
+            hub::check_in(&mut again, &config).expect("check in");
+            assert_eq!(uploads(&hub), sent, "{alias:?}");
+        }
     }
 
     /// The step runs in two processes, and one of them does it for every event.

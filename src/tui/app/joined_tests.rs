@@ -11,7 +11,7 @@ use jiff::{SignedDuration, Timestamp};
 use super::targets::Target;
 use super::test_support::*;
 use super::view::{BoardColumn, Modal, SprintView};
-use super::{App, KeyAction, Keymap};
+use super::{App, KeyAction, Keymap, SwimlaneGroup};
 use crate::config::Config;
 use crate::domain::Incoming;
 use crate::domain::dispatch::{NewDispatch, StartPayload};
@@ -441,6 +441,92 @@ fn a_reload_does_nothing_for_the_board_of_another_machine() {
     assert!(app.reload_if_changed());
     assert!(app.view.sprint.is_none());
     assert!(app.view.event_prompt.is_none());
+}
+
+/// Settings in which these Machines have these aliases.
+fn with_aliases(aliases: &[(&str, &str)]) -> Config {
+    let mut config = Config::default();
+    for (name, alias) in aliases {
+        let machine = config.machines.entry(name.to_string()).or_default();
+        machine.alias = Some(alias.to_string());
+    }
+    config
+}
+
+/// The human sets them once, on the Main Machine.
+#[test]
+fn the_board_of_another_machine_has_the_aliases_from_there_and_none_from_here() {
+    let mut both = Joining::new();
+    let new = NewItem {
+        machine: Some("mini".to_string()),
+        ..sample_new_item("work")
+    };
+    let item = both.mac.store.create_item(both.demo.id, &new, None);
+    let key = item.expect("an item").key;
+    both.mac
+        .store
+        .move_item(both.demo.id, &key, Status::Ready)
+        .expect("ready");
+    let path = both.mac.dir.path().join("scrum.db");
+    let database = rusqlite::Connection::open(path).expect("open");
+    crate::test_dispatch::dispatched(&database, &key, "mini");
+    drop(database);
+    both.check_in_with(&with_aliases(&[("mac", "Big Mac"), ("mini", "Tiny")]));
+
+    let mut here = with_aliases(&[("mac", "Own"), ("mini", "Mine"), ("air", "Mine too")]);
+    here.wip_limits.machines = [("mini".to_string(), 0)].into();
+    let mut app = open_here(&both, here);
+    let is_shown = |app: &App, texts: &[&str]| {
+        let shown = shown(app);
+        for text in texts {
+            assert!(shown.contains(text), "no {text:?} in {shown}");
+        }
+        assert!(!shown.contains("Own") && !shown.contains("Mine"), "{shown}");
+    };
+    // The header, the card, and the line above the columns.
+    is_shown(&app, &["main machine Big Mac", "▣ Tiny", "Tiny 1/0"]);
+    app.select_item(&key);
+    press(&mut app, KeyCode::Enter);
+    is_shown(&app, &["Tiny (mini)"]);
+    back_to_the_board(&mut app);
+    press(&mut app, KeyCode::Char('W'));
+    while app.view.swimlane.as_ref().expect("swimlanes").group_by != SwimlaneGroup::Machine {
+        press(&mut app, KeyCode::Char('g'));
+    }
+    is_shown(&app, &["Tiny (1)"]);
+    back_to_the_board(&mut app);
+    press(&mut app, KeyCode::Char('n'));
+    is_shown(&app, &["change it on its main machine Big Mac"]);
+    press(&mut app, KeyCode::Char('o'));
+    is_shown(&app, &["on Big Mac, as of"]);
+    back_to_the_board(&mut app);
+
+    // The window stays open while they change there, and while one of them goes.
+    both.check_in_with(&with_aliases(&[("mac", "Big Mac"), ("mini", "Smol")]));
+    assert!(app.reload_if_changed());
+    is_shown(&app, &["main machine Big Mac", "▣ Smol"]);
+    both.check_in_with(&with_aliases(&[("mini", "Smol")]));
+    assert!(app.reload_if_changed());
+    is_shown(&app, &["main machine mac", "▣ Smol"]);
+    both.check_in();
+    assert!(app.reload_if_changed());
+    is_shown(&app, &["main machine mac", "▣ mini"]);
+    both.check_in();
+    assert!(!app.reload_if_changed(), "nothing is new");
+
+    // Its own board has those from here again.
+    let mut local = Store::open(&both.mini.dir.path().join("scrum.db")).expect("open");
+    let clone = both.mini.dir.path().join("clone");
+    let config = Config::default();
+    crate::service::joined_boards::leave(&mut local, &both.joined, &config).expect("leave");
+    let own = local.get_or_create_board("own", "own", Some(&clone));
+    let mut app = App::for_board(
+        local,
+        own.expect("a board"),
+        with_aliases(&[("mini", "Mine")]),
+    );
+    app.reload();
+    assert_eq!(app.view.display_name("mini"), "Mine");
 }
 
 #[test]

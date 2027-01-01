@@ -284,7 +284,7 @@ impl App {
         };
         let refused = status_text!(
             "this board is read-only here; change it on its main machine {}",
-            joined.joined.main_machine
+            self.view.display_name(&joined.joined.main_machine)
         );
         self.refuse(refused);
         true
@@ -297,7 +297,7 @@ impl App {
         };
         let refused = status_text!(
             "the agents of this board and their changes are on its main machine {}",
-            joined.joined.main_machine
+            self.view.display_name(&joined.joined.main_machine)
         );
         self.refuse(refused);
         true

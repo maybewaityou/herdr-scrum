@@ -31,6 +31,10 @@ const LEFT_OUT: [&str; 10] = [
     "seen_agent",
 ];
 
+/// What belongs to the computer and not to a board, and is in every copy all the same: the other
+/// Machines show it with the board.
+const IN_EVERY_COPY: [&str; 1] = ["machine_alias"];
+
 /// A board as it was at one moment.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoardCopy {
@@ -76,6 +80,9 @@ impl Store {
         )?;
         let tx = copy.transaction()?;
         for table in &tables {
+            if IN_EVERY_COPY.contains(&table.as_str()) {
+                continue;
+            }
             let rows = ROWS_OF_A_BOARD.iter().find(|(name, _)| name == table);
             let delete = match rows {
                 Some((_, those_of_the_board)) if !LEFT_OUT.contains(&table.as_str()) => {
@@ -221,6 +228,8 @@ mod tests {
         let temp = tempfile::tempdir().expect("tempdir");
         let mut store = store();
         connect_to_sample_hub(&mut store);
+        let aliases = [("mini".to_string(), "M6 主机".to_string())].into();
+        store.show_machine_aliases(&aliases).expect("show");
         let other = board_with_everything(&mut store, "elsewhere");
         let board = board_with_everything(&mut store, "demo");
 
@@ -247,6 +256,10 @@ mod tests {
         assert!(store.delete_board(&other, version).expect("delete"));
         let there = contents(&copied);
         for (table, rows) in contents(&store) {
+            if IN_EVERY_COPY.contains(&&*table) {
+                assert!(!rows.is_empty() && there[&table] == rows, "{table}");
+                continue;
+            }
             if [&LEFT_OUT[..], &OF_NO_BOARD].concat().contains(&&*table) {
                 assert_eq!(there[&table], [""; 0], "{table}");
                 continue;

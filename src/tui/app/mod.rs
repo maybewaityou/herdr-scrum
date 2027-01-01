@@ -22,8 +22,8 @@ use crate::service::queue;
 use crate::service::retro::RetroDraft;
 use crate::service::{
     DispatchOutcome, ExceededLimit, PassedOn, PreparationStep, PromptOutcome, ReworkOutcome,
-    RunningBuild, StartOutcome, Undelivered, agent_kinds, agent_statuses, announce,
-    arrived_reports, chosen_queue, cleanup_finished_rounds, exceeded_limits,
+    RunningBuild, StartOutcome, Undelivered, agent_kinds, agent_statuses, aliases_in_copy,
+    announce, arrived_reports, chosen_queue, cleanup_finished_rounds, exceeded_limits,
     refresh_changed_badges, refresh_workspace_summary, release_items, review_stages, sync_agents,
     unsaved_items, your_turns,
 };
@@ -476,8 +476,8 @@ impl App {
                 self.view.keymap = Keymap::from_config(&config.keys);
                 self.view.ignored_keys = self.ignored_keys(&config);
                 self.view.animations = config.ui.animations_enabled();
-                self.view.machine_aliases = config.machine_aliases();
                 self.config = config;
+                self.read_aliases();
                 None
             }
             Err(error) => {
@@ -486,6 +486,17 @@ impl App {
                 Some(self.config_problem(&error))
             }
         }
+    }
+
+    /// What the Machines are called on this board. On that of another Machine, its copy says it and
+    /// not the settings here, so that the board looks the same on every computer.
+    fn read_aliases(&mut self) {
+        self.view.machine_aliases = if self.is_joined() {
+            // At worst the cards have the real names.
+            aliases_in_copy(&self.store).unwrap_or_default()
+        } else {
+            self.config.machine_aliases()
+        };
     }
 
     /// What in `[keys]` of `config` has no effect, and the key to correct it.
@@ -605,7 +616,7 @@ impl App {
         let describe = |over: &ExceededLimit| {
             let column = ui::status_label(over.status);
             let place = match &over.machine {
-                Some(machine) => format!("{column} {}", self.config.display_name(machine)),
+                Some(machine) => format!("{column} {}", self.view.display_name(machine)),
                 None => column.to_string(),
             };
             format!("{place} {}/{}", over.count, over.limit)
@@ -642,7 +653,7 @@ impl App {
         if let Some(problem) = self.reload_config() {
             problems.push(problem);
         }
-        self.view.machine_aliases = self.config.machine_aliases();
+        self.read_aliases();
 
         let agents = if self.is_joined() {
             // All that belongs to its agents happens on the Main Machine. The panes here can

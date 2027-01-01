@@ -656,8 +656,8 @@ pub struct BoardView {
     /// The Machines that items of the board are assigned to, in this view or not. Their
     /// colours depend on all of them.
     pub machines: BTreeSet<String>,
-    /// What the Machines are called on the board, by their names. A joined board shows the
-    /// real names.
+    /// What the Machines are called on the board, by their names. For the board of another
+    /// Machine, its copy says that.
     pub machine_aliases: BTreeMap<String, String>,
     /// The connection of this computer to the Hub, which knows all Machines there are.
     pub hub: Option<HubLink>,
@@ -846,12 +846,8 @@ pub enum Modal {
 }
 
 impl BoardView {
-    /// The alias of the Machine `name`, if it has one and this is not the board of another
-    /// Machine.
+    /// The alias of the Machine `name`, if it has one.
     pub fn machine_alias(&self, name: &str) -> Option<&str> {
-        if self.joined.is_some() {
-            return None;
-        }
         self.machine_aliases.get(name).map(String::as_str)
     }
 
@@ -1324,10 +1320,9 @@ impl BoardView {
         self.motion.get_mut().goes_on(before, now)
             // A step of the Preparation shows its seconds.
             || self.pending.values().any(|pending| pending.step.is_some())
-            || self
-                .joined
-                .as_ref()
-                .is_some_and(|joined| joined_label(joined, before) != joined_label(joined, now))
+            || self.joined.as_ref().is_some_and(|joined| {
+                joined_label(self, joined, before) != joined_label(self, joined, now)
+            })
             || self.hub.as_ref().is_some_and(|hub| {
                 let shown = |at| {
                     let machines = hub.machines.iter();

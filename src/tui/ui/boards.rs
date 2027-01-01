@@ -131,7 +131,7 @@ fn numbers(board: &ListedBoard, width: usize) -> Line<'static> {
     }));
     // Only the one that is open is kept up to date, so it matters how old the others are.
     facts.extend(overview.joined.as_ref().map(|joined| {
-        let machine = &joined.joined.main_machine;
+        let machine = joined.main_machine_shown();
         let text = match joined.made_at {
             Some(at) => fill("on {}, as of {}", &[machine, &clock(at, Timestamp::now())]),
             None => fill("on {}, no copy yet", &[machine]),
@@ -331,6 +331,21 @@ mod tests {
                 assert!(rows[row].ends_with(end), "{rows:?}");
             }
         }
+    }
+
+    /// Each copy has the alias of its own Main Machine, whatever it is on the board that is open.
+    #[test]
+    fn the_list_has_the_alias_from_the_copy() {
+        TEST_LOCALE.set(Some(Locale::En));
+        let mut board = listed_board(1, "api");
+        let mut joined = joined_overview("mac", None, None);
+        joined.main_alias = Some("Big Mac".to_string());
+        board.overview.joined = Some(joined);
+        let mut view = view(vec![board], 1);
+        view.machine_aliases
+            .insert("mac".to_string(), "Mine".to_string());
+        let rows = rows(&view, 100, 24);
+        assert!(rows[1].ends_with("on Big Mac, no copy yet"), "{rows:?}");
     }
 
     #[test]
