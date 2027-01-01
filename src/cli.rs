@@ -1707,6 +1707,10 @@ pub struct PushArgs {
     #[arg(long)]
     pub yes: bool,
 
+    /// Push what the user has confirmed on the board on the screen, which starts this
+    #[arg(long, hide = true, conflicts_with_all = ["dry_run", "yes", "json"])]
+    pub confirmed: bool,
+
     #[arg(long)]
     pub json: bool,
 }

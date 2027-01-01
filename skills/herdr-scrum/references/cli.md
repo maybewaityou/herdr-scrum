@@ -1775,8 +1775,8 @@ merges and tests the next item on top of the commit of the current one, in a che
 ### `push`
 
 Sends the commits of the Base Branch that the remote lacks. It is the user's decision each time, and
-`--yes` does not change that: pass it only if they have asked for this push. Nothing else of
-herdr-scrum pushes.
+`--yes` does not change that: pass it only if they have asked for this push. They can also confirm
+it themselves with `>` on the board on the screen. Nothing else of herdr-scrum pushes.
 
 - It asks the remote where its branch is, then prints the commits, the items and where they go.
   `--dry-run` ends there. Without `--yes` it asks once in the terminal; without a terminal it

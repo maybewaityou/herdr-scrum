@@ -605,11 +605,29 @@ fn reacting(desk: &Desk) -> Vec<Rect> {
         let rows = NAMES.iter().flat_map(|name| entry(&overlay, name));
         return rows.collect();
     }
+    if modal == Modal::Push {
+        let overlay = desk.overlay();
+        let buttons = ["[ Cancel ]", "[ Push ]"].map(|label| button(&overlay, label));
+        return buttons.map(|it| it.outer(Margin::new(2, 1))).to_vec();
+    }
     let is_form = FORMS.iter().any(|(form, _)| *form == modal) || modal == Modal::TakeBack;
     if !is_form && selection_lists().iter().all(|list| list.modal != modal) {
         return Vec::new();
     }
     vec![inside_frame(&desk.overlay()).outer(Margin::new(1, 1))]
+}
+
+/// The cells of the button with this label.
+fn button(buffer: &Buffer, label: &str) -> Rect {
+    let area = buffer.area;
+    let width = label.len() as u16;
+    let places = area.positions().filter(|at| at.x + width <= area.right());
+    let mut places = places.map(|at| Rect::new(at.x, at.y, width, 1));
+    let found = places.find(|place| {
+        let symbols = place.positions().map(|at| buffer[at].symbol());
+        symbols.collect::<String>() == label
+    });
+    found.unwrap_or_else(|| panic!("no {label}"))
 }
 
 /// The Retrospective with the actions that a human can choose, and one that is a work item

@@ -496,16 +496,20 @@ fn list_items(args: ItemListArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     if args.overdue {
         let today = ZonedDateTime::now().strftime("%Y-%m-%d").to_string();
         items.retain(|item| {
-            item.due_on
-                .as_deref()
-                .is_some_and(|due| due < today.as_str())
+            !matches!(item.status, Status::Done | Status::Cancelled)
+                && item
+                    .due_on
+                    .as_deref()
+                    .is_some_and(|due| due < today.as_str())
         });
     }
     if args.not_ready {
         let config = ctx.config;
         let mut kept = Vec::new();
         for item in items {
-            if !readiness_problems(&store, &board, config, &item)?.is_empty() {
+            if matches!(item.status, Status::Backlog | Status::Ready)
+                && !readiness_problems(&store, &board, config, &item)?.is_empty()
+            {
                 kept.push(item);
             }
         }
@@ -1664,6 +1668,7 @@ fn edit(args: ItemEditArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             estimate_minutes: field(args.clear_estimate, args.estimate),
             spent_minutes: field(args.clear_spent, args.spent),
             machine: field(args.clear_machine, args.machine),
+            parent: has_parent_flags.then(|| parent.map(str::to_string)),
         };
         let edited = update_item(
             &mut store,
@@ -1673,12 +1678,7 @@ fn edit(args: ItemEditArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             &edit,
             caller.as_deref(),
         )?;
-        let updated = saved(edited);
-        if has_parent_flags {
-            store.set_parent(board.id, &updated.key, parent)?
-        } else {
-            updated
-        }
+        saved(edited)
     } else if has_parent_flags {
         store.set_parent(board.id, &item.key, parent)?
     } else if args.goal_item || args.no_goal_item {
