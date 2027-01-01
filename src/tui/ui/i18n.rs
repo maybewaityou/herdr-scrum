@@ -799,7 +799,7 @@ translations! {
         "the Developer Agent {} is not waiting any more" => "实现 Agent {} 不再等待",
         "the Reviewer {} is not waiting any more" => "审核者 {} 不再等待",
         "the Finalizer {} is not waiting any more" => "收尾 Agent {} 不再等待",
-        "{} waits for you in {}: f, then {}" => "{} 在 {} 等你确认：先按 f，再按 {}",
+        "{} waits for you in {}: {}, then {}" => "{} 在 {} 等你确认：先按 {}，再按 {}",
         "starting a Reviewer was interrupted" => "启动审核者时被中断",
         "returning it for Rework was interrupted" => "退回返工时被中断",
         "approved, but it could not be accepted: {}" => "已通过，但无法接受：{}",
