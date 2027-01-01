@@ -236,8 +236,9 @@ pub fn too_hard_by_now(
 }
 
 /// The warnings that a plan gives once it is written: what changes the difficulty of a reused
-/// item on a Machine that only takes easier ones. See [`too_hard_by_now`]. Nothing is written, so
-/// a dry run can ask as well.
+/// item on a Machine that only takes easier ones, and points in the plan that a reused item does
+/// not take because it keeps the points it has on the board. See [`too_hard_by_now`]. Nothing is
+/// written, so a dry run can ask as well.
 pub fn plan_warnings(
     store: &Store,
     board: &Board,
@@ -245,19 +246,31 @@ pub fn plan_warnings(
     plan: &SprintPlan,
 ) -> Result<Vec<Message>, StoreError> {
     let mut warnings = Vec::new();
-    for reused in plan.reused_items() {
-        let Some(before) = store.get_item(board.id, &reused.key)? else {
+    for item in &plan.items {
+        let Some(key) = item.existing_key.as_deref() else {
+            continue;
+        };
+        let Some(before) = store.get_item(board.id, key)? else {
             continue;
         };
         let mut now = before.clone();
-        if let Some(difficulty) = reused.difficulty {
+        if let Some(difficulty) = item.difficulty {
             now.difficulty = difficulty;
         }
-        if let Some(machine) = reused.machine.as_deref() {
+        if let Some(machine) = item.machine.as_deref() {
             now.machine = Some(machine.to_string());
         }
         if let Some(warning) = too_hard_by_now(store, config, &before, &now)? {
             warnings.push(warning);
+        }
+        if let Some(planned) = item.points
+            && Some(planned) != before.points
+        {
+            warnings.push(warnings::plan_points_ignored(
+                &before.key,
+                before.points,
+                planned,
+            ));
         }
     }
     Ok(warnings)

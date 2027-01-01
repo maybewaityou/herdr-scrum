@@ -7,7 +7,7 @@ use jiff::ZonedDateTime;
 use super::drafts::{self, FormDraft};
 use super::view::{ChatRole, PlannerPreview, PlannerView, SprintView};
 use super::{App, PlannerResult, PlannerTurn};
-use crate::service::planner::{PlannerError, check_plan_reuse};
+use crate::service::planner::{PlannerError, check_plan_reuse, resolve_plan_points};
 use crate::service::{
     PLAN_REQUEST, PlanTarget, accept_plan, assignable_machines, detect_workflow,
     guard_plan_machines, parse_plan, plan_warnings, planner_cwd, resolve_plan_dependencies,
@@ -45,22 +45,32 @@ impl App {
                             Ok(text) => {
                                 let days = self.config.sprint_days();
                                 match parse_plan(&text, days) {
-                                    Ok(plan) => {
-                                        if let Err(error) =
-                                            resolve_plan_dependencies(&self.store, &self.board, &plan)
-                                                .and_then(|_| {
-                                                    check_plan_reuse(&self.store, &self.board, &plan)
-                                                })
-                                        {
-                                            self.view.planner.note(
-                                                ChatRole::Error,
-                                                status_text!(
-                                                    "could not read the plan: {}. Refine the conversation and generate the plan again.",
-                                                    format!("{error:#}")
-                                                ),
-                                            );
-                                            continue;
-                                        }
+                                    Ok(mut plan) => {
+                                        let resolved = match resolve_plan_dependencies(
+                                            &self.store,
+                                            &self.board,
+                                            &plan,
+                                        )
+                                        .and_then(|_| {
+                                            check_plan_reuse(&self.store, &self.board, &plan)
+                                        })
+                                        .and_then(|_| {
+                                            resolve_plan_points(&self.store, &self.board, &plan)
+                                                .map_err(anyhow::Error::from)
+                                        }) {
+                                            Ok(points) => points,
+                                            Err(error) => {
+                                                self.view.planner.note(
+                                                    ChatRole::Error,
+                                                    status_text!(
+                                                        "could not read the plan: {}. Refine the conversation and generate the plan again.",
+                                                        format!("{error:#}")
+                                                    ),
+                                                );
+                                                continue;
+                                            }
+                                        };
+                                        plan.resolved_points = Some(resolved);
                                         let missing_document = result.requirements_expected
                                             && plan.requirements.is_none();
                                         let (items, points) =
@@ -1074,6 +1084,76 @@ mod tests {
                 last.text
             );
         }
+    }
+
+    #[test]
+    fn the_planner_preview_shows_the_points_a_reused_item_will_keep() {
+        let mut app = test_app();
+        let mut item = sample_new_item("first");
+        item.points = Some(5);
+        app.store
+            .create_item(app.board.id, &item, None)
+            .expect("item");
+        reply_with_plan(
+            &mut app,
+            r#"{"items":[{"title":"first","existing_key":"S-1","points":2}]}"#,
+        );
+
+        let preview = app.view.planner_preview.as_ref().expect("preview");
+        assert_eq!(preview.plan.total_points(), 5);
+        let warning =
+            "S-1 already has 5 points on the board; the 2 points in the plan do not take effect";
+        assert_eq!(
+            preview
+                .warnings
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>(),
+            vec![warning.to_string()]
+        );
+        let english = shown(&app);
+        assert!(english.contains("1 items  ·  5 points"), "{english}");
+        assert!(english.contains("5pt"), "{english}");
+        assert!(english.contains(warning), "{english}");
+        let chinese = ui::in_chinese(|| shown(&app));
+        let chinese = chinese.replace(' ', "");
+        assert!(chinese.contains("1项·5点"), "{chinese}");
+        assert!(chinese.contains("5点"), "{chinese}");
+        assert!(
+            chinese.contains("S-1在看板上已有5点；计划里的2点不会生效"),
+            "{chinese}"
+        );
+
+        app.accept_planner_plan();
+        let item = app
+            .store
+            .get_item(app.board.id, "S-1")
+            .expect("get")
+            .expect("item");
+        assert_eq!(item.points, Some(5));
+    }
+
+    #[test]
+    fn the_planner_preview_shows_the_board_points_when_the_plan_writes_none() {
+        let mut app = test_app();
+        let mut item = sample_new_item("first");
+        item.points = Some(5);
+        app.store
+            .create_item(app.board.id, &item, None)
+            .expect("item");
+        reply_with_plan(
+            &mut app,
+            r#"{"items":[{"title":"first","existing_key":"S-1"}]}"#,
+        );
+
+        let preview = app.view.planner_preview.as_ref().expect("preview");
+        assert_eq!(preview.plan.total_points(), 5);
+        assert!(preview.warnings.is_empty(), "{:?}", preview.warnings);
+        let english = shown(&app);
+        assert!(english.contains("1 items  ·  5 points"), "{english}");
+        assert!(english.contains("5pt"), "{english}");
+        assert!(!english.contains("0 points"), "{english}");
+        assert!(!english.contains(" - "), "{english}");
     }
 
     #[test]

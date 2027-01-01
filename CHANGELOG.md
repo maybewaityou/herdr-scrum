@@ -102,6 +102,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The sprint planner preview, `plan --dry-run` in text and `--json`, and the applied result now
+  agree on the points of reused items: the preview shows the points the item has on the board and
+  counts them in the total instead of the plan's points, and warns when the plan wrote different
+  points that will not take effect. The `--json` preview marks them as `ignored_points`.
+- `plan --dry-run` now refuses a plan that reuses an item that is missing, Done or Cancelled, as
+  applying and the board's planner preview do, instead of printing a preview that fails when it
+  is applied.
 - When `config.toml` cannot be read, the background timer, the live connection, a sync, the board
   and the agent event hook now pause what depends on the settings instead of using the built-in
   defaults or the previous ones: dispatching from the Start Queue and choosing a machine, starting
@@ -253,9 +260,6 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - `plan --dry-run` now checks `--name` as applying does: a blank name or one already used
   by another sprint is refused instead of printing a preview. A dry run shows the trimmed
   name that applying would write.
-- `plan --dry-run` now refuses reuse keys that applying the plan would refuse: an unknown
-  key, or one of a Done or Cancelled item, no longer prints a preview that applying would
-  reject.
 - `retro add-action --accept` now takes acceptance criteria that start with `-` (a Markdown
   list), as `item new --accept` and `item edit --accept` do, instead of refusing the value
   as an unknown option.
