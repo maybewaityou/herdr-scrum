@@ -54,6 +54,7 @@ mod live_board;
 mod live_connection;
 mod lost_terminal;
 mod machine_choice;
+mod machine_look;
 mod machines;
 mod merge_queue;
 mod messages;
