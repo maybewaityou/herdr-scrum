@@ -116,7 +116,12 @@ impl Alive {
         let Some(path) = Self::guard_path(store) else {
             return work();
         };
-        let Ok(guard) = File::options().create(true).write(true).open(&path) else {
+        let Ok(guard) = File::options()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .open(&path)
+        else {
             return work();
         };
         if guard.lock().is_err() {
