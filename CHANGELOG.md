@@ -86,6 +86,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
   in the board's Sprint Review and Retrospective overlays wrap and scroll with the document, so both
   reasons and everything left on the board can be read in full. Any new message returns the overlay to
   the top, so it is visible however far the text was scrolled.
+- PgUp and PgDn scroll the board's Sprint Review while you type feedback, as in the forms, so a long
+  reason why the feedback was not saved can be read in a small window without the wheel or a finger.
 - The notes of a GitHub release, printed by `scripts/release-notes.sh`, link to the files
   of the repository under the tag of the version instead of relative paths, so that they
   open on the release page.
