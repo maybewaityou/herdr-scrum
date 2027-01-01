@@ -259,6 +259,19 @@ fn a_workspace_with_the_id_of_that_of_an_item_gets_no_tab() {
 }
 
 #[test]
+fn a_workspace_that_has_got_the_id_gets_no_badges() {
+    let mut herdr = Herdr::at_work("worktree");
+    let id = herdr.give_its_ids_to_another("idle");
+    let before = herdr.desk.log().len();
+
+    herdr.desk.0.ok(&["startup"]);
+
+    let log = herdr.desk.log().split_off(before);
+    assert!(log.contains("workspace list"), "{log}");
+    assert!(!log.contains(&format!("report-metadata {id}")), "{log}");
+}
+
+#[test]
 fn an_item_goes_on_after_herdr_has_restored_its_agent() {
     for mode in ["shared", "per-item", "worktree"] {
         let mut herdr = Herdr::in_review(mode);

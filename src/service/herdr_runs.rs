@@ -271,3 +271,261 @@ fn own_label(label: &str) -> &str {
         _ => label,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use std::collections::BTreeMap;
+
+    use serde_json::{Value, json};
+
+    use crate::config::TEST_HERDR_BIN;
+    use crate::domain::{Board, ItemKind, NewItem, Status};
+    use crate::store::link_in_session;
+    use crate::test_fake::write_fake;
+
+    const AGENT: &str = "scrum-demo-s-1";
+
+    fn linked_item() -> (Store, Board, Item) {
+        let mut store = Store::open_in_memory().expect("store");
+        let board = store.get_or_create_board("demo", "Demo", None);
+        let board = board.expect("board");
+        let item = NewItem {
+            kind: ItemKind::Task,
+            title: "first".to_string(),
+            description: None,
+            acceptance: None,
+            priority: 3,
+            points: None,
+            difficulty: None,
+            labels: vec![],
+            external_ref: None,
+            workspace_id: None,
+            pane_id: None,
+            tab_id: None,
+            agent_name: None,
+            due_on: None,
+            estimate_minutes: None,
+            spent_minutes: None,
+            goal_item: false,
+            machine: None,
+        };
+        let key = store.create_item(board.id, &item, None).expect("item").key;
+        let ready = store.move_item(board.id, &key, Status::Ready);
+        ready.expect("ready");
+        let item = store.start_item_link(board.id, &key, "w2", "w2:p1", Some("w2:t1"), AGENT);
+        (store, board, item.expect("start"))
+    }
+
+    /// The workspace, the tab and the pane of S-1, which were recorded an hour ago.
+    fn recorded() -> [RecordedId; 3] {
+        let (store, ..) = linked_item();
+        let socket = Herdr::new().socket();
+        let ids = store.recorded_ids(&socket.to_string_lossy()).expect("ids");
+        let mut ids: [RecordedId; 3] = ids.try_into().expect("three");
+        for id in &mut ids {
+            id.at = Some(minutes_ago(60));
+        }
+        ids
+    }
+
+    fn minutes_ago(minutes: i64) -> Timestamp {
+        Timestamp::now() - jiff::SignedDuration::from_mins(minutes)
+    }
+
+    /// A Herdr with the workspace `w2`, in which `agents` are. Its shells began just now.
+    fn now<'a>(herdr: &'a Herdr, label: &str, agents: Value) -> Now<'a> {
+        let pane = |id: &str| Pane {
+            pane_id: id.to_string(),
+            cwd: Some("/home/user/demo/src".to_string()),
+            ..Pane::default()
+        };
+        let began = ["w1:p1", "w2:p1", "w2:p2"].map(|id| (id.to_string(), Some(minutes_ago(0))));
+        Now {
+            herdr,
+            workspaces: vec![Workspace {
+                workspace_id: "w2".to_string(),
+                label: Some(label.to_string()),
+                ..Workspace::default()
+            }],
+            agents: serde_json::from_value(agents).expect("agents"),
+            panes: vec![pane("w1:p1"), pane("w2:p1"), pane("w2:p2")],
+            shells: RefCell::new(began.into()),
+        }
+    }
+
+    /// What Herdr showed in `w2` half an hour ago.
+    fn known(label: &str, name: Option<&str>, session: Option<&str>) -> HerdrRun {
+        let agent = SeenAgent {
+            name: name.map(String::from),
+            session: session.map(String::from),
+        };
+        let seen = SeenWorkspace {
+            label: Some(label.to_string()),
+            agents: BTreeMap::from([("w2:p1".to_string(), agent)]),
+        };
+        HerdrRun {
+            id: "before".to_string(),
+            seen_at: minutes_ago(30),
+            workspaces: SeenWorkspaces::from([("w2".to_string(), seen)]),
+        }
+    }
+
+    /// Whether the workspace, the tab and the pane of S-1 are still the same.
+    fn same(now: &Now<'_>, known: Option<&HerdrRun>) -> [bool; 3] {
+        recorded().map(|id| now.has(&id, known))
+    }
+
+    const ALL: [bool; 3] = [true; 3];
+    const NONE: [bool; 3] = [false; 3];
+
+    #[test]
+    fn nothing_shows_that_somebody_elses_workspace_is_that_of_the_item() {
+        let herdr = Herdr::new();
+        let other = json!([{ "name": "other", "pane_id": "w2:p1",
+                             "agent_session": { "value": "b" } }]);
+        let now = now(&herdr, "other", other);
+
+        assert_eq!(same(&now, None), NONE);
+        assert_eq!(
+            same(&now, Some(&known("mine", Some(AGENT), Some("a")))),
+            NONE
+        );
+        // Nor does what nobody has given a name to.
+        let nameless = known("mine", None, None);
+        assert_eq!(same(&now, Some(&nameless)), NONE);
+    }
+
+    #[test]
+    fn a_closed_workspace_is_not_the_same_even_if_its_agent_goes_on_elsewhere() {
+        let herdr = Herdr::new();
+        let mut now = now(
+            &herdr,
+            "mine",
+            json!([{ "name": AGENT, "pane_id": "w1:p1" }]),
+        );
+        now.workspaces[0].workspace_id = "w1".to_string();
+
+        assert_eq!(same(&now, Some(&known("mine", Some(AGENT), None))), NONE);
+    }
+
+    #[test]
+    fn the_agent_of_the_item_shows_where_it_is() {
+        let herdr = Herdr::new();
+        let at = |pane| now(&herdr, "other", json!([{ "name": AGENT, "pane_id": pane }]));
+
+        assert_eq!(same(&at("w2:p1"), None), ALL);
+        // Its workspace is the same, but its pane can be anybody's.
+        assert_eq!(same(&at("w2:p2"), None), [true, true, false]);
+        assert_eq!(same(&at("w1:p1"), None), NONE);
+    }
+
+    #[test]
+    fn an_agent_is_the_one_that_was_seen_by_its_name_or_its_session() {
+        let herdr = Herdr::new();
+        let in_pane = |name: &str, session: &str| {
+            let session = json!({ "value": session });
+            let agent = json!([{ "name": name, "pane_id": "w2:p1", "agent_session": session }]);
+            now(&herdr, "other", agent)
+        };
+        let known = known("mine", Some("helper"), Some("a"));
+
+        assert_eq!(same(&in_pane("helper", "b"), Some(&known)), ALL);
+        assert_eq!(same(&in_pane("renamed", "a"), Some(&known)), ALL);
+        assert_eq!(same(&in_pane("renamed", "b"), Some(&known)), NONE);
+    }
+
+    #[test]
+    fn a_label_shows_that_a_workspace_is_the_one_that_was_seen() {
+        let herdr = Herdr::new();
+        let now = |label| now(&herdr, label, json!([]));
+
+        assert_eq!(same(&now("mine"), Some(&known("mine", None, None))), ALL);
+        // The number is its place in the list.
+        assert_eq!(
+            same(&now("[4] mine"), Some(&known("mine", None, None))),
+            ALL
+        );
+        assert_eq!(same(&now("yours"), Some(&known("mine", None, None))), NONE);
+        // Herdr calls every workspace like this that is opened there.
+        for label in ["demo", "[4] demo", "~", "/", ""] {
+            let known = known(own_label(label), None, None);
+            assert_eq!(same(&now(label), Some(&known)), NONE, "{label}");
+        }
+    }
+
+    /// The board may have opened a workspace with this name again, for somebody else.
+    #[test]
+    fn what_the_board_calls_a_workspace_says_nothing_about_a_tab_or_a_pane() {
+        let herdr = Herdr::new();
+        for label in ["[S-1] first", "[4] [S-1] first", "Demo · scrum"] {
+            let now = now(&herdr, label, json!([]));
+            assert_eq!(same(&now, None), [true, false, false], "{label}");
+        }
+        for label in ["[S-1] of another board", "[S-11] first", "Other · scrum"] {
+            assert_eq!(same(&now(&herdr, label, json!([])), None), NONE, "{label}");
+        }
+    }
+
+    #[test]
+    fn a_shell_from_back_then_shows_that_its_workspace_goes_on() {
+        let herdr = Herdr::new();
+        let with = |pane: &str, began| {
+            let now = now(&herdr, "other", json!([]));
+            now.shells
+                .borrow_mut()
+                .insert(pane.to_string(), Some(began));
+            now
+        };
+
+        assert_eq!(same(&with("w2:p2", minutes_ago(61)), None), ALL);
+        assert_eq!(same(&with("w2:p2", minutes_ago(59)), None), NONE);
+        // That of another workspace also goes on when a new server takes over the panes.
+        assert_eq!(same(&with("w1:p1", minutes_ago(61)), None), NONE);
+        // It was there when somebody saw that the ids on record were right.
+        let known = known("mine", None, None);
+        assert_eq!(same(&with("w2:p2", minutes_ago(31)), Some(&known)), ALL);
+        assert_eq!(same(&with("w2:p2", minutes_ago(29)), Some(&known)), NONE);
+    }
+
+    #[test]
+    fn only_a_number_in_front_of_a_label_is_not_part_of_it() {
+        assert_eq!(own_label("[12] [S-1] first"), "[S-1] first");
+        for label in ["[S-1] first", "[12]", "[] first", "first [1] ", ""] {
+            assert_eq!(own_label(label), label);
+        }
+    }
+
+    /// If it was taken for a Herdr without anything, every item would lose its agent.
+    #[test]
+    fn nothing_changes_while_herdr_does_not_answer() {
+        let (mut store, board, item) = linked_item();
+        let dir = tempfile::tempdir().expect("a directory");
+        let socket = dir.path().join("herdr.sock");
+        let herdr = dir.path().join("herdr");
+        TEST_HERDR_BIN.set(herdr.to_string_lossy().into_owned());
+        let of_session = Herdr::in_session(&socket.to_string_lossy());
+        link_in_session(&store, item.id, Some(&socket.to_string_lossy()));
+        let link = |store: &Store| {
+            let item = store.get_item(board.id, "S-1").expect("look up");
+            item.expect("the item").workspace_id
+        };
+
+        // There is no socket, so there is nothing to tell its runs apart.
+        assert_eq!(recognize(&mut store, &of_session).expect("no Herdr"), None);
+
+        std::fs::write(&socket, "").expect("its socket");
+        write_fake(&herdr, "#!/bin/sh\nexit 1\n");
+        recognize(&mut store, &of_session).expect_err("it does not answer");
+        assert_eq!(link(&store).as_deref(), Some("w2"));
+
+        let empty = r#"#!/bin/sh
+echo "{\"result\":{\"$1s\":[]}}"
+"#;
+        write_fake(&herdr, empty);
+        let run = recognize(&mut store, &of_session).expect("it answers");
+        assert!(run.is_some());
+        assert_eq!(link(&store).as_deref(), Some("gone:w2"));
+    }
+}

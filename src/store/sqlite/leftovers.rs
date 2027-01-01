@@ -283,4 +283,20 @@ mod tests {
         let now = AgentPane::of_round("w1:p1".to_string(), None);
         assert!(now.is_seen_after(Timestamp::now()));
     }
+
+    /// What the agent has left running still knows its pane by the id that this had.
+    #[test]
+    fn a_pane_that_may_be_somebody_elses_is_only_looked_for_as_of_back_then() {
+        let mut store = store();
+        let board = board(&mut store);
+        let mut item = item_in_review(&mut store, board.id, "first");
+        item.pane_id = Some("gone:w9:p1".to_string());
+        let pane = store.agent_pane(&item).expect("pane").expect("its pane");
+        assert_eq!(pane.id, "w9:p1");
+
+        let of_round = |seen_at| AgentPane::of_round("gone:w9:p1".to_string(), seen_at).id;
+        assert_eq!(of_round(Some("2026-12-01T10:00:00Z")), "w9:p1");
+        // Without a time, whoever is in there now would count as the agent.
+        assert_eq!(of_round(None), "gone:w9:p1");
+    }
 }
