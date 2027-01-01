@@ -62,8 +62,11 @@ file gets a `-2`, `-3`, … suffix). The document is written before the sprint
 transaction; if it cannot be saved, the directories that had to be made for it
 are removed again if they are still empty, and the preview stays open so you can
 fix the problem and retry. If writing the board then fails, the document is
-removed again, and so are `docs/requirements` and `docs` if the plan created them. Each
-backend runs without write-capable tools (`pi`/`omp`
+removed again, and so are `docs/requirements` and `docs` if the plan created them. The document
+goes into a temporary file beside its target, which is renamed to its name, so a failed write
+leaves no partial file; a temporary file that a killed save left is deleted by the next save of
+the same document once it is ten minutes old, while other files and newer temporary files stay.
+Each backend runs without write-capable tools (`pi`/`omp`
 use `--no-tools`, Claude Code uses `--tools ""`, Codex uses
 `--sandbox read-only`); the app writes the document.
 

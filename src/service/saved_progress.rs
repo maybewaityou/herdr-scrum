@@ -294,7 +294,7 @@ fn settle(
     let reference = Destination::Saved(&item.key).reference();
     let placed = repository(&board)
         .map_err(anyhow::Error::from)
-        .and_then(|repo| place(&board, item, repo, &branch, progress));
+        .and_then(|repo| place(store, &board, item, repo, &branch, progress));
     let machine = progress.machine.clone();
     let is_on_branch = matches!(placed, Ok(Placed::OnBranch | Placed::Moved));
     let note = match placed {
@@ -335,6 +335,7 @@ enum Placed {
 }
 
 fn place(
+    store: &Store,
     board: &Board,
     item: &Item,
     repo: &Path,
@@ -365,6 +366,6 @@ fn place(
     // It contains all that the branch had, so the warning about lost commits cannot come. The other
     // one can: changes in the worktree here that had gone to that Machine make place for what has
     // become of them there. They are kept too, see `earlier_work::sent_elsewhere`.
-    move_branch(board, item, repo, commit)?;
+    move_branch(store, board, item, repo, commit)?;
     Ok(Placed::Moved)
 }

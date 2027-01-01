@@ -617,6 +617,17 @@ impl Store {
         Ok(finalizes)
     }
 
+    /// The commits at which the Base Branch was once items of a board were merged, with the ids of
+    /// the items. One that was merged again after a Rework has several.
+    pub fn merge_commits(&self, board_id: i64) -> Result<Vec<(i64, String)>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT f.item_id, f.merge_commit FROM item_finalize f JOIN item i ON i.id = f.item_id
+             WHERE i.board_id = ?1 AND f.state = 'completed' AND f.merge_commit IS NOT NULL",
+        )?;
+        let rows = stmt.query_map([board_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// Latest finalize per item for one board, keyed by item id.
     ///
     /// Scoped to the current Review visit the same way as review rounds: a

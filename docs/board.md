@@ -470,6 +470,7 @@ TUI item actions mirror the CLI:
 | `item edit --machine` / `--clear-machine` | `M` (also for all marked items; choose a machine, type the name of a new one unless there is a [hub](machines.md#assign-items), or cancel the assignment) |
 | `item take-back` | `M` on an item that is [at another machine](machines.md#take-an-item-back); asks first |
 | `hub away` / `hub back` | `Ctrl-O` in the list of `M`, on the [machine that leaves](machines.md#take-a-machine-with-you) or is back; asks first |
+| `hub machine` | `Ctrl-E` in the list of `M`, on the machine whose [alias or colour](machines.md#set-an-alias-or-a-colour) you want to change |
 | `item move` | `m` (only legal transitions are listed) |
 | `item move --to` (batch) | Space marks items, then `m` moves them together |
 | `item archive` (batch) | `A` archives all marked items |
@@ -565,11 +566,13 @@ a double click on a card, while one on the title, frame or blank part restores a
 | The list of follow-ups | selects the follow-up | nothing more |
 | An action in the Retrospective that is not a work item yet | selects the action | marks it for the Product Backlog or takes the mark away, like `Space` |
 | A field of a form | goes to it | opens its options or `$EDITOR`, or changes a switch; nothing more where you type right into the field |
-| A button of a form | goes to it | submits the form |
+| A button of a form | goes to it | submits the form, or cancels it |
+| `M Machines` in the last line of the board | opens the list of the machines, as the key does; it is there with a [hub](machines.md) or once an item is assigned to a machine | the same |
+| `[ Alias and colour ]` and `[ Close ]` below that list, or below the question about an item at another machine | [opens the form](machines.md#set-an-alias-or-a-colour) for the selected machine, or closes the list | the same |
 
 Clicks anywhere else change nothing: outside an overlay, on a question, a chart or a text. Nor
 do those on the actions of the Retrospective while it asks about a document that exists
-already. So a stray click never closes an overlay or loses what you have entered. For the
+already. So a stray click never loses what you have entered. For the
 second click of a double click you have 0.4 seconds, and it belongs to what the first one
 selected, even if that has moved away from under the pointer. In a column it may be up to three
 cells to the side and two lines up or down, also on the next card, so that two taps with a

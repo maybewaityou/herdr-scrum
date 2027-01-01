@@ -30,7 +30,9 @@ use super::moves::{
 use super::prepare::PreparationStep;
 use super::refusal::Refusal;
 use super::rework_elsewhere;
-use super::start::{StartOptions, StartOutcome, finish_steps, guard_assignment, start_rework};
+use super::start::{
+    StartOptions, StartOutcome, finish_steps, guard_assignment, start_rework, worktree_branch,
+};
 use super::steps::{Round, steps_instructions};
 use super::sync::HandBack;
 use super::worktree::{item_worktree_path, started_base_branch};
@@ -231,7 +233,9 @@ fn tell_linked_agent(
     let key = before.key.clone();
     let mode = mode_of_the_work(store, board, &before, options.workspace_mode);
     let base = board.repo_root.as_deref().and_then(|repo| {
-        started_base_branch(Path::new(repo), &before, options.base_branch.as_deref()).ok()
+        let branch = worktree_branch(board, &before);
+        let configured = options.base_branch.as_deref();
+        started_base_branch(Path::new(repo), &before, &branch, configured).ok()
     });
     let unmerged_base = rework.unmerged_base;
     let steps = finish_steps(

@@ -301,7 +301,7 @@ fn take_in(
         }
     }
     if branch_is_merged(repo, &tip, head)? {
-        match move_branch(board, item, repo, head) {
+        match move_branch(store, board, item, repo, head) {
             Ok(_) => return Ok(None),
             Err(error)
                 if matches!(

@@ -50,9 +50,10 @@ use crate::service::{
     ArchiveAction, ArchiveResult, CopyHere, EditedItem, LeftOpen, MoveOptions, PassedOn, Prompted,
     StartOptions, StartOutcome, TakenIn, Undelivered, announce, archive_items, arrived_reports,
     block_item, chosen_queue, copy_item, edit_item_interactive, focus_item, guard_new_item,
-    move_many, move_one, planner_cwd, refresh_item_badges, refresh_workspace_summary,
-    release_items, report_completion, report_steps, review_progress, rework_item, send_prompt,
-    take_in_arrived, take_in_by_hand, too_hard_by_now, unblock_item, update_item,
+    move_many, move_one, planner_cwd, ready_to_start, refresh_item_badges,
+    refresh_workspace_summary, release_items, report_completion, report_steps, review_progress,
+    rework_item, send_prompt, take_in_arrived, take_in_by_hand, too_hard_by_now, unblock_item,
+    update_item,
 };
 use crate::store::{ItemEdit, ItemFilter, NewReport, NewRework, ReorderTarget, Store};
 
@@ -435,7 +436,7 @@ impl Starts {
 fn list_items(args: ItemListArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let (store, board) = look_up_board(ctx)?;
     let mut items = if args.ready {
-        store.list_ready_items(board.id)?
+        ready_to_start(&store, &board, ctx.config, args.machine.as_deref())?
     } else {
         let filter = ItemFilter {
             status: None,
@@ -451,17 +452,6 @@ fn list_items(args: ItemListArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     }
     let starts = Starts::of(&store, &board, ctx.config)?;
     let hub = store.hub()?;
-    if args.ready {
-        // A human has already decided who works on those in the queue, or on another machine.
-        items.retain(|item| {
-            !starts.queue.contains_key(&item.id) && !starts.dispatches.contains_key(&item.id)
-        });
-        // Nobody can start those of another machine here.
-        if args.machine.is_none() {
-            let is_here = |name: &String| hub.as_ref().is_some_and(|hub| hub.is_this(name));
-            items.retain(|item| item.machine.as_ref().is_none_or(is_here));
-        }
-    }
     if let Some(machine) = &args.machine {
         items.retain(|item| item.machine.as_ref() == Some(machine));
     }

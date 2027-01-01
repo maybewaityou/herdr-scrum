@@ -86,7 +86,7 @@ Each fact has one home among the pages for users. Change it there, and link to i
 | Planning, goals, Definition of Ready, timebox, capacity, Sprint Review, Retrospective | `docs/sprints.md` |
 | `standup` and `report`, with their charts on the board | `docs/reports.md` |
 | Starting agents, workspace modes, worktree setup, task briefs, messages, status sync, Herdr sessions | `docs/working-with-agents.md` |
-| What happens from an agent's report to Done: diff, checks, review, Rework, merge, follow-ups | `docs/review-and-merge.md` |
+| What happens from an agent's report to Done: diff, checks, review, Rework, merge, push, follow-ups | `docs/review-and-merge.md` |
 | Connecting computers through the Hub, supported systems, what is known about other machines | `docs/machines.md` |
 | Reminders, desktop notifications, the background timer | `docs/facilitator-and-notifications.md` |
 | A setting | the page of its feature, and the table in `docs/configuration.md`; `[ui]` and `[keys]` are explained there |
