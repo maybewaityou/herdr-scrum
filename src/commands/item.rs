@@ -506,9 +506,11 @@ fn list_items(args: ItemListArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     if args.overdue {
         let today = ZonedDateTime::now().strftime("%Y-%m-%d").to_string();
         items.retain(|item| {
-            item.due_on
-                .as_deref()
-                .is_some_and(|due| due < today.as_str())
+            !matches!(item.status, Status::Done | Status::Cancelled)
+                && item
+                    .due_on
+                    .as_deref()
+                    .is_some_and(|due| due < today.as_str())
         });
     }
     if args.not_ready {

@@ -35,6 +35,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `item list --overdue` no longer lists Done or Cancelled items, as the documentation says
+  and as the board already behaved.
 - `sprint start` and a new sprint from `plan` now refuse an empty or already used sprint
   name, as `sprint schedule` and `sprint edit` already did. Starting a second sprint with
   the same name after closing one, or with the default name on the same day, no longer

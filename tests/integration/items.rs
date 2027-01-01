@@ -1088,3 +1088,30 @@ fn a_description_and_acceptance_criteria_can_start_with_a_dash() {
     assert_eq!(edited["description"], "--why");
     assert_eq!(edited["acceptance"], "-- faster");
 }
+
+#[test]
+fn overdue_hides_done_and_cancelled_items() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    let run = |args: &[&str]| scrum_json(&state, &config, &project, args);
+
+    for title in ["open", "finished", "dropped"] {
+        run(&["item", "new", title, "--due", "2020-01-01", "--json"]);
+    }
+    for status in ["ready", "in-progress", "review", "done"] {
+        run(&["item", "move", "S-2", status, "--json"]);
+    }
+    run(&["item", "move", "S-3", "cancelled", "--json"]);
+
+    let overdue = run(&["item", "list", "--overdue", "--json"]);
+    let keys: Vec<&str> = overdue
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|item| item["key"].as_str().expect("key"))
+        .collect();
+    assert_eq!(keys, ["S-1"], "{overdue}");
+}
