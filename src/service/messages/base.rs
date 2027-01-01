@@ -5,8 +5,10 @@
 //! It does not matter how the commits got there, so nobody has to say that there are some:
 //! each step compares where the branch is with what was sent last.
 
+use std::fs;
 use std::time::Duration;
 
+use anyhow::Context;
 use jiff::{SignedDuration, Timestamp};
 use serde::Deserialize;
 use serde_json::json;
@@ -15,7 +17,7 @@ use super::{Exchange, LIMIT};
 use crate::domain::{
     Incoming, MESSAGE_FORMAT, NewMessage, Outcome, ReceivedBase, SentBase, SharedBoard,
 };
-use crate::hub::{ListedBoard, Withdrawn};
+use crate::hub::{LARGEST_FILE, ListedBoard, Withdrawn};
 use crate::service::base_branches::{BaseBranch, base_branch};
 use crate::service::bundle::{Packed, pack};
 use crate::store::{Handling, Store, StoreError};
@@ -125,7 +127,7 @@ fn send_base_branch(
 
     let mut has_written = false;
     // Most of them lack the same.
-    let mut packed: Option<(Vec<String>, Packed)> = None;
+    let mut packed: Option<(Vec<String>, Result<Packed, u64>)> = None;
     for (machine, commits, sent) in due {
         if let Some(sent) = sent
             && !replaces(store, exchange, &sent, &base, &commits)?
@@ -136,7 +138,10 @@ fn send_base_branch(
             Some((theirs, bundle)) if theirs == commits => bundle,
             _ => pack_for(exchange, &base, &commits)?,
         };
-        let Packed { commit, sha256 } = &bundle;
+        let (commit, file) = match &bundle {
+            Ok(packed) => (packed.commit.clone(), packed.sha256.clone()),
+            Err(_) => (base.commit.clone(), None),
+        };
         let message = NewMessage {
             board: &board.hub_id,
             to: &machine,
@@ -144,15 +149,54 @@ fn send_base_branch(
             payload: json!({
                 "format": MESSAGE_FORMAT,
                 "branch": base.branch,
-                "commit": commit,
+                "commit": commit.clone(),
             }),
-            file: sha256.as_deref(),
+            file: file.as_deref(),
         };
-        store.send_base(&message, &base.branch, commit, &commits)?;
-        has_written = true;
-        packed = Some((commits, bundle));
+        let id = store.send_base(&message, &base.branch, &commit, &commits)?;
+        match bundle {
+            Ok(bundle) => {
+                has_written = true;
+                packed = Some((commits, Ok(bundle)));
+            }
+            Err(size) => {
+                let name = store
+                    .machine_name(&machine)?
+                    .unwrap_or_else(|| machine.clone());
+                let text = not_sent_text(&base.branch, &name, size);
+                store.message_is_refused(&id, text.clone())?;
+                exchange.tell(&text);
+                packed = Some((commits, Err(size)));
+            }
+        }
     }
     Ok(has_written)
+}
+
+/// Why a Bundle was not sent, and what the human can do on that Machine.
+fn not_sent_text(branch: &str, machine: &str, size: u64) -> String {
+    const MB: u64 = 1024 * 1024;
+    let limit = largest_bundle();
+    format!(
+        "the message `base` to {machine} was not sent: the commits of {branch} that {machine} \
+         lacks are {} MB, and the hub takes {} MB at most; fetch them on {machine} with Git and \
+         run `herdr-scrum boards join` there again",
+        size.div_ceil(MB),
+        limit.div_ceil(MB)
+    )
+}
+
+/// The largest Bundle that the Hub takes. Tests of a debug build can make it smaller with
+/// `HERDR_SCRUM_TEST_BASE_BUNDLE_BYTES`.
+fn largest_bundle() -> u64 {
+    #[cfg(debug_assertions)]
+    if let Ok(bytes) = std::env::var("HERDR_SCRUM_TEST_BASE_BUNDLE_BYTES")
+        && let Ok(bytes) = bytes.parse::<u64>()
+        && bytes > 0
+    {
+        return bytes;
+    }
+    LARGEST_FILE as u64
 }
 
 fn is_about(sent: &SentBase, base: &BaseBranch) -> bool {
@@ -200,10 +244,18 @@ fn pack_for(
     exchange: &Exchange<'_>,
     base: &BaseBranch,
     commits: &[String],
-) -> anyhow::Result<Packed> {
-    let (commit, sha256) = exchange.files.keep(|to| {
+) -> anyhow::Result<Result<Packed, u64>> {
+    let limit = largest_bundle();
+    let (result, _) = exchange.files.keep(|to| {
         let packed = pack(&base.repo, &base.branch, commits, to)?;
-        Ok((packed.commit, packed.sha256))
+        let sha256 = packed.sha256.clone();
+        if sha256.is_some() {
+            let size = fs::metadata(to).context("look at the bundle")?.len();
+            if size > limit {
+                return Ok((Err(size), None));
+            }
+        }
+        Ok((Ok(packed), sha256))
     })?;
-    Ok(Packed { commit, sha256 })
+    Ok(result)
 }

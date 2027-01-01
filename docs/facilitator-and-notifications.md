@@ -88,7 +88,7 @@ for you](board.md#your-turn) in any case. Two settings decide what you are told:
 | A Finalizer [stopped without a result](review-and-merge.md#when-a-finalizer-stops-without-a-result) | `[notifications] enabled` |
 | An item from the [start queue](working-with-agents.md#items-that-start-by-themselves) could not be started | `[notifications] enabled` |
 | An item could not be started [on another machine](machines.md#start-an-item-on-another-machine) | `[notifications] enabled` |
-| The [hub](machines.md#when-something-is-wrong) does not accept this computer any more, or one of the two is too old | `[notifications] enabled` |
+| The [hub](machines.md#when-something-is-wrong) does not accept this computer any more, refuses it for good, is not a hub for herdr-scrum, or one of the two is too old | `[notifications] enabled` |
 | A [message](machines.md#messages-between-machines) between your machines was changed on its way, refused by the hub, or has lost its file | `[notifications] enabled` |
 | What [another machine has finished](machines.md#what-another-machine-has-finished) has to wait, or cannot be used | `[notifications] enabled` |
 | The items of a machine that is [away](machines.md#take-a-machine-with-you), or [offline for too long](machines.md#when-a-machine-is-offline-for-too-long), were handed over to others | `[notifications] enabled` |
@@ -184,6 +184,9 @@ when it does not run.
 
 - When the connection breaks, or nothing has come for a minute, it connects again by itself.
   Between two attempts it waits for a second at first, and for up to a minute later on.
+- An answer that will not get better is not tried again: another 4xx than a temporary one, or
+  what answers there is not a hub for herdr-scrum. It stops asking and says why and what to do in
+  `hub status`; after `hub connect`, `hub status` or an update has helped, it goes on.
 - After an update it ends within seconds, and launchd or systemd starts the new version.
 - `watch status` shows whether it runs and where its log is, and [`hub
   status`](machines.md#see-your-machines) whether it is connected and what went wrong last.

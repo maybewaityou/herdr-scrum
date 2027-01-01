@@ -642,6 +642,11 @@ pub(super) mod tests {
         let token = hub.first_token("mac");
         hub.fail_once(Fault::Message(format!("no \x1b[31m{token}")));
         let error = client(&hub, &token, LIMIT).check_in().expect_err("refused");
-        assert_eq!(error.to_string(), "the hub refused: no [31m… (BAD_REQUEST)");
+        assert_eq!(
+            error.to_string(),
+            "the hub refused: no [31m… (BAD_REQUEST); check the address in the connection code, \
+             and whether the hub is up to date; if this computer is no longer accepted, get a new \
+             connection code and run `herdr-scrum hub connect CODE`"
+        );
     }
 }
