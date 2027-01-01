@@ -305,6 +305,7 @@ herdr-scrum --board demo item finalize test S-1 --token ... -- cargo test
 - 校验正在运行或者[在排队](#校验队列check-queue)的工作项不能接受,除非在 CLI 中加 `--force`。标签页在校验结束前被关掉时,卡片显示「校验被中断」。
 - 你自己用 `item review start` 请的审核者驳回后,由你决定下一步;它停下时也一样,即使是因为额度用完。
 - 同时开启 `auto_done` 时,审核通过的工作项也不用等你,见[自动接受](#自动接受automatic-acceptance)。
+- `doctor` 会列出开着自动审核、却没有可运行的完成定义校验的看板。已归档的看板和从其他机器加入的看板不算。
 
 <a id="item-check"></a>`item check S-1` 在你自己的终端里运行校验,`auto` 没开也能用,有校验失败时以错误退出。工作项要处于 In Progress 或 Review:
 

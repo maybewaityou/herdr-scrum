@@ -18,6 +18,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - An item that was started on a branch is no longer Done without a check while the directory of its
   repository is not there, for example because a disk is not mounted. It stays in Review, and the
   refusal names the directory. `item move ... done --force` still skips both.
+- `doctor` no longer says `no DoD checks to run before the Reviewer` based only on the global
+  `[dod]`. It looks at the boards here that have Automatic Review on, names the ones with no
+  checks, and leaves out archived boards and boards joined from another machine.
 
 ## [0.4.0] - 2027-01-01
 
