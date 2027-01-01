@@ -272,6 +272,7 @@ fn tell_linked_agent(
         &report_steps,
         &steps,
         &options.language,
+        options.agent_test_max_mins,
     );
     let herdr = Herdr::new();
     if let Err(error) = herdr.agent_prompt(&agent, &message) {
@@ -296,7 +297,7 @@ fn tell_linked_agent(
             )
         })?;
     let mut outcome = MoveOutcome::default();
-    outcome.warn(hand_back.finish(store, slice::from_mut(&mut after)));
+    outcome.warn(hand_back.finish(store, slice::from_mut(&mut after), config));
     settle_move(
         store,
         board,
@@ -509,6 +510,7 @@ fn message(
     report_steps: &str,
     finish: &FinishSteps,
     language: &AgentLanguage,
+    agent_test_max_mins: u64,
 ) -> String {
     let Item { key, title, .. } = item;
     let reason = rework.reason;
@@ -533,7 +535,7 @@ fn message(
     let run_tests = finish.run_tests(language);
     let finish_steps = finish.steps.concat();
     let scrum = own_command();
-    let report = report_instructions(&scrum, board_slug, key, language);
+    let report = report_instructions(&scrum, board_slug, key, language, agent_test_max_mins);
     let mut message = if language.is_chinese() {
         format!(
             "Scrum 工作项 {key}（{title}）{outcome}，已退回返工（Rework）。\n\n\
@@ -1003,7 +1005,15 @@ mod tests {
             let again = steps_instructions(&board, &item, Round::Again, &options);
             let text = |mode| {
                 let steps = steps(mode, &language);
-                message(&item, "demo", rework, &again, &steps, &language)
+                message(
+                    &item,
+                    "demo",
+                    rework,
+                    &again,
+                    &steps,
+                    &language,
+                    crate::config::DEFAULT_AGENT_TEST_MAX_MINS,
+                )
             };
 
             let worktree = text(WorkspaceMode::Worktree);
@@ -1077,7 +1087,15 @@ mod tests {
                     kind: None,
                     agent_kind: None,
                 };
-                let told = message(&item, "demo", rework, "", &finish, &language);
+                let told = message(
+                    &item,
+                    "demo",
+                    rework,
+                    "",
+                    &finish,
+                    &language,
+                    crate::config::DEFAULT_AGENT_TEST_MAX_MINS,
+                );
                 let is_checked = mode == WorkspaceMode::Worktree && !dod.is_empty();
                 assert_said_once(&told, is_checked);
                 let merges = is_checked || unmerged_base.is_some();
@@ -1134,7 +1152,15 @@ mod tests {
             ),
         ] {
             let steps = steps(WorkspaceMode::Worktree, &language);
-            let told = message(&item, "demo", rework, "", &steps, &language);
+            let told = message(
+                &item,
+                "demo",
+                rework,
+                "",
+                &steps,
+                &language,
+                crate::config::DEFAULT_AGENT_TEST_MAX_MINS,
+            );
             let brief = brief_section(slice::from_ref(&recorded), Some("main"), false, &language);
             for text in [&told, &brief] {
                 let merge = text.find("`git merge main`").expect("the first step");

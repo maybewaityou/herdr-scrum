@@ -345,3 +345,29 @@ fn the_brief_says_how_to_run_tests() {
         assert!(!brief.contains("item finalize test"), "{brief}");
     }
 }
+
+/// A reviewer's test counts as long as `[agent_tests] max_mins` says, shorter or longer than an
+/// hour.
+#[test]
+fn the_board_waits_for_a_reviewer_test_as_long_as_the_setting_says() {
+    for (max_mins, until_running, until_stopped) in [(120, 90, 120), (5, 4, 5)] {
+        let reviewing = Reviewing::new(&format!("[agent_tests]\nmax_mins = {max_mins}\n"));
+        let mut test = reviewing.slow_test();
+        reviewing.reviewer_is("idle");
+        reviewing.assert_goes_on();
+        reviewing
+            .board
+            .age("finalizer_test", "started_at", until_running * 60);
+        reviewing.reviewer_is("idle");
+        reviewing.assert_goes_on();
+        reviewing.board.age(
+            "finalizer_test",
+            "started_at",
+            (until_stopped - until_running) * 60,
+        );
+        reviewing.reviewer_is("idle");
+        reviewing.assert_stopped();
+        reviewing.let_it_end();
+        test.wait().expect("wait");
+    }
+}

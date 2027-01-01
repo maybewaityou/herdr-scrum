@@ -86,6 +86,7 @@ fn event(note: &str) -> ItemEvent {
         to_status: Some(Status::Blocked),
         note: some(note),
         edit: None,
+        extra_changes: None,
         rework: None,
     }
 }

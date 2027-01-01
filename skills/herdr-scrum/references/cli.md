@@ -1742,6 +1742,18 @@ needs the human:
 - `item move <key> done`, `item rework` and `item review start`, which fail while the
   agent is at work, cancel the round and go on. `finish` and `fail` fail from then on.
 
+<a id="extra-changes"></a>A merge commit that is newer than the acceptance can change files that had no
+conflict. `finish` merges it all the same and says which files these are:
+
+- It prints a line for each such commit, and its history gets an `extra_changes` event with the same
+  text: `merge commit 1a2b3c4 also changes files that had no conflict: a.rs, b.rs; see` and a Git
+  command that shows them. `item finalize show` prints that line too.
+- `extra_changes` in `item finalize finish --json`, `item finalize show --json` and `item show --json`
+  is a list, empty if there are none: `[{"commit", "files", "more", "command"}]`. `files` has at most
+  eight of them, and `more` is the number of the others. The event in `events` has the same object.
+- It needs nobody: no notification, and not the human's turn. If Git is older than 2.38, nothing is
+  looked for and `doctor` says so. If Git fails or takes longer than 5 seconds, `warnings` says so.
+
 <a id="finalizer-tests"></a>A finalizer that has ended its turn until its tests are through has
 not stopped, if it runs them with `item finalize test <key> --token T -- COMMAND...`:
 
@@ -1754,7 +1766,8 @@ not stopped, if it runs them with `item finalize test <key> --token T -- COMMAND
   the merge queue does not start. The finalizer has a minute to go on after the last test has
   ended or its process was killed. A running `item check` of the item counts too.
 - A finalizer that is waiting for approval or is gone needs the human at once, whatever runs. A
-  test counts for an hour at most, and what it leaves running does not count.
+  test counts for `[agent_tests] max_mins` at most (60 minutes by default, 1 to 1440), and what it
+  leaves running does not count.
 
 #### Merge queue
 
@@ -1882,7 +1895,9 @@ item waits for in the background:
 
 - While it runs, an agent that has ended its turn has not stopped: the item stays In Progress, is
   not the human's turn, and `agent_status` in `standup --json` is `working`. That lasts until a
-  minute after the command has ended or its process was killed, and for an hour at most.
+  minute after the command has ended or its process was killed, and for `[agent_tests] max_mins`
+  at most (60 minutes by default, 1 to 1440). The same setting counts on the machine that runs
+  the command, and for the tests of a reviewer and a finalizer.
 - It prints nothing of its own, and the input, the output and the exit code are those of the
   command. After `--`, settings such as `NAME=value` can come before the command; write other
   shell syntax as `-- sh -c '...'`.
@@ -2161,6 +2176,9 @@ assign = false            # this machine gets no new items
 dir = "/path/to/backups"
 interval_hours = 24
 keep = 7
+
+[agent_tests]
+max_mins = 60             # how long a test counts, in minutes (1 to 1440)
 
 [notifications]
 enabled = true            # when an item needs the human

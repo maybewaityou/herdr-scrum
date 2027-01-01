@@ -323,6 +323,7 @@ pub(super) fn event_label(event: &ItemEvent) -> &str {
         EventKind::FinalizeAborted => "收尾中止",
         EventKind::FinalizeFailed => "收尾失败",
         EventKind::Finalized => "收尾完成",
+        EventKind::ExtraChanges => "合并额外改动",
         EventKind::Pushed => "推送",
         EventKind::DodChecked => "完成定义校验",
         EventKind::DodCheckInterrupted => "校验被中断",
@@ -927,6 +928,7 @@ translations! {
         "finalize failed" => "收尾失败",
         "finalize cancelled" => "收尾已取消",
         "Finalizer" => "收尾 Agent",
+        "Extra Changes" => "额外改动",
         "sprint review + feedback / retrospective + your notes" => {
             "冲刺评审与反馈 / 回顾与你的笔记"
         }
@@ -1119,6 +1121,7 @@ translations! {
         "{} goes on from your text in {}" => "按 {} 从你写的内容继续：{}",
         "auto review" => "自动审核",
         "finalize" => "收尾",
+        "extra files" => "额外改动",
         "start" => "启动",
         "Start Queue" => "启动队列",
         "arrived from {}, on its way into Review" => "已从 {} 送到，正在进入评审",
@@ -1179,6 +1182,13 @@ translations! {
         "agent exited without a Completion Report" => "Agent 没有报告完工就退出了",
         "changed: {}" => "修改了：{}",
         "changed by an agent: {}" => "由 Agent 修改：{}",
+        "merge commit {} also changes files that had no conflict: {}; see `{}`" => {
+            "合并提交 {} 还改了没有冲突的文件：{}；查看：`{}`"
+        }
+        "merge commit {} also changes files that had no conflict: {} and {} more; see `{}`" => {
+            "合并提交 {} 还改了没有冲突的文件：{}，另有 {} 个；查看：`{}`"
+        }
+        "{} · {} and {} more" => "{} · {}，另有 {} 个",
         "{} pushed it to {} at {}" => "由 {} 推送到 {}，提交 {}",
         "an agent of {} pushed it to {} at {}" => "由 {} 的 Agent 推送到 {}，提交 {}",
         ", " => "、",
@@ -2796,6 +2806,12 @@ translations! {
          merge into: {}" => {
             "基础分支 {} 不是本地分支（它可能是远程跟踪分支或标签），无法把工作合并进去；\
              请把 [worktree] base_branch 设为要合并进的本地分支：{}"
+        }
+        "base branch {} is not a local branch (it may be a remote-tracking branch or a tag), \
+         so another machine cannot follow it; set [worktree] base_branch to the local branch \
+         to follow: {}" => {
+            "基础分支 {} 不是本地分支（它可能是远程跟踪分支或标签），另一台机器无法跟随它；\
+             请把 [worktree] base_branch 设为要跟随的本地分支：{}"
         }
         "{} was started from {}, which no longer exists; restore that branch, \
          or remove the item's worktree and its branch {} to start over" => {

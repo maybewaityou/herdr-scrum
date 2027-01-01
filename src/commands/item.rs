@@ -29,9 +29,9 @@ use crate::config::Config;
 use crate::domain::dispatch::Dispatch;
 use crate::domain::facilitator::format_lasted;
 use crate::domain::{
-    Acceptance, AcceptancePart, AgentWait, Board, Completion, CurrentRework, Difficulty, Item,
-    ItemEvent, ItemFinalize, ItemKind, Message, NewItem, Presence, QueuedStart, ReviewState,
-    ReworkBy, ReworkKind, ShownItem, Status, Steps, automatic_acceptance, hanging,
+    Acceptance, AcceptancePart, AgentWait, Board, Completion, CurrentRework, Difficulty,
+    ExtraChanges, Item, ItemEvent, ItemFinalize, ItemKind, Message, NewItem, Presence, QueuedStart,
+    ReviewState, ReworkBy, ReworkKind, ShownItem, Status, Steps, automatic_acceptance, hanging,
     reworks_since_acceptance, short_commit,
 };
 use crate::herdr::{Herdr, PluginContext, own_pane_id};
@@ -645,6 +645,7 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             })),
             "automatic_acceptance": automatic_acceptance(&events),
             "finalize": finalize,
+            "extra_changes": ExtraChanges::in_history(&events),
             "queued_start": queued_start,
             "dispatch": dispatch,
             "saved_progress": elsewhere.saved,

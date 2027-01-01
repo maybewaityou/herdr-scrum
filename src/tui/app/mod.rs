@@ -872,7 +872,7 @@ impl App {
         }
 
         // Not before: what is done above can bring an item another agent.
-        match agent_statuses(&self.store, &self.board, agents) {
+        match agent_statuses(&self.store, &self.board, agents, &self.config) {
             Ok(statuses) => self.view.agent_status = statuses,
             Err(error) => problems.push(status_text!("agents: {}", error)),
         }

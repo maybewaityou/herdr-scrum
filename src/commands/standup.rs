@@ -32,7 +32,7 @@ pub fn run(args: StandupArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let events = store.events_for_board(board.id)?;
     // Without Herdr, the report has no states of agents.
     let agents = Herdr::new().agents().map(|list| list.agents);
-    let agent_status = agent_statuses(&store, &board, &agents.unwrap_or_default())?;
+    let agent_status = agent_statuses(&store, &board, &agents.unwrap_or_default(), ctx.config)?;
     let machines = machines_elsewhere(&store, board.id)?;
 
     let mut report = build_standup_report(&items, &events, &agent_status, &machines, now, cutoff);

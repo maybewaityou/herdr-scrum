@@ -824,6 +824,13 @@ fn refused(view: &BoardView, refusal: &Refusal, cause: &str, keymap: &Keymap) ->
             base,
             repo
         ),
+        Refusal::BaseBranchNotLocalToFollow { base, repo } => status_text!(
+            "base branch {} is not a local branch (it may be a remote-tracking branch or a tag), \
+             so another machine cannot follow it; set [worktree] base_branch to the local branch \
+             to follow: {}",
+            base,
+            repo
+        ),
         Refusal::OwnBaseBranch { key, branch, repo } => status_text!(
             "the base branch of {} is not known: {} is its own branch, and the main checkout is \
              on that; switch the main checkout to the base branch, or set `[worktree] \
@@ -1278,6 +1285,17 @@ mod tests {
                  local branch to merge into: /demo",
                 "基础分支 origin/main 不是本地分支（它可能是远程跟踪分支或标签），无法把工作合并进去；\
                  请把 [worktree] base_branch 设为要合并进的本地分支：/demo",
+            ),
+            (
+                Refusal::BaseBranchNotLocalToFollow {
+                    base: "origin/main".to_string(),
+                    repo: repo(),
+                },
+                "base branch origin/main is not a local branch (it may be a remote-tracking branch \
+                 or a tag), so another machine cannot follow it; set [worktree] base_branch to \
+                 the local branch to follow: /demo",
+                "基础分支 origin/main 不是本地分支（它可能是远程跟踪分支或标签），\
+                 另一台机器无法跟随它；请把 [worktree] base_branch 设为要跟随的本地分支：/demo",
             ),
             (
                 Refusal::BaseBranchGone {

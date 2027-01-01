@@ -26,6 +26,7 @@ mod dispatch;
 pub mod dod;
 mod earlier_work;
 pub mod edit;
+mod extra_changes;
 pub mod facilitator;
 mod file_lock;
 pub mod finalize;
