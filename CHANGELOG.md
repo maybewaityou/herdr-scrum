@@ -64,21 +64,6 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - `boards leave` no longer says that the hub did not answer in time when stopping the agents took
   longer than one request to the hub. After that the hub gets its own time again, and the board
   is left once it answers.
-### Added
-
-- You can choose the colour of a machine on the board with `color` in `[machines.NAME]`, such as
-  `color = "violet"`: one of the six names `cyan`, `sky`, `blue`, `violet`, `lavender` and `pink`,
-  which suit every theme, or `#rrggbb`, which the dark and the light theme show as it is and `mono`
-  ignores. A wrong one is refused with the name of the machine and what it can be. Machines without
-  a `color` keep the one they had, also when others get one. It counts on cards, in the details, in
-  the list of `M` and in the preview of a sprint plan, from the next refresh of an open board on.
-- The colours need to be set only on the main machine, like the aliases: its copies of a board have
-  them, and a joined board goes by these and not by its own `config.toml`. The database moves to
-  schema v74, so update the plugin on all machines: an older version cannot open the new copies.
-  Set a `color` only after the update, because an older version cannot read a configuration with it.
-
-### Fixed
-
 - A pane of another Herdr session with the id of the agent of a dispatched item counted as that
   agent there: `item check`, `item block`, `item unblock`, `item steps` and `item move KEY review`
   changed the item, although every session numbers its panes from `w1:p1`. The pane now counts only
