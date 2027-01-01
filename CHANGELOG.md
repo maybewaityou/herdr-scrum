@@ -6,29 +6,6 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-### Fixed
-
-- On a board in `shared` or `per-item` mode, if the main checkout was already on the branch of
-  an item that was started again, the changes kept at `refs/scrum/saved/` stayed there and the
-  brief said nothing about the work done so far. The main checkout now counts as the checkout of
-  that branch: kept changes are restored into it, and the brief names the commits and changes
-  there, without making a worktree of its own.
-- A lock file that a killed process left unlocked could be taken for one of a process that was
-  killed at the very moment the next process took it over, and a look for killed processes could
-  keep the next one from taking it. Looks and takeovers of these files now go through one guard
-  file, one after the other.
-- A board stopped with `SIGSTOP` did not take its terminal back in raw mode and did not draw
-  again after `SIGCONT`, so after its shell had taken the terminal it stayed in the shell's modes.
-  On a `SIGCONT` without a `SIGTSTP` waiting it now does as after a `SIGTSTP`.
-- A board started from a background shell or with `nohup` has `INT`, `HUP`, `TERM` and `QUIT`
-  ignored, and everything that it started inherited this: telling a child to end could not stop
-  it. Every process that the board starts now gets the default handlers back, as before only when
-  the board itself ignores one of these signals.
-- When the quota of the configured Reviewer ran out during an Automatic Review and was renewed
-  before the board looked, for example after the computer slept for hours, the review stopped
-  without a verdict and waited for the human. The configured Reviewer now reviews the same commit
-  once more; if it gives no verdict again, the human decides. The database moves to schema v72.
-
 ## [0.4.0] - 2027-01-01
 
 What is new since 0.3.0, in short:
@@ -61,7 +38,7 @@ What is new since 0.3.0, in short:
   hold them. The planner can draft the Retrospective for you, and you choose which actions to keep.
 - **The whole board in Chinese, and in light terminals.** `[ui] locale = "zh"` now covers all fixed
   text and the board's own messages, and the default theme follows the background of the terminal.
-- **When you update: the database changes.** The first command moves it from schema v20 to v71 and
+- **When you update: the database changes.** The first command moves it from schema v20 to v72 and
   backs it up before. [Updating and going
   back](https://github.com/maybewaityou/herdr-scrum/blob/main/docs/updating.md) says how to return to
   0.3.0 with that backup.
@@ -1144,6 +1121,26 @@ What is new since 0.3.0, in short:
 
 ### Fixed
 
+- On a board in `shared` or `per-item` mode, if the main checkout was already on the branch of
+  an item that was started again, the changes kept at `refs/scrum/saved/` stayed there and the
+  brief said nothing about the work done so far. The main checkout now counts as the checkout of
+  that branch: kept changes are restored into it, and the brief names the commits and changes
+  there, without making a worktree of its own.
+- A lock file that a killed process left unlocked could be taken for one of a process that was
+  killed at the very moment the next process took it over, and a look for killed processes could
+  keep the next one from taking it. Looks and takeovers of these files now go through one guard
+  file, one after the other.
+- A board stopped with `SIGSTOP` did not take its terminal back in raw mode and did not draw
+  again after `SIGCONT`, so after its shell had taken the terminal it stayed in the shell's modes.
+  On a `SIGCONT` without a `SIGTSTP` waiting it now does as after a `SIGTSTP`.
+- A board started from a background shell or with `nohup` has `INT`, `HUP`, `TERM` and `QUIT`
+  ignored, and everything that it started inherited this: telling a child to end could not stop
+  it. Every process that the board starts now gets the default handlers back, as before only when
+  the board itself ignores one of these signals.
+- When the quota of the configured Reviewer ran out during an Automatic Review and was renewed
+  before the board looked, for example after the computer slept for hours, the review stopped
+  without a verdict and waited for the human. The configured Reviewer now reviews the same commit
+  once more; if it gives no verdict again, the human decides. The database moves to schema v72.
 - Saving an item in `item edit` or the board's editor keeps a description or acceptance criteria
   that has a line `# Description` or `# Acceptance` in any capitalisation. Until now that line was
   lost and the text after it moved to the other field. In the template such a line, and a line
