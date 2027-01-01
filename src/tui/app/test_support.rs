@@ -17,7 +17,7 @@ use crate::domain::{Item, ItemEvent, ItemKind, NewItem, Status};
 use crate::herdr::Herdr;
 use crate::service::{EditedText, StartOutcome};
 use crate::store::{ItemFilter, SprintFilter, Store};
-use crate::test_script::write_script;
+use crate::test_fake::write_fake;
 use crate::tui::input::Came;
 use crate::tui::ui;
 
@@ -103,7 +103,7 @@ pub(super) fn herdr_listing(dir: &Path, pane: &str, status: &str) -> Herdr {
 /// on.
 pub(super) fn herdr_running(dir: &Path, script: &str) -> Herdr {
     let path = dir.join("herdr");
-    write_script(&path, format!("#!/bin/sh\n{script}\n"));
+    write_fake(&path, format!("#!/bin/sh\n{script}\n"));
     TEST_HERDR_BIN.set(path.to_string_lossy().into_owned());
     Herdr::new()
 }

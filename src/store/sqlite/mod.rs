@@ -62,6 +62,7 @@ mod sprint_close;
 mod sprint_plan;
 mod sprints;
 mod start_queue;
+mod started_here;
 mod steps;
 mod take_back;
 mod told_agents;
@@ -239,11 +240,16 @@ impl Store {
         Ok(path)
     }
 
-    fn from_conn(conn: Connection, path: Option<PathBuf>) -> Result<Self, StoreError> {
+    fn from_conn(
+        #[cfg_attr(not(test), expect(unused_mut))] mut conn: Connection,
+        path: Option<PathBuf>,
+    ) -> Result<Self, StoreError> {
         conn.busy_timeout(BUSY_TIMEOUT)?;
         conn.execute_batch("PRAGMA foreign_keys = ON;")?;
         // WAL is a best effort: in-memory databases do not support it.
         let _ = conn.execute_batch("PRAGMA journal_mode = WAL;");
+        #[cfg(test)]
+        test_support::fill_if_new(&mut conn)?;
         migrations::migrate(&conn)?;
         Ok(Self {
             conn,
@@ -779,6 +785,7 @@ mod tests {
             std::thread::scope(|scope| {
                 for _ in 0..8 {
                     scope.spawn(|| {
+                        migrate_every_step();
                         ready.wait();
                         let store = Store::open(&path).expect("open");
                         let version: i64 = store

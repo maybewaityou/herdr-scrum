@@ -133,11 +133,36 @@ knows, in the CLI, on the board and in a plan.
   to a minute late](#see-your-machines).
 - An item that is assigned to this computer can be started here, as if it were not assigned.
   One that is assigned to another machine [starts there](#start-an-item-on-another-machine).
+- An item that is not assigned gets the name of the main machine of a [shared
+  board](#share-a-board) [once the work on it begins there](#items-without-a-machine).
 - Items that were assigned to another name before keep it. They are marked `not registered`
   on the card, in the details, in `item show` and in `item list`. So are the items of a
   machine that you revoke.
 - An agent can [split what you want into items](working-with-agents.md#have-an-agent-split-the-work)
   and propose a machine for each. You confirm all of it once.
+
+### Items without a machine
+
+You need not assign an item to see who does it. On a [shared board](#share-a-board), an item
+without a machine gets the name of the main machine as soon as it goes to In Progress there,
+whether you start it, queue it, move it by hand or open it again. All computers that show the
+board then say `▣ next-m6`, also in Review and Done, and the history says `started on next-m6`. An
+item whose agent could not be started stays without a machine.
+
+- **The name stays.** If the item is Ready again, it also starts on the main machine again. `item
+  edit KEY --clear-machine` cancels that, and so does queueing it with
+  [`--anywhere`](#let-the-queue-choose-the-machine).
+- **Nobody has assigned it, though.** On [another board](commands.md#move-an-item-to-another-board)
+  the item is without a machine again. So is an unfinished one after you disconnect the main
+  machine from the hub, or restore a [backup](commands.md#backup-and-restore) on a computer with
+  another name: you can go on with it there as before.
+- **You can still assign it** to that same machine, with `M` or `item edit KEY --machine next-m6`.
+  From then on it is an assigned item like any other and keeps the machine in all these cases, and
+  the history says `assigned to next-m6`. Starting it again, or editing something else, does not
+  assign it.
+- On a board that is not shared, or without a hub, no name is put down: there is only one computer.
+  Items that were started before this version have none either, until they go to In Progress once
+  more.
 
 ### Which machines get new items
 
@@ -689,7 +714,8 @@ least one machine or `assign = false` for this computer. If this computer only h
 [`max_difficulty`](#which-machines-get-new-items), the queue chooses for the items that are harder,
 and the others start here. All of that counts for `s` on the board as well. `--anywhere` asks for
 it without such a setting, and cancels the assignment of items that have one. Otherwise, and always
-without `--queue`, items without a machine start on this computer.
+without `--queue`, items without a machine start on this computer, and [get its
+name](#items-without-a-machine) with that.
 
 - **Which one.** Once everything the item depends on is Done, it goes to a machine that has joined
   the board, is online, has room, is not [away](#take-a-machine-with-you), is not excluded with
@@ -708,8 +734,9 @@ without `--queue`, items without a machine start on this computer.
   `chosen by the queue, now next-m6`, and what the item waits for, such as `waits until a machine
   is online`. That can change until the item starts.
 - **Once it is chosen**, the item is assigned to that machine and stays with it, and its history
-  says `the start queue chose next-m6`. If it is this computer, the item starts here as always
-  and stays without an assignment.
+  says `the start queue chose next-m6`. If it is this computer, the item [gets its
+  name](#items-without-a-machine) once its agent has started, and the history does not add that it
+  started there. If that agent does not start, your next start is in the history as usual.
 - **If it cannot start there**, it leaves the queue and is your turn. It is not tried on another
   machine. If the machine goes offline or gets full just before the item is sent, nothing has
   failed, and the queue chooses again.

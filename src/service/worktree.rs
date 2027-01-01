@@ -524,6 +524,8 @@ pub(super) fn main_checkout_branch(listing: &str) -> Option<String> {
 mod tests {
     use super::*;
 
+    use crate::service::bundle::tests::identify;
+
     #[test]
     fn finds_the_linked_worktree_and_skips_the_main_checkout() {
         let listing = "\
@@ -571,8 +573,7 @@ detached
         for repo in [&repo, &other] {
             std::fs::create_dir(repo).expect("mkdir");
             git(repo, &["init", "-q"]);
-            git(repo, &["config", "user.email", "test@example.com"]);
-            git(repo, &["config", "user.name", "Test"]);
+            identify(repo);
             git(repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
         }
         let worktree = dir.path().join("wt");
@@ -600,8 +601,7 @@ detached
         let repo = dir.path().join("repo");
         std::fs::create_dir(&repo).expect("mkdir");
         git(&repo, &["init", "-q"]);
-        git(&repo, &["config", "user.email", "test@example.com"]);
-        git(&repo, &["config", "user.name", "Test"]);
+        identify(&repo);
         std::fs::write(repo.join("tracked.txt"), "one\n").expect("write");
         git(&repo, &["add", "."]);
         git(&repo, &["commit", "-qm", "init"]);
@@ -646,8 +646,7 @@ detached
         for repo in [&library, &app] {
             std::fs::create_dir(repo).expect("mkdir");
             git(repo, &["init", "-q"]);
-            git(repo, &["config", "user.email", "test@example.com"]);
-            git(repo, &["config", "user.name", "Test"]);
+            identify(repo);
             git(repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
         }
         let url = library.to_str().expect("utf8");
@@ -683,8 +682,7 @@ branch refs/heads/scrum/demo/s-12
         let dir = tempfile::tempdir().expect("tempdir");
         let repo = dir.path();
         git(repo, &["init", "-q", "-b", "main"]);
-        git(repo, &["config", "user.email", "test@example.com"]);
-        git(repo, &["config", "user.name", "Test"]);
+        identify(repo);
         git(repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
         git(repo, &["branch", "develop"]);
         git(repo, &["branch", "scrum/demo/s-1"]);
@@ -911,8 +909,7 @@ locked
     fn repository(repo: &Path) {
         std::fs::create_dir(repo).expect("mkdir");
         git(repo, &["init", "-q", "-b", "main"]);
-        git(repo, &["config", "user.email", "test@example.com"]);
-        git(repo, &["config", "user.name", "Test"]);
+        identify(repo);
         git(repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
     }
 

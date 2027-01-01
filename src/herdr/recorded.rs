@@ -134,13 +134,14 @@ mod tests {
 
     use crate::config::TEST_HERDR_BIN;
     use crate::process::{assert_gone, pid_in, with_enough_time};
-    use crate::test_script::{for_at_most, write_script};
+    use crate::test_fake::write_fake;
+    use crate::test_script::for_at_most;
 
     const LONG: Duration = Duration::from_secs(60);
 
     fn herdr(dir: &Path, body: &str) -> Herdr {
         let path = dir.join("herdr");
-        write_script(&path, body);
+        write_fake(&path, body);
         Herdr::at(&path.to_string_lossy())
     }
 
@@ -189,7 +190,7 @@ mod tests {
         assert_eq!(outcome(record.read("3")), "not begun");
 
         let session = "#!/bin/sh\n[ $HERDR_SOCKET_PATH = /other.sock ]\n";
-        write_script(dir.path().join("herdr"), session);
+        write_fake(dir.path().join("herdr"), session);
         TEST_HERDR_BIN.set(dir.path().join("herdr").to_string_lossy().into_owned());
         let other = Herdr::in_session("/other.sock");
         let done = other.prompt_within("dev", "go on", "4", &record, None, LONG);

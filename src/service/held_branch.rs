@@ -451,7 +451,8 @@ pub(super) mod tests {
     use crate::process::{assert_gone, pid_in, with_enough_time};
     use crate::service::bundle::command;
     use crate::service::bundle::tests::{commit, git, identify, path};
-    use crate::test_script::{while_test_runs, write_script};
+    use crate::test_fake::write_fake;
+    use crate::test_script::while_test_runs;
 
     /// More than any machine needs. It is only the limit of a wait for something that has to
     /// happen: a busy machine can take long, and a program that does nothing fails instead of
@@ -492,7 +493,7 @@ pub(super) mod tests {
     #[must_use]
     pub fn use_git(dir: &Path, script: &str, limit: Duration) -> OtherGit {
         let git = dir.join("other-git");
-        write_script(&git, script);
+        write_fake(&git, script);
         GIT.set(Some((git, limit)));
         OtherGit
     }
@@ -581,6 +582,14 @@ pub(super) mod tests {
 
         fn pid(&self, name: &str) -> Option<Pid> {
             pid_in(&self.dir.path().join(name))
+        }
+    }
+
+    /// `None` if Git was given up before it had the locks: on a busy computer, it takes longer.
+    fn in_time(held: anyhow::Result<HeldBranch>) -> Option<HeldBranch> {
+        match held {
+            Err(error) if error.is::<NoAnswer>() => None,
+            held => Some(held.expect("it has the locks")),
         }
     }
 
@@ -730,12 +739,10 @@ pub(super) mod tests {
             );
             let _git = use_git(dir, &script, limit);
 
-            let held = repository.hold();
-            let locks = dir.join("has-locks").exists();
-            let (Some(pid), true) = (repository.pid("pid"), locks) else {
+            let Some(held) = in_time(repository.hold()) else {
                 continue;
             };
-            let held = held.expect("it has the locks");
+            let pid = repository.pid("pid").expect("it has written that first");
             drop(held);
             assert_eq!(repository.locks(), [false; 2]);
             assert_eq!(repository.at(), repository.commits[0]);
@@ -785,11 +792,8 @@ pub(super) mod tests {
             );
             let _git = use_git(dir, &script, limit);
 
-            let held = repository.hold();
-            if !dir.join("has-locks").exists() {
-                return None;
-            }
-            let held = held.expect("it has the locks");
+            let held = in_time(repository.hold())?;
+            assert!(dir.join("has-locks").exists());
             drop(held);
             assert_eq!(repository.locks(), [false; 2]);
             assert_gone(repository.pid("pid")?);
@@ -822,11 +826,8 @@ pub(super) mod tests {
             );
             let _git = use_git(dir, &script, limit);
 
-            let held = repository.hold_ref("refs/heads/side");
-            if !dir.join("has-locks").exists() {
-                return None;
-            }
-            let held = held.expect("it has the locks");
+            let held = in_time(repository.hold_ref("refs/heads/side"))?;
+            assert!(dir.join("has-locks").exists());
             drop(held);
             assert!(!git_dir.join("refs/heads/side.lock").exists());
             assert!(head.exists(), "somebody else's lock stays");
@@ -858,11 +859,8 @@ pub(super) mod tests {
             );
             let _git = use_git(dir, &script, limit);
 
-            let held = repository.hold();
-            if !dir.join("has-locks").exists() {
-                return None;
-            }
-            let held = held.expect("it has the locks");
+            let held = in_time(repository.hold())?;
+            assert!(dir.join("has-locks").exists());
             drop(held);
             assert!(!lock.exists());
             assert_gone(repository.pid("pid")?);

@@ -157,7 +157,7 @@ mod tests {
     use super::*;
     use crate::config::TEST_HERDR_BIN;
     use crate::service::moves::tests::new_item;
-    use crate::test_script::write_script;
+    use crate::test_fake::write_fake;
 
     /// Items with these tabs.
     fn items<const N: usize>(tabs: [Option<&str>; N]) -> [Item; N] {
@@ -211,7 +211,7 @@ mod tests {
             "#!/bin/sh\necho \"$*\" >> '{}'\necho '{answer}'\n",
             calls.display()
         );
-        write_script(&herdr, script);
+        write_fake(&herdr, script);
         TEST_HERDR_BIN.set(herdr.to_string_lossy().into_owned());
         let herdr = Herdr::new();
         let [open, ended] = ["open.sock", "ended.sock"].map(|name| dir.path().join(name));

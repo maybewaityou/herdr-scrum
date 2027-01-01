@@ -18,8 +18,8 @@ use crate::service::focus::Nowhere;
 use crate::service::focus_elsewhere::{Asking, NotShown, SeenOn, ask, state_of};
 use crate::store::NewReview;
 use crate::test_dispatch::{AGENT, TestDispatch, dispatched, received};
+use crate::test_fake::write_fake;
 use crate::test_hub::{Fault, Message, TestHub};
-use crate::test_script::write_script;
 
 /// It takes down what it is asked for, except for who is there, and says what is in the file
 /// `error`, if there is one.
@@ -68,7 +68,7 @@ impl Team {
         let (mini, air) = (join("mini"), join("air"));
         let computers = [mac, mini, air];
         for computer in &computers {
-            write_script(computer.dir.path().join("herdr"), HERDR);
+            write_fake(computer.dir.path().join("herdr"), HERDR);
         }
         let mut team = Self {
             hub,

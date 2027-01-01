@@ -355,7 +355,7 @@ mod tests {
             machine_notes(&store, &board, "S-2"),
             ["the start queue chose mini"]
         );
-        assert_eq!(item(&store, &board, "S-2").machine, None, "as ever here");
+        assert_eq!(item(&store, &board, "S-2").machine, None, "no agent yet");
 
         let first = turn(&store, &board, "S-1");
         assert!(!dispatch(

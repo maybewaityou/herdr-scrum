@@ -13,6 +13,7 @@ use super::now_rfc3339;
 use super::reviews::end_review_visit;
 use super::sprint_close::record_scope_event;
 use super::start_queue::{fail_dependents, leave_start_queue};
+use super::started_here::record_start_here;
 use super::steps::{ends_steps, forget_steps};
 use super::told_agents::tell_impediment;
 use crate::domain::{BlockedBy, EventKind, Item, QueuedStart, Status, ensure_transition};
@@ -123,6 +124,9 @@ pub(super) fn apply_transition(
     )?;
     let event_id = tx.last_insert_rowid();
 
+    if to == Status::InProgress {
+        record_start_here(tx, item, None, &now)?;
+    }
     if is_terminal(item.status) && !is_terminal(to) {
         rehome_from_closed_sprint(tx, item, to, &now)?;
     }

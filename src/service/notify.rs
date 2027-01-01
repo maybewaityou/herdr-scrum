@@ -202,13 +202,13 @@ fn platform_notify(_title: &str, _body: &str) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::domain::{ItemKind, NewItem, Status};
-    use crate::test_script::write_script;
+    use crate::test_fake::write_fake;
     use std::fs;
     use std::path::Path;
 
     fn script(dir: &Path, body: &str) -> String {
         let path = dir.join("notify");
-        write_script(&path, body);
+        write_fake(&path, body);
         path.to_string_lossy().into_owned()
     }
 
