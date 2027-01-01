@@ -60,6 +60,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - A temporary file that a killed `backup --out` left beside its target is deleted by the next
   write to the same target once it is ten minutes old; other files and newer temporary files
   stay.
+- A temporary file that a killed save of a requirements document left under `docs/requirements`
+  is deleted by the next save of the same document once it is ten minutes old; other files and
+  newer temporary files stay.
 - Accepting a plan whose requirements document cannot be saved removes the empty
   `docs/requirements` and `docs` directories that it had just made; directories that were there
   before stay.
