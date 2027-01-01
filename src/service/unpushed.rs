@@ -272,7 +272,12 @@ mod tests {
     fn whoever_asks_the_remote_also_corrects_the_number() {
         let desk = Desk::new(&["one"]);
         let merged = desk.merge("S-1", "--no-ff");
-        git(&desk.repo(), &["push", "-q", path(&desk.origin()), "main"]);
+        // Pushing from this clone could update its own remote-tracking branch, which is not
+        // what only asking the remote is to do.
+        let (repo, origin) = (desk.repo(), desk.origin());
+        let other = desk.dir.path().join("other");
+        git(desk.dir.path(), &["clone", "-q", path(&repo), path(&other)]);
+        git(&other, &["push", "-q", path(&origin), "main"]);
         assert_eq!(unpushed(&desk).expect("a remote").commits, 2);
         let asked = ask_remote(&desk.config, &desk.board).expect("an answer");
         let plan = asked.plan(&desk.store, &desk.board).expect("a plan");

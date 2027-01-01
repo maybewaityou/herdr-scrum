@@ -51,7 +51,18 @@ pub(super) const LIMIT: Duration = Duration::from_secs(5);
 /// `HERDR_SCRUM_TEST_HUB_LIMIT_MS`, so that a step does not wait five seconds on a Hub that does
 /// not answer; a release build ignores the setting.
 pub(super) fn limit() -> Duration {
+    #[cfg(test)]
+    if let Some(limit) = TEST_LIMIT.with(std::cell::Cell::get) {
+        return limit;
+    }
     crate::domain::test_setting("HERDR_SCRUM_TEST_HUB_LIMIT_MS", LIMIT)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A limit that a unit test gives to the Hub on its own thread, instead of the setting of
+    /// the whole test process, so that a busy step outlasts it in less than a second.
+    static TEST_LIMIT: std::cell::Cell<Option<Duration>> = const { std::cell::Cell::new(None) };
 }
 
 /// How soon to come back to a step that another process is in the middle of, or that has not
@@ -705,8 +716,16 @@ pub(crate) mod tests {
     use super::*;
 
     use std::fs;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::thread;
 
     use crate::config::NotificationsConfig;
+    use crate::domain::Status;
+    use crate::domain::dispatch::{NewDispatch, StartPayload};
+    use crate::service::look_around;
+    use crate::service::shared_boards::tests::{add_item, main_machine};
+    use crate::store::NewJoin;
+    use crate::test_dispatch::{TestDispatch, dispatched, received};
     use crate::test_fake::write_fake;
     use crate::test_hub::{Fault, TestHub, contents};
 
@@ -1162,5 +1181,260 @@ pub(crate) mod tests {
         let mut in_memory = Store::open_in_memory().expect("store");
         check_in(&mut in_memory, &Config::default()).expect("nothing to do");
         assert!(status(&mut in_memory).expect("status").is_none());
+    }
+
+    /// Sets the Hub limit on this thread until dropped.
+    struct ShortLimit(Option<Duration>);
+
+    impl ShortLimit {
+        fn new(limit: Duration) -> Self {
+            Self(TEST_LIMIT.with(|it| it.replace(Some(limit))))
+        }
+    }
+
+    impl Drop for ShortLimit {
+        fn drop(&mut self) {
+            TEST_LIMIT.with(|it| it.set(self.0));
+        }
+    }
+
+    fn database_of(computer: &Computer) -> PathBuf {
+        computer.dir.path().join("scrum.db")
+    }
+
+    /// Runs `action` while another connection holds the database, as a busy computer does.
+    /// Once the Hub has been asked for the list of Machines after `asked`, the database stays
+    /// held for `busy` longer, and is let go then.
+    fn with_busy_database<T>(
+        database: &Path,
+        hub: &TestHub,
+        asked: usize,
+        busy: Duration,
+        action: impl FnOnce() -> T,
+    ) -> T {
+        let lock = rusqlite::Connection::open(database).expect("open the database");
+        lock.execute_batch("BEGIN IMMEDIATE")
+            .expect("hold the database");
+        let done = AtomicBool::new(false);
+        thread::scope(|scope| {
+            let release = {
+                let done = &done;
+                scope.spawn(move || {
+                    while !done.load(Ordering::Relaxed) && hub.times("machines.list").len() <= asked
+                    {
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    if !done.load(Ordering::Relaxed) {
+                        thread::sleep(busy);
+                    }
+                    lock.execute_batch("COMMIT").expect("release the database");
+                })
+            };
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(action));
+            done.store(true, Ordering::Relaxed);
+            release.join().expect("release the database");
+            result.unwrap_or_else(|payload| std::panic::resume_unwind(payload))
+        })
+    }
+
+    fn panic_text(payload: Box<dyn std::any::Any + Send>) -> String {
+        if let Some(text) = payload.downcast_ref::<String>() {
+            return text.clone();
+        }
+        if let Some(text) = payload.downcast_ref::<&str>() {
+            return (*text).to_string();
+        }
+        "a panic without a message".to_string()
+    }
+
+    /// On a busy computer the local work before a request to the Hub can take longer than one
+    /// request may. The request then still gets time of its own, so that it is made. Here
+    /// another connection holds the database of the computer for longer than the short limit
+    /// of the test, as in `boards join`.
+    #[test]
+    fn a_hub_request_after_local_work_has_time_of_its_own() {
+        type Case = (&'static str, fn(Duration, Duration));
+        let limit = Duration::from_millis(400);
+        let busy = limit + Duration::from_millis(100);
+        let cases: [Case; 5] = [
+            ("hub invite", invite_after_busy_local_work),
+            ("hub revoke", revoke_after_busy_local_work),
+            (
+                "check_in ends an overdue dispatch",
+                overdue_after_busy_local_work,
+            ),
+            (
+                "check_in ends the work of a board that is not shared",
+                unshared_after_busy_local_work,
+            ),
+            ("dispatch asks the hub", ask_hub_after_busy_local_work),
+        ];
+        let failures: Vec<(String, String)> = thread::scope(|scope| {
+            let running: Vec<_> = cases
+                .into_iter()
+                .map(|(name, run)| {
+                    scope.spawn(move || {
+                        std::panic::catch_unwind(|| run(limit, busy))
+                            .map_err(panic_text)
+                            .map_err(|said| (name.to_string(), said))
+                    })
+                })
+                .collect();
+            running
+                .into_iter()
+                .filter_map(|case| case.join().expect("no panic").err())
+                .collect()
+        });
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    fn invite_after_busy_local_work(limit: Duration, busy: Duration) {
+        let hub = TestHub::start();
+        let mut mac = Computer::first(&hub, "mac");
+        // Another Machine came online since `mac` last heard of them, so asking now records
+        // the list again, which is the local work that waits for the database.
+        let code = invite(&mut mac.store, "other").expect("invite").code;
+        let mut other = Computer::new();
+        connect(&mut other.store, &code).expect("connect");
+        let asked = hub.times("machines.list").len();
+        let path = database_of(&mac);
+        let _short = ShortLimit::new(limit);
+        let invitation =
+            with_busy_database(&path, &hub, asked, busy, || invite(&mut mac.store, "mini"))
+                .expect("invite");
+        assert!(invitation.is_local);
+        assert_eq!(
+            mac.names(),
+            ["mac", "mini", "other"],
+            "the invitation is recorded"
+        );
+        assert_eq!(hub.times("machines.invite").len(), 2);
+    }
+
+    fn revoke_after_busy_local_work(limit: Duration, busy: Duration) {
+        let hub = TestHub::start();
+        let mut mac = Computer::first(&hub, "mac");
+        let invitation = invite(&mut mac.store, "mini").expect("invite");
+        let mut mini = Computer::new();
+        connect(&mut mini.store, &invitation.code).expect("connect");
+        let asked = hub.times("machines.list").len();
+        let path = database_of(&mac);
+        let _short = ShortLimit::new(limit);
+        with_busy_database(&path, &hub, asked, busy, || revoke(&mut mac.store, "mini"))
+            .expect("revoke");
+        assert_eq!(mac.names(), ["mac"], "the revocation is recorded");
+        assert_eq!(hub.machines(), ["mac"]);
+        assert_eq!(hub.times("machines.revoke").len(), 1);
+    }
+
+    fn overdue_after_busy_local_work(limit: Duration, busy: Duration) {
+        let hub = TestHub::start();
+        let (mut mac, demo) = main_machine(&hub);
+        let invitation = invite(&mut mac.store, "mini").expect("invite");
+        let mut mini = Computer::new();
+        connect(&mut mini.store, &invitation.code).expect("connect");
+        add_item(&mut mac.store, &demo, "work");
+        mac.store
+            .move_item(demo.id, "S-1", Status::Ready)
+            .expect("ready");
+        let start: StartPayload =
+            serde_json::from_value(TestDispatch::default().start()).expect("a start");
+        let new = NewDispatch {
+            board_id: demo.id,
+            machine: "mini",
+            start: &start,
+            file: None,
+            replaces: None,
+            turn: None,
+        };
+        let dispatch = mac
+            .store
+            .in_one_transaction(|handling| {
+                let dispatch = handling.dispatch(new)?;
+                handling.record_dispatch(&dispatch, &start)?;
+                Ok(dispatch)
+            })
+            .expect("dispatch");
+        let age = "UPDATE dispatch SET dispatched_at = '2020-01-01T00:00:00Z' WHERE id = ?1";
+        let database = rusqlite::Connection::open(database_of(&mac)).expect("open");
+        database.execute(age, [&dispatch.id]).expect("age");
+        drop(database);
+        let asked = hub.times("machines.list").len();
+        let path = database_of(&mac);
+        let _short = ShortLimit::new(limit);
+        with_busy_database(&path, &hub, asked, busy, || mac.check_in()).expect("check in");
+        assert!(
+            mac.store.starting_dispatches().expect("look").is_empty(),
+            "the overdue dispatch is ended"
+        );
+    }
+
+    fn unshared_after_busy_local_work(limit: Duration, busy: Duration) {
+        let hub = TestHub::start();
+        let (mut mac, demo) = main_machine(&hub);
+        let invitation = invite(&mut mac.store, "mini").expect("invite");
+        let mut mini = Computer::new();
+        connect(&mut mini.store, &invitation.code).expect("connect");
+        // Another Machine came online since `mini` last heard of them, so that asking now
+        // records the list again, which is the local work that waits for the database.
+        let other_code = invite(&mut mac.store, "other").expect("invite").code;
+        let mut other = Computer::new();
+        connect(&mut other.store, &other_code).expect("connect");
+        let board = hub.join("demo", "mini");
+        let main_machine_id = hub.machine_id("mac");
+        let joins = NewJoin {
+            hub_id: &board,
+            slug: "demo",
+            name: "Demo",
+            main_machine_id: &main_machine_id,
+            main_machine: "mac",
+        };
+        let joined = mini
+            .store
+            .join_board(None, mini.dir.path(), joins)
+            .expect("join");
+        let own = mini.store.board_by_id(joined.board_id).expect("look");
+        let own = own.expect("a board");
+        add_item(&mut mac.store, &demo, "work");
+        add_item(&mut mini.store, &own, "work");
+        let mac_database = rusqlite::Connection::open(database_of(&mac)).expect("open");
+        let mini_database = rusqlite::Connection::open(database_of(&mini)).expect("open");
+        let dispatch = dispatched(&mac_database, "S-1", "mini");
+        received(&mini_database, &dispatch);
+        drop(mac_database);
+        drop(mini_database);
+        hub.leave("demo", "mini");
+        let asked = hub.times("machines.list").len();
+        let path = database_of(&mini);
+        let _short = ShortLimit::new(limit);
+        with_busy_database(&path, &hub, asked, busy, || mini.check_in()).expect("check in");
+        assert!(
+            mini.store.open_received().expect("look").is_empty(),
+            "the work on the board that is not shared is ended"
+        );
+    }
+
+    fn ask_hub_after_busy_local_work(limit: Duration, busy: Duration) {
+        let hub = TestHub::start();
+        let (mut mac, demo) = main_machine(&hub);
+        let invitation = invite(&mut mac.store, "mini").expect("invite");
+        let mut mini = Computer::new();
+        connect(&mut mini.store, &invitation.code).expect("connect");
+        let shared = mac.store.shared_board(demo.id).expect("look");
+        let shared = shared.expect("a shared board");
+        mac.store
+            .keep_machines(&shared.hub_id, &[])
+            .expect("nobody joined yet");
+        hub.join("demo", "mini");
+        let asked = hub.times("machines.list").len();
+        let path = database_of(&mac);
+        let _short = ShortLimit::new(limit);
+        with_busy_database(&path, &hub, asked, busy, || {
+            look_around(&mut mac.store, &demo)
+        });
+        assert!(
+            mac.store.has_joined(demo.id, "mini").expect("look"),
+            "the machines that joined are recorded"
+        );
     }
 }
