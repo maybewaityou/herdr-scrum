@@ -126,6 +126,49 @@ fn dependency_would_cycle(
     Ok(false)
 }
 
+/// See [`Store::set_parent`].
+pub(super) fn set_parent_in_tx(
+    tx: &rusqlite::Transaction<'_>,
+    board_id: i64,
+    key: &str,
+    parent_key: Option<&str>,
+) -> Result<(), StoreError> {
+    let item =
+        query_item(tx, board_id, key)?.ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
+
+    let parent_id = match parent_key {
+        Some(parent_key) => {
+            let parent = query_item(tx, board_id, parent_key)?
+                .ok_or_else(|| StoreError::ItemNotFound(parent_key.to_string()))?;
+            if parent.id == item.id {
+                return Err(StoreError::ParentSelf(item.key));
+            }
+            if parent_would_cycle(tx, board_id, item.id, parent.id)? {
+                return Err(StoreError::ParentCycle(item.key, parent.key));
+            }
+            Some(parent.id)
+        }
+        None => None,
+    };
+    if item.parent_id == parent_id {
+        return Ok(());
+    }
+
+    tx.execute(
+        "UPDATE item SET parent_id = ?1 WHERE id = ?2",
+        params![parent_id, item.id],
+    )?;
+    let note = match parent_key {
+        Some(parent) => format!("parent {parent}"),
+        None => "parent cleared".to_string(),
+    };
+    tx.execute(
+        "INSERT INTO item_event (item_id, at, kind, note) VALUES (?1, ?2, 'parent_changed', ?3)",
+        params![item.id, now_rfc3339(), note],
+    )?;
+    Ok(())
+}
+
 impl Store {
     /// Set or clear an item's parent. Any item may be a parent; cycles and
     /// self-parenting are rejected.
@@ -136,39 +179,7 @@ impl Store {
         parent_key: Option<&str>,
     ) -> Result<Item, StoreError> {
         let tx = self.write_tx()?;
-        let item = query_item(&tx, board_id, key)?
-            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
-
-        let parent_id = match parent_key {
-            Some(parent_key) => {
-                let parent = query_item(&tx, board_id, parent_key)?
-                    .ok_or_else(|| StoreError::ItemNotFound(parent_key.to_string()))?;
-                if parent.id == item.id {
-                    return Err(StoreError::ParentSelf(item.key));
-                }
-                if parent_would_cycle(&tx, board_id, item.id, parent.id)? {
-                    return Err(StoreError::ParentCycle(item.key, parent.key));
-                }
-                Some(parent.id)
-            }
-            None => None,
-        };
-        if item.parent_id == parent_id {
-            return Ok(item);
-        }
-
-        tx.execute(
-            "UPDATE item SET parent_id = ?1 WHERE id = ?2",
-            params![parent_id, item.id],
-        )?;
-        let note = match parent_key {
-            Some(parent) => format!("parent {parent}"),
-            None => "parent cleared".to_string(),
-        };
-        tx.execute(
-            "INSERT INTO item_event (item_id, at, kind, note) VALUES (?1, ?2, 'parent_changed', ?3)",
-            params![item.id, now_rfc3339(), note],
-        )?;
+        set_parent_in_tx(&tx, board_id, key, parent_key)?;
         tx.commit()?;
 
         self.get_item(board_id, key)?

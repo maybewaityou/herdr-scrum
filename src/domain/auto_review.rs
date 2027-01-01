@@ -408,6 +408,7 @@ mod tests {
                     from_status: Some(*from),
                     to_status: Some(*to),
                     note: None,
+                    edit: None,
                     rework: None,
                 })
                 .collect();

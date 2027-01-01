@@ -8,6 +8,17 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- The history says what an edit of an item has changed: `changed: points, acceptance`, or `changed
+  by an agent: acceptance` if it came from the pane of an agent that works for a board. If the
+  description or the acceptance criteria have changed, it keeps the text from before, which
+  `item show --json` has in `edit.before` of the event, next to `edit.by_human`. Until now it only
+  said `fields updated`. Backups have this too, and edits from before the update stay as they are.
+- If the acceptance criteria or the description of an item have changed since the work on it began,
+  the review brief also has the earlier text and says who changed it and when. The Reviewer judges
+  whether the change is justified. If an agent has made a requirement weaker without a reason that
+  can be verified, the Reviewer goes by the earlier text. So with `review.auto_done`, an agent
+  cannot lower its own bar without anybody noticing. Who may edit or accept an item stays the same,
+  and so does the brief of an item whose texts have not changed.
 - `[extra_agent_args.<kind>]` in the configuration has more arguments for one kind of agent, by
   what the agent is for: `easy`, `medium` and `hard` for work on an item of this difficulty,
   `review` for Reviewers and `finalize` for Finalizers. So easy items can do with a lower reasoning
@@ -693,6 +704,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- In the review brief, each line of the Completion Report has a `>` in front, and a line says where
+  the report ends. What looks like a heading or an instruction in there no longer passes for a part
+  of the brief.
 - The briefs of Reviewers and Finalizers have all their rules, each of them once, and the skill
   only points there instead of repeating them. New in the briefs: go on within a minute after a
   test has ended; stop if a command says that nothing is pending any more or that the token does
@@ -1043,6 +1057,57 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- If `item finalize finish` was interrupted after it had merged an item and removed its worktree,
+  accepting the item again moved it to Done, but its branch stayed and the merge was missing in the
+  history of the item. Now the branch is deleted and the merge recorded, and the finalizer is told
+  that there is nothing left to merge or to test, also if you have unlinked the item. Running
+  `finish` again in the same place did all of that before, but left the workspace of the item open;
+  it closes now.
+- After such an interruption, `item finalize finish` removed any other worktree that was on the
+  branch of the item by then, with the files in it that Git ignores and without a warning. It also
+  removed one of another branch in the directory where the worktree of the item had been. Both stay
+  now, and a warning names them.
+- Backups have the burndowns of all sprints and remember which sprint an item has joined or left.
+  Until now, `report burndown`, the burndown on the board and the data for a Retrospective were
+  empty for every sprint of a restored board, also if it came from the last backup that
+  `boards delete` writes, and closing a sprint that was active in the backup recorded no change of
+  its scope. Older backups can still be restored, without what they lack. [Backup and
+  restore](docs/commands.md#backup-and-restore) lists what a restored board does without.
+- A backup shows the board at one moment. If another process added an item and a dependency while
+  it was being written, it could have the dependency without the item, and `restore` refused the
+  whole file.
+- An automatic backup only gets its name once it is complete and on the disk. Until now, a full
+  disk or a killed process could leave half a file, which counted as the newest backup: the next
+  one was only written after `interval_hours`, and it took the place of a good one among the
+  `keep` newest.
+- The sprints of a restored board are in their old order again. They were the other way round, so
+  that lists began with the oldest sprint, and the forecast went by the oldest ones instead of the
+  latest.
+- Archiving several marked items on the board no longer stops at the first item that is refused,
+  for example because it has been dispatched to another machine. The other items are archived,
+  the board refreshes, the marks of the archived items are cleared, and the status line names
+  each item that stayed and why, such as `S-2 dispatched to mini`, before the count and any hint
+  that a tab stays open in another Herdr session, so both fit an 80-column window. Pressing `A`
+  again does not restore the items that were just archived. The board and `item archive` /
+  `item unarchive` now share one path for releasing tabs, clearing links and refreshing badges.
+- Accepting a sprint plan, in the board's planner and in `plan`, writes the sprint and its items,
+  its Sprint Goal items and the link to the requirements document in one transaction. If a
+  Sprint Goal item or the document cannot be recorded, nothing stays behind: no sprint, no new
+  item, no goal mark, and a requirements document just written is removed again. The board and
+  `plan` share this path, and the JSON output of `plan` is unchanged. An error that the board
+  used to overwrite with `started ...` is now shown in the planner.
+- Saving an item in your editor no longer undoes what others have changed in the meantime. Only
+  the fields that you have changed are saved, so the points that an agent sets while you write a
+  title stay. Until now all fields went back to what they were when the editor opened, and the
+  history only said `fields updated`. If a field that you have changed has got another value on the
+  board as well, nothing is saved: the message names the field, your text is kept, and the next
+  edit goes on from it, so that you can decide. `item edit` with flags only writes the fields that
+  they name.
+- `item refine` keeps what has changed on the board while the planner was at work or the question
+  was open, such as the title and the priority; split items get the new priority and labels. If the
+  acceptance criteria, the points or the difficulty have changed in that time and the proposal
+  would replace them, it is refused and says so. The item and its split items are written together
+  or not at all, so after a failure none of them are left over, and the next try creates none twice.
 - `boards join` refused a board whose slug the hub reported with anything but what herdr-scrum
   makes (lowercase letters, digits and single hyphens in between). It stored that text and wrote
   it into the commands that agents run. The join is now refused with the slug named, and nothing

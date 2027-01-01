@@ -4,9 +4,10 @@ use jiff::{ToSpan, ZonedDateTime};
 use rusqlite::params;
 
 use super::error::StoreError;
-use super::items::{query_item, validate_due_on};
+use super::items::{query_item, record_edit, validate_due_on};
 use super::machines::{assign_in_tx, guard_new_items, record_assignment};
 use super::sprint_close::record_scope_event;
+use super::sprints::{set_goal_item_in_tx, set_sprint_requirements_in_tx};
 use super::{Store, now_rfc3339};
 use crate::domain::{Difficulty, EventKind, Item, NewItem, Sprint, Status, is_valid_sprint_length};
 
@@ -18,6 +19,23 @@ pub struct ReusedItem {
     pub machine: Option<String>,
     /// `None` keeps the current value; `Some(None)` clears it.
     pub difficulty: Option<Option<Difficulty>>,
+}
+
+/// A sprint plan to write, all in one transaction.
+#[derive(Debug, Clone, Copy)]
+pub struct SprintPlanWrite<'a> {
+    pub board_id: i64,
+    /// Add to the active sprint instead of starting a new one named `name`.
+    pub append: bool,
+    pub name: &'a str,
+    pub days: u32,
+    pub goal: Option<&'a str>,
+    pub items: &'a [NewItem],
+    pub reused: &'a [ReusedItem],
+    /// The keys of reused items that directly serve the Sprint Goal.
+    pub goal_keys: &'a [String],
+    /// The repository-relative path of the requirements document to link to the sprint.
+    pub requirements_path: Option<&'a str>,
 }
 
 pub(super) fn insert_plan_items(
@@ -113,12 +131,12 @@ fn set_difficulty(
         "UPDATE item SET difficulty = ?1, updated_at = ?2 WHERE id = ?3",
         params![difficulty.map(Difficulty::as_str), now, item.id],
     )?;
-    tx.execute(
-        "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
-         VALUES (?1, ?2, 'edited', ?3, ?3, 'fields updated')",
-        params![item.id, now, item.status.as_str()],
-    )?;
-    Ok(())
+    let edited = Item {
+        difficulty,
+        ..item.clone()
+    };
+    // The human has confirmed the plan, whoever wrote it.
+    record_edit(tx, item, &edited, false, now)
 }
 
 fn assign_reused_items(
@@ -195,6 +213,7 @@ impl Store {
     ///
     /// Reuse keys must exist on the board and must not be Done or Cancelled.
     /// An unknown key aborts the whole plan.
+    #[cfg(test)]
     pub fn start_sprint_with_plan(
         &mut self,
         board_id: i64,
@@ -204,86 +223,126 @@ impl Store {
         items: &[NewItem],
         reused: &[ReusedItem],
     ) -> Result<(Sprint, Vec<Item>, Vec<Item>), StoreError> {
-        if items.is_empty() && reused.is_empty() {
-            return Err(StoreError::EmptySprintPlan);
-        }
-        if !is_valid_sprint_length(days) {
-            return Err(StoreError::InvalidSprintDays(days));
-        }
-        for item in items {
-            item.validate()?;
-        }
-        if let Some(active) = self.current_sprint(board_id)? {
-            return Err(StoreError::ActiveSprintExists(active.name));
-        }
-
-        let today = ZonedDateTime::now().date();
-        let ends = today
-            .checked_add(i64::from(days - 1).days())
-            .map_err(|_| StoreError::InvalidSprintDays(days))?;
-        let now = now_rfc3339();
-
-        let tx = self.write_tx()?;
-        guard_new_items(&tx, items.iter().map(|item| item.machine.as_deref()))?;
-        tx.execute(
-            "INSERT INTO sprint
-               (board_id, name, goal, starts_on, ends_on, state, velocity_points,
-                created_at, closed_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, 'active', NULL, ?6, NULL)",
-            params![
-                board_id,
-                name,
-                goal,
-                today.strftime("%Y-%m-%d").to_string(),
-                ends.strftime("%Y-%m-%d").to_string(),
-                now,
-            ],
-        )?;
-        let sprint_id = tx.last_insert_rowid();
-
-        let keys = insert_plan_items(&tx, board_id, Some(sprint_id), items, &now)?;
-        assign_reused_items(&tx, board_id, sprint_id, name, reused, &now)?;
-        tx.commit()?;
-
-        let sprint = self
-            .sprint_by_id(sprint_id)?
-            .ok_or_else(|| StoreError::NoActiveSprint(board_id))?;
-        let created = self.items_by_keys(board_id, &keys)?;
-        let keys: Vec<String> = reused.iter().map(|item| item.key.clone()).collect();
-        let reused = self.items_by_keys(board_id, &keys)?;
-        Ok((sprint, created, reused))
+        self.write_sprint_plan(&SprintPlanWrite {
+            board_id,
+            append: false,
+            name,
+            days,
+            goal,
+            items,
+            reused,
+            goal_keys: &[],
+            requirements_path: None,
+        })
     }
 
     /// Add new items and/or reuse existing backlog items in the active sprint.
+    #[cfg(test)]
     pub fn append_items_to_sprint(
         &mut self,
         board_id: i64,
         items: &[NewItem],
         reused: &[ReusedItem],
     ) -> Result<(Sprint, Vec<Item>, Vec<Item>), StoreError> {
-        if items.is_empty() && reused.is_empty() {
+        self.write_sprint_plan(&SprintPlanWrite {
+            board_id,
+            append: true,
+            name: "",
+            days: 0,
+            goal: None,
+            items,
+            reused,
+            goal_keys: &[],
+            requirements_path: None,
+        })
+    }
+
+    /// Write a sprint plan: start a sprint or add to the active one, create its new
+    /// items, reuse backlog items, mark its Sprint Goal items and link its requirements
+    /// document, all in one transaction.
+    ///
+    /// Reuse keys must exist on the board and must not be Done or Cancelled. Anything
+    /// that fails, including a goal mark or the document link, leaves nothing behind.
+    pub fn write_sprint_plan(
+        &mut self,
+        write: &SprintPlanWrite<'_>,
+    ) -> Result<(Sprint, Vec<Item>, Vec<Item>), StoreError> {
+        if write.items.is_empty() && write.reused.is_empty() {
             return Err(StoreError::EmptySprintPlan);
         }
-        for item in items {
-            item.validate()?;
-        }
-        let sprint = self
-            .current_sprint(board_id)?
-            .ok_or(StoreError::NoActiveSprint(board_id))?;
+        let active = if write.append {
+            for item in write.items {
+                item.validate()?;
+            }
+            Some(
+                self.current_sprint(write.board_id)?
+                    .ok_or(StoreError::NoActiveSprint(write.board_id))?,
+            )
+        } else {
+            if !is_valid_sprint_length(write.days) {
+                return Err(StoreError::InvalidSprintDays(write.days));
+            }
+            for item in write.items {
+                item.validate()?;
+            }
+            if let Some(active) = self.current_sprint(write.board_id)? {
+                return Err(StoreError::ActiveSprintExists(active.name));
+            }
+            None
+        };
 
+        let today = ZonedDateTime::now().date();
+        let ends = today
+            .checked_add(i64::from(write.days.saturating_sub(1)).days())
+            .map_err(|_| StoreError::InvalidSprintDays(write.days))?;
         let now = now_rfc3339();
+
         let tx = self.write_tx()?;
-        guard_new_items(&tx, items.iter().map(|item| item.machine.as_deref()))?;
-        let keys = insert_plan_items(&tx, board_id, Some(sprint.id), items, &now)?;
-        assign_reused_items(&tx, board_id, sprint.id, &sprint.name, reused, &now)?;
+        guard_new_items(&tx, write.items.iter().map(|item| item.machine.as_deref()))?;
+        let (sprint_id, sprint_name) = match &active {
+            Some(sprint) => (sprint.id, sprint.name.clone()),
+            None => {
+                tx.execute(
+                    "INSERT INTO sprint
+                       (board_id, name, goal, starts_on, ends_on, state, velocity_points,
+                        created_at, closed_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, 'active', NULL, ?6, NULL)",
+                    params![
+                        write.board_id,
+                        write.name,
+                        write.goal,
+                        today.strftime("%Y-%m-%d").to_string(),
+                        ends.strftime("%Y-%m-%d").to_string(),
+                        now,
+                    ],
+                )?;
+                (tx.last_insert_rowid(), write.name.to_string())
+            }
+        };
+
+        let keys = insert_plan_items(&tx, write.board_id, Some(sprint_id), write.items, &now)?;
+        assign_reused_items(
+            &tx,
+            write.board_id,
+            sprint_id,
+            &sprint_name,
+            write.reused,
+            &now,
+        )?;
+        for key in write.goal_keys {
+            set_goal_item_in_tx(&tx, write.board_id, key, true, &now)?;
+        }
+        if let Some(path) = write.requirements_path {
+            set_sprint_requirements_in_tx(&tx, write.board_id, sprint_id, Some(path))?;
+        }
         tx.commit()?;
 
         let sprint = self
-            .sprint_by_id(sprint.id)?
-            .ok_or_else(|| StoreError::NoActiveSprint(board_id))?;
-        let created = self.items_by_keys(board_id, &keys)?;
-        let keys: Vec<String> = reused.iter().map(|item| item.key.clone()).collect();
-        let reused = self.items_by_keys(board_id, &keys)?;
+            .sprint_by_id(sprint_id)?
+            .ok_or(StoreError::NoActiveSprint(write.board_id))?;
+        let created = self.items_by_keys(write.board_id, &keys)?;
+        let keys: Vec<String> = write.reused.iter().map(|item| item.key.clone()).collect();
+        let reused = self.items_by_keys(write.board_id, &keys)?;
         Ok((sprint, created, reused))
     }
 
@@ -308,7 +367,11 @@ impl Store {
         self.items_by_keys(board_id, &keys)
     }
 
-    fn items_by_keys(&self, board_id: i64, keys: &[String]) -> Result<Vec<Item>, StoreError> {
+    pub(super) fn items_by_keys(
+        &self,
+        board_id: i64,
+        keys: &[String],
+    ) -> Result<Vec<Item>, StoreError> {
         let mut items = Vec::with_capacity(keys.len());
         for key in keys {
             if let Some(item) = self.get_item(board_id, key)? {
@@ -321,10 +384,11 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
-    use super::ReusedItem;
-    use crate::domain::Status;
+    use super::{ReusedItem, SprintPlanWrite};
+    use crate::domain::{NewItem, Status};
     use crate::store::sqlite::error::StoreError;
     use crate::store::sqlite::test_support::*;
+    use crate::store::{ItemFilter, SprintFilter, Store};
 
     fn reuse(key: &str) -> [ReusedItem; 1] {
         [ReusedItem {
@@ -498,5 +562,154 @@ mod tests {
             .append_items_to_sprint(board.id, &[new_item("fresh", Some(1))], &[])
             .expect_err("no active sprint");
         assert!(matches!(error, StoreError::NoActiveSprint(_)));
+    }
+
+    fn plan<'a>(
+        board_id: i64,
+        items: &'a [NewItem],
+        reused: &'a [ReusedItem],
+        goal_keys: &'a [String],
+        requirements_path: Option<&'a str>,
+    ) -> SprintPlanWrite<'a> {
+        SprintPlanWrite {
+            board_id,
+            append: false,
+            name: "planned",
+            days: 7,
+            goal: None,
+            items,
+            reused,
+            goal_keys,
+            requirements_path,
+        }
+    }
+
+    fn all_items(store: &Store, board_id: i64) -> Vec<crate::domain::Item> {
+        store
+            .list_items(
+                board_id,
+                ItemFilter {
+                    status: None,
+                    sprint: SprintFilter::All,
+                    include_archived: false,
+                },
+            )
+            .expect("items")
+    }
+
+    #[test]
+    fn writes_goal_items_and_the_requirements_link_with_the_sprint() {
+        let mut store = store();
+        let board = board(&mut store);
+        let reused = store
+            .create_item(board.id, &new_item("reuse", Some(2)), None)
+            .expect("item");
+        let reuse = ReusedItem {
+            key: reused.key.clone(),
+            machine: None,
+            difficulty: None,
+        };
+        let goal_keys = vec![reused.key.clone()];
+
+        let (sprint, created, reused_items) = store
+            .write_sprint_plan(&plan(
+                board.id,
+                &[new_item("fresh", Some(1))],
+                &[reuse],
+                &goal_keys,
+                Some("docs/requirements/planned.md"),
+            ))
+            .expect("plan");
+
+        assert_eq!(created.len(), 1);
+        assert_eq!(reused_items.len(), 1);
+        assert!(reused_items[0].goal_item);
+        assert_eq!(reused_items[0].sprint_id, Some(sprint.id));
+        assert_eq!(
+            sprint.requirements_path.as_deref(),
+            Some("docs/requirements/planned.md")
+        );
+    }
+
+    #[test]
+    fn a_failed_goal_mark_rolls_back_the_sprint_and_its_items() {
+        let mut store = store();
+        let board = board(&mut store);
+        let reused = store
+            .create_item(board.id, &new_item("reuse", Some(2)), None)
+            .expect("item");
+        store
+            .conn
+            .execute_batch(
+                "CREATE TRIGGER refuse_goal BEFORE UPDATE OF goal_item ON item
+                 BEGIN SELECT RAISE(ABORT, 'goal refused'); END",
+            )
+            .expect("trigger");
+        let reuse = ReusedItem {
+            key: reused.key.clone(),
+            machine: None,
+            difficulty: None,
+        };
+        let goal_keys = vec![reused.key.clone()];
+
+        let error = store
+            .write_sprint_plan(&plan(
+                board.id,
+                &[new_item("fresh", Some(1))],
+                &[reuse],
+                &goal_keys,
+                None,
+            ))
+            .expect_err("refused");
+
+        assert!(matches!(error, StoreError::Sqlite(_)), "{error}");
+        assert!(store.current_sprint(board.id).expect("sprint").is_none());
+        assert!(store.list_sprints(board.id).expect("sprints").is_empty());
+        let items = all_items(&store, board.id);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].key, reused.key);
+        assert!(!items[0].goal_item);
+        assert_eq!(items[0].sprint_id, None);
+    }
+
+    #[test]
+    fn a_failed_document_link_rolls_back_the_sprint_items_and_goal_mark() {
+        let mut store = store();
+        let board = board(&mut store);
+        let reused = store
+            .create_item(board.id, &new_item("reuse", Some(2)), None)
+            .expect("item");
+        store
+            .conn
+            .execute_batch(
+                "CREATE TRIGGER refuse_link BEFORE UPDATE OF requirements_path ON sprint
+                 BEGIN SELECT RAISE(ABORT, 'link refused'); END",
+            )
+            .expect("trigger");
+        let reuse = ReusedItem {
+            key: reused.key.clone(),
+            machine: None,
+            difficulty: None,
+        };
+        let goal_keys = vec![reused.key.clone()];
+
+        let error = store
+            .write_sprint_plan(&plan(
+                board.id,
+                &[new_item("fresh", Some(1))],
+                &[reuse],
+                &goal_keys,
+                Some("docs/requirements/planned.md"),
+            ))
+            .expect_err("refused");
+
+        assert!(matches!(error, StoreError::Sqlite(_)), "{error}");
+        assert!(store.current_sprint(board.id).expect("sprint").is_none());
+        assert!(store.list_sprints(board.id).expect("sprints").is_empty());
+        let items = all_items(&store, board.id);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].key, reused.key);
+        assert!(!items[0].goal_item);
+        assert_eq!(items[0].sprint_id, None);
     }
 }

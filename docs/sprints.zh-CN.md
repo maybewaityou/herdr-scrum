@@ -18,7 +18,7 @@
 
 `G` 打开一个全屏、多轮的需求对话。输入该冲刺要达成的目标;助手会提出澄清问题。当需求足够清晰时,按 `Ctrl+G`:助手会被要求输出一份严格的 JSON 计划,随后打开一个包含目标、时间盒和工作项的预览。
 
-- `y` / Enter 开始冲刺,并在**同一个 SQLite 事务**中创建所有工作项,因此坏计划不会留下空冲刺
+- `y` / Enter 开始冲刺,并在**同一个 SQLite 事务**中写入新工作项、复用的工作项、冲刺目标项以及需求文档的关联;任何一项写入失败时什么都不留下,规划器会说明原因,因此坏计划不会留下空冲刺
 - `n` / Esc 返回对话继续完善
 - `Ctrl+L` 清空整个对话并开始一个全新的无头会话
 - Esc 关闭规划器但保留对话;`G` 可重新打开。还没发送的消息会被放弃,所以 Esc 会[先提示](board.zh-CN.md#在表单里按-esc)
@@ -29,7 +29,7 @@
 
 规划器在一轮开始时,会检查是否安装了 [`mattpocock/skills`][matt-skills] 或 [`superpowers`][superpowers];若已安装,就把该技能集的需求工作流嵌入系统提示词中(`grilling` 中的访谈者、`to-spec` 中的规格模板,或 `brainstorming` 的设计对话)。两者都安装时,**Matt Pocock 的技能优先**。检测会查看 `~/.claude/skills`、`~/.agents/skills`,以及 `~/.claude/plugins/installed_plugins.json` 中列出的每个插件(遵循 `CLAUDE_CONFIG_DIR`)。
 
-启用工作流后,最终 JSON 还会包含一个 `requirements` 字段:完整的需求文档(Markdown)。接受计划时,它会写入看板仓库中的 `docs/requirements/<sprint-name>.md`(若文件已存在,则追加 `-2`、`-3`、… 后缀)。文档在冲刺事务之前写入;若保存失败,预览会保持打开,以便修复问题后重试。每个后端都以禁用写入能力的方式运行(`pi`/`omp` 使用 `--no-tools`,Claude Code 使用 `--tools ""`,Codex 使用 `--sandbox read-only`);文档由本应用写入。
+启用工作流后,最终 JSON 还会包含一个 `requirements` 字段:完整的需求文档(Markdown)。接受计划时,它会写入看板仓库中的 `docs/requirements/<sprint-name>.md`(若文件已存在,则追加 `-2`、`-3`、… 后缀)。文档在冲刺事务之前写入;若保存失败,预览会保持打开,以便修复问题后重试;若随后写入看板失败,刚写入的文档会被删除。每个后端都以禁用写入能力的方式运行(`pi`/`omp` 使用 `--no-tools`,Claude Code 使用 `--tools ""`,Codex 使用 `--sandbox read-only`);文档由本应用写入。
 
 将 `skills` 设为 `"auto"`(默认)、`"mattpocock"`、`"superpowers"` 或 `"off"` 可覆盖检测:
 
@@ -90,7 +90,7 @@ Claude Code 和 Codex 需要在插件状态目录下保存少量状态,以记住
 - `"kind"` 是 `--kind` 接受的[类型](commands.zh-CN.md#类型)之一,不写就是 `task`。
 - `"difficulty"` 是 `easy`、`medium` 或 `hard`,见[难度](commands.zh-CN.md#难度)。复用的工作项不写时保持原来的难度,写 `"none"` 则清除。如果计划改动了复用工作项的难度,使它超过了它那台机器的[上限](machines.zh-CN.md#哪些机器接新的工作项),修改照样保存;预览、实际执行和 `--json` 的 `warnings` 都会提醒。
 - `--dry-run` 只校验并打印预览,包括哪些项会被复用。
-- 不带 `--dry-run` 时,先写需求文档,再在同一个 SQLite 事务中创建冲刺和全部工作项。new 模式会拒绝已有活跃冲刺;append 模式要求存在活跃冲刺。
+- 不带 `--dry-run` 时,先写需求文档,再在同一个 SQLite 事务中写入冲刺、其全部工作项、冲刺目标项和文档关联;其中任何一项失败时什么都不留下,刚写入的文档也会被删除。new 模式会拒绝已有活跃冲刺;append 模式要求存在活跃冲刺。
 - `--name` 默认 `sprint-YYYY-MM-DD`;`--days` 覆盖计划中的 `days`(append 模式不接受 `--name`/`--days`)。
 
 ## 产品目标(Product Goal)
@@ -127,7 +127,7 @@ enforce = "warn"                     # off | warn(默认)| block
 
 未配置时没有任何规则(`[boards.<slug>.dor]` 可按看板覆盖)。不满足规则的 Backlog/Ready 项在 TUI 卡片上显示 `⚠ not ready`,详情面板列出缺失项;`item show`(`--json` 中的 `"dor"`)会报告,`item list --not-ready` 可列出它们。Backlog → Ready 时按 `enforce` 警告或拒绝;在 CLI 中可用 `--force` 绕过并记录 `dor_bypassed` 事件。
 
-`item refine KEY` 调用冲刺规划器的无头后端(只读),补全验收标准、估点、判断[难度](commands.zh-CN.md#难度),并在工作项过大时给出拆分方案。它会先展示建议并在写入前询问(`--apply` 直接写入;`--json` 输出供审阅,加上 `--apply` 时其中的 `item` 与 `item show --json` 的输出相同)。问题写到 stderr,所以接上 `| tee proposal.txt` 时仍然可以回答;没有终端时不询问,也不写入。采纳后验收标准、点数与难度会替换原值,建议的描述只在原描述为空时填入,拆出的子项以该项为 `parent` 创建在 Backlog 中。`--from FILE` 可直接应用手写的细化 JSON,不调用规划器。
+`item refine KEY` 调用冲刺规划器的无头后端(只读),补全验收标准、估点、判断[难度](commands.zh-CN.md#难度),并在工作项过大时给出拆分方案。它会先展示建议并在写入前询问(`--apply` 直接写入;`--json` 输出供审阅,加上 `--apply` 时其中的 `item` 与 `item show --json` 的输出相同)。问题写到 stderr,所以接上 `| tee proposal.txt` 时仍然可以回答;没有终端时不询问,也不写入。采纳后验收标准、点数与难度会替换原值,建议的描述只在原描述为空时填入,拆出的子项以该项为 `parent` 创建在 Backlog 中。其余内容以看板上的为准,规划器工作期间的改动也会保留。如果这期间验收标准、点数或难度被改过,而建议会替换它们,就会拒绝写入并写明是哪些;再运行一次 `item refine`,会按现在的内容细化。建议要么全部写入,要么完全不写。`--from FILE` 可直接应用手写的细化 JSON,不调用规划器。
 
 `item estimate KEY [--runs 3]` 让多个相互独立的规划器会话给出斐波那契估点,展示每个结果、范围与中位数,并在分歧超过一个台阶时提示。它从不写入点数;由你用 `item edit KEY --points N` 决定。
 

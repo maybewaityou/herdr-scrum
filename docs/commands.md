@@ -313,6 +313,25 @@ but obvious change is easy, and a short one in concurrent code can be hard.
 - It stays in a [backup](#backup-and-restore) and on [another
   board](#move-an-item-to-another-board).
 
+### Edit items
+
+`item edit` changes an item in any status, with flags or in [your
+editor](board.md#your-editor), which `e` on the board opens as well. The history says what each
+edit was about, in `item show` and in the details:
+
+- `changed: points, acceptance` names the fields. `changed by an agent: acceptance` says that the
+  edit came from the Herdr pane of an agent that works for a board: one that was started on an
+  item, a Reviewer or a Finalizer. Every other edit counts as yours, also one that you have an
+  agent of your own make.
+- If the description or the acceptance criteria have changed, the history keeps the text from
+  before. In `item show KEY --json`, the event has it in `edit.before`, `null` if there was none,
+  and `edit.by_human` says whether the edit counts as yours. A [backup](#backup-and-restore) has
+  both.
+- `fields updated` is an edit that has changed nothing, or one from before the history said more.
+
+What has changed after the work on an item began is [shown to its
+Reviewer](review-and-merge.md#changed-criteria).
+
 ### Move and order items
 
 The state machine is strict: `Ready → In Progress → Review → Done`.
@@ -457,24 +476,44 @@ auto|current|backlog` and report imported keys, skipped refs and truncated bodie
 
 ## Backup and restore
 
-`backup` writes the versioned JSON backup format, including every sprint, its item
-events and the follow-ups; `--out` writes a file. `restore` inserts a backup into a
-fresh board named by `--as-slug`; the slug must not already exist, and must be one that
-herdr-scrum makes: lowercase letters, digits and single hyphens in between, such as
-`herdr-scrum`. Every item key in the backup must be `S-` followed by digits, such as `S-12`.
-`restore` and `--dry-run` refuse either and name the value, without writing anything. Slugs and
-keys already in a board stay as they are. `--repo-root`
-overrides the saved repository path, and `--dry-run` validates and prints counts without
-writing. Herdr workspace/pane/tab/agent links are **not** restored — run `item start`
-again after restoring. A backup written while an agent was [Waiting for
-Approval](working-with-agents.md#when-an-agent-waits-for-you-in-review) in Review does not
-keep the wait: restore ends it at that moment, so `report impediments` does not show an
-open block. Backups from older versions restore as before.
+`backup` writes the versioned JSON backup format, with the board as it is at one moment: its
+items with their events, dependencies and follow-ups, every sprint with its
+[burndown](reports.md#burndown) and [what joined or left
+it](sprints.md#timebox-scope-and-flow), and the Product Goals; `--out` writes a file.
+`restore` inserts a backup into a fresh board named by `--as-slug`; the slug must not
+already exist, and must be one that herdr-scrum makes: lowercase letters, digits and single
+hyphens in between, such as `herdr-scrum`. Every item key in the backup must be `S-` followed by
+digits, such as `S-12`. `restore` and `--dry-run` refuse either and name the value, without
+writing anything. Slugs and keys already in a board stay as they are. `--repo-root` overrides
+the saved repository path, and `--dry-run` validates and prints counts without writing.
+
+A restored board does without the following:
+
+- **Agents**: the links to Herdr workspaces, panes, tabs and agents, and how far an agent has
+  come with its steps. Run `item start` again after restoring. A backup written while an agent
+  was [Waiting for Approval](working-with-agents.md#when-an-agent-waits-for-you-in-review) in
+  Review does not keep the wait: restore ends it at that moment, so `report impediments` does
+  not show an open block.
+- **Queues, checks, reviews and merges**: what waits in the start queue or the [merge
+  queue](review-and-merge.md#one-merge-at-a-time), and the results of checks, reviews and
+  merges. The history still says how they ended.
+- **Other machines**: whether the board is [shared](machines.md#share-a-board), what was
+  dispatched to them and what has arrived from them. An item stays assigned to its machine.
+- **The state of the board itself**: it is not archived, and it does not know which
+  [reminders](facilitator-and-notifications.md) you have already had.
+- **What is not in the database**: the configuration, texts that you have not saved, and the
+  files of the repository, such as requirements documents.
+
+Backups from older versions can still be restored. If one has no burndowns yet, its sprints
+have none afterwards, and when its active sprint closes, what joined or left it before the
+backup does not count as a change of its scope.
 
 Automatic backups are written by `sync` (including `--watch`) and when the TUI
 starts, when `[backup] dir` is set and the interval has elapsed. Files are
 named `board-<slug>-<YYYYMMDD-HHMMSS>.json`, use the same format as `backup`,
-and the newest `keep` files are retained. The backup before a schema upgrade is a
+and the newest `keep` files are retained. A file only gets this name once it is complete.
+Until then it ends in `.tmp`, and what is left of one that could not be finished, for example
+because the process was killed, is deleted by a later `sync`. The backup before a schema upgrade is a
 different one: see [Go back to an older version](updating.md#go-back-to-an-older-version).
 
 ```toml
