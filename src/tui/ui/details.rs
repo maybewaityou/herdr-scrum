@@ -2387,6 +2387,42 @@ mod tests {
     }
 
     #[test]
+    fn the_history_says_in_chinese_how_many_checks_did_not_run() {
+        let event = |note: &str| ItemEvent {
+            id: 1,
+            item_id: 1,
+            at: String::new(),
+            kind: EventKind::DodChecked.to_string(),
+            from_status: None,
+            to_status: None,
+            note: Some(note.to_string()),
+            rework: None,
+        };
+        for (note, chinese) in [
+            (
+                "0/4 DoD checks passed on 1a2b3c4; failed: lint clean; not run: 3",
+                "完成定义的校验通过 0/4，提交 1a2b3c4；未通过：lint clean；3 条没有运行",
+            ),
+            (
+                "0/4 DoD checks passed; failed: lint clean; not run: 3",
+                "完成定义的校验通过 0/4；未通过：lint clean；3 条没有运行",
+            ),
+            // An older note, without the checks that did not run, reads as before.
+            (
+                "2/3 DoD checks passed on 1a2b3c4; failed: clippy",
+                "完成定义的校验通过 2/3，提交 1a2b3c4；未通过：clippy",
+            ),
+            (
+                "2/2 DoD checks passed on 1a2b3c4",
+                "完成定义的校验通过 2/2，提交 1a2b3c4",
+            ),
+        ] {
+            let event = event(note);
+            assert_eq!(in_chinese(|| note_text(&event, note)), chinese, "{note}");
+        }
+    }
+
+    #[test]
     fn a_check_that_did_not_run_is_unverified_in_the_details() {
         let mut view = sample_view();
         let item = view.items[0].clone();

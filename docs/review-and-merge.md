@@ -622,6 +622,9 @@ in Review in your own terminal, also with `auto` off, and exits with an error if
   failures. A check that did not run has no result: it counts neither as passed nor as
   failed; `item show` and the details show it as unverified `[ ]`, and `item show --json` has
   `check_passed: null`. `item check --json` lists the checks that did not run in `not_run`.
+  The total on the last line of the output and the total in the item's history count them as
+  well, and the history note ends with how many there were, such as `2/6 DoD checks passed on
+  1a2b3c4; failed: clippy; not run: 3`. A run in which every check ran reads as before.
 - What the board itself runs always goes through every check, so that the item goes back to
   its agent with all the reasons at once: the checks of Automatic Review (`item check KEY
   --round ID`) and those that accepting an item still does.
