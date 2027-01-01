@@ -45,13 +45,16 @@ A Finalizer whose merge of `main` brings new commits runs only this, on the merg
 ```bash
 cargo fmt --all -- --check
 cargo clippy --all-targets --locked -- -D warnings
-RUST_TEST_THREADS=6 nice -n 10 cargo test --locked --bin herdr-scrum
+nice -n 10 cargo test --locked --bin herdr-scrum -- service::dod tui::app
 nice -n 10 cargo test --locked --test integration -- received:: docs::
 ```
 
-Only the unit tests have a thread limit, on purpose: more threads hardly make them faster and only cost processor time, while the integration tests mostly wait for child processes and finish sooner with Rust's default of one thread per core.
+The module names are examples. After the merge, `git diff --stat main...HEAD` lists the files of the item. Name exactly these modules:
 
-`received::` and `docs::` are examples: name every module of `tests/integration` that the item adds or changes, that you touched to resolve a conflict, or that covers behaviour the item changes. Do not run `item check` or the whole integration suite: it passed before the report, and it runs again before the next item's report and in CI after the push.
+- those under `src` with a file that the item adds or changes, or that you changed to resolve a conflict;
+- those of `tests/integration` with a file that the item adds or changes, or that you changed to resolve a conflict.
+
+Leave a command out if there is no module to name. Do not run all unit tests, the whole integration suite or `item check`: they passed before the report, clippy compiles everything together with the new `main`, and all of them run again before the next item's report and in CI after the push.
 
 CI also builds with Rust 1.89, the minimum version, so use only APIs that exist there.
 
