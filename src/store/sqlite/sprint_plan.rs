@@ -4,7 +4,7 @@ use jiff::{ToSpan, ZonedDateTime};
 use rusqlite::params;
 
 use super::error::StoreError;
-use super::items::{query_item, validate_due_on};
+use super::items::{query_item, record_edit, validate_due_on};
 use super::machines::{assign_in_tx, guard_new_items, record_assignment};
 use super::sprint_close::record_scope_event;
 use super::{Store, now_rfc3339};
@@ -113,12 +113,12 @@ fn set_difficulty(
         "UPDATE item SET difficulty = ?1, updated_at = ?2 WHERE id = ?3",
         params![difficulty.map(Difficulty::as_str), now, item.id],
     )?;
-    tx.execute(
-        "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
-         VALUES (?1, ?2, 'edited', ?3, ?3, 'fields updated')",
-        params![item.id, now, item.status.as_str()],
-    )?;
-    Ok(())
+    let edited = Item {
+        difficulty,
+        ..item.clone()
+    };
+    // The human has confirmed the plan, whoever wrote it.
+    record_edit(tx, item, &edited, false, now)
 }
 
 fn assign_reused_items(

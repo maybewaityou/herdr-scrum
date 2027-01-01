@@ -139,7 +139,8 @@ fn refine_item(args: ItemRefineArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         return Ok(());
     }
 
-    let (updated, children) = refine::apply_refinement(&mut store, &item, &refinement)?;
+    let (updated, children) =
+        refine::apply_refinement(&mut store, &item, &refinement, own_pane_id().as_deref())?;
     if let Some(warning) = too_hard_by_now(&store, config, &item, &updated)? {
         eprintln!("warning: {warning}");
     }
@@ -1642,6 +1643,7 @@ fn edit(args: ItemEditArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         || args.machine.is_some()
         || args.clear_machine;
     let has_parent_flags = args.parent.is_some() || args.clear_parent;
+    let caller = own_pane_id();
     let parent = if args.clear_parent {
         None
     } else {
@@ -1673,7 +1675,14 @@ fn edit(args: ItemEditArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             spent_minutes: field(args.clear_spent, args.spent),
             machine: field(args.clear_machine, args.machine),
         };
-        let edited = update_item(&mut store, &board, ctx.config, &args.key, &edit)?;
+        let edited = update_item(
+            &mut store,
+            &board,
+            ctx.config,
+            &args.key,
+            &edit,
+            caller.as_deref(),
+        )?;
         let updated = saved(edited);
         if has_parent_flags {
             store.set_parent(board.id, &updated.key, parent)?
@@ -1686,7 +1695,11 @@ fn edit(args: ItemEditArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         item
     } else {
         saved(edit_item_interactive(
-            &mut store, &board, ctx.config, &args.key,
+            &mut store,
+            &board,
+            ctx.config,
+            &args.key,
+            caller.as_deref(),
         )?)
     };
     let updated = if args.goal_item || args.no_goal_item {

@@ -153,6 +153,15 @@ pub fn hanging(text: &str, indent: usize) -> String {
     out
 }
 
+/// `text` with a `> ` before each line, so that whatever is in there can be told from the text
+/// around it.
+pub fn quoted(text: &str) -> String {
+    // What a program has printed can have a carriage return in the middle of a line.
+    let lines = text.lines().flat_map(|line| line.split('\r'));
+    let quote = |line: &str| format!("> {line}").trim_end().to_string();
+    lines.map(quote).collect::<Vec<_>>().join("\n")
+}
+
 fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }

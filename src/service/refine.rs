@@ -221,10 +221,12 @@ pub fn request_refinement(
 /// does not mention stays as it is on the board by then.
 ///
 /// It is refused if somebody else has changed in the meantime what it would replace.
+/// `caller_pane` is as for [`Store::update_item`].
 pub fn apply_refinement(
     store: &mut Store,
     item: &Item,
     refinement: &Refinement,
+    caller_pane: Option<&str>,
 ) -> anyhow::Result<(Item, Vec<Item>)> {
     let edit = ItemEdit {
         points: refinement.points.map(Some),
@@ -239,7 +241,13 @@ pub fn apply_refinement(
         .map(|child| new_child(item, child))
         .collect();
     store
-        .refine_item(item, &edit, &children, refinement.notes.as_deref())
+        .refine_item(
+            item,
+            &edit,
+            &children,
+            refinement.notes.as_deref(),
+            caller_pane,
+        )
         .with_context(|| format!("{} was not refined, and nothing was written", item.key))
 }
 
@@ -452,7 +460,7 @@ mod tests {
             r#"{"difficulty":"hard","split":[{"title":"a","difficulty":"easy"},{"title":"b"}]}"#,
         );
         let refinement = refinement.expect("parse");
-        let (refined, parts) = apply_refinement(&mut store, &item, &refinement).unwrap();
+        let (refined, parts) = apply_refinement(&mut store, &item, &refinement, None).unwrap();
         assert_eq!(refined.difficulty, Some(Difficulty::Hard));
         let parts: Vec<_> = parts.iter().map(|part| part.difficulty).collect();
         assert_eq!(parts, [Some(Difficulty::Easy), None]);
@@ -464,7 +472,7 @@ mod tests {
                 .unwrap()
                 .contains("difficulty")
         );
-        let (kept, _) = apply_refinement(&mut store, &refined, &silent).unwrap();
+        let (kept, _) = apply_refinement(&mut store, &refined, &silent, None).unwrap();
         assert_eq!(kept.difficulty, Some(Difficulty::Hard));
         let error = parse_refinement(r#"{"difficulty":"tricky"}"#).expect_err("a name");
         let error = error.to_string();
@@ -493,11 +501,11 @@ mod tests {
             description: Some(Some("Written by hand.".to_string())),
             ..ItemEdit::default()
         };
-        store.update_item(board.id, "S-1", &change).unwrap();
+        store.update_item(board.id, "S-1", &change, None).unwrap();
 
         let proposal = r#"{"points":5,"description":"Drafted.","split":[{"title":"a"}]}"#;
         let proposal = parse_refinement(proposal).expect("parse");
-        let (item, children) = apply_refinement(&mut store, &seen, &proposal).unwrap();
+        let (item, children) = apply_refinement(&mut store, &seen, &proposal, None).unwrap();
         assert_eq!((item.title.as_str(), item.priority), ("sync all", 1));
         assert_eq!(item.points, Some(5));
         assert_eq!(item.description.as_deref(), Some("Written by hand."));
@@ -529,7 +537,7 @@ mod tests {
         let proposal =
             r#"{"points":5,"acceptance":"- works","split":[{"title":"a"},{"title":"b"}]}"#;
         let proposal = parse_refinement(proposal).expect("parse");
-        let error = apply_refinement(&mut store, &item, &proposal).unwrap_err();
+        let error = apply_refinement(&mut store, &item, &proposal, None).unwrap_err();
         let error = format!("{error:#}");
         assert!(error.contains("S-1 was not refined"), "{error}");
         assert!(error.contains("not today"), "{error}");
@@ -537,7 +545,7 @@ mod tests {
 
         // So it can be written again, and nothing is there twice.
         db.execute_batch("DROP TRIGGER refuse").unwrap();
-        let (item, _) = apply_refinement(&mut store, &item, &proposal).unwrap();
+        let (item, _) = apply_refinement(&mut store, &item, &proposal, None).unwrap();
         assert_eq!(item.points, Some(5));
         let titles = everything(&store, &board)
             .into_iter()

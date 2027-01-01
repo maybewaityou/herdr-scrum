@@ -15,13 +15,14 @@ impl Store {
     /// children. It is refused if it sets a field that has got another value since.
     ///
     /// Its description is only for an item that has none by now. The children get the priority
-    /// and the labels that the item has by now.
+    /// and the labels that the item has by now. `caller_pane` is as for [`Store::update_item`].
     pub fn refine_item(
         &mut self,
         seen: &Item,
         edit: &ItemEdit,
         children: &[NewItem],
         notes: Option<&str>,
+        caller_pane: Option<&str>,
     ) -> Result<(Item, Vec<Item>), StoreError> {
         let (board_id, key) = (seen.board_id, seen.key.as_str());
         let not_found = || StoreError::ItemNotFound(key.to_string());
@@ -35,7 +36,7 @@ impl Store {
         guard_seen(&item, seen, &edit)?;
 
         let now = now_rfc3339();
-        update_in_tx(&tx, &item, &edit, &now)?;
+        update_in_tx(&tx, &item, &edit, caller_pane, &now)?;
         tx.execute(
             "INSERT INTO item_event (item_id, at, kind, note) VALUES (?1, ?2, ?3, ?4)",
             params![item.id, now, EventKind::Refined.as_str(), notes],

@@ -601,7 +601,7 @@ mod tests {
             machine: Some(Some("new".to_string())),
             ..ItemEdit::default()
         };
-        let refused = store.update_item(board.id, "S-1", &edit);
+        let refused = store.update_item(board.id, "S-1", &edit, None);
         assert!(is_not_registered(refused, "new"));
 
         let reuse = |machine: &str| ReusedItem {
