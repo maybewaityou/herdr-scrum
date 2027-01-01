@@ -317,7 +317,10 @@ fn watch(
                 Ok(fresh) => config = with_flags(&fresh, args),
                 Err(error) => {
                     config.settings_unreadable = true;
-                    eprintln!("config: {error}; keeping the previous config");
+                    eprintln!(
+                        "config: {error}; keeping the previous config; dispatch, queued starts \
+                         and Base Branch reporting are paused until config.toml is corrected"
+                    );
                 }
             }
         }

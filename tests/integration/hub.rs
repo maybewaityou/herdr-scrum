@@ -544,5 +544,12 @@ fn hub_commands_warn_when_the_config_cannot_be_read() {
             stderr.contains("continuing with built-in defaults"),
             "{args:?}: {stderr}"
         );
+        assert!(
+            stderr.contains(
+                "dispatch, queued starts and Base Branch reporting are paused until config.toml \
+                 is corrected"
+            ),
+            "{args:?}: {stderr}"
+        );
     }
 }
