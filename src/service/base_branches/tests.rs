@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use super::super::follow::Reason;
 use super::super::hub::tests::Computer;
-use super::super::hub::{connect, invite};
+use super::super::hub::{self, connect, invite};
 use super::super::joined_boards::join;
 use super::super::messages::commits::tell;
 use super::super::shared_boards::tests::{git, main_machine};
@@ -247,6 +247,44 @@ fn what_is_new_on_the_main_machine_gets_to_all_others() {
         other.step();
     }
     assert_eq!(machines.hub.messages().len(), messages);
+}
+
+/// While `config.toml` cannot be read, the Main Machine reports no Base Branch, but it stays
+/// online. Once the file is readable again, the next `has` and step bring the new commit.
+#[test]
+fn without_readable_settings_the_base_branch_is_not_reported() {
+    let (mut machines, [mut mini]) = Machines::with(["mini"]);
+    let before = machines.sent_to("mini").len();
+    let waiting = machines.waiting_for("mini").len();
+    let new = machines.commit("new");
+    assert_eq!(machines.place_of("mini"), (PlaceState::Behind(1), false));
+
+    let checks = machines.hub.times("machines.checkIn").len();
+    hub::check_in_without_settings(&mut machines.mac.store).expect("a step");
+    assert!(
+        machines.hub.times("machines.checkIn").len() > checks,
+        "this computer stays online"
+    );
+    assert_eq!(
+        machines.sent_to("mini").len(),
+        before,
+        "it reports no Base Branch without its settings"
+    );
+    assert_eq!(machines.waiting_for("mini").len(), waiting);
+
+    // A command that fell back to the built-in defaults does not report it either.
+    let fallback = Config {
+        settings_unreadable: true,
+        ..Config::default()
+    };
+    hub::check_in(&mut machines.mac.store, &fallback).expect("a step");
+    assert_eq!(machines.sent_to("mini").len(), before);
+
+    // Fixed, the next step sends what is new.
+    machines.step();
+    let sent = machines.sent_to("mini").pop().expect("sent");
+    assert_eq!(commit_in(&sent), new);
+    assert_eq!(mini.get(), FastForward::Advanced(1));
 }
 
 /// An item that was dispatched together with them needs the same ones.

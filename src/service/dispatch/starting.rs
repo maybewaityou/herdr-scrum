@@ -140,12 +140,16 @@ fn unless_over(result: Result<(), StoreError>) -> Result<(), StoreError> {
 /// said that it lacks. Returns whether there is something new to send.
 ///
 /// A second time it is not tried: a Machine that still lacks something then would go on like
-/// that forever.
+/// that forever. Without readable settings it does nothing, because the Base Branch and the
+/// agent come from them.
 pub fn dispatch_again(
     store: &mut Store,
     exchange: &mut Exchange<'_>,
     config: &Config,
 ) -> anyhow::Result<bool> {
+    if !exchange.settings_known {
+        return Ok(false);
+    }
     let mut is_new = false;
     for starting in store.starting_dispatches()? {
         if !starting.lacks_commits {

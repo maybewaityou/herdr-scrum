@@ -58,7 +58,8 @@ To go back, for example to 0.3.0 with schema v20:
 
 4. Remove the settings that the old version does not know from
    [`config.toml`](configuration.md). Each command warns as long as there is one, names
-   it, and ignores the whole file.
+   it, and ignores the whole file. Until you have corrected it, the steps that act by the
+   settings pause as [the configuration](configuration.md#the-file) says.
 
 Changes made after the upgrade are only in `upgraded/`. Delete it once you no
 longer need them.

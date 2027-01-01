@@ -1560,6 +1560,74 @@ pub(super) mod tests {
             .any(|line| line.contains(key) && line.contains("not shared with mini"))
     }
 
+    /// While `config.toml` cannot be read, a step dispatches nothing from the Start Queue and
+    /// starts nothing here, but it stays online. Once the file is readable again, the next step
+    /// dispatches the item.
+    #[test]
+    fn without_readable_settings_queued_items_are_not_dispatched() {
+        let hub = TestHub::start();
+        let (mut mac, demo) = main_machine(&hub);
+        hub::invite(&mut mac.store, "mini").expect("invite");
+        hub.join("demo", "mini");
+        hub.last_seen("mini", SignedDuration::from_mins(5));
+        mac.check_in().expect("learn who has joined");
+        add_item_for(&mut mac.store, &demo, "work", Some("mini"));
+        let key = "S-1".to_string();
+        mac.store
+            .move_item(demo.id, &key, Status::Ready)
+            .expect("ready");
+        let queued = crate::service::start_queue::queue_starts(
+            &mut mac.store,
+            &demo,
+            &Config::default(),
+            std::slice::from_ref(&key),
+            QueueFor::Usual,
+            &QueuedAgent {
+                kind: "claude".to_string(),
+                args: None,
+            },
+        )
+        .expect("queue");
+        assert_eq!(queued.len(), 1);
+        assert_eq!(queued[0].1.machine(), Some("mini"));
+        assert_eq!(mac.store.start_queue(demo.id).expect("queue").len(), 1);
+
+        hub.last_seen("mini", SignedDuration::ZERO);
+        let checks = hub.times("machines.checkIn").len();
+        let fallback = Config {
+            settings_unreadable: true,
+            ..Config::default()
+        };
+        hub::check_in(&mut mac.store, &fallback).expect("check in");
+        assert!(
+            hub.messages().iter().all(|message| message.kind != "start"),
+            "nothing is dispatched without readable settings"
+        );
+        assert!(
+            hub.times("machines.checkIn").len() > checks,
+            "this computer stays online"
+        );
+        assert_eq!(
+            mac.store.start_queue(demo.id).expect("queue").len(),
+            1,
+            "the item waits in the queue"
+        );
+
+        hub::check_in_without_settings(&mut mac.store).expect("check in");
+        assert!(hub.messages().iter().all(|message| message.kind != "start"));
+
+        // Fixed, the next step dispatches it.
+        hub::check_in(&mut mac.store, &Config::default()).expect("check in");
+        let starts: Vec<_> = hub
+            .messages()
+            .into_iter()
+            .filter(|message| message.kind == "start")
+            .collect();
+        assert_eq!(starts.len(), 1, "{starts:?}");
+        assert_eq!(starts[0].to, hub.machine_id("mini"));
+        assert!(mac.store.start_queue(demo.id).expect("queue").is_empty());
+    }
+
     #[test]
     fn only_a_board_that_others_can_find_is_shared() {
         let hub = TestHub::start();

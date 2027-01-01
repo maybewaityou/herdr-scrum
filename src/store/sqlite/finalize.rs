@@ -8,8 +8,8 @@ use serde::Serialize;
 
 use super::agent_tests::AgentTests;
 use super::agents::{
-    AgentStateUpdate, Agents, clear_link, find_finalizer, in_session, round_on_this_server,
-    round_server, this_server,
+    AgentStateUpdate, Agents, clear_link, find_finalizer, in_session, other_server,
+    round_on_this_server, round_server, this_server,
 };
 use super::auto_review::{Unmerged, accepted_by, end_for_human, forget_acceptance, return_next};
 use super::error::StoreError;
@@ -41,11 +41,16 @@ macro_rules! merges {
 }
 pub(super) const MERGES: &str = merges!();
 
+/// SQL condition: the merge `f` of this visit to Review is over, and somebody still has to look
+/// whether the agent has reported anything new in the meantime.
+pub(super) const REPORTED_MEANWHILE: &str = "f.reports > 0
+     AND f.state NOT IN ('queued', 'pending') AND f.superseded_at IS NULL";
+
 pub(super) const FINALIZE_COLUMNS: &str = concat!(
     "f.id, f.item_id, f.agent, f.pane_id, f.workspace_id, f.tab_id, f.token, f.base_ref, \
      f.head_ref, f.worktree_path, f.source_checkout, f.requested_at, f.state, f.note, \
      f.finished_at, f.reviewed_commit, f.merge_commit, f.briefed_at, f.stopped_at, \
-     f.opened_at, f.due_at, f.agent_kind, f.agent_args, \
+     f.opened_at, f.due_at, f.agent_kind, f.agent_args, f.accepted_commit, f.reports, \
      CASE WHEN f.state <> 'queued' THEN NULL WHEN f.opened_at IS NOT NULL THEN 0 ELSE (
        SELECT COUNT(*) FROM item_finalize m JOIN item other ON other.id = m.item_id
        WHERE other.board_id = (SELECT board_id FROM item WHERE id = f.item_id)
@@ -153,6 +158,26 @@ pub(super) fn accept(
             Ok((None, None))
         }
     }
+}
+
+/// Take down that the agent of an item has reported while it is being merged, for
+/// [`Store::reports_after_merge`]. `false` if it is not being merged.
+pub(super) fn report_during_merge(tx: &Connection, item_id: i64) -> Result<bool, StoreError> {
+    let changed = tx.execute(
+        "UPDATE item_finalize SET reports = reports + 1 WHERE item_id = ?1 AND state = 'pending'",
+        [item_id],
+    )?;
+    Ok(changed == 1)
+}
+
+/// Nobody has to look any more at what was reported while the item was being merged: somebody
+/// deals with the item as it is now.
+pub(super) fn forget_reports(tx: &Transaction<'_>, item_id: i64) -> Result<(), StoreError> {
+    tx.execute(
+        "UPDATE item_finalize SET reports = 0 WHERE item_id = ?1 AND reports > 0",
+        [item_id],
+    )?;
+    Ok(())
 }
 
 /// The pending round that keeps a human from returning, accepting or reviewing the
@@ -304,6 +329,8 @@ pub(super) fn map_finalize(row: &Row<'_>) -> rusqlite::Result<ItemFinalize> {
         note: row.get("note")?,
         finished_at: row.get("finished_at")?,
         reviewed_commit: row.get("reviewed_commit")?,
+        accepted_commit: row.get("accepted_commit")?,
+        reports: row.get("reports")?,
         merge_commit: row.get("merge_commit")?,
     })
 }
@@ -397,8 +424,8 @@ impl Store {
         Ok(())
     }
 
-    /// Complete a finalize round: clear the implementation link and move the
-    /// item from Review to Done in one transaction.
+    /// [`Self::finish_finalize_as_seen`], whatever the agent has reported.
+    #[cfg(test)]
     pub fn finish_finalize(
         &mut self,
         board_id: i64,
@@ -407,12 +434,34 @@ impl Store {
         note: Option<&str>,
         merge_commit: Option<&str>,
     ) -> Result<FinalizeOutcome, StoreError> {
+        self.finish_finalize_as_seen(board_id, key, token, note, merge_commit, None)
+    }
+
+    /// Complete a finalize round: clear the implementation link and move the
+    /// item from Review to Done in one transaction.
+    ///
+    /// `reports` is how often the agent of the item has reported during the merge, as far as the
+    /// caller has looked at that. If there is another report by now, this changes nothing and is
+    /// [`StoreError::ReportedMeanwhile`]: Done cannot be taken back, and nobody would look at what
+    /// is new any more. `None` if that does not matter.
+    pub fn finish_finalize_as_seen(
+        &mut self,
+        board_id: i64,
+        key: &str,
+        token: &str,
+        note: Option<&str>,
+        merge_commit: Option<&str>,
+        reports: Option<u32>,
+    ) -> Result<FinalizeOutcome, StoreError> {
         let tx = self.write_tx()?;
         let item = query_item(&tx, board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
         let finalize = merge_of(&tx, &item, token)?;
         if item.status != Status::Review {
             return Err(StoreError::ItemNotInReview(item.status));
+        }
+        if reports.is_some_and(|seen| seen != finalize.reports) {
+            return Err(StoreError::ReportedMeanwhile(item.key));
         }
 
         let now = now_rfc3339();
@@ -600,6 +649,42 @@ impl Store {
             )?;
         }
         tx.commit()?;
+        Ok(())
+    }
+
+    /// Take down that the agent of an item has reported while it is being merged: its Finalizer
+    /// has the checkout for itself. `false` if the item is not being merged.
+    ///
+    /// A Completion Report does that by itself. This is for a move to Review without one.
+    pub fn report_during_merge(&self, item_id: i64) -> Result<bool, StoreError> {
+        report_during_merge(&self.conn, item_id)
+    }
+
+    /// The merges that are over, and during which the agent of the item has reported, if nobody
+    /// has looked at that yet: with the keys of the items, and with the Herdr session of the
+    /// Finalizer if that is another one than this.
+    pub fn reports_after_merge(
+        &self,
+        board_id: i64,
+    ) -> Result<Vec<(String, ItemFinalize, Option<String>)>, StoreError> {
+        let server = round_server("f.herdr_socket");
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "SELECT i.key, {FINALIZE_COLUMNS}, {server} AS server FROM item_finalize f
+             JOIN item i ON i.id = f.item_id
+             WHERE i.board_id = ?1 AND i.status = 'review' AND i.archived_at IS NULL
+               AND {REPORTED_MEANWHILE}
+             ORDER BY f.id"
+        ))?;
+        let rows = stmt.query_map([board_id], |row| {
+            Ok((row.get("key")?, map_finalize(row)?, other_server(row)?))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Nothing follows from what was reported during the merge `id`.
+    pub fn settle_report(&self, id: i64) -> Result<(), StoreError> {
+        self.conn
+            .execute("UPDATE item_finalize SET reports = 0 WHERE id = ?1", [id])?;
         Ok(())
     }
 
@@ -1098,6 +1183,34 @@ mod tests {
             matches!(error, StoreError::PendingReviewBlocksFinalize(_)),
             "unexpected error: {error}"
         );
+    }
+
+    /// Done cannot be taken back, and nobody would look at the report any more.
+    #[test]
+    fn an_item_with_a_report_that_nobody_has_looked_at_is_not_done() {
+        let mut store = store();
+        let board = board(&mut store);
+        let item = item_in_review(&mut store, board.id, "work");
+        start_test_finalize(&mut store, board.id, &item.key);
+        let finish = |store: &mut Store, seen: u32| {
+            let (key, token) = (&item.key, "finalize-token");
+            store.finish_finalize_as_seen(board.id, key, token, None, None, Some(seen))
+        };
+        // Both in the same second.
+        for seen in [0, 1] {
+            let reported = store.report_completion(board.id, &item.key, "more", None);
+            reported.unwrap();
+            let refused = finish(&mut store, seen).unwrap_err();
+            let is_late =
+                matches!(&refused, StoreError::ReportedMeanwhile(key) if *key == item.key);
+            assert!(is_late, "{refused}");
+            let round = store.current_finalize(item.id).unwrap().unwrap();
+            assert_eq!(
+                (round.state, round.reports),
+                (FinalizeState::Pending, seen + 1)
+            );
+        }
+        assert_eq!(finish(&mut store, 2).unwrap().item.status, Status::Done);
     }
 
     #[test]

@@ -102,6 +102,34 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- When `config.toml` cannot be read, the background timer, the live connection, a sync, the board
+  and the agent event hook now pause what depends on the settings instead of using the built-in
+  defaults or the previous ones: dispatching from the Start Queue and choosing a machine, starting
+  queued items on this computer, reporting the Base Branch, Automatic Review, the Merge Queue,
+  timebox auto-close, the Facilitator and notifications. Messages still go out and arrive,
+  Completion Reports that have arrived are still taken in, and the computer stays online; the next
+  sync goes on once the file is corrected. The existing config error notices of the board,
+  `hub status` and `watch status` say that dispatch is paused.
+- The Facilitator's Sprint Review and Retrospective reminders write the sprint
+  name as it is in their text and quote it only in the commands they show,
+  including names with spaces or single quotes.
+- The Facilitator's reminder that no sprint is active names the key that `[keys]`
+  binds to `planner` instead of always `G`, and gives only `herdr-scrum sprint
+  start` when `planner` has no key.
+- Automatic Review no longer stops with `starting a Reviewer was interrupted` if the process that
+  starts the Reviewer is killed after the review has begun. The next sync goes on with that
+  Reviewer, or with its verdict, and does not ask for a second one.
+- With Automatic Review on, a report that comes while the item is being merged no longer starts a
+  review beside the finalizer, whose checkout the checks then ran in. The review follows once
+  the finalizer has ended its turn. A report without new commits leaves the merge alone.
+- With Automatic Review on, `item finalize finish` only merges what was accepted, also if a human has
+  accepted the item, and whether or not the agent has reported what is new. If new commits come while
+  it runs, the item stays in Review for them instead of going to Done. The human accepts the item
+  again, or they are reviewed once the agent has reported them. Without Automatic Review nothing
+  changes. The database moves to schema v78.
+- A verdict that comes after Automatic Review has stopped for the lack of one now also counts if the
+  process that records it is killed right after that: the next sync goes on with it, and the item no
+  longer waits for the human.
 - Turning the wheel between two clicks makes the second one a new click even where the wheel
   scrolled nothing, such as at the end of a list or over an empty column, so it no longer acts
   as a double click that expands a column or moves an item.

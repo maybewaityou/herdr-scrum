@@ -307,7 +307,7 @@ impl AgentStateUpdate {
     }
 
     /// Whether this is the Finalizer of that round.
-    pub(super) fn is_finalizer_of(&self, finalize: &ItemFinalize) -> bool {
+    pub fn is_finalizer_of(&self, finalize: &ItemFinalize) -> bool {
         self.is(finalize.pane_id.as_deref(), &finalize.agent)
     }
 

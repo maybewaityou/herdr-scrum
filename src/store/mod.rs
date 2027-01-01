@@ -5,14 +5,15 @@ pub mod sqlite;
 
 pub use sqlite::{
     AgentPane, AgentStateUpdate, AgentSyncChange, AheadAgent, ArrivedProgress, AtWork, BuiltOn,
-    CycleTime, DependencyRule, DueProgress, EntryVerdicts, FirstStep, FocusedDispatch, HandOver,
-    Handling, IncomingReport, ItemDependency, ItemEdit, ItemElsewhere, ItemFilter, ItemHere,
-    ItemTiming, KnownProgress, LastRework, NewAgentLink, NewFinalize, NewJoin, NewMerge,
-    NewMergeAhead, NewQueuedStart, NewReport, NewReview, NewRework, NewStarts, NextStep, NotThere,
-    OpenRework, PlanDependency, PlanItemRef, ProgressElsewhere, ReceivedPrompt, ReceivedRework,
-    RecordedAgent, RecordedReport, ReorderTarget, RestorePayload, ReusedItem, SprintCloseSummary,
-    SprintEdit, SprintFilter, SprintPlanWrite, StartAt, Starting, Store, StoreError, TakeOver,
-    Tester, Told, Unmerged, UnusedTab, WentOn, WorkGoesOn, Written, dependency_rule,
+    CycleTime, DependencyRule, DueProgress, EntryVerdicts, FinalizeOutcome, FirstStep,
+    FocusedDispatch, HandOver, Handling, IncomingReport, ItemDependency, ItemEdit, ItemElsewhere,
+    ItemFilter, ItemHere, ItemTiming, KnownProgress, LastRework, NewAgentLink, NewFinalize,
+    NewJoin, NewMerge, NewMergeAhead, NewQueuedStart, NewReport, NewReview, NewRework, NewStarts,
+    NextStep, NotThere, OpenRework, PlanDependency, PlanItemRef, ProgressElsewhere, ReceivedPrompt,
+    ReceivedRework, RecordedAgent, RecordedReport, ReorderTarget, RestorePayload, ReusedItem,
+    SprintCloseSummary, SprintEdit, SprintFilter, SprintPlanWrite, StartAt, Starting, Store,
+    StoreError, TakeOver, Tester, Told, Unmerged, UnusedTab, WentOn, WorkGoesOn, Written,
+    dependency_rule,
 };
 #[cfg(test)]
 pub use sqlite::{

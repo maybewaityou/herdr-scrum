@@ -138,8 +138,10 @@ impl Handler for Handlers {
         // The next step tries again.
         let _ = let_go(store);
         finished_elsewhere::begin(store);
-        received::start_waiting(store);
-        received_rework::begin(store);
+        if !config.settings_unreadable {
+            received::start_waiting(store);
+            received_rework::begin(store);
+        }
         arrived_reports::begin(store, config);
         // After what stops agents: their last state is wanted then.
         progress_back::begin(store);
