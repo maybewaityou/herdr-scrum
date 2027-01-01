@@ -188,7 +188,8 @@ pub fn count_ahead(queue: &mut [(String, QueuedStart)], here: Option<&str>) {
                 .entry(queued.machine().map(str::to_string))
                 .or_default();
             queued.ahead = *there + anywhere;
-            *there += u32::from(queued.waits_for_room());
+            // One that waits for its work gets the next room as well.
+            *there += u32::from(queued.waits_for_room() || queued.awaits_work());
             continue;
         };
         queued.ahead = anywhere;
@@ -393,6 +394,19 @@ mod tests {
             choices(&["?~", "air~", "?", "?~"], &machines, &[]),
             ["air", "air", "mac"]
         );
+    }
+
+    /// One that waits for its work before it starts keeps the next place, also when it has a
+    /// Machine or none.
+    #[test]
+    fn one_that_waits_for_its_work_keeps_the_next_place() {
+        for items in [["mac", "mac"], ["air", "air"]] {
+            let mut queue = queue(&items);
+            queue[0].1.awaits_work_from = Some("mini".to_string());
+            count_ahead(&mut queue, Some("mac"));
+            assert_eq!(queue[0].1.ahead, 0, "{items:?}");
+            assert_eq!(queue[1].1.ahead, 1, "{items:?}");
+        }
     }
 
     #[test]

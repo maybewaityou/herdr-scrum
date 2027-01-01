@@ -560,6 +560,13 @@ fn launch(
     let herdr = Herdr::new();
 
     if options.dry_run {
+        let known_worktree = branch
+            .as_ref()
+            .and_then(|_| item_worktree_path(board, item))
+            .map(|path| path.display().to_string());
+        let prompt_repo = known_worktree
+            .clone()
+            .unwrap_or_else(|| repo_root.to_string());
         return Ok(StartOutcome {
             key: item.key.clone(),
             workspace_id: None,
@@ -571,12 +578,12 @@ fn launch(
             workspace_mode: effective_mode.as_str().to_string(),
             branch,
             base_branch,
-            worktree_path: None,
+            worktree_path: known_worktree,
             setup,
             prompt: build_prompt_with_dod(
                 item,
                 &board.slug,
-                repo_root,
+                &prompt_repo,
                 &template,
                 &steps,
                 &options.language,
@@ -730,14 +737,16 @@ fn launch(
         name: &agent_name,
         target: &target,
     };
-    // A human may have taken it out of the queue, or assigned it, while the agent booted.
+    // A human may have taken it out of the queue, moved it or assigned it, while the agent
+    // booted.
     let still_wanted = || match occasion {
         // One in the queue cannot be assigned to another Machine.
         Occasion::Turn(turn) => guard_turn(store, board, &item, turn),
         Occasion::ByHand | Occasion::Rework(_) => {
-            let now = store.get_item(board.id, &item.key)?;
-            now.as_ref()
-                .map_or(Ok(()), |now| guard_assignment(store, now))
+            let now = store
+                .get_item(board.id, &item.key)?
+                .ok_or_else(|| StoreError::ItemNotFound(item.key.clone()))?;
+            guard_launch(store, board, &now, occasion, options.force)
         }
     };
     let booted = boot.start().and_then(|()| still_wanted());
@@ -1135,7 +1144,7 @@ pub fn request_review(
     } = resolve_launch(
         board,
         item,
-        options.workspace_mode.for_item(item),
+        mode_of_the_work(store, board, item, options.workspace_mode),
         format!("{} · review", item_label(item)),
     )?;
     let repo = Path::new(repo_root);
@@ -1160,11 +1169,19 @@ pub fn request_review(
         record.passed = PassedChecks::find(store, &options.dod, item, &checkout)?;
     }
 
+    // The Reviewer works in the item's checkout, which is its worktree when it has one.
+    let known_worktree = branch
+        .as_ref()
+        .and_then(|_| item_worktree_path(board, item))
+        .map(|path| path.display().to_string());
     if options.dry_run {
+        let prompt_repo = known_worktree
+            .clone()
+            .unwrap_or_else(|| repo_root.to_string());
         let prompt = build_review_prompt(
             item,
             &record,
-            repo_root,
+            &prompt_repo,
             &board.slug,
             &token,
             branch.as_deref(),
@@ -1184,7 +1201,7 @@ pub fn request_review(
             workspace_mode: effective_mode.as_str().to_string(),
             branch,
             base_branch,
-            worktree_path: None,
+            worktree_path: known_worktree,
             setup: None,
             prompt,
             agent_args: options.agent_args.clone(),
@@ -2398,10 +2415,13 @@ fn worktree_target(
     let created = herdr
         .worktree_create(place.parent(repo), branch, base, label)
         .with_context(|| format!("create worktree {branch} for {}", item.key))?;
-    let target = target_from_worktree(herdr, created, None)?;
+    let mut target = target_from_worktree(herdr, created, None)?;
     // Herdr may not say where it is. Git does, and without symbolic links in the path.
     let path = item_worktree_path(board, item);
     if let Some(path) = path.or_else(|| target.worktree_path.as_ref().map(PathBuf::from)) {
+        if target.worktree_path.is_none() {
+            target.worktree_path = Some(path.display().to_string());
+        }
         store.record_worktree(item.id, &path)?;
     }
     Ok((target, warning))
@@ -4008,10 +4028,8 @@ mod tests {
     }
 
     impl Repository {
-        fn new() -> Self {
-            let dir = tempfile::tempdir().expect("tempdir");
-            let herdr = dir.path().join("herdr");
-            let script = r#"#!/bin/sh
+        fn script() -> &'static str {
+            r#"#!/bin/sh
 echo "$*" >> "${0%/*}/calls"
 case "$1 $2" in
   "worktree list") echo '{"result":{"source":{"source_workspace_id":"w1"},"worktrees":[]}}' ;;
@@ -4027,8 +4045,13 @@ case "$1 $2" in
   "agent "*) echo '{"result":{"agent":{}}}' ;;
   *) echo '{"result":{}}' ;;
 esac
-"#;
-            write_fake(&herdr, script);
+"#
+        }
+
+        fn new() -> Self {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let herdr = dir.path().join("herdr");
+            write_fake(&herdr, Self::script());
             TEST_HERDR_BIN.set(herdr.to_string_lossy().into_owned());
             let mut repository = Self {
                 commits: Default::default(),
@@ -4054,6 +4077,20 @@ esac
 
         fn git(&self, args: &[&str]) -> String {
             git_in(&self.path(), args)
+        }
+
+        /// Herdr does not say where it has created the worktree.
+        fn omit_worktree_path(&self) {
+            let script = Self::script();
+            let without_path = script.replace(
+                r#"printf '{"result":{"workspace":{"workspace_id":"w8"},"root_pane":{"pane_id":"w8:p1"},"worktree":{"path":"%s"}}}' "$new" ;;"#,
+                r#"printf '{"result":{"workspace":{"workspace_id":"w8"},"root_pane":{"pane_id":"w8:p1"}}}' ;;"#,
+            );
+            assert_ne!(
+                without_path, script,
+                "the script says where the worktree is"
+            );
+            write_fake(self.dir.path().join("herdr"), without_path);
         }
 
         /// What Herdr was asked to create so far.
@@ -4262,6 +4299,39 @@ esac
             let item = store.get_item(board.id, "S-1").unwrap().unwrap();
             assert_eq!((item.status, item.base_branch), (Status::Ready, None));
         }
+    }
+
+    /// Herdr need not say where it created the worktree. Git does, and the Reviewer has to work
+    /// in it and judge its commit, not what the main checkout happens to be at.
+    #[test]
+    fn a_review_of_a_worktree_that_herdr_did_not_name_is_in_the_right_one() {
+        let repository = Repository::new();
+        repository.git(&["branch", "scrum/demo/s-1", &repository.commits[1]]);
+        let (mut store, board, _) = repository.item(true);
+        for status in [Status::InProgress, Status::Review] {
+            store.move_item(board.id, "S-1", status).expect("move");
+        }
+        let item = store.get_item(board.id, "S-1").unwrap().unwrap();
+        repository.omit_worktree_path();
+        let options = ReviewOptions {
+            workspace_mode: WorkspaceMode::Worktree,
+            ..ReviewOptions::default()
+        };
+
+        let started = request_review(&mut store, &board, &item, &options).expect("review");
+
+        let let_worktree = std::fs::canonicalize(repository.worktree()).expect("its worktree");
+        let reported = started.worktree_path.as_deref().expect("a worktree path");
+        assert_eq!(
+            std::fs::canonicalize(reported).expect("the reported path"),
+            let_worktree
+        );
+        assert!(started.prompt.contains(reported), "{}", started.prompt);
+        let round = store.current_review(item.id).unwrap().unwrap();
+        assert_eq!(
+            round.commit.as_deref(),
+            Some(repository.commits[1].as_str())
+        );
     }
 
     #[test]
