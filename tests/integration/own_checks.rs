@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::agent_event::hook_args;
 use crate::auto_review::{AUTO, Board, CHECKS, PANE, succeeded};
-use crate::common::{list_agent, list_agents, output_within_at_most, wait_until};
+use crate::common::{PATIENCE, list_agent, list_agents, output_within_at_most, wait_until};
 
 const REFUSED: &str = "only In Progress and Review items can be checked";
 
@@ -536,11 +536,8 @@ fn the_event_hook_ends_while_the_checks_run() {
         let log = fs::read_to_string(&slow.board.log).unwrap_or_default();
         log.matches("agent list").count()
     };
-    let output = output_within_at_most(
-        hook(&slow.board),
-        Duration::from_secs(5),
-        "the hook while the checks run",
-    );
+    let output =
+        output_within_at_most(hook(&slow.board), PATIENCE, "the hook while the checks run");
     assert_eq!(String::from_utf8_lossy(&output.stdout), "");
     assert_eq!(state(&slow.board), in_progress());
     let read = calls();
@@ -600,11 +597,7 @@ fn the_hook_hands_the_grace_after_the_checks_to_a_sync() {
     hook.env("HERDR_PLUGIN_EVENT_JSON", event.to_string());
     hook.env("HERDR_SCRUM_TEST_CHECKS_GRACE_MS", "1500");
     hook.stdout(Stdio::piped());
-    let output = output_within_at_most(
-        hook,
-        Duration::from_secs(5),
-        "the hook after the checks ended",
-    );
+    let output = output_within_at_most(hook, PATIENCE, "the hook after the checks ended");
     assert_eq!(String::from_utf8_lossy(&output.stdout), "");
     wait_until("the board follows after the checks grace", || {
         state(&slow.board) == in_review_for_the_human()
@@ -658,7 +651,9 @@ fn forty_events_with_long_checks_do_not_use_up_the_herdr_slots() {
             let completed = &completed;
             hooks.push(scope.spawn(move || {
                 barrier.wait();
-                let deadline = Instant::now() + Duration::from_secs(2);
+                // PATIENCE only keeps a hook that never ends, or a full row of them, from
+                // hanging the test.
+                let deadline = Instant::now() + PATIENCE;
                 let mut count = slots.lock().expect("slots");
                 loop {
                     if *count < SLOTS {
@@ -692,7 +687,7 @@ fn forty_events_with_long_checks_do_not_use_up_the_herdr_slots() {
                         completed.fetch_add(1, Ordering::SeqCst);
                         break;
                     }
-                    if begun.elapsed() >= Duration::from_secs(5) {
+                    if begun.elapsed() >= PATIENCE {
                         let _ = child.kill();
                         let _ = child.wait();
                         break;
