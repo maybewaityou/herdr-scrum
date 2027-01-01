@@ -1,3 +1,5 @@
+//! Which status an item can go to from which.
+
 use super::status::Status;
 
 /// Scrum transitions are intentionally narrow: an item reaches Done only

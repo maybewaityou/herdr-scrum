@@ -1,3 +1,6 @@
+//! `doctor`: what is wrong with the settings, Herdr, Git, the Hub and the Background Timer on this
+//! computer.
+
 use std::collections::HashMap;
 use std::process::Command;
 use std::time::Duration;

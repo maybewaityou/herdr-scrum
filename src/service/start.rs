@@ -1,3 +1,6 @@
+//! Starting a Developer Agent or a Reviewer on an item: the guards, its tab or worktree, and the
+//! text of its brief.
+
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;

@@ -1,3 +1,5 @@
+//! The Product Goal of a board, and whether it is active, achieved or abandoned.
+
 use serde::{Deserialize, Serialize};
 
 /// Lifecycle of a Product Goal. A board has at most one active goal; achieved

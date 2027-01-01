@@ -1,3 +1,6 @@
+//! `board`: the process that shows the TUI, with its terminal, its main loop and the editors that
+//! it starts.
+
 use std::io::{IsTerminal, Stdout, Write};
 use std::path::Path;
 use std::time::Duration;

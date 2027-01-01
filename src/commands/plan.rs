@@ -1,3 +1,5 @@
+//! `plan`: previewing a sprint plan in JSON, and starting or extending a sprint with it.
+
 use std::io::Read;
 use std::path::{Path, PathBuf};
 

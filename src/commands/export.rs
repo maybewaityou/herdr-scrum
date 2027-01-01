@@ -1,3 +1,5 @@
+//! `export`: the items of a board as Markdown, JSON, CSV or HTML.
+
 use std::collections::BTreeMap;
 
 use anyhow::Context;

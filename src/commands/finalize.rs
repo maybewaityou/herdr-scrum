@@ -1,3 +1,5 @@
+//! `item finalize`: accepting an item in Review, and what its Finalizer reports about the merge.
+
 use anyhow::{Context, anyhow};
 
 use crate::cli::{
