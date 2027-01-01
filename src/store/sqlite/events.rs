@@ -9,7 +9,8 @@ use rusqlite::{Connection, Row, params};
 use super::error::StoreError;
 use super::{Store, now_rfc3339, parse_rfc3339};
 use crate::domain::{
-    CurrentRework, EventKind, ItemEvent, Rework, ReworkDetail, Status, reworks_since_acceptance,
+    CurrentRework, EditDetail, EventKind, ItemEvent, Rework, ReworkDetail, Status,
+    reworks_since_acceptance,
 };
 
 fn map_event(row: &Row<'_>) -> rusqlite::Result<ItemEvent> {
@@ -28,6 +29,13 @@ fn map_event(row: &Row<'_>) -> rusqlite::Result<ItemEvent> {
             .filter(|detail| detail.kind.is_some() || detail.agent_kind.is_some()),
         _ => None,
     };
+    let by_human: bool = row.get("by_human")?;
+    let edit = match EventKind::parse(&kind) {
+        Some(EventKind::Edited) => payload
+            .as_deref()
+            .and_then(|payload| EditDetail::read(payload, by_human)),
+        _ => None,
+    };
 
     Ok(ItemEvent {
         id: row.get("id")?,
@@ -38,13 +46,14 @@ fn map_event(row: &Row<'_>) -> rusqlite::Result<ItemEvent> {
         to_status,
         note: row.get("note")?,
         rework,
+        edit,
     })
 }
 
 /// Every event of an item, oldest first.
 pub(super) fn events_of(conn: &Connection, item_id: i64) -> Result<Vec<ItemEvent>, StoreError> {
     let mut stmt = conn.prepare(
-        "SELECT id, item_id, at, kind, from_status, to_status, note, payload_json
+        "SELECT id, item_id, at, kind, from_status, to_status, note, payload_json, by_human
          FROM item_event WHERE item_id = ?1 ORDER BY id ASC",
     )?;
     let rows = stmt.query_map([item_id], map_event)?;
@@ -84,6 +93,7 @@ impl Store {
             from_status: None,
             to_status: None,
             note: note.map(str::to_string),
+            edit: None,
             rework: None,
         })
     }
@@ -98,7 +108,7 @@ impl Store {
     ) -> Result<HashMap<i64, Vec<ItemEvent>>, StoreError> {
         let mut stmt = self.conn.prepare(
             "SELECT e.id, e.item_id, e.at, e.kind, e.from_status, e.to_status, e.note,
-                    e.payload_json
+                    e.payload_json, e.by_human
              FROM item_event e
              JOIN item i ON i.id = e.item_id
              WHERE i.board_id = ?1
@@ -119,7 +129,7 @@ impl Store {
     pub fn blocked_reasons(&self, board_id: i64) -> Result<HashMap<i64, ItemEvent>, StoreError> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT e.id, e.item_id, e.at, e.kind, e.from_status, e.to_status, e.note,
-                    e.payload_json
+                    e.payload_json, e.by_human
              FROM item i
              JOIN item_event e ON e.id = (
                  SELECT MAX(t.id) FROM item_event t
@@ -154,7 +164,7 @@ impl Store {
     ) -> Result<HashMap<i64, CurrentRework>, StoreError> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT e.id, e.item_id, e.at, e.kind, e.from_status, e.to_status, e.note,
-                    e.payload_json
+                    e.payload_json, e.by_human
              FROM item i
              JOIN item_event e ON e.item_id = i.id
              WHERE i.board_id = ?1

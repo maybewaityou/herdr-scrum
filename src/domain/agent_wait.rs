@@ -182,6 +182,7 @@ mod tests {
             from_status: None,
             to_status: to,
             note: Some(note.to_string()),
+            edit: None,
             rework: None,
         }
     }

@@ -7,9 +7,10 @@ use jiff::ZonedDateTime;
 use super::drafts::{self, FormDraft};
 use super::view::{ChatRole, PlannerPreview, PlannerView, SprintView};
 use super::{App, PlannerResult, PlannerTurn};
+use crate::service::planner::PlannerError;
 use crate::service::{
-    PLAN_REQUEST, assignable_machines, detect_workflow, guard_plan_machines, parse_plan,
-    plan_warnings, planner_cwd, run_turn, save_requirements_doc,
+    PLAN_REQUEST, PlanTarget, accept_plan, assignable_machines, detect_workflow,
+    guard_plan_machines, parse_plan, plan_warnings, planner_cwd, run_turn,
 };
 use crate::store::{ItemFilter, SprintFilter};
 use crate::tui::ui::{StatusText, status_text};
@@ -277,11 +278,10 @@ impl App {
 
         let name = format!("sprint-{}", ZonedDateTime::now().strftime("%Y-%m-%d"));
 
-        // Persist the requirements document before touching SQLite. If the
+        // A requirements document is persisted before touching SQLite. If the
         // write fails the preview stays open, so the user can fix the path and
         // retry instead of ending up with a sprint and no document.
-        let mut document_path = None;
-        if let Some(document) = preview.plan.requirements.as_deref() {
+        let document_root = if plan.requirements.is_some() {
             let repo_root = self.board.repo_root.clone();
             let Some(repo_root) = repo_root.filter(|path| std::path::Path::new(path).is_dir())
             else {
@@ -293,67 +293,35 @@ impl App {
                 );
                 return;
             };
-            match save_requirements_doc(std::path::Path::new(&repo_root), &name, document) {
-                Ok(path) => {
-                    document_path = Some(
-                        path.strip_prefix(&repo_root)
-                            .unwrap_or(&path)
-                            .display()
-                            .to_string(),
-                    );
-                }
-                Err(error) => {
-                    self.view.planner.note(
-                        ChatRole::Error,
-                        status_text!("could not save the requirements document: {}", error),
-                    );
-                    return;
-                }
-            }
-        }
+            Some(std::path::PathBuf::from(repo_root))
+        } else {
+            None
+        };
 
-        let warnings = plan_warnings(&self.store, &self.board, &self.config, &preview.plan)
-            .unwrap_or_default();
-        match self.store.start_sprint_with_plan(
-            self.board.id,
+        let warnings =
+            plan_warnings(&self.store, &self.board, &self.config, plan).unwrap_or_default();
+        match accept_plan(
+            &mut self.store,
+            &self.board,
+            plan,
+            PlanTarget::New,
             &name,
-            preview.plan.days,
-            preview.plan.goal.as_deref(),
-            &preview.plan.new_items(),
-            &preview.plan.reused_items(),
+            document_root.as_deref(),
         ) {
-            Ok((sprint, created, reused)) => {
-                for item in preview.plan.items.iter().filter(|item| item.goal_item) {
-                    if let Some(key) = &item.existing_key
-                        && let Err(error) = self.store.set_goal_item(self.board.id, key, true)
-                    {
-                        self.view
-                            .error(status_text!("mark {} as a goal item: {}", key, error));
-                    }
-                }
-                if let Some(path) = document_path.as_deref()
-                    && let Err(error) =
-                        self.store
-                            .set_sprint_requirements(self.board.id, sprint.id, Some(path))
-                {
-                    self.view.error(status_text!(
-                        "{} created, but linking the requirements document failed: {}",
-                        sprint.name,
-                        error
-                    ));
-                }
+            Ok(accepted) => {
                 self.view.planner_preview = None;
                 self.view.planner_open = false;
                 self.view.show_sprint_view(SprintView::CurrentWork);
-                self.pending_select = created
+                self.pending_select = accepted
+                    .created
                     .first()
-                    .or_else(|| reused.first())
+                    .or_else(|| accepted.reused.first())
                     .map(|item| item.key.clone());
-                let (name, new) = (&sprint.name, created.len());
-                let mut message = if reused.is_empty() {
+                let (name, new) = (&accepted.sprint.name, accepted.created.len());
+                let mut message = if accepted.reused.is_empty() {
                     status_text!("started {} with {} new item(s)", name, new)
                 } else {
-                    let reused = reused.len();
+                    let reused = accepted.reused.len();
                     status_text!(
                         "started {} with {} new item(s) and {} reused",
                         name,
@@ -361,7 +329,7 @@ impl App {
                         reused
                     )
                 };
-                if let Some(document) = document_path {
+                if let Some(document) = accepted.requirements_path {
                     message.push(status_text!("requirements: {}", document));
                 }
                 for warning in &warnings {
@@ -371,11 +339,20 @@ impl App {
                 self.reload_requested = true;
             }
             Err(error) => {
-                self.view.planner_preview = None;
-                self.view.planner.note(
-                    ChatRole::Error,
-                    status_text!("could not create the sprint: {}", error),
-                );
+                if error.downcast_ref::<PlannerError>().is_some() {
+                    let reason = format!("{error:#}");
+                    self.view.planner.note(
+                        ChatRole::Error,
+                        status_text!("could not save the requirements document: {}", reason),
+                    );
+                } else {
+                    let reason = self.explain(&error);
+                    self.view.planner_preview = None;
+                    self.view.planner.note(
+                        ChatRole::Error,
+                        status_text!("could not create the sprint: {}", reason),
+                    );
+                }
             }
         }
     }
@@ -387,7 +364,7 @@ mod tests {
     use jiff::ZonedDateTime;
 
     use crate::domain::{Difficulty, ItemKind, Status};
-    use crate::store::connect_to_sample_hub;
+    use crate::store::{ItemFilter, SprintFilter, Store, connect_to_sample_hub};
     use crate::tui::app::test_support::*;
     use crate::tui::app::view::{ChatRole, PlannerPreview, new_planner_session};
     use crate::tui::app::{App, PlannerResult, PlannerTurn};
@@ -584,6 +561,144 @@ mod tests {
                 .text
                 .contains("did not include a requirements document")
         }));
+    }
+
+    /// The board on a real database, so that a trigger can be put on it.
+    fn app_on_disk(dir: &tempfile::TempDir) -> (App, std::path::PathBuf) {
+        let path = dir.path().join("scrum.db");
+        let mut app = test_app();
+        app.store = Store::open(&path).expect("store");
+        app.board = app
+            .store
+            .get_or_create_board("demo", "Demo", None)
+            .expect("board");
+        (app, path)
+    }
+
+    fn add_trigger(path: &std::path::Path, sql: &str) {
+        rusqlite::Connection::open(path)
+            .expect("database")
+            .execute_batch(sql)
+            .expect("trigger");
+    }
+
+    fn preview_plan(app: &mut App, text: &str) {
+        let plan = crate::service::parse_plan(text, 14).expect("plan");
+        app.view.planner_open = true;
+        app.view.planner_preview = Some(PlannerPreview {
+            plan,
+            warnings: Vec::new(),
+            scroll: Default::default(),
+        });
+    }
+
+    fn items_of(app: &App) -> Vec<crate::domain::Item> {
+        app.store
+            .list_items(
+                app.board.id,
+                ItemFilter {
+                    status: None,
+                    sprint: SprintFilter::All,
+                    include_archived: false,
+                },
+            )
+            .expect("items")
+    }
+
+    #[test]
+    fn a_plan_whose_goal_item_cannot_be_marked_leaves_nothing_behind() {
+        let run = || -> (String, bool, usize, bool) {
+            let dir = tempfile::tempdir().expect("dir");
+            let (mut app, path) = app_on_disk(&dir);
+            app.store
+                .create_item(app.board.id, &sample_new_item("reuse me"), None)
+                .expect("item");
+            add_trigger(
+                &path,
+                "CREATE TRIGGER refuse_goal BEFORE UPDATE OF goal_item ON item
+                 BEGIN SELECT RAISE(ABORT, 'goal refused'); END",
+            );
+            preview_plan(
+                &mut app,
+                r#"{"goal":"ship it","days":7,"items":[
+                    {"title":"fresh"},
+                    {"title":"reuse me","existing_key":"S-1","goal_item":true}
+                ]}"#,
+            );
+
+            app.accept_planner_plan();
+
+            let items = items_of(&app);
+            let message = app.view.planner.messages.last().expect("a message");
+            assert_eq!(message.role, ChatRole::Error);
+            (
+                message.text.clone(),
+                app.store
+                    .current_sprint(app.board.id)
+                    .expect("sprint")
+                    .is_some(),
+                items.len(),
+                items.iter().any(|item| item.goal_item),
+            )
+        };
+
+        let (english, sprint, items, goal) = run();
+        assert!(!sprint, "no sprint can stay");
+        assert_eq!(items, 1, "only the backlog item stays");
+        assert!(!goal, "its goal mark is rolled back");
+        assert!(
+            english.contains("could not create the sprint:") && english.contains("goal refused"),
+            "{english}"
+        );
+        let chinese = ui::in_chinese(run).0;
+        assert!(chinese.contains("无法创建冲刺："), "{chinese}");
+    }
+
+    #[test]
+    fn a_plan_whose_requirements_document_cannot_be_linked_leaves_nothing_behind() {
+        let run = || -> (String, bool, usize, bool) {
+            let repo = tempfile::tempdir().expect("repo");
+            let dir = tempfile::tempdir().expect("dir");
+            let (mut app, path) = app_on_disk(&dir);
+            app.board.repo_root = Some(repo.path().display().to_string());
+            add_trigger(
+                &path,
+                "CREATE TRIGGER refuse_link BEFORE UPDATE OF requirements_path ON sprint
+                 BEGIN SELECT RAISE(ABORT, 'link refused'); END",
+            );
+            preview_plan(
+                &mut app,
+                r##"{"goal":"ship it","days":7,"requirements":"# Spec","items":[{"title":"fresh"}]}"##,
+            );
+
+            app.accept_planner_plan();
+
+            let items = items_of(&app);
+            let message = app.view.planner.messages.last().expect("a message");
+            assert_eq!(message.role, ChatRole::Error);
+            let name = format!("sprint-{}.md", ZonedDateTime::now().strftime("%Y-%m-%d"));
+            let document_left = repo.path().join("docs/requirements").join(name).exists();
+            (
+                message.text.clone(),
+                app.store
+                    .current_sprint(app.board.id)
+                    .expect("sprint")
+                    .is_some(),
+                items.len(),
+                document_left,
+            )
+        };
+
+        let (english, sprint, items, document_left) = run();
+        assert!(!sprint, "no sprint can stay");
+        assert_eq!(items, 0, "no new item can stay");
+        assert!(!document_left, "the document is removed again");
+        assert!(
+            english.contains("could not create the sprint:") && english.contains("link refused"),
+            "{english}"
+        );
+        let chinese = ui::in_chinese(run).0;
+        assert!(chinese.contains("无法创建冲刺："), "{chinese}");
     }
 
     #[test]

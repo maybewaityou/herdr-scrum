@@ -1,0 +1,393 @@
+//! Edits of an item: which fields one has changed, and what the description and the acceptance
+//! criteria said before.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use super::{EventKind, Item, ItemEvent, Status};
+
+/// A field of an item that an edit can change, in the order in which the history names them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EditedField {
+    Title,
+    Kind,
+    Priority,
+    Points,
+    Difficulty,
+    Labels,
+    ExternalRef,
+    DueOn,
+    EstimateMinutes,
+    SpentMinutes,
+    Machine,
+    Description,
+    Acceptance,
+}
+
+impl EditedField {
+    pub const ALL: [EditedField; 13] = [
+        EditedField::Title,
+        EditedField::Kind,
+        EditedField::Priority,
+        EditedField::Points,
+        EditedField::Difficulty,
+        EditedField::Labels,
+        EditedField::ExternalRef,
+        EditedField::DueOn,
+        EditedField::EstimateMinutes,
+        EditedField::SpentMinutes,
+        EditedField::Machine,
+        EditedField::Description,
+        EditedField::Acceptance,
+    ];
+
+    /// As the history and `--json` name it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Title => "title",
+            Self::Kind => "kind",
+            Self::Priority => "priority",
+            Self::Points => "points",
+            Self::Difficulty => "difficulty",
+            Self::Labels => "labels",
+            Self::ExternalRef => "external_ref",
+            Self::DueOn => "due_on",
+            Self::EstimateMinutes => "estimate_minutes",
+            Self::SpentMinutes => "spent_minutes",
+            Self::Machine => "machine",
+            Self::Description => "description",
+            Self::Acceptance => "acceptance",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|field| field.as_str() == name)
+    }
+
+    /// The fields in which an item differs `after` an edit.
+    pub fn changed(before: &Item, after: &Item) -> Vec<Self> {
+        let differs = |field: &Self| match field {
+            Self::Title => before.title != after.title,
+            Self::Kind => before.kind != after.kind,
+            Self::Priority => before.priority != after.priority,
+            Self::Points => before.points != after.points,
+            Self::Difficulty => before.difficulty != after.difficulty,
+            Self::Labels => before.labels != after.labels,
+            Self::ExternalRef => before.external_ref != after.external_ref,
+            Self::DueOn => before.due_on != after.due_on,
+            Self::EstimateMinutes => before.estimate_minutes != after.estimate_minutes,
+            Self::SpentMinutes => before.spent_minutes != after.spent_minutes,
+            Self::Machine => before.machine != after.machine,
+            Self::Description => !says_the_same(&before.description, &after.description),
+            Self::Acceptance => !says_the_same(&before.acceptance, &after.acceptance),
+        };
+        Self::ALL.into_iter().filter(differs).collect()
+    }
+}
+
+/// An edit cuts off the blanks around a text, which changes nothing for whoever reads it.
+fn says_the_same(one: &Option<String>, other: &Option<String>) -> bool {
+    let text = |text: &Option<String>| text.as_deref().unwrap_or_default().trim().to_string();
+    text(one) == text(other)
+}
+
+/// What the history keeps of an edit that has changed the description or the acceptance criteria.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EditDetail {
+    /// Those of the two that have changed, as they were before. `None` if there was no text.
+    pub before: BTreeMap<EditedField, Option<String>>,
+    /// Whether the human did it, which `item_event.by_human` says: it did not come from an agent
+    /// that works for a board.
+    #[serde(default)]
+    pub by_human: bool,
+}
+
+impl EditDetail {
+    /// What an edit of `item` that changes these fields replaces. `None` if that is neither of the
+    /// two texts.
+    pub fn of(item: &Item, changed: &[EditedField], by_human: bool) -> Option<Self> {
+        let before: BTreeMap<_, _> = changed
+            .iter()
+            .filter_map(|field| match field {
+                EditedField::Description => Some((*field, item.description.clone())),
+                EditedField::Acceptance => Some((*field, item.acceptance.clone())),
+                _ => None,
+            })
+            .collect();
+        (!before.is_empty()).then_some(Self { before, by_human })
+    }
+
+    /// What `item_event.payload_json` has of it. Who did it is in a column of its own.
+    pub fn payload(&self) -> String {
+        serde_json::json!({ "before": self.before }).to_string()
+    }
+
+    /// The same read again. `None` for an edit from before this was kept.
+    pub fn read(payload: &str, by_human: bool) -> Option<Self> {
+        let detail = serde_json::from_str::<Self>(payload).ok()?;
+        (!detail.before.is_empty()).then_some(Self { by_human, ..detail })
+    }
+}
+
+/// What the description or the acceptance criteria of an item have said since the work on it began,
+/// and do not say any more.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Replaced {
+    pub field: EditedField,
+    /// `None` if there was no text.
+    pub before: Option<String>,
+    /// Who changed it then, and when.
+    pub by_human: bool,
+    pub at: String,
+}
+
+/// Every [`Replaced`] text of `item`, first the acceptance criteria and then the description, each
+/// from the oldest to the newest.
+///
+/// What the same side has changed in several steps is one change, and its first text counts. A
+/// field that says the same again as when the work began is left out.
+pub fn replaced_since_start(events: &[ItemEvent], item: &Item) -> Vec<Replaced> {
+    let since = &events[work_began(events)..];
+    let mut all = Vec::new();
+    for (field, now) in [
+        (EditedField::Acceptance, &item.acceptance),
+        (EditedField::Description, &item.description),
+    ] {
+        let mut replaced: Vec<Replaced> = Vec::new();
+        for event in since {
+            let Some(edit) = &event.edit else { continue };
+            let Some(before) = edit.before.get(&field) else {
+                continue;
+            };
+            let goes_on = |last: &Replaced| last.by_human == edit.by_human;
+            if !replaced.last().is_some_and(goes_on) {
+                replaced.push(Replaced {
+                    field,
+                    before: before.clone(),
+                    by_human: edit.by_human,
+                    at: event.at.clone(),
+                });
+            }
+        }
+        if replaced
+            .first()
+            .is_none_or(|first| says_the_same(&first.before, now))
+        {
+            continue;
+        }
+        let later = replaced.iter().skip(1).map(|next| next.before.clone());
+        let after: Vec<Option<String>> = later.chain([now.clone()]).collect();
+        let pairs = replaced.into_iter().zip(after);
+        let real = pairs.filter(|(change, after)| !says_the_same(&change.before, after));
+        all.extend(real.map(|(change, _)| change));
+    }
+    all
+}
+
+/// The event with which the current work on the item began.
+///
+/// An item that comes back from Blocked or from Review goes on with the same work. If that counted
+/// as a start, an agent that has changed its criteria would only have to be blocked or returned
+/// once for nobody to hear of it. An item for another Machine is sent with its texts, and its agent
+/// starts there later, so what changes in between has changed after the start as well.
+fn work_began(events: &[ItemEvent]) -> usize {
+    let mut began = 0;
+    let mut sent = None;
+    for (index, event) in events.iter().enumerate() {
+        let goes_on = matches!(
+            event.from_status,
+            Some(Status::InProgress | Status::Blocked | Status::Review)
+        );
+        match event.event_kind() {
+            Some(EventKind::Dispatched) => {
+                sent.get_or_insert(index);
+            }
+            Some(EventKind::DispatchFailed | EventKind::TakenBack) => sent = None,
+            Some(EventKind::MoveUndone) => {}
+            _ if event.to_status == Some(Status::InProgress) && !goes_on => {
+                began = sent.take().unwrap_or(index);
+            }
+            _ => {}
+        }
+    }
+    began
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use Status::{Blocked, Done, InProgress, Ready, Review};
+
+    fn event(kind: EventKind, from: Option<Status>, to: Option<Status>) -> ItemEvent {
+        ItemEvent {
+            id: 0,
+            item_id: 1,
+            at: "2026-12-26T00:00:00Z".to_string(),
+            kind: kind.as_str().to_string(),
+            from_status: from,
+            to_status: to,
+            note: None,
+            rework: None,
+            edit: None,
+        }
+    }
+
+    fn moved(from: Status, to: Status) -> ItemEvent {
+        event(EventKind::Moved, Some(from), Some(to))
+    }
+
+    fn edited(field: EditedField, before: Option<&str>, by_human: bool) -> ItemEvent {
+        let before = BTreeMap::from([(field, before.map(str::to_string))]);
+        ItemEvent {
+            edit: Some(EditDetail { before, by_human }),
+            ..event(EventKind::Edited, Some(InProgress), Some(InProgress))
+        }
+    }
+
+    fn by_agent(before: &str) -> ItemEvent {
+        edited(EditedField::Acceptance, Some(before), false)
+    }
+
+    fn by_human(before: &str) -> ItemEvent {
+        edited(EditedField::Acceptance, Some(before), true)
+    }
+
+    fn item(acceptance: Option<&str>) -> Item {
+        serde_json::from_value(serde_json::json!({
+            "id": 1, "board_id": 1, "key": "S-1", "kind": "task", "title": "upload",
+            "description": "why", "acceptance": acceptance, "status": "review", "priority": 3,
+            "labels": [], "created_at": "", "updated_at": "",
+        }))
+        .expect("an item")
+    }
+
+    /// What is said about an item whose criteria are `now`: each earlier text, and whether the
+    /// human has changed it.
+    fn said(events: Vec<ItemEvent>, now: &str) -> Vec<(String, bool)> {
+        let replaced = replaced_since_start(&events, &item(Some(now))).into_iter();
+        let said = replaced.map(|it| (it.before.unwrap_or_default(), it.by_human));
+        said.collect()
+    }
+
+    fn texts(expected: &[(&str, bool)]) -> Vec<(String, bool)> {
+        let expected = expected.iter();
+        expected.map(|(text, by)| (text.to_string(), *by)).collect()
+    }
+
+    #[test]
+    fn field_names_round_trip() {
+        for field in EditedField::ALL {
+            assert_eq!(EditedField::parse(field.as_str()), Some(field));
+            let json = serde_json::to_value(field).expect("json");
+            assert_eq!(json, field.as_str());
+        }
+        assert_eq!(EditedField::parse("fields updated"), None);
+    }
+
+    #[test]
+    fn an_edit_keeps_only_the_texts_that_it_has_changed() {
+        let before = item(Some("fast"));
+        let after = Item {
+            title: "download".to_string(),
+            acceptance: Some("slow".to_string()),
+            description: Some(" why\n".to_string()),
+            ..before.clone()
+        };
+        let changed = EditedField::changed(&before, &after);
+        assert_eq!(changed, [EditedField::Title, EditedField::Acceptance]);
+        let detail = EditDetail::of(&before, &changed, true).expect("a text has changed");
+        assert_eq!(detail.payload(), r#"{"before":{"acceptance":"fast"}}"#);
+        assert_eq!(EditDetail::read(&detail.payload(), true), Some(detail));
+
+        assert_eq!(EditDetail::of(&before, &[EditedField::Title], true), None);
+        let none = EditDetail::of(&item(None), &[EditedField::Acceptance], false);
+        let none = none.expect("there was no text").payload();
+        assert_eq!(none, r#"{"before":{"acceptance":null}}"#);
+        for other in [r#"{"kind":"review"}"#, r#"{"before":{}}"#, "", "[]"] {
+            assert_eq!(EditDetail::read(other, true), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn only_what_was_changed_after_the_start_counts() {
+        let start = || event(EventKind::Started, Some(Ready), Some(InProgress));
+        let first = texts(&[("fast", false)]);
+        assert_eq!(said(vec![start()], "fast"), []);
+        assert_eq!(said(vec![by_agent("fast"), start()], "slow"), []);
+        assert_eq!(said(vec![start(), by_agent("fast")], "slow"), first);
+        // The same without an agent of the board.
+        let by_hand = vec![moved(Ready, InProgress), by_agent("fast")];
+        assert_eq!(said(by_hand, "slow"), first);
+        // Somebody begins anew with what the criteria are by then.
+        for from in [Ready, Done] {
+            let again = vec![start(), by_agent("fast"), moved(from, InProgress)];
+            assert_eq!(said(again, "slow"), [], "from {from}");
+        }
+    }
+
+    #[test]
+    fn whoever_is_blocked_or_returned_goes_on_with_the_same_work() {
+        let start = event(EventKind::Started, Some(Ready), Some(InProgress));
+        for back in [
+            event(EventKind::Unblocked, Some(Blocked), Some(InProgress)),
+            event(EventKind::AgentSync, Some(Blocked), Some(InProgress)),
+            event(EventKind::ReworkRequested, Some(Review), Some(InProgress)),
+            event(
+                EventKind::AutoReworkRequested,
+                Some(Review),
+                Some(InProgress),
+            ),
+            event(EventKind::Started, None, None),
+            event(EventKind::Started, Some(InProgress), Some(InProgress)),
+            event(EventKind::Started, Some(Review), Some(InProgress)),
+            event(EventKind::MoveUndone, Some(Ready), Some(InProgress)),
+        ] {
+            let kind = format!("{} from {:?}", back.kind, back.from_status);
+            let events = vec![start.clone(), by_agent("fast"), back];
+            assert_eq!(said(events, "slow"), texts(&[("fast", false)]), "{kind}");
+        }
+    }
+
+    #[test]
+    fn an_item_for_another_machine_begins_with_what_was_sent() {
+        let sent = || event(EventKind::Dispatched, None, None);
+        let start = || event(EventKind::Started, Some(Ready), Some(InProgress));
+        let failed = || event(EventKind::DispatchFailed, None, None);
+        let first = texts(&[("fast", true)]);
+        let meanwhile = vec![sent(), by_human("fast"), start()];
+        assert_eq!(said(meanwhile, "slow"), first);
+        let before = vec![by_human("fast"), sent(), start()];
+        assert_eq!(said(before, "slow"), []);
+        let sent_again = vec![sent(), failed(), by_human("fast"), sent(), start()];
+        assert_eq!(said(sent_again, "slow"), []);
+        let started_here = vec![sent(), failed(), by_human("fast"), start()];
+        assert_eq!(said(started_here, "slow"), []);
+    }
+
+    #[test]
+    fn several_edits_are_told_apart_by_who_made_them() {
+        let steps = vec![by_agent("a"), by_agent("b"), by_human("c"), by_human("d")];
+        assert_eq!(said(steps, "e"), texts(&[("a", false), ("c", true)]));
+        // Somebody has put it back.
+        assert_eq!(said(vec![by_agent("a"), by_human("b")], "a"), []);
+        let back_and_on = vec![by_agent("a"), by_agent("b"), by_human("a")];
+        assert_eq!(said(back_and_on, "c"), texts(&[("a", true)]));
+
+        let events = [
+            edited(EditedField::Description, Some("because"), false),
+            edited(EditedField::Acceptance, None, false),
+        ];
+        let both = replaced_since_start(&events, &item(Some("slow")));
+        let both: Vec<_> = both.iter().map(|it| (it.field, &it.before)).collect();
+        let because = Some("because".to_string());
+        assert_eq!(
+            both,
+            [
+                (EditedField::Acceptance, &None),
+                (EditedField::Description, &because)
+            ]
+        );
+    }
+}

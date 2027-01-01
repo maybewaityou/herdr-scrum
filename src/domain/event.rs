@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::edit::EditDetail;
 use super::rework::ReworkDetail;
 use super::status::Status;
 
@@ -19,6 +20,10 @@ pub struct ItemEvent {
     /// and for records from before this was kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rework: Option<ReworkDetail>,
+    /// What an edit has replaced in the description or the acceptance criteria, kept in
+    /// `payload_json` as well. `None` for other edits and those from before this was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edit: Option<EditDetail>,
 }
 
 impl ItemEvent {
