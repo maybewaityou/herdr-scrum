@@ -487,9 +487,13 @@ fn report_facilitator(config: &config::Config) {
         Some(after) => format!("aging after {}h", after.as_hours()),
         None => "no aging reminder".to_string(),
     };
+    let refine = match global.refine_below {
+        0 => "no refinement reminder".to_string(),
+        below => format!("refine when fewer than {below} items can start"),
+    };
     println!(
         "facilitator: on{} ({standup}; waiting for approval after {}m; impediments after {}h; \
-         {aging})",
+         {aging}; {refine})",
         if global.enabled {
             String::new()
         } else {

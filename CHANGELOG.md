@@ -13,6 +13,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
   for too long, with the same time in status as `report aging`. It stays quiet while a review,
   checks or merge is underway or queued for the item, names the item, its status, how long it
   has lasted and the machine (by alias in notifications), and changes neither status nor order.
+- Facilitator: `[facilitator] refine_below` (default 3, `0` turns it off, and a board can
+  override it) reminds the human once a day when fewer Ready items can start than that while
+  the Backlog has items. With an active sprint it counts what `item list --ready` shows and
+  leaves out items in the start queue, names how many Ready items can start and how many items
+  are in the Backlog, tells how many of them miss the Definition of Ready, and lists the three
+  highest-priority Backlog items with their key, title and what each misses. It only goes to
+  boards with activity in the last 7 days, never to an archived one, and changes no item.
 - A sprint plan can write what its items depend on. An item may have a short `id` that only
   the plan knows, and `depends_on` lists what it waits for: ids in the plan or keys of items
   already on the board, such as `["csv", "S-20"]`. An item reused with `existing_key` keeps

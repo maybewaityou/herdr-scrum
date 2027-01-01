@@ -561,12 +561,16 @@ pub struct FacilitatorConfig {
     /// Remind once when an item stays In Progress or in Review for this many hours
     /// (default 48); `0` disables the reminder.
     pub aging_after_hours: Option<u64>,
+    /// Remind once a day when fewer Ready items can start than this while the Backlog
+    /// has items (default 3); `0` disables the reminder.
+    pub refine_below: Option<usize>,
 }
 
 const DEFAULT_STANDUP_AT: jiff::civil::Time = jiff::civil::time(9, 0, 0, 0);
 const DEFAULT_APPROVAL_AFTER_MINS: u64 = 10;
 const DEFAULT_IMPEDIMENT_AFTER_HOURS: u64 = 4;
 const DEFAULT_AGING_AFTER_HOURS: u64 = 48;
+const DEFAULT_REFINE_BELOW: usize = 3;
 
 impl FacilitatorConfig {
     /// `self` with every unset field taken from `base`.
@@ -577,6 +581,7 @@ impl FacilitatorConfig {
             approval_after_mins: self.approval_after_mins.or(base.approval_after_mins),
             impediment_after_hours: self.impediment_after_hours.or(base.impediment_after_hours),
             aging_after_hours: self.aging_after_hours.or(base.aging_after_hours),
+            refine_below: self.refine_below.or(base.refine_below),
         }
     }
 
@@ -639,6 +644,7 @@ impl FacilitatorConfig {
                     DEFAULT_AGING_AFTER_HOURS as i64,
                 )),
             },
+            refine_below: self.refine_below.unwrap_or(DEFAULT_REFINE_BELOW),
         }
     }
 }
@@ -654,6 +660,9 @@ pub struct FacilitatorSettings {
     /// How long an item may stay In Progress or in Review before the human is reminded
     /// once; `None` when disabled (0 hours).
     pub aging_after: Option<jiff::SignedDuration>,
+    /// How few Ready items can start before the human is reminded to refine the Backlog;
+    /// `0` when disabled.
+    pub refine_below: usize,
 }
 
 /// The Definition of Ready: what an item needs before it may enter Ready.
@@ -2168,6 +2177,7 @@ mod tests {
             settings.aging_after,
             Some(jiff::SignedDuration::from_hours(48))
         );
+        assert_eq!(settings.refine_below, 3);
         assert!(Config::default().facilitator.problems().is_empty());
     }
 
@@ -2184,10 +2194,12 @@ mod tests {
             standup_at = "off"
             impediment_after_hours = 1
             aging_after_hours = 0
+            refine_below = 5
 
             [boards.quiet.facilitator]
             enabled = false
             aging_after_hours = 12
+            refine_below = 0
             "#,
         )
         .expect("config");
@@ -2200,6 +2212,7 @@ mod tests {
             global.aging_after,
             Some(jiff::SignedDuration::from_hours(48))
         );
+        assert_eq!(global.refine_below, 3);
 
         let docs = config.facilitator_for("docs");
         assert!(docs.enabled, "an override that omits `enabled` inherits it");
@@ -2207,11 +2220,17 @@ mod tests {
         assert_eq!(docs.approval_after, jiff::SignedDuration::from_mins(5));
         assert_eq!(docs.impediment_after, jiff::SignedDuration::from_hours(1));
         assert_eq!(docs.aging_after, None, "0 turns the aging reminder off");
+        assert_eq!(docs.refine_below, 5);
 
         assert!(!config.facilitator_for("quiet").enabled);
         assert_eq!(
             config.facilitator_for("quiet").aging_after,
             Some(jiff::SignedDuration::from_hours(12))
+        );
+        assert_eq!(
+            config.facilitator_for("quiet").refine_below,
+            0,
+            "0 turns the refinement reminder off"
         );
     }
 
@@ -2241,6 +2260,7 @@ mod tests {
             settings.aging_after,
             Some(jiff::SignedDuration::from_hours(48))
         );
+        assert_eq!(settings.refine_below, 3);
         assert!(
             config
                 .facilitator
