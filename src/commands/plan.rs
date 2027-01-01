@@ -10,13 +10,13 @@ use jiff::ZonedDateTime;
 use crate::cli::{PlanArgs, PlanMode};
 use crate::commands::context::{Ctx, open_board};
 use crate::commands::refusal::with_advice;
-use crate::domain::{Board, Difficulty, Item, Message, ShownItem, Status};
+use crate::domain::{Board, Difficulty, Item, Message, ShownItem};
 use crate::service::{
-    AcceptedPlan, PlanTarget, SprintPlan, accept_plan, guard_plan_machines, parse_plan,
-    plan_warnings, requirements_doc_path, resolve_plan_dependencies,
-    validate_requirements_document,
+    AcceptedPlan, PlanTarget, SprintPlan, accept_plan, check_plan_reuse, guard_plan_machines,
+    parse_plan, plan_warnings, requirements_doc_path, resolve_plan_dependencies,
+    resolve_plan_points, validate_requirements_document,
 };
-use crate::store::{Store, StoreError};
+use crate::store::Store;
 
 pub fn run(args: PlanArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let (mut store, board) = open_board(ctx, args.dry_run)?;
@@ -52,6 +52,10 @@ pub fn run(args: PlanArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 
     guard_plan_machines(&store, &board, config, &plan).map_err(with_advice)?;
     resolve_plan_dependencies(&store, &board, &plan).map_err(with_advice)?;
+    check_plan_reuse(&store, &board, &plan).map_err(with_advice)?;
+    let resolved_points =
+        resolve_plan_points(&store, &board, &plan).map_err(|error| with_advice(error.into()))?;
+    plan.resolved_points = Some(resolved_points);
 
     let active = store.current_sprint(board.id)?;
     match args.mode {
@@ -121,7 +125,6 @@ pub fn run(args: PlanArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         .as_deref()
         .map(|path| display_path(path, repo_root.as_deref()));
     let warnings = plan_warnings(&store, &board, config, &plan)?;
-    guard_reused_items(&store, &board, &plan).map_err(with_advice)?;
 
     if args.dry_run {
         print_preview(
@@ -246,21 +249,6 @@ pub fn run(args: PlanArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Refuse the reuse keys that [`Store::write_sprint_plan`] would refuse, so that a dry run
-/// validates a plan as applying it does.
-fn guard_reused_items(store: &Store, board: &Board, plan: &SprintPlan) -> anyhow::Result<()> {
-    for reused in plan.reused_items() {
-        let key = reused.key.trim();
-        let Some(item) = store.get_item(board.id, key)? else {
-            return Err(StoreError::ItemNotFound(key.to_string()).into());
-        };
-        if matches!(item.status, Status::Done | Status::Cancelled) {
-            return Err(StoreError::ItemNotPlannable(item.status).into());
-        }
-    }
-    Ok(())
-}
-
 fn read_plan(from: &str) -> anyhow::Result<String> {
     if from == "-" {
         let mut text = String::new();
@@ -302,19 +290,23 @@ fn print_preview(
         let items: Vec<_> = plan
             .items
             .iter()
-            .map(|item| {
+            .enumerate()
+            .map(|(index, item)| {
                 let mut shown = serde_json::json!({
                     "kind": item.kind.as_str(),
                     "title": item.title,
                     "description": item.description,
                     "acceptance": item.acceptance,
                     "priority": item.priority,
-                    "points": item.points,
+                    "points": plan.points_of(index),
                     "labels": item.labels,
                     "existing_key": item.existing_key,
                     "goal_item": item.goal_item,
                     "machine": item.machine,
                 });
+                if let Some(ignored) = plan.ignored_points(index) {
+                    shown["ignored_points"] = ignored.into();
+                }
                 if let Some(difficulty) = item.difficulty_label() {
                     shown["difficulty"] = difficulty.into();
                 }
@@ -395,7 +387,7 @@ fn print_preview(
             index + 1,
             item.kind.as_str(),
             item.priority,
-            item.points
+            plan.points_of(index)
                 .map(|points| points.to_string())
                 .unwrap_or_else(|| "-".to_string()),
             difficulty_column(item.difficulty_label()),

@@ -22,6 +22,7 @@ use super::refusal::{Refusal, is_cancelled_merge};
 use super::removed_checkouts;
 use super::sessions::has_ended;
 use super::start::{create_side_tab, item_label};
+use super::worktree::mode_of_the_work_in;
 use crate::config::Config;
 use crate::domain::{AutoReview, Board, Item, ItemFinalize, Waiting};
 use crate::herdr::Herdr;
@@ -359,7 +360,7 @@ fn say_taken(
                 let _ = writeln!(out, "warning: {warning}");
             }
             let herdr = Herdr::new();
-            let mode = config.workspace_mode_of(board, &finished.item);
+            let mode = mode_of_the_work_in(store, board, config, &finished.item);
             refresh_item_badges(&herdr, store, &finished.item, mode);
             let mode = config.workspace_mode_for(&board.slug);
             refresh_workspace_summary(&herdr, store, board, mode);

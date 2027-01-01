@@ -232,8 +232,9 @@ If `workspace_mode` is changed from `worktree` to `shared` or `per-item`, a Revi
 agent of a Rework and the Definition of Done checks (`item check`, accepting and Automatic Review)
 stay with the item's work as long as its branch has commits that the Base Branch lacks: if the
 worktree has been removed, they create it again first, at the place that the board recorded for the
-item, also if Herdr has been told since to create worktrees in another directory. Once the branch
-has no commits or its commits are merged, they follow the new mode.
+item, also if Herdr has been told since to create worktrees in another directory. The board's
+changes, progress and badges use that same branch as well, so they agree with the checks. Once
+the branch has no commits or its commits are merged, they follow the new mode.
 
 <a id="checkout-of-your-own"></a>No agent works in a checkout of your own. If you have the item's
 branch checked out in another directory than [the worktree that the board has

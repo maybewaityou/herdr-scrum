@@ -102,6 +102,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The sprint planner preview, `plan --dry-run` in text and `--json`, and the applied result now
+  agree on the points of reused items: the preview shows the points the item has on the board and
+  counts them in the total instead of the plan's points, and warns when the plan wrote different
+  points that will not take effect. The `--json` preview marks them as `ignored_points`.
+- `plan --dry-run` now refuses a plan that reuses an item that is missing, Done or Cancelled, as
+  applying and the board's planner preview do, instead of printing a preview that fails when it
+  is applied.
 - When `config.toml` cannot be read, the background timer, the live connection, a sync, the board
   and the agent event hook now pause what depends on the settings instead of using the built-in
   defaults or the previous ones: dispatching from the Start Queue and choosing a machine, starting
@@ -117,8 +124,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
   their place, and leave the step to the next sync once the file is corrected. Commands that you
   run yourself in a terminal still warn and use the built-in defaults.
 - The Facilitator's Sprint Review and Retrospective reminders write the sprint
-  name as it is in their text and quote it only in the commands they show,
-  including names with spaces or single quotes.
+  name as it is in their text and quote it in the commands they show only when
+  the shell needs it: `--sprint S1` for an ordinary name, while a name with
+  spaces or quotes still reaches the command as one word.
 - The Facilitator's reminder that no sprint is active names the key that `[keys]`
   binds to `planner` instead of always `G`, and gives only `herdr-scrum sprint
   start` when `planner` has no key.
@@ -212,6 +220,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   checks in the main checkout even though the item's branch still had commits that the Base
   Branch lacks. They now check the branch again and create the worktree again if it is gone;
   once the branch has no commits or its commits are merged, the new mode counts.
+- After `workspace_mode` was changed from `worktree` to `shared` or `per-item`, the changes,
+  progress and badges that the board showed for an item followed the new mode while its branch
+  still had commits that the Base Branch lacks, unlike its checks. They now use the same branch
+  as the checks, and a refresh asks Git for no more processes per item than before.
 - When Herdr had been told to create worktrees in another directory, a Reviewer or the new agent
   of a Rework that reopened a removed worktree created it where Herdr creates worktrees now
   instead of where the board recorded it. They now create it again at the recorded path, as the
@@ -254,9 +266,6 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - `plan --dry-run` now checks `--name` as applying does: a blank name or one already used
   by another sprint is refused instead of printing a preview. A dry run shows the trimmed
   name that applying would write.
-- `plan --dry-run` now refuses reuse keys that applying the plan would refuse: an unknown
-  key, or one of a Done or Cancelled item, no longer prints a preview that applying would
-  reject.
 - `retro add-action --accept` now takes acceptance criteria that start with `-` (a Markdown
   list), as `item new --accept` and `item edit --accept` do, instead of refusing the value
   as an unknown option.

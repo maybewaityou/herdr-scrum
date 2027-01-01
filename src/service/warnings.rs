@@ -55,6 +55,8 @@ pub(crate) const TEMPLATES: &[&str] = &[
     "In Progress has {} item(s), including those still starting; the WIP limit is {}",
     "{} is offline; it gets the reason once it is back",
     TOO_HARD_BY_NOW,
+    PLAN_POINTS_KEPT,
+    PLAN_POINTS_NONE_KEPT,
     "{} depends on work that is not in {} as far as Git can tell: {}",
     "{} ({})",
     "no acceptance criteria",
@@ -89,6 +91,14 @@ pub(crate) const TEMPLATES: &[&str] = &[
 const TOO_HARD_BY_NOW: &str = "{} is {} now, and {} only takes items up to {}: \
      `[machines.{}] max_difficulty = \"{}\"` in config.toml; it cannot be started there unless you \
      change its difficulty or this setting, or assign it to another machine";
+
+/// The plan writes points for a reused item, which keeps the points it has on the board.
+const PLAN_POINTS_KEPT: &str =
+    "{} already has {} points on the board; the {} points in the plan do not take effect";
+
+/// The plan writes points for a reused item that has none on the board.
+const PLAN_POINTS_NONE_KEPT: &str =
+    "{} has no points on the board; the {} points in the plan do not take effect";
 
 /// Whether `template` is one of the warnings that [`TEMPLATES`] lists.
 pub(crate) const fn is_registered(template: &str) -> bool {
@@ -416,6 +426,25 @@ pub(crate) fn too_hard_by_now(
         limit.as_str().to_string().into(),
     ];
     Message::parts(TOO_HARD_BY_NOW, values)
+}
+
+/// The plan writes points for a reused item, which keeps the points it has on the board and so
+/// the points in the plan do not take effect.
+pub(crate) fn plan_points_ignored(
+    key: &str,
+    board_points: Option<u32>,
+    plan_points: u32,
+) -> Message {
+    match board_points {
+        Some(points) => Message::new(
+            PLAN_POINTS_KEPT,
+            [key.to_string(), points.to_string(), plan_points.to_string()],
+        ),
+        None => Message::new(
+            PLAN_POINTS_NONE_KEPT,
+            [key.to_string(), plan_points.to_string()],
+        ),
+    }
 }
 
 /// Worktree mode fell back to the default mode, because the board has no Git working tree.
