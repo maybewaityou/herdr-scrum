@@ -353,9 +353,13 @@ fn with_ssh(desk: &Desk, mut command: Command, script: &str) -> Command {
 fn ssh_asks_nothing_and_cannot_keep_the_command_waiting() {
     let desk = Desk::new();
     desk.set_address("git@host.invalid:team/b.git");
-    let asks = "#!/bin/sh\n[ \"$1 $2\" = \"-o BatchMode=yes\" ] || exec sleep 60\n\
-                echo 'git@host.invalid: Permission denied (publickey).' >&2\nexit 255\n";
-    let says = desk.refused(with_ssh(&desk, desk.command(&["push", "--yes"]), asks));
+    let tests = std::process::id();
+    let asks = format!(
+        "#!/bin/sh\n[ \"$1 $2\" = \"-o BatchMode=yes\" ] || \
+         {{ for _ in $(seq 600); do kill -0 {tests} 2>/dev/null || exit 1; sleep 0.1; done; exit 1; }}\n\
+         echo 'git@host.invalid: Permission denied (publickey).' >&2\nexit 255\n"
+    );
+    let says = desk.refused(with_ssh(&desk, desk.command(&["push", "--yes"]), &asks));
     assert!(
         says.contains("\nhost.invalid: Permission denied (publickey).\n"),
         "{says}"

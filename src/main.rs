@@ -23,6 +23,8 @@ mod test_dispatch;
 mod test_fake;
 #[cfg(test)]
 mod test_hub;
+#[cfg(debug_assertions)]
+mod test_process;
 #[cfg(test)]
 mod test_script;
 #[cfg(test)]
@@ -32,7 +34,10 @@ mod tui;
 use clap::Parser;
 
 fn main() -> anyhow::Result<()> {
-    output::finish(run(cli::Cli::parse()))
+    let cli = cli::Cli::parse();
+    #[cfg(debug_assertions)]
+    test_process::end_with_test();
+    output::finish(run(cli))
 }
 
 fn run(cli: cli::Cli) -> anyhow::Result<()> {

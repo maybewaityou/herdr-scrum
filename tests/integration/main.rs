@@ -101,6 +101,7 @@ mod stopped_finalizer;
 mod sync;
 mod tables;
 mod take_back;
+mod test_process;
 mod theme;
 mod told_agents;
 mod unmerged;
