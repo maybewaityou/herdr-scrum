@@ -87,11 +87,6 @@ intends to follow [Semantic Versioning](https://semver.org/).
   as the main machine does. Copies of a board left out which machines were away and which
   had been handed over, so joined machines showed these items as ready to start once another
   machine had room.
-- Commits and `not_followed` notes that a machine reports in a `has` message are kept even when
-  its dispatch has already ended (for example, after the human took the item back or the
-  dispatch was withdrawn). Before, the main machine ignored such a message, while the machine
-  had recorded that it told them and did not send it again, so its base status stayed out of
-  date.
 
 - The form for starting one item no longer disappears in a window of 40 columns or narrower:
   it keeps the room for its fields, the agent and the button. The form for linking an item is
