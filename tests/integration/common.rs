@@ -1070,6 +1070,21 @@ pub fn item_in_review_with_fake(
     "S-1".to_string()
 }
 
+/// Take down that the board `slug` has created the `worktree` of an item, as its start does. Any
+/// other one is taken for a checkout of the human.
+pub fn record_worktree(database: &Path, slug: &str, key: &str, worktree: &Path) {
+    let worktree = worktree.canonicalize().expect("its real path");
+    let recorded = rusqlite::Connection::open(database)
+        .expect("open database")
+        .execute(
+            "UPDATE item SET worktree_path = ?1
+             WHERE key = ?2 AND board_id = (SELECT id FROM board WHERE slug = ?3)",
+            [worktree.to_str().expect("UTF-8"), key, slug],
+        )
+        .expect("record it");
+    assert_eq!(recorded, 1, "{key} of {slug}");
+}
+
 pub fn git_run(dir: &Path, args: &[&str]) {
     let status = with_git("git")
         .arg("-C")

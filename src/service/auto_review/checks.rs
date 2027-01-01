@@ -217,7 +217,7 @@ fn open(
     warnings: &mut Vec<Message>,
 ) -> anyhow::Result<Option<Notice>> {
     let key = &item.key;
-    let (dir, recreated) = match checkout_dir_ready(board, config, item) {
+    let (dir, recreated) = match checkout_dir_ready(store, board, config, item) {
         Ok(found) => found,
         // Waiting does not bring it back.
         Err(error) => return interrupt(store, board, key, round, &format!("{error:#}")),
@@ -326,7 +326,7 @@ pub fn check_item(
     let mut round = round;
     match check_in_turn(store, board, config, &item, &mut round, on_failure, out) {
         Ok((Some(outcome), warning)) => Ok(CheckRun::Finished {
-            void: why_void(board, config, &item, &outcome.results),
+            void: why_void(store, board, config, &item, &outcome.results),
             results: outcome.results,
             not_run: outcome.not_run,
             warning,
@@ -360,7 +360,7 @@ fn request_by_hand(
             board.slug
         ));
     }
-    check_dir(board, item, config.workspace_mode_of(board, item))?
+    check_dir(store, board, item, config.workspace_mode_of(board, item))?
         .ok_or_else(|| anyhow!("the board has no repository checkout"))?;
     if let Some(round) = store.current_check(item.id)?
         && let Some(place) = running_place(store, &round)
@@ -412,6 +412,7 @@ fn why_no_result(store: &Store, board: &Board, key: &str) -> anyhow::Result<Stri
 
 /// See [`CheckRun::Finished`].
 fn why_void(
+    store: &Store,
     board: &Board,
     config: &Config,
     item: &Item,
@@ -420,7 +421,7 @@ fn why_void(
     if item.status == Status::Review {
         return None;
     }
-    let dir = checkout_dir(board, config, item).ok()?;
+    let dir = checkout_dir(store, board, config, item).ok()?;
     // Without a commit there is none that they could count for.
     let commit = head(&dir)?;
     if !changes(&dir).ok()?.is_empty() {
@@ -495,7 +496,7 @@ fn check_in_turn(
     out: &mut dyn Write,
 ) -> anyhow::Result<(Option<CheckResults>, Option<Message>)> {
     let dod = config.dod_for(&board.slug);
-    let (dir, mut warning) = checkout_dir_ready(board, config, item)?;
+    let (dir, mut warning) = checkout_dir_ready(store, board, config, item)?;
     let mut checks = Checks::plan(store, dod, item, dir)?;
     let runs_any = !checks.all_passed();
     let turn = if runs_any {
@@ -526,7 +527,7 @@ fn check_in_turn(
     steps_back::wake(store, item.id);
     let _checkout = if runs_any {
         // It may be gone, or hold something else by now.
-        let (dir, recreated) = checkout_dir_ready(board, config, item)?;
+        let (dir, recreated) = checkout_dir_ready(store, board, config, item)?;
         warning = warning.or(recreated);
         let turn = take_turn(&dir, out).with_context(|| format!("lock {}", dir.display()))?;
         checks = Checks::plan(store, dod, item, dir)?;

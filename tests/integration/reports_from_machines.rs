@@ -109,6 +109,8 @@ impl Machines {
         let worktree = self.worktree(at);
         let add = ["worktree", "add", "-q", "-b", &branch(at), text(&worktree)];
         git_run(&self.mini.path("demo"), &add);
+        let key = format!("S-{at}");
+        record_worktree(&self.mini.path("state/scrum.db"), "demo", &key, &worktree);
     }
 
     pub fn base(&self) -> String {

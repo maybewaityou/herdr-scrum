@@ -1004,7 +1004,8 @@ item is in Review, and all that follows is as if its agent had worked here.
   well](review-and-merge.md#checks-of-another-machine).
 
 **When it has to wait.** If Herdr does not run on the main machine, for example, or the worktree
-there has changes that are not committed, the item stays where it is. The details and `item
+there has changes that are not committed, or the branch is in [a checkout of your
+own](working-with-agents.md#checkout-of-your-own), the item stays where it is. The details and `item
 show` say why, you are [told once](facilitator-and-notifications.md#notifications), and the main
 machine tries again by itself, at least every minute or two. To try at once:
 

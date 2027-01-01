@@ -306,7 +306,7 @@ fn start(
             options.earlier_work = Some(work);
             options.from_commit = Some(continues.commit.clone());
         }
-        None => place_branch(board, item, repo, &start.base.commit)?,
+        None => place_branch(store, board, item, repo, &start.base.commit)?,
     }
     start_queued(store, board, item, queued.id, &options, report)
 }
@@ -423,13 +423,19 @@ fn take_in_commits(store: &Store, repo: &Path, dispatch: &ReceivedDispatch) -> a
 
 /// Have the branch of the item at `commit` if it exists already and nothing is lost by that. If
 /// the item was worked on here before, the agent goes on with what is there.
-fn place_branch(board: &Board, item: &Item, repo: &Path, commit: &str) -> anyhow::Result<()> {
+fn place_branch(
+    store: &Store,
+    board: &Board,
+    item: &Item,
+    repo: &Path,
+    commit: &str,
+) -> anyhow::Result<()> {
     let branch = worktree_branch(board, item);
     let Some(tip) = rev_parse(repo, &format!("refs/heads/{branch}")) else {
         return Ok(());
     };
     if branch_is_merged(repo, &tip, commit)? {
-        let moved = move_branch(board, item, repo, commit);
+        let moved = move_branch(store, board, item, repo, commit);
         if let Err(error) = moved
             && !matches!(
                 error.downcast_ref(),
@@ -546,7 +552,7 @@ mod tests {
         }
 
         fn place(&self, commit: &str) -> anyhow::Result<()> {
-            place_branch(&self.board, &self.item, &self.mini, commit)
+            place_branch(&self.store, &self.board, &self.item, &self.mini, commit)
         }
 
         fn tip(&self, reference: &str) -> Option<String> {
@@ -607,7 +613,7 @@ mod tests {
 
     #[test]
     fn the_work_begins_at_the_commit_of_the_main_machine_and_nothing_is_lost() {
-        let clones = Clones::new();
+        let mut clones = Clones::new();
         let old = clones.tip("main").expect("a commit");
         let new = commit(&clones.mac, "new");
         let dispatch = clones.dispatch(std::slice::from_ref(&old));
@@ -626,6 +632,17 @@ mod tests {
         let worktree = clones.dir.path().join("worktree");
         let add = ["worktree", "add", "-q", path(&worktree), BRANCH];
         git(&clones.mini, &add);
+        let error = clones
+            .place(&new)
+            .expect_err("it is a checkout of the human");
+        assert!(matches!(
+            error.downcast_ref(),
+            Some(Refusal::InCheckoutOfOthers { .. })
+        ));
+        clones
+            .store
+            .record_worktree(clones.item.id, &worktree)
+            .expect("the board has created it");
         std::fs::write(worktree.join("draft"), "").expect("write");
         clones.place(&new).expect("go on with that");
         assert_eq!(clones.tip(BRANCH), Some(old));

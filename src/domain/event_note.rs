@@ -284,6 +284,8 @@ impl EventKind {
                 ItemFinalize::NOT_STARTED,
                 ItemFinalize::NOTHING_TO_MERGE_FROM,
                 ItemFinalize::CHECKED_OUT_BY_OTHERS,
+                ItemFinalize::NOT_STARTED_BY_BOARD,
+                ItemFinalize::OWN_BASE_BRANCH,
                 ItemFinalize::REPOSITORY_AWAY,
             ],
             Self::DodChecked => vec![
@@ -301,6 +303,7 @@ impl EventKind {
                 CheckRound::NEVER_RAN,
                 CheckRound::WORKTREE_GONE,
                 CheckRound::WORKTREE_ELSEWHERE,
+                CheckRound::IN_CHECKOUT_OF_OTHERS,
                 CheckRound::WORKTREE_LOCKED,
                 CheckRound::WORKTREE_LOCKED_NO_REASON,
             ],

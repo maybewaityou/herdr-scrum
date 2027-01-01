@@ -521,7 +521,8 @@ impl Store {
     }
 
     /// Where the board has created the worktree of an item, which may be gone by now. `None` if
-    /// it has created none, or an older version has, which did not record it.
+    /// it has created none, or an older version has, which did not record it, and no agent was
+    /// started in it since.
     pub fn recorded_worktree(&self, item_id: i64) -> Result<Option<PathBuf>, StoreError> {
         let path: Option<Option<String>> = self
             .conn
@@ -529,6 +530,18 @@ impl Store {
             .query_row([item_id], |row| row.get(0))
             .optional()?;
         Ok(path.flatten().map(PathBuf::from))
+    }
+
+    /// Whether an agent was ever started on an item, here or on another Machine.
+    pub fn was_started(&self, item_id: i64) -> Result<bool, StoreError> {
+        let started = "SELECT EXISTS (SELECT 1 FROM item_event WHERE item_id = ?1 AND kind = ?2)";
+        let started = self
+            .conn
+            .prepare_cached(started)?
+            .query_row(params![item_id, EventKind::Started.as_str()], |row| {
+                row.get(0)
+            })?;
+        Ok(started)
     }
 
     /// Take down that a human has started an agent on a Ready item.
