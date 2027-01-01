@@ -87,6 +87,9 @@ pub enum StoreError {
     )]
     ActiveProductGoalExists(String),
 
+    #[error("the Product Goal must not be empty")]
+    EmptyProductGoal,
+
     #[error("the board has no active Product Goal")]
     NoActiveProductGoal,
 
@@ -344,6 +347,9 @@ pub enum StoreError {
 
     #[error("sprint {0} is closed and cannot be edited")]
     SprintClosed(String),
+
+    #[error("sprint {0} is cancelled and cannot be edited")]
+    SprintCancelled(String),
 
     #[error("sprint {0} is {1}, not planned")]
     SprintNotPlanned(String, SprintState),

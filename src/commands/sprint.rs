@@ -12,10 +12,10 @@ use crate::cli::{
 };
 use crate::commands::context::{Ctx, look_up_board, look_up_own_board, resolve_board};
 use crate::commands::item::{Listed, Starts, warn_left_open};
-use crate::domain::{Message, ScrumEvent, ShownItem, Status};
+use crate::domain::{Message, ShownItem, Status};
 use crate::herdr::Herdr;
 use crate::service::flow::EndedSprint;
-use crate::service::sprint_events::{DocumentOutcome, event_sprint, write_document};
+use crate::service::sprint_events::{DocumentOutcome, event_sprint};
 use crate::service::{flow, increment, refresh_workspace_summary, release_items};
 use crate::store::{ItemFilter, SprintEdit, SprintFilter, Store};
 
@@ -98,17 +98,13 @@ fn review(args: SprintReviewArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let config = ctx.config;
     let sprint = event_sprint(&store, board.id, args.sprint.as_deref())?;
 
-    let mut created = Vec::new();
-    for text in &args.feedback {
-        created.push(increment::add_feedback(&mut store, &board, &sprint, text)?);
-    }
-
-    let review = increment::build_sprint_review(&store, config, &board, &sprint)?;
-    let markdown = increment::render_sprint_review_markdown(&review);
-
     let mut written = None;
     let mut skipped = None;
-    if !args.print {
+    let (created, review) = if args.print {
+        let created = increment::add_feedback_batch(&mut store, &board, &sprint, &args.feedback)?;
+        let review = increment::build_sprint_review(&store, config, &board, &sprint)?;
+        (created, review)
+    } else {
         let path = match args.out.as_deref() {
             Some(path) => std::path::PathBuf::from(path),
             None => increment::review_doc_path(&board, &sprint).ok_or_else(|| {
@@ -118,13 +114,22 @@ fn review(args: SprintReviewArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
                 )
             })?,
         };
-        let event = ScrumEvent::SprintReview;
-        let render = |_: &mut Store| Ok(markdown.clone());
-        match write_document(&mut store, &sprint, event, &path, args.force, render)? {
+        let result = increment::write_sprint_review(
+            &mut store,
+            config,
+            &board,
+            &sprint,
+            &args.feedback,
+            &path,
+            args.force,
+        )?;
+        match result.outcome {
             DocumentOutcome::Written => written = Some(path),
             DocumentOutcome::Kept => skipped = Some(path),
         }
-    }
+        let review = increment::build_sprint_review(&store, config, &board, &sprint)?;
+        (result.created, review)
+    };
 
     if args.json {
         let mut payload = serde_json::to_value(&review)?;
@@ -136,7 +141,7 @@ fn review(args: SprintReviewArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         return Ok(());
     }
     if args.print {
-        print!("{markdown}");
+        print!("{}", increment::render_sprint_review_markdown(&review));
     }
     for item in &created {
         println!(

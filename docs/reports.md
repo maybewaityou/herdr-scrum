@@ -6,6 +6,8 @@
 
 `standup` reports yesterday (items that reached Review/Done in the window),
 today (In Progress), and blockers. `--out` writes the Markdown report to a file.
+`--since` takes a positive duration such as `24h`, `7d` or `90m`, or an RFC3339
+timestamp in the past; negative and future values are refused with those examples.
 An item that another [machine](machines.md) works on says which one, such as
 `Blocked (on mini)`; in `--json` it is `machine`, which is `null` when the item is
 worked on here. The same holds in the board's standup, also in Chinese; there a machine with an
@@ -83,9 +85,9 @@ median, as Markdown or JSON.
 
 ## Flow report
 
-`report flow [--sprint NAME] [--json] [--out FILE]` breaks a sprint's Done items into stages,
-using only their history. Without `--sprint` it uses the active sprint, then the most recently
-closed one. Cancelled items are not listed; archived Done items are.
+`report flow [--sprint NAME] [--format md|json] [--out FILE]` breaks a sprint's Done items
+into stages, using only their history. Without `--sprint` it uses the active sprint, then the
+most recently closed one. Cancelled items are not listed; archived Done items are.
 
 For every Done item it shows the development from the first In Progress to the first Completion
 Report, review and rework from there to the last approval, merge and queue from that approval
@@ -97,9 +99,10 @@ as review and rework, as in the stage times (ADR 0006): the stages follow the hi
 The summary gives the median, average and longest of each stage, with the item that was
 longest. Another table has one row per Machine with its number of completed items and, for each
 stage, the median, average and longest, with the longest item. The Markdown shows a Machine by
-its [alias](machines.md#machine-aliases); the JSON of each item and Machine has both `machine`
-and `machine_alias` (the alias is `null` when there is none), and each Machine has the full
-median, average and longest of every stage.
+its [alias](machines.md#machine-aliases); on a joined board it uses the aliases that the copy
+carries, as the board does. The JSON of each item and Machine keeps the real name in `machine`
+and has `machine_alias` beside it (the alias is `null` when there is none), and each Machine
+has the full median, average and longest of every stage.
 
 Merge capacity is measured between consecutive merges of the sprint when the later item was
 already waiting in the Merge Queue: the average gap between those merges, how many merges that
@@ -111,12 +114,14 @@ capacity. It is `-` when no merge was measured that way.
 
 In the TUI, `Q` opens the summary as a Flow window, placed and styled like the burndown and
 cumulative flow windows. It shows the same stage summary, the statistics of each Machine and
-the merge capacity; `↑`/`↓` scroll when there is more than fits, and Esc or `q` closes it.
+the merge capacity; `↑`/`↓` and the wheel, a touchpad or a touch screen scroll when there is
+more than fits, and Esc or `q` closes it.
 
 ## Aging and Impediments
 
 - **WIP aging**: `report aging [--hours 48] [--stale]` lists In Progress, Blocked and
-  Review items by how long they have sat in their status. One whose agent [waits for you in
+  Review items by how long they have sat in their status. `--hours` must be a whole number
+  of at least 1; other values are refused. One whose agent [waits for you in
   Review](working-with-agents.md#when-an-agent-waits-for-you-in-review) is Blocked here, since
   the agent began to wait. That is a blocked period in the next report as well.
 - **Impediments**: `report impediments [--sprint NAME]` pairs every block with its
