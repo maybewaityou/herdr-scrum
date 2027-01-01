@@ -11,7 +11,7 @@ use crate::commands::context::{Ctx, look_up_board, look_up_own_board};
 use crate::domain::{
     CfdPoint, GoalOutcome, Item, Sprint, SprintSnapshot, SprintState, Status, Wording,
 };
-use crate::service::flow;
+use crate::service::{aliases_for_board, flow};
 use crate::store::{ItemFilter, ItemTiming, SprintFilter, Store};
 use crate::tui::ui::padded;
 
@@ -278,19 +278,18 @@ fn impediments(args: ReportImpedimentsArgs, ctx: Ctx<'_>) -> anyhow::Result<()> 
 fn flow(args: ReportFlowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let (store, board) = look_up_board(ctx)?;
     let sprint = select_sprint(&store, board.id, args.sprint.as_deref())?;
-    let aliases = ctx.config.machine_aliases();
+    let aliases = aliases_for_board(&store, ctx.config)?;
     let report = flow::build_flow_report(&store, &board, &sprint, &aliases)?;
 
-    let output = if args.json {
-        serde_json::to_string_pretty(&serde_json::json!({
+    let output = match args.format {
+        ReportFormat::Json => serde_json::to_string_pretty(&serde_json::json!({
             "sprint": sprint,
             "items": &report.items,
             "summary": &report.summary,
             "machines": &report.machines,
             "merge_capacity": &report.merge_capacity,
-        }))?
-    } else {
-        render_flow(&sprint, &report)
+        }))?,
+        ReportFormat::Md => render_flow(&sprint, &report),
     };
     write_output(&output, args.out.as_deref())
 }

@@ -310,3 +310,84 @@ fn the_message_in_a_list_stays_as_well() {
     let picker = app.view.dependency_picker.as_ref().expect("the list");
     assert!(picker.message.is_some());
 }
+
+#[test]
+fn the_flow_window_scrolls_to_the_last_machine_by_keys_and_by_the_wheel() {
+    use crate::service::flow::{
+        FlowMachine, FlowReport, FlowStageStats, FlowSummary, MergeCapacity,
+    };
+    use crate::tui::app::FlowView;
+
+    let stats = |minutes: i64| FlowStageStats {
+        count: 1,
+        median_minutes: Some(minutes),
+        average_minutes: Some(minutes),
+        longest_minutes: Some(minutes),
+        longest_key: Some("S-1".to_string()),
+    };
+    let machines: Vec<FlowMachine> = (1..=6)
+        .map(|index| FlowMachine {
+            machine: Some(format!("machine-{index}")),
+            machine_alias: None,
+            summary: FlowSummary {
+                completed: 1,
+                development: stats(30),
+                review: stats(20),
+                merge: stats(10),
+                total: stats(60),
+            },
+        })
+        .collect();
+    let flow = || FlowView {
+        sprint: burndown_sprint(),
+        report: FlowReport {
+            items: Vec::new(),
+            summary: FlowSummary::default(),
+            machines: machines.clone(),
+            merge_capacity: MergeCapacity::default(),
+        },
+        scroll: Default::default(),
+    };
+    let shown = |app: &App| {
+        let rows = screen_cells(80, 16, |frame| draw(frame, &app.view));
+        rows.iter()
+            .map(|row| row.concat())
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let last_machine = "Machine: machine-6";
+
+    // The keys reach the last machine in a short window.
+    let mut app = test_app();
+    app.view.flow = Some(flow());
+    let top = shown(&app);
+    assert!(!top.contains(last_machine), "{top}");
+    let mut reached = false;
+    for _ in 0..50 {
+        press(&mut app, KeyCode::Down);
+        if shown(&app).contains(last_machine) {
+            reached = true;
+            break;
+        }
+    }
+    assert!(reached, "the keys did not reach the last machine");
+    let bottom = shown(&app);
+    assert!(!bottom.contains("Machine: machine-1"), "{bottom}");
+
+    // The wheel, as a touchpad or touch screen sends it, does too.
+    let mut app = test_app();
+    app.view.flow = Some(flow());
+    let now = Instant::now();
+    let mut reached = false;
+    for step in 0..200 {
+        let at = now + Duration::from_millis(step * 10);
+        turn_wheel(&mut app, ScrollDown, (3, 10), at);
+        if shown(&app).contains(last_machine) {
+            reached = true;
+            break;
+        }
+    }
+    assert!(reached, "the wheel did not reach the last machine");
+    let bottom = shown(&app);
+    assert!(!bottom.contains("Machine: machine-1"), "{bottom}");
+}
