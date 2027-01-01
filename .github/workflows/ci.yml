@@ -9,7 +9,7 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Update Rust
         run: rustup update stable && rustup default stable
@@ -33,7 +33,7 @@ jobs:
     name: MSRV 1.89
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Rust 1.89
         run: rustup toolchain install 1.89 --profile minimal
