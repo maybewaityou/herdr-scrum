@@ -1203,6 +1203,7 @@ mod tests {
                         to_status: Some(Status::Blocked),
                         note: Some("agent blocked".to_string()),
                         edit: None,
+                        extra_changes: None,
                         rework: None,
                     },
                 );

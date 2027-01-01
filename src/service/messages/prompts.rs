@@ -259,7 +259,7 @@ fn deliver(
 
 /// An error is about this computer, and the next step tries again: Herdr was not called.
 fn hand_over(
-    store: &Store,
+    store: &mut Store,
     herdr: &Herdr,
     alive: &Alive,
     prompt: &ReceivedPrompt,

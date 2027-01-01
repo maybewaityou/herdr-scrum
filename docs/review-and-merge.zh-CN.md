@@ -179,8 +179,8 @@ token 不会出现在 `--json` 或 `item review show` 中;工作项离开 Review
 
 `item rework KEY "原因"` 一步把工作项从 Review 退回:移动到 In Progress、把原因告诉实现 Agent,并把完整原因作为 `rework_requested` 事件写入历史。`--from-file FILE` 从文件读取原因,`-` 表示标准输入。
 
-- 工作项的 Agent 还在运行时,直接把原因发给它。
-- Agent 已退出时,在原来工作的地方启动新 Agent;`worktree` 模式下就是同一个 worktree。它的任务简报附上历次退回原因。`--agent` 与 `--agent-arg` 的用法与 `item start` 相同。
+- 工作项的 Agent 还在运行,而且能确认是同一个(见[给 Agent 发消息](working-with-agents.zh-CN.md#给-agent-发消息))时,直接把原因发给它。
+- Agent 已退出,或者另一个 Agent 用了它的名字或窗格、无法确认是同一个时,在原来工作的地方启动新 Agent;`worktree` 模式下就是同一个 worktree。它的任务简报附上历次退回原因。`--agent` 与 `--agent-arg` 的用法与 `item start` 相同。如果是另一个 Agent 用了它的名字或窗格,命令和看板会说明为什么改由新启动的 Agent 接收退回原因。
 - Agent 停在审批或提问上(Waiting for Approval)时什么都不做:请先处理它,再重新退回。另起一个 Agent 会同时改动相同的文件。
 
 在[另一台机器](machines.zh-CN.md#退回返工)上做的工作项会回到那台机器,由那台电脑做同样的事。
@@ -204,6 +204,7 @@ token 不会出现在 `--json` 或 `item review show` 中;工作项离开 Review
 - 测试失败,或 worktree 里还有未提交的改动或未跟踪的文件时,基础分支不变。工作项留在 Review,`finalize failed` 事件会记录原因,工作区保持打开。自动接受的工作项必须改代码时,会[退回给它的 Agent](#unmerged)。
 - Agent 合入基础分支之后,基础分支又有了新提交(例如你自己提交的)时,`finish` 不做任何改动,并要求 Agent 重新合并和测试。
 - <a id="only-what-was-accepted"></a>只合并接受过的内容:你接受时(校验开始之前)工作项分支所在的提交;没有人接受、由审核者批准的,就是它批准的那个提交。之后分支又有了别的提交时,`finish` 什么都不合并,工作项留在 Review,原因里写明多了哪些提交。看过之后重新接受即可;自动审核开着时,Agent 报告之后[会审核它们](#reported-during-a-merge)。合并提交不算,因为收尾 Agent 合入基础分支、解决冲突时产生的就是这种提交;但合并从别处带进来的提交要算。在 herdr-scrum 开始记录这个提交之前接受的工作项,需要再接受一次。
+- <a id="extra-changes"></a>这样的合并提交如果还改了没有冲突的文件,照样合并,但你能看到是哪些文件。`finish` 会在内存里把接受之后的每个合并提交重做一遍,再比较两者。多出来的改动往往是正常的:迁移换了编号,或者另一边改了名字,这里的代码跟着改。所以它不需要你处理,也不发通知。工作项的历史写明是哪个提交、哪些文件(最多 8 个,其余写数量),以及查看它们的命令,例如 `git -C ~/demo show --remerge-diff 1a2b3c4d5e6f`。这条命令也显示冲突是怎么解决的;冲突过的文件不列出来。看板的详情在「额外改动」里列出这些文件;`item finalize finish`、`item finalize show` 和 `item show` 也会显示,`--json` 里是 `extra_changes`。这需要 [Git 2.38 或更新的版本](machines.zh-CN.md#支持的系统);版本更旧、Git 出错或超过 5 秒时,照常合并。
 - 停在基础分支上的检出(通常是主检出)会快进。如果会覆盖未提交或被忽略的文件,就什么都不推进:文件保持原样,收尾记为失败。停在其他分支上的检出不受影响。
 - `finish` 推进基础分支之后被中断(例如电脑关机)时,合并保留。让收尾 Agent 再运行一次 `finish`,或者重新接受工作项:不会合并两次,剩下的步骤会做完,worktree 已经移除或者你已经解除工作项的关联时也一样。这时工作项的分支如果检出在别的目录里,那个检出和其中的文件都保留,分支也保留。
 - `finish` 在那之前被中断时,什么都没有合并,工作项的 worktree 可能停在 detached HEAD。工作项不会因此变成 Done:只要它的分支有基础分支没有的提交,又没有检出在工作项的 worktree 里,接受就会被拒绝,工作项留在 Review。你移除了 worktree 或删掉了它的目录时也一样。拒绝会给出恢复 worktree 的命令,运行之后重新接受即可。没有分支、或分支没有新提交的工作项照常接受。内容已经用别的方式合并(例如压成一个提交)时,用 `--force` 接受。
@@ -282,7 +283,7 @@ herdr-scrum --board demo item finalize test S-1 --token ... -- cargo test
 
 - 测试结束后,收尾 Agent 有一分钟接着做;到那时仍然停着,才算停下。测试的进程被杀,或者随电脑重启而中断,也算测试结束。
 - 收尾 Agent 停在审批上或者已经不在时,即使测试还在运行,也马上让出位置。它只是在标签页里写了一个问题时,要等测试结束才会发现。
-- 只有这样运行的测试,以及这个工作项的 [`item check`](#item-check) 才算。收尾 Agent 或测试留在后台的服务器不会让队列等下去。一条测试超过一小时也不再算:看板像上面说的那样通知你,测试本身继续运行。
+- 只有这样运行的测试,以及这个工作项的 [`item check`](#item-check) 才算。收尾 Agent 或测试留在后台的服务器不会让队列等下去。一条测试超过 `[agent_tests] max_mins`(默认 60 分钟,见[Agent 在后台等的命令](working-with-agents.zh-CN.md#item-test))也不再算:看板像上面说的那样通知你,测试本身继续运行。
 
 ## 自动审核(Automatic Review)
 
@@ -304,7 +305,7 @@ herdr-scrum --board demo item finalize test S-1 --token ... -- cargo test
 其他细节:
 
 - Agent 没有报告、只是停下的工作项不会自动处理,因为它可能只是有问题要问。
-- <a id="reviewer-tests"></a>审核者在后台启动测试,结束这一轮、等测试跑完,不算停下,工作项仍然在审核中。为此,任务简报要求它用 `item review test S-1 --token ... -- cargo test` 运行每一条测试。规则和[收尾 Agent 的测试](#finalizer-tests)相同:测试结束后有一分钟接着做,一条测试最多算一小时,停在审批上或者已经不在的审核者马上需要你处理。
+- <a id="reviewer-tests"></a>审核者在后台启动测试,结束这一轮、等测试跑完,不算停下,工作项仍然在审核中。为此,任务简报要求它用 `item review test S-1 --token ... -- cargo test` 运行每一条测试。规则和[收尾 Agent 的测试](#finalizer-tests)相同:测试结束后有一分钟接着做,一条测试最多算 `[agent_tests] max_mins`(默认 60 分钟),停在审批上或者已经不在的审核者马上需要你处理。
 - Agent 或审核者所在的沙箱可能访问不到 Herdr。这时由下一次同步接着做,事件钩子、TUI 和 `sync` 都会同步。
 - 中途有进程被杀或电脑重启时,下一次同步从已经做到的地方接着做;Agent 的报告已经记下、后面还什么都没有开始时也一样。已经在工作的审核者继续审核,它的结论照样有效,所以同一个提交不会审两次。只有无法确定有没有审核者时,才需要你处理。
 - <a id="reported-during-a-merge"></a>工作项正在合并时,它的 Agent 可能会再报告一次。这时不会开始审核,因为检出由收尾 Agent 独用;Agent 会得到提示:自动审核在合并之后再查看有没有新提交。

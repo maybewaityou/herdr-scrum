@@ -1047,6 +1047,7 @@ mod tests {
             to_status: to,
             note: note.map(str::to_string),
             edit: None,
+            extra_changes: None,
             rework: None,
         }
     }

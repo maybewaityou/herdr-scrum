@@ -10,7 +10,7 @@ use super::{App, FormField, KeyAction, Modal, SprintView, clean_option};
 use crate::domain::{NewItem, Status, can_transition};
 use crate::herdr::Herdr;
 use crate::service::{
-    EditedItem, EditedText, FocusError, Refusal, Unsaved, block_item, focus_item,
+    EditedItem, EditedText, FocusError, Refusal, Unsaved, block_item, focus_item, link_item,
     refresh_item_badges, show_diff, unblock_item,
 };
 use crate::tui::ui::{self, StatusText, status_text};
@@ -412,7 +412,10 @@ impl App {
             return;
         }
 
-        match self.store.link_item(
+        let herdr = Herdr::new();
+        match link_item(
+            &mut self.store,
+            &herdr,
             self.board.id,
             &form.item_key,
             workspace.as_deref(),
@@ -422,7 +425,7 @@ impl App {
         ) {
             Ok(item) => {
                 let mode = self.workspace_mode_of(&item);
-                refresh_item_badges(&Herdr::new(), &self.store, &item, mode);
+                refresh_item_badges(&herdr, &self.store, &item, mode);
                 self.view.info(status_text!("{} link updated", item.key));
                 self.view.link_form = None;
                 self.discard_draft(&drafts::link_key(&item.key));

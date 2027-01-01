@@ -39,15 +39,21 @@ pub(super) struct Boot<'a> {
 }
 
 impl Boot<'_> {
-    /// Start the agent and make sure that it can take its brief.
-    pub fn start(&self) -> anyhow::Result<()> {
+    /// Start the agent and make sure that it can take its brief. Returns what the agent calls
+    /// its session, if Herdr said it already.
+    pub fn start(&self) -> anyhow::Result<Option<String>> {
         let pane = &self.target.pane_id;
-        let started = self
+        let agent = match self
             .herdr
             .agent_start(self.name, self.kind, pane, self.args)
-            .and_then(|_| self.herdr.agent_blocks_within(self.name, QUESTION_GRACE));
-        match started {
-            Ok(false) => Ok(()),
+        {
+            Ok(agent) => agent,
+            Err(error) if error.is_blocked_at_start() => return Err(self.waiting()),
+            Err(error) => return Err(self.failed("did not start", &error)),
+        };
+        let session = super::herdr_runs::agent_session(&agent);
+        match self.herdr.agent_blocks_within(self.name, QUESTION_GRACE) {
+            Ok(false) => Ok(session),
             Ok(true) => Err(self.waiting()),
             Err(error) if error.is_blocked_at_start() => Err(self.waiting()),
             Err(error) => Err(self.failed("did not start", &error)),

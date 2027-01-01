@@ -182,7 +182,12 @@ impl HandBack {
     ///
     /// Every other item is left alone, even if its agent has stopped: a sync
     /// reports what it moves.
-    pub(super) fn finish(self, store: &mut Store, items: &mut [Item]) -> Vec<Message> {
+    pub(super) fn finish(
+        self,
+        store: &mut Store,
+        items: &mut [Item],
+        config: &Config,
+    ) -> Vec<Message> {
         let waiting: Vec<&str> = items
             .iter()
             .filter(|item| item.awaiting_agent_work)
@@ -201,7 +206,12 @@ impl HandBack {
         if let Some(seen) = self.seen {
             changes = changes.and_then(|mut changes| {
                 let updates = &seen?.updates;
-                changes.extend(store.apply_agent_states_to_waiting(board_id, &waiting, updates)?);
+                changes.extend(store.apply_agent_states_to_waiting(
+                    board_id,
+                    &waiting,
+                    updates,
+                    config.agent_test_limit(),
+                )?);
                 Ok(changes)
             });
         }
@@ -252,11 +262,12 @@ fn apply(
     gone: &[String],
     at: Timestamp,
 ) -> anyhow::Result<AgentChanges> {
+    let limit = config.agent_test_limit();
     let mut items = store.record_waiting_agents(board.id, updates)?;
     // After the agents were read: one that has ended its turn has started its checks before.
     auto_review::end_abandoned(store, board, config)?;
     agent_tests::end_abandoned(store, board, config)?;
-    items.extend(store.apply_agent_states_at(board.id, updates, at)?);
+    items.extend(store.apply_agent_states_at(board.id, updates, at, limit)?);
     let mut changes = AgentChanges {
         items,
         // A reviewer that exits without a verdict must not lock the item out of
@@ -264,15 +275,15 @@ fn apply(
         // link.
         aborted_reviews: store.abort_stale_reviews(board.id, updates)?,
         aborted_finalizes: store.abort_stale_finalizes(board.id, updates)?,
-        stopped_finalizes: store.record_stopped_finalizers_at(board.id, updates, at)?,
+        stopped_finalizes: store.record_stopped_finalizers_at(board.id, updates, at, limit)?,
     };
     let checks = steps_back::open_checks(store, config)?;
-    let mut is_news = store.tell_agent_states(board.id, updates, &checks)?;
-    shown_agents::record(store, board, updates)?;
+    let mut is_news = store.tell_agent_states(board.id, updates, &checks, limit)?;
+    shown_agents::record(store, board, updates, config)?;
     for session in gone {
-        let items = store.apply_gone_session(board.id, session)?;
+        let items = store.apply_gone_session(board.id, session, limit)?;
         changes.items.extend(items);
-        is_news |= store.tell_gone_session(board.id, session)?;
+        is_news |= store.tell_gone_session(board.id, session, limit)?;
         let reviews = store.abort_reviews_of_gone_session(board.id, session)?;
         changes.aborted_reviews.extend(reviews);
         let finalizes = store.abort_finalizes_of_gone_session(board.id, session)?;
@@ -335,11 +346,12 @@ pub fn agent_statuses(
     store: &Store,
     board: &Board,
     agents: &[Agent],
+    config: &Config,
 ) -> Result<HashMap<i64, String>, StoreError> {
     let mut statuses = if store.is_copy() {
         store.shown_agent_statuses(board.id)?
     } else {
-        statuses_here(store, board, agents)?
+        statuses_here(store, board, agents, config)?
     };
     statuses.extend(store.told_agent_statuses(board.id)?);
     for (item_id, dispatch) in store.open_dispatches(board.id)? {
@@ -362,6 +374,7 @@ fn statuses_here(
     store: &Store,
     board: &Board,
     agents: &[Agent],
+    config: &Config,
 ) -> Result<HashMap<i64, String>, StoreError> {
     let by_pane: HashMap<&str, &str> = agents
         .iter()
@@ -372,7 +385,7 @@ fn statuses_here(
         .filter_map(|(item_id, pane)| Some((item_id, by_pane.get(&*pane)?.to_string())))
         .collect();
     let agents = states(agents);
-    for item_id in agent_tests::awaited_by_developers(store, board, &agents)? {
+    for item_id in agent_tests::awaited_by_developers(store, board, &agents, config)? {
         if let Some(status) = statuses.get_mut(&item_id) {
             *status = AgentStatus::Working.as_str().to_string();
         }

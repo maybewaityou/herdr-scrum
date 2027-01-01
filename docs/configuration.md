@@ -105,6 +105,7 @@ and what it is now:
 | `[finalize]` `merge_args` | a list of strings, such as `["--ff-only"]` | `["--no-ff"]` | The arguments of the `git merge` into the Base Branch | [Accept and merge](review-and-merge.md#accept-and-merge) |
 | `[finalize]` `prepare_ahead` | `true` or `false` | `false` | Whether the next merge is prepared while one is under way | [Prepare the next merge ahead](review-and-merge.md#prepare-the-next-merge-ahead) |
 | `[finalize]` `base_branch` | a branch, such as `"main"` | none | The former place of `[worktree] base_branch`, which counts if both are set | [Settings for one board](#settings-for-one-board) |
+| `[agent_tests]` `max_mins` | 1 to 1440 | `60` | How many minutes the board waits for a command that an agent runs in the background with `item test`, `item review test` or `item finalize test`; the setting of the machine that runs it counts | [Commands that an agent waits for](working-with-agents.md#item-test) |
 | `[dod]` `items` | a list, such as `[{ text = "Tests pass", check = "cargo test" }]` | `[]` | What every Done item has to meet, and the shell command that checks it if there is one | [Definition of Done](review-and-merge.md#definition-of-done) |
 | `[dod]` `enforce` | `"off"`, `"warn"` or `"block"` | `"warn"` | Whether these checks run, and whether one that fails only warns or keeps the item from being Done | [Definition of Done](review-and-merge.md#definition-of-done) |
 | `[dod]` `timeout_secs` | 1 to 7200 | `600` | How many seconds each check may take | [Definition of Done](review-and-merge.md#definition-of-done) |

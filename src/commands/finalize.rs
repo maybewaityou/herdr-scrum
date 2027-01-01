@@ -13,7 +13,7 @@ use crate::commands::refusal::{waiting_command, waiting_commands_in};
 use crate::commands::sync::print_notices;
 use crate::config::{AgentRole, Config};
 use crate::domain::{
-    AutoReviewStep, Board, ChosenAgent, Item, ItemFinalize, MergeAhead, ShownItem,
+    AutoReviewStep, Board, ChosenAgent, ExtraChanges, Item, ItemFinalize, MergeAhead, ShownItem,
 };
 use crate::herdr::Herdr;
 use crate::output;
@@ -214,6 +214,9 @@ fn finish(args: FinalizeFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         if let Some(note) = &outcome.finalize.note {
             println!("note: {}", waiting_commands_in(note, &outcome.item.key));
         }
+        for extra in &outcome.extra_changes {
+            println!("{}", extra.note());
+        }
         for warning in &outcome.warnings {
             eprintln!("warning: {warning}");
         }
@@ -344,6 +347,8 @@ fn show(args: FinalizeShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
     let finalizes = store.finalizes_for_item(item.id)?;
     let current = finalizes.last().cloned();
+    let events = store.events_for_item(item.id)?;
+    let extra_changes = ExtraChanges::in_history(&events);
 
     if args.json {
         println!(
@@ -352,6 +357,7 @@ fn show(args: FinalizeShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
                 "item": ShownItem(&item),
                 "current": current,
                 "finalizes": finalizes,
+                "extra_changes": extra_changes,
             }))?
         );
         return Ok(());
@@ -364,6 +370,9 @@ fn show(args: FinalizeShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     }
     for finalize in &finalizes {
         print_finalize(finalize, &item.key);
+    }
+    for extra in extra_changes {
+        println!("  {}", extra.note());
     }
     Ok(())
 }

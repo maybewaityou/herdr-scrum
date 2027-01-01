@@ -69,6 +69,7 @@ herdr-scrum config template                  # 新文件的内容,可以从中�
 | `[finalize]` `merge_args` | 字符串列表,例如 `["--ff-only"]` | `["--no-ff"]` | 合并到基础分支的 `git merge` 带的参数 | [接受与合并](review-and-merge.zh-CN.md#接受与合并) |
 | `[finalize]` `prepare_ahead` | `true` 或 `false` | `false` | 一项合并时是否提前准备下一项 | [提前准备下一项](review-and-merge.zh-CN.md#提前准备下一项) |
 | `[finalize]` `base_branch` | 一个分支,例如 `"main"` | 无 | `[worktree] base_branch` 原来的位置;两处都设置时以那里为准 | [单个看板的设置](#单个看板的设置) |
+| `[agent_tests]` `max_mins` | 1 到 1440 | `60` | Agent 用 `item test`、`item review test` 或 `item finalize test` 在后台运行命令时,看板最多等多少分钟;按运行命令的那台机器自己的设置算 | [Agent 在后台等的命令](working-with-agents.zh-CN.md#item-test) |
 | `[dod]` `items` | 列表,例如 `[{ text = "Tests pass", check = "cargo test" }]` | `[]` | 每个 Done 工作项必须满足什么,以及校验它的 shell 命令(可以没有) | [完成定义](review-and-merge.zh-CN.md#完成定义definition-of-done) |
 | `[dod]` `enforce` | `"off"`、`"warn"` 或 `"block"` | `"warn"` | 是否运行这些校验,以及没通过时只警告还是不允许 Done | [完成定义](review-and-merge.zh-CN.md#完成定义definition-of-done) |
 | `[dod]` `timeout_secs` | 1 到 7200 | `600` | 每条校验最多运行多少秒 | [完成定义](review-and-merge.zh-CN.md#完成定义definition-of-done) |

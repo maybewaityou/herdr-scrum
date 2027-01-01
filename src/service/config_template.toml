@@ -82,3 +82,8 @@
 #[finalize]
 #agent = "claude"
 #prepare_ahead = true  # while one item is merged, the next one is tested on top of it
+
+# How long the board waits for a command that an agent runs in the background with `item test`,
+# `item review test` or `item finalize test`, in minutes: 1 to 1440.
+#[agent_tests]
+#max_mins = 60        # 1..=1440 (default 60)

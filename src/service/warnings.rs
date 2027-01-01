@@ -54,6 +54,7 @@ pub(crate) const TEMPLATES: &[&str] = &[
     "In Progress has {} item(s); the WIP limit is {}",
     "In Progress has {} item(s), including those still starting; the WIP limit is {}",
     "{} is offline; it gets the reason once it is back",
+    "the linked agent of {} is gone; {} is another agent, so a new one gets the reason",
     TOO_HARD_BY_NOW,
     PLAN_POINTS_KEPT,
     PLAN_POINTS_NONE_KEPT,
@@ -406,6 +407,15 @@ pub(crate) fn rework_offline(machine: &str) -> Message {
     own_warning!(
         "{} is offline; it gets the reason once it is back",
         machine.to_string()
+    )
+}
+
+/// Another agent has the name or pane of the linked one, so a new agent gets the reason.
+pub(crate) fn linked_agent_replaced(key: &str, other: &str) -> Message {
+    own_warning!(
+        "the linked agent of {} is gone; {} is another agent, so a new one gets the reason",
+        key.to_string(),
+        other.to_string()
     )
 }
 

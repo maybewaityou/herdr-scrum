@@ -227,6 +227,9 @@ const FIND: &[(&str, Find)] = &[
         truth(c.finalize_for(at.board).prepare_ahead)
     }),
     ("finalize.base_branch", former_base_branch),
+    ("agent_tests.max_mins", |c, _| {
+        number(c.agent_test_max_mins())
+    }),
     ("dod.items", |c, at| {
         Value::try_from(&c.dod_for(at.board).items).ok()
     }),

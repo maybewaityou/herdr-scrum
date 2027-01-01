@@ -29,9 +29,9 @@ use crate::config::Config;
 use crate::domain::dispatch::Dispatch;
 use crate::domain::facilitator::format_lasted;
 use crate::domain::{
-    Acceptance, AcceptancePart, AgentWait, Board, Completion, CurrentRework, Difficulty, Item,
-    ItemEvent, ItemFinalize, ItemKind, Message, NewItem, Presence, QueuedStart, ReviewState,
-    ReworkBy, ReworkKind, ShownItem, Status, Steps, automatic_acceptance, hanging,
+    Acceptance, AcceptancePart, AgentWait, Board, Completion, CurrentRework, Difficulty,
+    ExtraChanges, Item, ItemEvent, ItemFinalize, ItemKind, Message, NewItem, Presence, QueuedStart,
+    ReviewState, ReworkBy, ReworkKind, ShownItem, Status, Steps, automatic_acceptance, hanging,
     reworks_since_acceptance, short_commit,
 };
 use crate::herdr::{Herdr, PluginContext, own_pane_id};
@@ -51,7 +51,7 @@ use crate::service::{
     ArchiveAction, ArchiveResult, CopyHere, EditedItem, LeftOpen, MoveOptions, PassedOn, Prompted,
     StartOptions, StartOutcome, TakenIn, Undelivered, announce, archive_items, arrived_reports,
     block_item, chosen_queue, copy_item, edit_item_interactive, focus_item, guard_new_item,
-    move_many, move_one, planner_cwd, ready_to_start, refresh_item_badges,
+    link_item, move_many, move_one, planner_cwd, ready_to_start, refresh_item_badges,
     refresh_workspace_summary, release_items, report_completion, report_steps, review_progress,
     rework_item, send_prompt, take_in_arrived, take_in_by_hand, too_hard_by_now, unblock_item,
     update_item,
@@ -645,6 +645,7 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             })),
             "automatic_acceptance": automatic_acceptance(&events),
             "finalize": finalize,
+            "extra_changes": ExtraChanges::in_history(&events),
             "queued_start": queued_start,
             "dispatch": dispatch,
             "saved_progress": elsewhere.saved,
@@ -1531,7 +1532,10 @@ fn link(args: ItemLinkArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 
     let mut store = Store::open_default().context("open scrum database")?;
     let board = resolve_board(&mut store, ctx)?.board;
-    let item = store.link_item(
+    let herdr = Herdr::new();
+    let item = link_item(
+        &mut store,
+        &herdr,
         board.id,
         &args.key,
         args.workspace.as_deref(),
@@ -1540,7 +1544,7 @@ fn link(args: ItemLinkArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         args.agent.as_deref(),
     )?;
     refresh_item_badges(
-        &Herdr::new(),
+        &herdr,
         &store,
         &item,
         mode_of_the_work_in(&store, &board, ctx.config, &item),

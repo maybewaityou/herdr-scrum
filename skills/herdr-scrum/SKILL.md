@@ -642,9 +642,9 @@ herdr-scrum item test S-12 -- ./measure.sh
 ```
 
 It has the output and the exit code of the command, and runs it even if the board cannot take it
-down. After the command has ended you have a minute to go on, and the board waits for it for an
-hour at most. Write shell syntax as `-- sh -c '...'`, and do not run anything like this that does
-not end by itself, such as a server.
+down. After the command has ended you have a minute to go on, and the board waits for it for
+`[agent_tests] max_mins` at most (60 minutes by default, 1 to 1440). Write shell syntax as
+`-- sh -c '...'`, and do not run anything like this that does not end by itself, such as a server.
 
 An item that another machine has dispatched to this computer is reported with the same command;
 "Reports from other machines" in `references/cli.md` says what is different.

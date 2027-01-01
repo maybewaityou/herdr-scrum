@@ -235,6 +235,21 @@ pub enum Refusal {
     #[error("{key} stays in Review: cannot tell whether its agent is still running")]
     AgentUnknown { key: String },
 
+    /// Its agent is not running, or nothing confirms that the one that runs is the same.
+    #[error("{key}'s linked agent {agent} is not running; nothing was sent")]
+    AgentNotRunning { key: String, agent: String },
+
+    /// Another agent has the name or pane of the linked one, and cannot be taken for it.
+    #[error(
+        "{key}'s linked agent {agent} is not running; {other} is another agent, so nothing was \
+         sent to it"
+    )]
+    AgentTakenOver {
+        key: String,
+        agent: String,
+        other: String,
+    },
+
     #[error("{key} cannot be reviewed by its own implementing agent {agent}")]
     OwnReviewer { key: String, agent: String },
 
@@ -406,6 +421,15 @@ pub enum Refusal {
          branch to merge into"
     )]
     BaseBranchNotLocal { base: String, repo: String },
+
+    /// Another Machine follows the Base Branch of an item as a local branch of its own. A
+    /// remote-tracking branch or a tag cannot move along with what it merges.
+    #[error(
+        "base branch {base} is not a local branch in {repo} (it may be a remote-tracking branch \
+         or a tag), so another machine cannot follow it; set [worktree] base_branch to the local \
+         branch to follow"
+    )]
+    BaseBranchNotLocalToFollow { base: String, repo: String },
 
     /// Without one on record or in the settings it is the branch of the main checkout, but that is
     /// the one of the item.

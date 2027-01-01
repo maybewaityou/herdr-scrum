@@ -122,9 +122,15 @@ pub(super) fn root_commit(repo: &Path, base: Option<&str>) -> anyhow::Result<Str
         );
     }
     let branch = configured_or_current_branch(repo, base)?;
-    let branch = format!("refs/heads/{branch}");
-    let roots = git(&["rev-list", "--max-parents=0", &branch, "--"])
-        .with_context(|| format!("look for the first commit of {}", repo.display()))?;
+    // Git resolves the Base Branch by whatever name it has.
+    let roots = git(&[
+        "rev-list",
+        "--max-parents=0",
+        "--end-of-options",
+        &branch,
+        "--",
+    ])
+    .with_context(|| format!("look for the first commit of {}", repo.display()))?;
     let root = roots.lines().last();
     Ok(root
         .context("the repository has no commit yet")?
@@ -1680,6 +1686,16 @@ pub(super) mod tests {
         git(&dir, &["checkout", "-q", "-b", "feature"]);
         git(&dir, &["commit", "-q", "--allow-empty", "-m", "third"]);
         assert_eq!(root_commit(&dir, Some("feature")).expect("a commit"), root);
+        // Git resolves the Base Branch by whatever name it has.
+        git(&dir, &["update-ref", "refs/remotes/origin/main", "main"]);
+        git(&dir, &["tag", "v1", "main"]);
+        for base in ["origin/main", "v1"] {
+            assert_eq!(
+                root_commit(&dir, Some(base)).expect("a commit"),
+                root,
+                "{base}"
+            );
+        }
 
         hub::disconnect(&mut mac.store, &Config::default()).expect("disconnect");
         let says = error(share(&mut mac.store, &demo, &config));

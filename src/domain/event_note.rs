@@ -35,6 +35,12 @@ pub const CHECKED_COMMIT_WITH_FAILURES_NOT_RUN: &str =
 /// The same when no check failed, but some did not run.
 pub const CHECKED_NOT_RUN: &str = "{}/{} DoD checks passed; not run: {}";
 pub const CHECKED_COMMIT_NOT_RUN: &str = "{}/{} DoD checks passed on {}; not run: {}";
+/// The Extra Changes of a merge commit: which one, the files, and the command that shows them.
+pub const EXTRA_CHANGES: &str =
+    "merge commit {} also changes files that had no conflict: {}; see `{}`";
+/// The same if only some of the files are named: how many others there are.
+pub const EXTRA_CHANGES_MORE: &str =
+    "merge commit {} also changes files that had no conflict: {} and {} more; see `{}`";
 /// Who has pushed the work, the branch of the remote, and the commit that this is at.
 pub const PUSHED: &str = "{} pushed it to {} at {}";
 /// The same if the command came from an agent that works for a board: whose agent that was.
@@ -296,6 +302,7 @@ impl EventKind {
                 ItemFinalize::OWN_BASE_BRANCH,
                 ItemFinalize::REPOSITORY_AWAY,
             ],
+            Self::ExtraChanges => vec![EXTRA_CHANGES_MORE, EXTRA_CHANGES],
             Self::Pushed => vec![PUSHED_BY_AGENT, PUSHED],
             Self::DodChecked => vec![
                 CHECKED_COMMIT_WITH_FAILURES_NOT_RUN,

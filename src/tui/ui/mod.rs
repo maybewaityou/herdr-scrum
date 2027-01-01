@@ -57,6 +57,8 @@ mod language_tests;
 #[cfg(test)]
 mod lit_bar_tests;
 #[cfg(test)]
+mod narrow_tests;
+#[cfg(test)]
 mod selection_tests;
 #[cfg(test)]
 mod test_support;
@@ -96,7 +98,7 @@ pub(super) fn translate_in_full(view: &BoardView, message: &Message) -> String {
     })
 }
 
-use self::board::{board_layout, draw_columns, draw_header, first_to_fit};
+use self::board::{board_layout, draw_arrows, draw_columns, draw_header, first_to_fit};
 use self::boards::{draw_boards, draw_deleted};
 use self::charts::{draw_burndown, draw_cfd, draw_flow, draw_swimlane};
 use self::details::{draw_details, draw_item_detail};
@@ -143,6 +145,7 @@ pub fn draw(frame: &mut Frame, view: &BoardView) {
         let details_too_low = view.show_details && layout.details.is_none();
         draw_header(frame, view, layout.header, details_too_low);
         let moving = draw_columns(frame, view, &layout.columns);
+        draw_arrows(frame, view, layout.arrows);
         if let Some(area) = layout.details {
             draw_details(frame, view, area);
         }

@@ -327,6 +327,14 @@ branch: if the Base Branch is a remote-tracking branch or a tag and the item's w
 merged there yet, accepting the item is refused with a message to set `base_branch` to a local
 branch; the remote-tracking branch or tag is never changed.
 
+Preparing the next item of the Merge Queue ahead and bringing saved progress back after
+`item take-back` resolve the Base Branch as Git does as well. A dispatch to another Machine
+needs a local branch, because that Machine follows the Base Branch as a branch of its own: if
+the Base Branch is a remote-tracking branch or a tag, the item is refused before anything is
+sent, with a message to set `[worktree] base_branch` to the local branch to follow. An item in
+the Start Queue is given up the same way: it leaves the queue once, the human hears why, and
+nobody tries again.
+
 Other computers that show the board of this one [get the new commits of this
 branch](machines.md#the-base-branch-on-every-machine) by themselves.
 
@@ -568,6 +576,13 @@ opens a form for the message and sends it in the background. If it does not arri
 the board says why, and `p` brings the text back until a message for that item has
 arrived or you quit the board.
 
+It sends only to an agent that can be confirmed as the one linked to the item: it is in the
+item's pane, which Herdr still gives to the item, or it has the agent session that was
+recorded with the link. A name alone does not count, because people give names and another
+agent can have the same one later. An agent that was renamed, moved to another tab, or whose
+session Herdr has restored is still the same. If nothing confirms the linked agent, nothing
+is sent and the command or the board says why.
+
 If the agent works on [another machine](machines.md#write-to-an-agent-there), the message
 goes there, and the command says where that is. It does not wait for the agent to get it.
 
@@ -636,9 +651,12 @@ herdr-scrum --board demo item test S-1 -- ./measure.sh
 - The output and the exit code are those of the command. It runs in any case: if the board cannot
   take it down, for example because the item is already in Review, an agent that ends its turn
   counts as stopped, as it does without `item test`.
-- A command that takes longer than an hour does not keep the item In Progress any more, but goes
-  on itself. What else runs in the pane, such as a server that the agent has left running, never
-  counts: the board cannot tell it from something that the agent waits for.
+- A command counts for `[agent_tests] max_mins` (default 60 minutes; 1 to 1440). After that it does
+  not keep the item In Progress any more, but goes on itself. The same setting counts for the tests
+  of a Reviewer and a Finalizer. On the machine that runs the command, its own setting counts; a
+  command that already runs follows the setting as it is read now, without a restart. What else
+  runs in the pane, such as a server that the agent has left running, never counts: the board
+  cannot tell it from something that the agent waits for.
 
 An item that you hand back to its agent, with `item move KEY in-progress`,
 `item unblock` or `item rework`, stays In Progress until the agent has worked on
@@ -811,6 +829,12 @@ the item. To keep the agent after such a mistake, link it again with `item link`
 
 If you have given a workspace or an agent another name, the board knows that from the next sync
 on. When you update from a version that did not look for this yet, it does the same once.
+
+Which agent is the one linked to an item is decided apart from this. When an item is linked or
+started, the board records the agent session that Herdr reports, and the next sync fills it in
+if it was not known yet. An agent counts as the same only if it is in the item's pane or has
+that session; a name alone never shows it. Another agent that takes the name or pane of the old
+one gets nothing: `item prompt` says why, and `item rework` starts a new agent and says why.
 
 ## Badges in the Herdr sidebar
 

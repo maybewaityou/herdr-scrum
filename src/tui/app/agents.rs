@@ -1953,8 +1953,14 @@ mod tests {
             .move_item(app.board.id, "S-1", Status::Ready)
             .expect("ready");
         give_an_agent(&mut app);
+        let list = r#"{"result":{"agents":[{"agent":"claude","name":"dev","pane_id":"w1:p1","agent_status":"idle"}]}}"#;
         let agent = r#"{"result":{"agent":{"agent":"claude","name":"dev"}}}"#;
-        herdr_running(dir.path(), &format!("echo '{agent}'"));
+        herdr_running(
+            dir.path(),
+            &format!(
+                "if [ \"$1 $2\" = \"agent list\" ]; then echo '{list}'; else echo '{agent}'; fi"
+            ),
+        );
         rusqlite::Connection::open(&path)
             .unwrap()
             .execute_batch(

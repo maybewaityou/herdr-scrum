@@ -323,6 +323,7 @@ pub(super) fn event_label(event: &ItemEvent) -> &str {
         EventKind::FinalizeAborted => "收尾中止",
         EventKind::FinalizeFailed => "收尾失败",
         EventKind::Finalized => "收尾完成",
+        EventKind::ExtraChanges => "合并额外改动",
         EventKind::Pushed => "推送",
         EventKind::DodChecked => "完成定义校验",
         EventKind::DodCheckInterrupted => "校验被中断",
@@ -938,6 +939,7 @@ translations! {
         "finalize failed" => "收尾失败",
         "finalize cancelled" => "收尾已取消",
         "Finalizer" => "收尾 Agent",
+        "Extra Changes" => "额外改动",
         "sprint review + feedback / retrospective + your notes" => {
             "冲刺评审与反馈 / 回顾与你的笔记"
         }
@@ -1130,6 +1132,7 @@ translations! {
         "{} goes on from your text in {}" => "按 {} 从你写的内容继续：{}",
         "auto review" => "自动审核",
         "finalize" => "收尾",
+        "extra files" => "额外改动",
         "start" => "启动",
         "Start Queue" => "启动队列",
         "arrived from {}, on its way into Review" => "已从 {} 送到，正在进入评审",
@@ -1190,6 +1193,13 @@ translations! {
         "agent exited without a Completion Report" => "Agent 没有报告完工就退出了",
         "changed: {}" => "修改了：{}",
         "changed by an agent: {}" => "由 Agent 修改：{}",
+        "merge commit {} also changes files that had no conflict: {}; see `{}`" => {
+            "合并提交 {} 还改了没有冲突的文件：{}；查看：`{}`"
+        }
+        "merge commit {} also changes files that had no conflict: {} and {} more; see `{}`" => {
+            "合并提交 {} 还改了没有冲突的文件：{}，另有 {} 个；查看：`{}`"
+        }
+        "{} · {} and {} more" => "{} · {}，另有 {} 个",
         "{} pushed it to {} at {}" => "由 {} 推送到 {}，提交 {}",
         "an agent of {} pushed it to {} at {}" => "由 {} 的 Agent 推送到 {}，提交 {}",
         ", " => "、",
@@ -1524,6 +1534,9 @@ translations! {
             "发给：另一台机器上新启动的 Agent，因为 {} 已离开"
         }
         "To: a new agent, with all earlier reasons" => "发给：新启动的 Agent，附历次退回原因",
+        "To: a new agent, with all earlier reasons ({} is another agent)" => {
+            "发给：新启动的 Agent，附历次退回原因（{} 是另一个 Agent）"
+        }
         "(empty)" => "（空）",
         "(empty: type the reason, or write it in $EDITOR)" => {
             "（空：直接输入原因，或在 $EDITOR 中编写）"
@@ -1708,6 +1721,9 @@ translations! {
         "{} is back In Progress; {} goes on with it" => "{} 已回到进行中，由 {} 继续",
         "{} is offline; it gets the reason once it is back" => {
             "{} 离线；恢复连接后会收到原因"
+        }
+        "the linked agent of {} is gone; {} is another agent, so a new one gets the reason" => {
+            "{} 关联的 Agent 已经不在；{} 是另一个 Agent，所以改由新启动的 Agent 接收退回原因"
         }
         "{} is back In Progress; sent the reason to {}" => "{} 已回到进行中；原因已发给 {}",
         "{} is back In Progress; started {} with the reason" => {
@@ -2702,6 +2718,12 @@ translations! {
         "{} stays in Review: cannot tell whether its agent is still running: {}" => {
             "{} 留在“评审”：无法判断它的 Agent 是否还在运行：{}"
         }
+        "{}'s linked agent {} is not running; nothing was sent" => {
+            "{} 关联的 Agent {} 没有在运行；什么也没有发出"
+        }
+        "{}'s linked agent {} is not running; {} is another agent, so nothing was sent to it" => {
+            "{} 关联的 Agent {} 没有在运行；{} 是另一个 Agent，所以没有发给它"
+        }
         "cannot find a free agent name (tried {}, {}-2..{}-20)" => {
             "找不到可用的 Agent 名称（已试过 {}、{}-2 到 {}-20）"
         }
@@ -2807,6 +2829,12 @@ translations! {
          merge into: {}" => {
             "基础分支 {} 不是本地分支（它可能是远程跟踪分支或标签），无法把工作合并进去；\
              请把 [worktree] base_branch 设为要合并进的本地分支：{}"
+        }
+        "base branch {} is not a local branch (it may be a remote-tracking branch or a tag), \
+         so another machine cannot follow it; set [worktree] base_branch to the local branch \
+         to follow: {}" => {
+            "基础分支 {} 不是本地分支（它可能是远程跟踪分支或标签），另一台机器无法跟随它；\
+             请把 [worktree] base_branch 设为要跟随的本地分支：{}"
         }
         "{} was started from {}, which no longer exists; restore that branch, \
          or remove the item's worktree and its branch {} to start over" => {

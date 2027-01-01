@@ -41,6 +41,7 @@ fn agent(kind: &str) -> NewAgentLink<'_> {
         pane_id: PANE,
         agent_name: "dev",
         kind,
+        agent_session: None,
     }
 }
 

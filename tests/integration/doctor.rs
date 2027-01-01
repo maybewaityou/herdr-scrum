@@ -94,9 +94,19 @@ fn doctor_shows_the_version_of_git_and_warns_if_it_is_too_old() {
         let mut lines = stdout.lines().filter(|it| it.starts_with("git version"));
         lines.next().expect("a line about Git").to_string()
     };
-    for version in ["2.30.0", "2.30.2", "2.54.0 (Apple Git-157)"] {
+    for version in ["2.38.0", "2.54.0 (Apple Git-157)"] {
         let said = line(&format!("#!/bin/sh\necho 'git version {version}'\n"));
         assert_eq!(said, format!("git version: {version}"));
+    }
+    for version in ["2.30.0", "2.37.7"] {
+        let said = line(&format!("#!/bin/sh\necho 'git version {version}'\n"));
+        assert_eq!(
+            said,
+            format!(
+                "git version: {version} (with 2.38.0 or newer, the board also says which files a \
+                 merge commit changes beyond the merge)"
+            )
+        );
     }
     for version in ["2.9.5", "2.29.3"] {
         let said = line(&format!("#!/bin/sh\necho 'git version {version}'\n"));
@@ -240,4 +250,66 @@ fn doctor_names_overrides_for_boards_that_do_not_exist() {
     let stdout = doctor();
     assert!(!stdout.contains(&unknown("demo-project")), "{stdout}");
     assert!(stdout.contains(&unknown("demo-projet")), "{stdout}");
+}
+
+#[test]
+fn doctor_shows_an_agent_test_limit_that_is_not_the_default() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let config = temp.path().join("config");
+    let doctor = |text: &str| {
+        write_config(&config, text);
+        let output = herdr_scrum()
+            .arg("doctor")
+            .current_dir(temp.path())
+            .env("HERDR_BIN_PATH", "/nonexistent/herdr")
+            .env("HERDR_PLUGIN_CONFIG_DIR", &config)
+            .env("HERDR_PLUGIN_STATE_DIR", temp.path().join("state"))
+            .env_remove("HERDR_PLUGIN_CONTEXT_JSON")
+            .output()
+            .expect("run doctor");
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    let default = doctor("");
+    assert!(!default.contains("[agent_tests]"), "{default}");
+    let same = doctor("[agent_tests]\nmax_mins = 60\n");
+    assert!(!same.contains("[agent_tests]"), "{same}");
+    let longer = doctor("[agent_tests]\nmax_mins = 90\n");
+    assert!(longer.contains("[agent_tests]: max_mins = 90"), "{longer}");
+}
+
+#[test]
+fn doctor_and_commands_name_the_range_of_an_out_of_range_agent_test_limit() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let (state, config) = (temp.path().join("state"), temp.path().join("config"));
+    for given in ["0", "1441", "-1"] {
+        write_config(&config, &format!("[agent_tests]\nmax_mins = {given}\n"));
+        let expected = format!("[agent_tests] max_mins must be 1 to 1440, not {given}");
+        let doctor = herdr_scrum()
+            .arg("doctor")
+            .current_dir(temp.path())
+            .env("HERDR_BIN_PATH", "/nonexistent/herdr")
+            .env("HERDR_PLUGIN_CONFIG_DIR", &config)
+            .env("HERDR_PLUGIN_STATE_DIR", &state)
+            .env_remove("HERDR_PLUGIN_CONTEXT_JSON")
+            .output()
+            .expect("run doctor");
+        assert!(doctor.status.success(), "{doctor:?}");
+        let stdout = String::from_utf8_lossy(&doctor.stdout);
+        assert!(stdout.contains("config: ERROR"), "{given}: {stdout}");
+        assert!(stdout.contains(&expected), "{given}: {stdout}");
+
+        let command = herdr_scrum()
+            .args(["item", "list"])
+            .current_dir(temp.path())
+            .env("HERDR_BIN_PATH", "/nonexistent/herdr")
+            .env("HERDR_PLUGIN_CONFIG_DIR", &config)
+            .env("HERDR_PLUGIN_STATE_DIR", &state)
+            .env_remove("HERDR_PLUGIN_CONTEXT_JSON")
+            .output()
+            .expect("run herdr-scrum");
+        assert!(command.status.success(), "{command:?}");
+        let stderr = String::from_utf8_lossy(&command.stderr);
+        assert!(stderr.contains(&expected), "{given}: {stderr}");
+    }
 }

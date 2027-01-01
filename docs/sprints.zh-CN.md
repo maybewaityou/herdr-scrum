@@ -178,7 +178,7 @@ TUI 开着时,冲刺一关闭(包括由 CLI 或自动关闭),看板就会询问�
 
 ### Sprint Review
 
-`sprint review [--sprint NAME]` 把冲刺的增量汇总到 `docs/review/<sprint>.md`(`--out PATH`,或 `--print` 输出到标准输出;已有文件除非 `--force` 否则保留)。只有满足完成定义的 Done 项才属于增量;DoD 未通过或被 `--force` 跳过门禁的 Done 项单独列在 *Not in the Increment* 中。每一项会显示合并的分支以及 finalize 门禁记录的 base 分支 commit。未完成的工作项与反馈会显示它在看板[所在列](working-with-agents.zh-CN.md#agent-在-review-里等你)的状态:有 Agent 在 Review 里等待时是 Blocked。`--feedback "..."`(可重复)把每条反馈变成一个 Product Backlog 故事(`external_ref = review:<sprint>`,标签 `feedback`)。*Follow-ups* 一节列出这个冲刺的工作项上你还没有[处理](review-and-merge.zh-CN.md#遗留事项follow-up)的遗留事项。TUI 中按 `I` 打开同样的评审视图,`a` 添加反馈,`w` 写入文档(已有文档时先询问)。文档与它加入 Product Backlog 的反馈要么一起生效,要么都不生效:文档或看板任何一边写不成,两边都和以前一样,旧文档保持不变,再次写入也不会重复加入相同的反馈。配置
+`sprint review [--sprint NAME]` 把冲刺的增量汇总到 `docs/review/<sprint>.md`(`--out PATH`,或 `--print` 输出到标准输出;已有文件除非 `--force` 否则保留)。只有满足完成定义的 Done 项才属于增量;DoD 未通过或被 `--force` 跳过门禁的 Done 项单独列在 *Not in the Increment* 中。每一项会显示合并的分支以及 finalize 门禁记录的 base 分支 commit。未完成的工作项与反馈会显示它在看板[所在列](working-with-agents.zh-CN.md#agent-在-review-里等你)的状态:有 Agent 在 Review 里等待时是 Blocked。`--feedback "..."`(可重复)把每条反馈变成一个 Product Backlog 故事(`external_ref = review:<sprint>`,标签 `feedback`)。*Follow-ups* 一节列出这个冲刺的工作项上你还没有[处理](review-and-merge.zh-CN.md#遗留事项follow-up)的遗留事项。TUI 中按 `I` 打开同样的评审视图,`a` 添加反馈,`w` 写入文档(已有文档时先询问)。文档与它加入 Product Backlog 的反馈要么一起生效,要么都不生效:整份文档先写入临时文件,再把看板改动提交,最后只剩改名为正式文件;文档写不成时,两边都和以前一样,旧文档保持不变,再次写入也不会重复加入相同的反馈。若最后改名失败且看板改动也无法撤回,命令和看板会说明两个原因以及看板上留下了什么。长消息会在弹窗中换行并随文档一起滚动,可以完整查看;出现新消息时弹窗会回到顶部,确保提示可见。配置
 
 ```toml
 [sprint_review]
@@ -190,7 +190,7 @@ tag = true             # 关闭冲刺时给 base 分支打 tag
 
 ### 回顾
 
-`retro write` 把回顾写入 `docs/retro/<冲刺名>.md`(或用 `--out`)。开头是看板记录的数据:日期、目标、容量、承诺点数、速率、关闭时剩余点数、已完成和退回 Backlog 的工作项、每次退回返工(Rework)与阻塞(Impediment)及其原因,以及各阶段耗时。被取消的冲刺不记录速率,因此它的回顾没有 Velocity 这一行。"What went well / What to improve / Action items"小节留给你的笔记。已有文件不会被覆盖,除非传 `--force`;在终端中可用 `--edit` 在[你的编辑器](board.zh-CN.md#使用编辑器)里打开。文档与它加入 Product Backlog 的所选行动项要么一起生效,要么都不生效:文档或看板任何一边写不成,两边都和以前一样,旧文档保持不变,再次写入也不会重复加入相同的行动项。
+`retro write` 把回顾写入 `docs/retro/<冲刺名>.md`(或用 `--out`)。开头是看板记录的数据:日期、目标、容量、承诺点数、速率、关闭时剩余点数、已完成和退回 Backlog 的工作项、每次退回返工(Rework)与阻塞(Impediment)及其原因,以及各阶段耗时。被取消的冲刺不记录速率,因此它的回顾没有 Velocity 这一行。"What went well / What to improve / Action items"小节留给你的笔记。已有文件不会被覆盖,除非传 `--force`;在终端中可用 `--edit` 在[你的编辑器](board.zh-CN.md#使用编辑器)里打开。文档与它加入 Product Backlog 的所选行动项要么一起生效,要么都不生效:整份文档先写入临时文件,再把看板改动提交,最后只剩改名为正式文件;文档写不成时,两边都和以前一样,旧文档保持不变,再次写入也不会重复加入相同的行动项。若最后改名失败且看板改动也无法撤回,命令和看板会说明两个原因以及看板上留下了什么,你的笔记不会丢失。长消息会在弹窗中换行并随文档一起滚动,可以完整查看;出现新消息时弹窗会回到顶部,确保提示可见。
 
 加上 `--draft`,规划后端(`[sprint_planner]`)会根据看板记录起草这些笔记,并在你的编辑器中打开,确认后才写入文档。标记为 `[x]` 的行动项会进入 Product Backlog,其余只列在文档中。如果你选择不写入,或者文档无法写入,笔记会保留下来,下次 `retro write --draft` 从这份笔记继续,不再请规划器重新起草。没有终端或使用 `--json` 时只输出草稿。`--from FILE`(`-` 表示标准输入)写入这种格式的笔记。
 

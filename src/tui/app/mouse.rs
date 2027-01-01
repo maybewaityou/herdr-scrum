@@ -259,9 +259,12 @@ impl App {
             (Target::Entry(_), Some(Modal::Dependencies | Modal::Retro)) => KeyCode::Char(' '),
             (Target::Entry(_), Some(Modal::FollowUps)) => return false,
             (Target::Field(field), _) if field.is_typed_into() => return false,
-            // Who turns the pages of a text taps as often as there are pages to turn.
+            // Who turns the pages of a text taps as often as there are pages to turn, and the same
+            // goes for the columns.
             (Target::Key(code, _), _) if turns_pages(code) => code,
-            (Target::Scroll(..), _) => return self.view.select_target(first.target),
+            (Target::Arrow(_) | Target::Scroll(..), _) => {
+                return self.view.select_target(first.target);
+            }
             // Who is used to two clicks means it once. What has opened may have something else
             // in this place.
             (Target::Key(..), _) => return false,
@@ -510,6 +513,12 @@ impl BoardView {
         match target {
             Target::Card(column, row) => self.select(column, row),
             Target::Column(column) => self.choose_column(column),
+            Target::Arrow(step) => {
+                // Behind the last one there is nothing more.
+                if let Some(column) = self.hidden_beside(step) {
+                    self.choose_column(column);
+                }
+            }
             Target::Entry(row) => {
                 let overlay = self.active_modal();
                 overlay.and_then(|overlay| self.select_entry(overlay, row));

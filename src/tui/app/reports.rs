@@ -385,11 +385,12 @@ impl App {
             match snapshot {
                 Ok(review) => {
                     view.review = review;
-                    view.message =
-                        message.or_else(|| Some(status_text!("sprint review refreshed")));
+                    let message =
+                        message.unwrap_or_else(|| status_text!("sprint review refreshed"));
+                    view.show_message(message);
                 }
                 Err(error) => {
-                    view.message = Some(status_text!("refresh: {}", format_args!("{error:#}")));
+                    view.show_message(status_text!("refresh: {}", format_args!("{error:#}")));
                 }
             }
         }
@@ -402,7 +403,7 @@ impl App {
         let sprint = view.review.sprint.clone();
         let Some(path) = review_doc_path(&self.board, &sprint) else {
             if let Some(view) = &mut self.view.sprint_review {
-                view.message = Some(status_text!(
+                view.show_message(status_text!(
                     "not written: the board has no repository root"
                 ));
             }
@@ -426,11 +427,12 @@ impl App {
             Ok(_) => {
                 if let Some(view) = &mut self.view.sprint_review {
                     view.existing = Some(shown);
+                    view.message = None;
                 }
             }
             Err(error) => {
                 if let Some(view) = &mut self.view.sprint_review {
-                    view.message = Some(status_text!("write: {}", format_args!("{error:#}")));
+                    view.show_message(status_text!("write: {}", format_args!("{error:#}")));
                 }
             }
         }
@@ -449,7 +451,7 @@ impl App {
                 let message = status_text!("the document stays as it is and counts as held");
                 self.after_sprint_review(message, None);
             }
-            Err(error) => view.message = Some(status_text!("write: {}", error)),
+            Err(error) => view.show_message(status_text!("write: {}", error)),
         }
     }
 
@@ -457,7 +459,7 @@ impl App {
     /// is next; otherwise the overlay stays open.
     fn after_sprint_review(&mut self, message: StatusText, wrote: Option<String>) {
         match &mut self.view.sprint_review {
-            Some(view) if !view.retro_next => view.message = Some(message),
+            Some(view) if !view.retro_next => view.show_message(message),
             _ => self.finish_sprint_review(message, wrote),
         }
     }
@@ -1052,5 +1054,142 @@ mod tests {
             .expect("write feedback");
         assert!(message.starts_with("wrote "), "message: {message}");
         assert!(message.contains("standup-"), "message: {message}");
+    }
+
+    #[test]
+    fn a_failed_undo_is_shown_with_both_reasons_and_what_stays() {
+        let dir = tempfile::tempdir().expect("dir");
+        let db = dir.path().join("scrum.db");
+        let mut store = Store::open(&db).expect("store");
+        let board = store
+            .get_or_create_board("demo", "Demo", Some(dir.path()))
+            .expect("board");
+        let sprint = store
+            .start_sprint(board.id, "s1", 7, Some("ship"))
+            .expect("sprint");
+        // Its place is a directory, so writing the document fails after the board changed.
+        let document = dir.path().join("docs/review/s1.md");
+        std::fs::create_dir_all(&document).expect("document directory");
+        let mut app = App::for_board(store, board, Config::default());
+        app.reload();
+        app.handle_key(KeyCode::Char('I'), KeyModifiers::NONE);
+        app.handle_key(KeyCode::Char('w'), KeyModifiers::NONE);
+        assert!(
+            app.view
+                .sprint_review
+                .as_ref()
+                .and_then(|view| view.existing.as_deref())
+                .is_some(),
+            "asks before replacing"
+        );
+        rusqlite::Connection::open(&db)
+            .expect("database")
+            .execute_batch(
+                "CREATE TRIGGER refuse_undo BEFORE UPDATE OF review_held_at ON sprint
+                 WHEN NEW.review_held_at IS NULL
+                 BEGIN SELECT RAISE(ABORT, 'undo refused'); END",
+            )
+            .expect("trigger");
+        app.handle_key(KeyCode::Char('y'), KeyModifiers::NONE);
+
+        let view = app.view.sprint_review.as_ref().expect("review stays open");
+        let message = view.message.as_deref().expect("why it failed");
+        assert!(message.contains("write"), "{message}");
+        assert!(message.contains("os error"), "{message}");
+        assert!(message.contains("undo refused"), "{message}");
+        assert!(message.contains("Sprint Review of sprint s1"), "{message}");
+        assert!(message.contains("recorded as held"), "{message}");
+        for width in [120, 160, 200] {
+            let rows = shown_on(&app, ratatui::layout::Rect::new(0, 0, width, 40));
+            let visible = rows
+                .replace('│', " ")
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            for expected in [
+                "write",
+                "os error",
+                "undo refused",
+                "Sprint Review of sprint s1",
+                "recorded as held",
+            ] {
+                assert!(
+                    visible.contains(expected),
+                    "{width} columns, {expected}:\n{rows}"
+                );
+            }
+        }
+        let held = app.store.sprint_by_id(sprint.id).unwrap().unwrap();
+        assert!(held.review_held_at.is_some());
+        assert!(document.is_dir());
+    }
+
+    /// What the board shows, with borders and line breaks flattened for checking.
+    fn readable(app: &App, width: u16, height: u16) -> String {
+        shown_on(app, ratatui::layout::Rect::new(0, 0, width, height))
+            .replace('│', " ")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    #[test]
+    fn review_messages_stay_visible_when_the_overlay_was_scrolled_down() {
+        let dir = tempfile::tempdir().expect("dir");
+        let db = dir.path().join("scrum.db");
+        let mut store = Store::open(&db).expect("store");
+        let board = store
+            .get_or_create_board("demo", "Demo", Some(dir.path()))
+            .expect("board");
+        let sprint = store
+            .start_sprint(board.id, "s1", 7, Some("ship"))
+            .expect("sprint");
+        for number in 1..=20 {
+            store
+                .create_item(
+                    board.id,
+                    &sample_new_item(&format!("unfinished item {number}")),
+                    Some(sprint.id),
+                )
+                .expect("item");
+        }
+        let mut app = App::for_board(store, board, Config::default());
+        app.reload();
+        app.handle_key(KeyCode::Char('I'), KeyModifiers::NONE);
+        assert!(app.view.sprint_review.is_some(), "review opens");
+        let scroll_down = |app: &mut App| {
+            for _ in 0..10 {
+                app.handle_key(KeyCode::Down, KeyModifiers::NONE);
+            }
+            shown_on(app, ratatui::layout::Rect::new(0, 0, 120, 24));
+            assert!(
+                app.view.sprint_review.as_ref().unwrap().scroll.get() > 0,
+                "the review scrolled down"
+            );
+        };
+
+        // Writing the document successfully shows the confirmation at the top.
+        scroll_down(&mut app);
+        app.handle_key(KeyCode::Char('w'), KeyModifiers::NONE);
+        assert_eq!(app.view.sprint_review.as_ref().unwrap().scroll.get(), 0);
+        let written = readable(&app, 120, 24);
+        assert!(written.contains("wrote docs/review/s1.md"), "{written}");
+
+        // Refreshing after scrolling down shows its message as well.
+        scroll_down(&mut app);
+        app.handle_key(KeyCode::Char('r'), KeyModifiers::NONE);
+        let refreshed = readable(&app, 120, 24);
+        assert!(refreshed.contains("sprint review refreshed"), "{refreshed}");
+
+        // Keeping the document that exists already.
+        scroll_down(&mut app);
+        app.handle_key(KeyCode::Char('w'), KeyModifiers::NONE);
+        assert!(app.view.sprint_review.as_ref().unwrap().existing.is_some());
+        app.handle_key(KeyCode::Char('k'), KeyModifiers::NONE);
+        let kept = readable(&app, 120, 24);
+        assert!(
+            kept.contains("the document stays as it is and counts as held"),
+            "{kept}"
+        );
     }
 }
