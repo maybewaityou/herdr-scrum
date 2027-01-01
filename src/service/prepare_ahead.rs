@@ -810,7 +810,7 @@ pub(super) fn take_over(
                     needs_rework,
                 )?;
                 for notice in &failed.progress.notices {
-                    let _ = writeln!(out, "{notice}");
+                    let _ = writeln!(out, "{}", notice.command_text());
                 }
                 Taken::Failed(failed.finalize)
             }

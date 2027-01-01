@@ -655,7 +655,8 @@ you`, `item show` and the top of the details say why, and with
   over.
 - The Reviewer
   [has a question at its start](working-with-agents.md#when-an-agent-asks-something-at-its-start).
-  The card then says so instead: `⚠ codex waits for you in demo: f, then v`.
+  The card then says so instead: `⚠ codex waits for you in demo: f, then v` (with the default
+  keys; `[keys]` bindings show instead, and an action without a key is named as `no key`).
 
 Good to know:
 

@@ -82,6 +82,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- When an agent is Waiting for Approval, the details, the history and the status line name the
+  keys bound in `[keys]` for `focus` and `start`, `rework`, `review` or `done`, and name an
+  action without a key as `no key`; notes stored before still show the keys of today. The
+  command line, tab transcripts and notifications have no keys and name the commands, such as
+  `item focus S-1` and `item review start S-1`, instead of the default keys.
 - The form for starting one item no longer disappears in a window of 40 columns or narrower:
   it keeps the room for its fields, the agent and the button. The form for linking an item is
   also wide enough for its values there, instead of shrinking to a column of labels.

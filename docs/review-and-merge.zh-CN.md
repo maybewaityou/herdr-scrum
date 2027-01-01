@@ -298,7 +298,7 @@ herdr-scrum --board demo item finalize test S-1 --token ... -- cargo test
 - 审核者没有给出结论就退出或停下。除非是[额度用完](#fallback),或者看板查看时额度已经恢复,否则不会另请一个;这不算一次返工。如果它只是有问题要问,回答它即可:之后给出的结论仍然有效。你也可以不等它,直接退回、接受或重新请人审核:原来那轮审核随即取消,迟到的结论不再起作用。
 - 校验被中断、审核者启动不了,或工作项退不回去,例如它的 Agent 正在等待审批(Waiting for Approval)。
 - 工作项的分支[没有 worktree](#gone-worktree)。用原因里的命令把它开回来,然后自己审核、接受或退回,也可以再报告一次完工,从头开始。
-- 审核者[启动时要你确认](working-with-agents.zh-CN.md#agent-启动时要你确认)。这时卡片会直接说明:「⚠ codex 在 demo 等你确认：先按 f，再按 v」。
+- 审核者[启动时要你确认](working-with-agents.zh-CN.md#agent-启动时要你确认)。这时卡片会直接说明:「⚠ codex 在 demo 等你确认：先按 f，再按 v」(这是默认按键;改了 `[keys]` 就显示新按键,没有绑定时把动作写明为`未绑定`)。
 
 其他细节:
 

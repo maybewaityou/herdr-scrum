@@ -234,7 +234,7 @@ pub(super) fn go_on_from_tab(
 ) {
     let next = queue::advance(store, &Herdr::new(), board, config);
     for notice in &next.notices {
-        let _ = writeln!(out, "{notice}");
+        let _ = writeln!(out, "{}", notice.command_text());
     }
     let undelivered = announce(store, board, config, Undelivered::Drop);
     for warning in next.warnings.iter().chain(&undelivered) {

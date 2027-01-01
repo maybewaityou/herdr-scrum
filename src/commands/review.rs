@@ -9,6 +9,7 @@ use crate::cli::{
 use crate::commands::agent_test;
 use crate::commands::context::{Ctx, look_up_board, open_board, resolve_board};
 use crate::commands::follow_up::print_recorded;
+use crate::commands::refusal::{waiting_command, waiting_commands_in};
 use crate::commands::sync::print_notices;
 use crate::config::DodConfig;
 use crate::domain::{
@@ -58,7 +59,8 @@ fn start(args: ReviewStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     if !args.agent_args.is_empty() {
         options.agent_args = args.agent_args;
     }
-    let mut outcome = request_review(&mut store, &board, &item, &options)?;
+    let mut outcome = request_review(&mut store, &board, &item, &options)
+        .map_err(|error| waiting_command(error, &args.key))?;
 
     // The brief carries the one-time token. Only a dry run prints it; a real
     // review start must not leak it through `--json` output.
@@ -230,7 +232,7 @@ fn finish(args: ReviewFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         ),
     }
     if let Some(note) = &outcome.review.note {
-        println!("note: {note}");
+        println!("note: {}", waiting_commands_in(note, key));
     }
     for entry in outcome.review.criteria.iter().chain(&outcome.review.dod) {
         let note = match (&entry.checked_commit, &entry.note) {
@@ -312,7 +314,7 @@ fn cancel(args: ReviewCancelArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     } else {
         println!("cancelled the pending review for {}", args.key);
         if let Some(note) = &review.note {
-            println!("note: {note}");
+            println!("note: {}", waiting_commands_in(note, &args.key));
         }
     }
     print_notices(&progress.notices, None, args.json);
@@ -367,12 +369,12 @@ fn show(args: ReviewShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         return Ok(());
     }
     for review in &reviews {
-        print_review(review);
+        print_review(review, &item.key);
     }
     Ok(())
 }
 
-fn print_review(review: &ItemReview) {
+fn print_review(review: &ItemReview, key: &str) {
     println!(
         "  #{} {} · {} · {}",
         review.id,
@@ -384,7 +386,7 @@ fn print_review(review: &ItemReview) {
         println!("     fallback: {}", shortage.message());
     }
     if let Some(note) = &review.note {
-        println!("     note: {note}");
+        println!("     note: {}", waiting_commands_in(note, key));
     }
     if let Some(finished) = &review.finished_at {
         println!("     finished: {finished}");

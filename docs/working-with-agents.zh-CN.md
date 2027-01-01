@@ -232,8 +232,10 @@ Agent 接手工作之前,可能先有自己的问题要问。例如 Codex 第一
 
 > S-1 needs you: the Reviewer codex is Waiting for Approval in ~/work/demo; answer it (`f` on the board), then start the review again (`v`)
 
-1. 在工作项上按 `f`,或运行 `herdr-scrum item focus S-1`,跳到这个 Agent(它的标签页一直开着),在那里回答。
-2. 按提示里的键重新启动。原来的标签页随即关闭,新启动的 Agent 会收到任务简报:
+看板上显示这类消息时,会按 `[keys]` 的设置写出 `focus` 和对应动作的按键,没有绑定时把动作写明为`未绑定`;详情、历史备注和状态行也一样。命令行里没有按键,所以那里写的是命令,例如 `item focus S-1` 和 `item review start S-1`。
+
+1. 在工作项上按 `f`(或绑定给 `focus` 的键),或运行 `herdr-scrum item focus S-1`,跳到这个 Agent(它的标签页一直开着),在那里回答。
+2. 按提示里的键(或命令)重新启动。原来的标签页随即关闭,新启动的 Agent 会收到任务简报:
 
 | 谁在问 | 工作项停在 | 重新启动 |
 |---|---|---|

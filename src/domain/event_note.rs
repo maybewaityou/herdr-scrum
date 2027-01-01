@@ -219,6 +219,7 @@ impl EventKind {
                 let causes = causes.into_iter().filter(|template| *template != "{}");
                 causes.chain(AutoReview::NOTES.iter().copied()).collect()
             }
+            Self::StartFailed => vec![Assignment::Rework.waiting(), Assignment::Start.waiting()],
             Self::StartQueued => vec![
                 WAITS_FOR_ITEMS,
                 WAITS_FOR_MERGE,

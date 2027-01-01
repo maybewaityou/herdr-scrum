@@ -498,10 +498,15 @@ answer that: the brief is not sent, and the board stops with a message such as:
 > S-1 needs you: the Reviewer codex is Waiting for Approval in ~/work/demo; answer it
 > (`f` on the board), then start the review again (`v`)
 
-1. Press `f` on the item, or run `herdr-scrum item focus S-1`, to get to the agent,
-   whose tab is still open. Answer it there.
-2. Start it again with the key in the message. That closes the old tab and starts a new
-   agent, which gets the brief:
+On the board, such a message names the keys that `[keys]` binds for `focus` and the action,
+and names the action as `no key` when it has none; the details, the history and the status
+line do the same. The command line has no keys, so there it names the commands, such as
+`item focus S-1` and `item review start S-1`.
+
+1. Press `f` on the item (or the key bound to `focus`), or run `herdr-scrum item focus S-1`,
+   to get to the agent, whose tab is still open. Answer it there.
+2. Start it again with the key in the message (or the command). That closes the old tab and
+   starts a new agent, which gets the brief:
 
 | Who asked | The item stays in | Start it again |
 |---|---|---|

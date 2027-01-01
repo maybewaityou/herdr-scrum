@@ -521,7 +521,11 @@ pub fn run_turn(
                     }
                 }
                 Err(error) => {
-                    let _ = writeln!(out, "{key} was not started: {error:#}");
+                    let said = match error.downcast_ref::<crate::domain::Waiting>() {
+                        Some(waiting) => waiting.command_text(key),
+                        None => format!("{error:#}"),
+                    };
+                    let _ = writeln!(out, "{key} was not started: {said}");
                 }
             }
         }
@@ -537,7 +541,7 @@ pub fn run_turn(
     }
     let next = queue::advance(store, &Herdr::new(), board, config);
     for notice in &next.notices {
-        let _ = writeln!(out, "{notice}");
+        let _ = writeln!(out, "{}", notice.command_text());
     }
     let undelivered = announce(store, board, config, Undelivered::Drop);
     for warning in next.warnings.iter().chain(&undelivered) {

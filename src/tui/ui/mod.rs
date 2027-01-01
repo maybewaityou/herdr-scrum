@@ -66,7 +66,9 @@ mod wheel_tests;
 pub use self::board::{BoardPart, part_at, sprint_view_label};
 #[cfg(test)]
 pub use self::i18n::in_chinese;
-pub use self::i18n::{fill, is_translated, set_locale, status_label, tr, translate};
+pub use self::i18n::{
+    fill, is_translated, set_locale, status_label, tr, translate, waiting_keys_in_text,
+};
 pub use self::joined::joined_label;
 pub use self::marks::difficulty_label;
 pub use self::push::commit_count;

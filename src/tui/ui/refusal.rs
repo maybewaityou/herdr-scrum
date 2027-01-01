@@ -3,7 +3,9 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use super::i18n::{fill, lasted_label, status_label, tr, translate};
+use super::i18n::{
+    fill, lasted_label, status_label, tr, translate, waiting_message, with_waiting_keys,
+};
 use super::push::commit_count;
 use super::status_text::{StatusText, status_text};
 use super::translate_in;
@@ -54,11 +56,13 @@ pub fn explain_in(view: &BoardView, error: &anyhow::Error, keymap: &Keymap) -> S
         return refused(view, refusal, &cause.unwrap_or_default(), keymap).to_string();
     }
     if let Some(waiting) = error.downcast_ref::<Waiting>() {
-        let values = [waiting.agent.clone(), waiting.repo.clone()];
-        return translate_in(view, &Message::new(waiting.assignment.waiting(), values));
+        let message = waiting_message(keymap, waiting.assignment, &waiting.agent, &waiting.repo);
+        return translate_in(view, &message);
     }
     if let Some(GivenUp(why)) = error.downcast_ref() {
-        return translate_in(view, why);
+        let mut why = why.clone();
+        with_waiting_keys(&mut why, keymap);
+        return translate_in(view, &why);
     }
     if let Some(why) = error.downcast_ref() {
         return not_pushed(why).to_string();
@@ -1487,6 +1491,54 @@ mod tests {
             "S-1 不能排队：它的难度是困难，这块看板的机器都不接受这样的工作项，见配置里的 \
              `[machines.NAME] max_difficulty`；可以改工作项的难度或这项设置",
         )]);
+    }
+
+    #[test]
+    fn a_waiting_agent_names_the_keys_from_the_config() {
+        let keys = [
+            ("focus", "g"),
+            ("start", "h"),
+            ("rework", "k"),
+            ("review", "x"),
+            ("done", "l"),
+        ]
+        .map(|(name, key)| (name.to_string(), key.to_string()));
+        let keymap = Keymap::from_config(&keys.into());
+        for (assignment, then) in [
+            (Assignment::Start, "h"),
+            (Assignment::Rework, "k"),
+            (Assignment::Review, "x"),
+            (Assignment::Finalize, "l"),
+        ] {
+            let waiting = Waiting {
+                assignment,
+                agent: "codex".to_string(),
+                repo: "~/demo".to_string(),
+            };
+            let error = anyhow::Error::new(waiting);
+            let english = explain(&error, &keymap);
+            assert!(english.contains("(`g` on the board)"), "{english}");
+            assert!(english.contains(&format!("(`{then}`)")), "{english}");
+            assert!(!english.contains("(`f`"), "{english}");
+            let chinese = in_chinese(|| explain(&error, &keymap));
+            assert!(chinese.contains("看板上按 `g`"), "{chinese}");
+            assert!(chinese.contains(&format!("（`{then}`）")), "{chinese}");
+        }
+    }
+
+    #[test]
+    fn a_waiting_agent_without_a_key_says_that_the_action_has_none() {
+        let keys = [("focus", "\t")].map(|(name, key)| (name.to_string(), key.to_string()));
+        let keymap = Keymap::from_config(&keys.into());
+        let error = anyhow::Error::new(Waiting {
+            assignment: Assignment::Review,
+            agent: "codex".to_string(),
+            repo: "~/demo".to_string(),
+        });
+        let english = explain(&error, &keymap);
+        assert!(english.contains("`focus` (no key)"), "{english}");
+        let chinese = in_chinese(|| explain(&error, &keymap));
+        assert!(chinese.contains("`focus`（未绑定）"), "{chinese}");
     }
 
     /// It is asked while it starts, whatever it is started for.
