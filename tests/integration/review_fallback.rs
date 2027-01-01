@@ -4,6 +4,7 @@
 
 use std::fs;
 
+use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 
 use crate::auto_review::{Board, PANE, succeeded};
@@ -32,6 +33,16 @@ cat "$dir/quota"
 /// 2026-12-31T13:52:50Z and 2027-01-07T08:52:50Z
 const RESETS_AT: (i64, i64) = (1_798_725_170, 1_799_311_970);
 
+/// The second `hours` from now, as the stand-in gives the renewal of a window.
+fn resets_in(hours: i64) -> (i64, i64) {
+    let at = (Timestamp::now() + SignedDuration::from_hours(hours)).as_second();
+    (at, at)
+}
+
+fn time_of(seconds: i64) -> String {
+    Timestamp::from_second(seconds).expect("a time").to_string()
+}
+
 struct Codex {
     board: Board,
 }
@@ -55,6 +66,10 @@ impl Codex {
     }
 
     fn has_used(&self, is_usable: bool, five_hours: u32, week: u32) {
+        self.has_used_until(is_usable, five_hours, week, RESETS_AT);
+    }
+
+    fn has_used_until(&self, is_usable: bool, five_hours: u32, week: u32, resets_at: (i64, i64)) {
         let window = |used: u32, minutes: u32, resets_at: i64| json!({ "usedPercent": used, "windowDurationMins": minutes, "resetsAt": resets_at });
         let reached = (!is_usable).then_some("rate_limit_reached");
         let answer = json!({ "id": 2, "result": {
@@ -62,8 +77,8 @@ impl Codex {
             "accountId": ACCOUNT,
             "rateLimits": {
                 "limitId": ACCOUNT, "planType": ACCOUNT, "rateLimitReachedType": reached,
-                "primary": window(five_hours, 300, RESETS_AT.0),
-                "secondary": window(week, 10_080, RESETS_AT.1),
+                "primary": window(five_hours, 300, resets_at.0),
+                "secondary": window(week, 10_080, resets_at.1),
             },
         }});
         fs::write(self.board.bin().join("quota"), format!("{answer}\n")).expect("write");
@@ -71,6 +86,11 @@ impl Codex {
 
     fn does_not_answer(&self) {
         fs::remove_file(self.board.bin().join("quota")).expect("remove");
+    }
+
+    fn refuses(&self) {
+        let answer = r#"{"id":2,"error":{"code":-32600,"message":"not logged in"}}"#;
+        fs::write(self.board.bin().join("quota"), format!("{answer}\n")).expect("write");
     }
 
     /// How often it was asked for its quota.
@@ -275,6 +295,164 @@ fn an_unknown_quota_does_not_keep_codex_from_reviewing() {
     );
 }
 
+/// Codex cannot say how much of its quota is left, and a review recorded a shortage whose
+/// renewal is still ahead: the fallback reviews, with the recorded reason and time. Once Codex
+/// can tell its quota again, its answer decides as before.
+#[test]
+fn an_unknown_quota_follows_the_last_recorded_shortage_until_it_is_renewed() {
+    let codex = Codex::new(FALLBACK);
+    let board = &codex.board;
+    let (renewal, _) = resets_in(2);
+    let at = time_of(renewal);
+
+    // The first round records a shortage of Codex that lasts two more hours.
+    codex.has_used_until(false, 100, 16, (renewal, renewal));
+    board.report();
+    succeeded(board.run_tab());
+    assert_eq!(board.review()["agent_kind"], "pi");
+    board.ok(&["item", "review", "cancel", "S-1"]);
+
+    // Now Codex cannot be asked, but the recorded renewal is still ahead.
+    codex.does_not_answer();
+    let output = board.ok(&["item", "review", "start", "S-1"]);
+    assert!(
+        output.contains("is pi, because codex has used 100%"),
+        "{output}"
+    );
+    let review = board.review();
+    let expected = json!({ "agent_kind": "codex", "used_up": true, "used_percent": 100,
+                           "window_minutes": 300, "resets_at": at });
+    assert_eq!(review["agent_kind"], "pi");
+    assert_eq!(review["instead_of"], expected);
+    let why = format!("codex has used 100% of its 5-hour quota, which is renewed at {at}");
+    let shown = board.ok(&["item", "show", "S-1"]);
+    assert!(shown.contains(&format!("    fallback: {why}\n")), "{shown}");
+    let rounds = board.ok(&["item", "review", "show", "S-1"]);
+    assert!(
+        rounds.contains(&format!("     fallback: {why}\n")),
+        "{rounds}"
+    );
+    board.ok(&["item", "review", "cancel", "S-1"]);
+    board.ok(&["item", "move", "S-1", "in-progress"]);
+
+    // The same after a report.
+    board.commit("unknown-quota");
+    board.report();
+    succeeded(board.run_tab());
+    let review = board.review();
+    assert_eq!(review["agent_kind"], "pi");
+    assert_eq!(review["instead_of"], expected);
+    board.ok(&["item", "review", "cancel", "S-1"]);
+    board.ok(&["item", "move", "S-1", "in-progress"]);
+
+    // When Codex can tell its quota again and has enough, it reviews, whatever was recorded.
+    codex.has_used(true, 40, 10);
+    board.commit("enough-quota");
+    board.report();
+    succeeded(board.run_tab());
+    let review = board.review();
+    assert_eq!(
+        (&review["agent_kind"], &review["instead_of"]),
+        (&json!("codex"), &Value::Null)
+    );
+}
+
+/// The recorded shortage has already been renewed when Codex cannot be asked: Codex reviews.
+#[test]
+fn an_unknown_quota_after_the_recorded_renewal_goes_to_codex() {
+    let codex = Codex::new(FALLBACK);
+    let board = &codex.board;
+    let (renewal, _) = resets_in(-2);
+    codex.has_used_until(false, 100, 16, (renewal, renewal));
+    board.report();
+    succeeded(board.run_tab());
+    assert_eq!(board.review()["agent_kind"], "pi");
+    board.ok(&["item", "review", "cancel", "S-1"]);
+    board.ok(&["item", "move", "S-1", "in-progress"]);
+
+    codex.does_not_answer();
+    board.commit("after-renewal");
+    board.report();
+    succeeded(board.run_tab());
+    let review = board.review();
+    assert_eq!(
+        (&review["agent_kind"], &review["instead_of"]),
+        (&json!("codex"), &Value::Null)
+    );
+}
+
+/// Codex stops without a verdict and cannot be asked about its quota, but a review recorded a
+/// shortage whose renewal is still ahead: the fallback reviews the same commit, once.
+#[test]
+fn an_unknown_quota_after_a_reviewer_stops_uses_the_recorded_shortage() {
+    let codex = Codex::new(FALLBACK);
+    let board = &codex.board;
+    let (renewal, _) = resets_in(2);
+
+    // A first fallback round records a shortage of Codex that lasts two more hours.
+    codex.has_used_until(false, 100, 16, (renewal, renewal));
+    board.report();
+    succeeded(board.run_tab());
+    assert_eq!(board.review()["agent_kind"], "pi");
+    board.ok(&["item", "review", "cancel", "S-1"]);
+    board.ok(&["item", "move", "S-1", "in-progress"]);
+
+    // Codex has enough and reviews; then it stops without a verdict and cannot be asked.
+    codex.has_used(true, 40, 10);
+    board.commit("work");
+    board.report();
+    succeeded(board.run_tab());
+    let review = board.review();
+    assert_eq!(review["agent_kind"], "codex");
+    let name = review["reviewer_agent"]
+        .as_str()
+        .expect("a name")
+        .to_string();
+    let head = git(&board.project, &["rev-parse", "HEAD"]);
+
+    codex.does_not_answer();
+    let output = codex.stops(&name);
+    assert!(output.contains("checking its quota in tab"), "{output}");
+    assert_eq!(board.step(), "checking_quota");
+    assert_eq!(codex.asked(), 2, "a sync does not wait for the quota");
+
+    let transcript = succeeded(board.run_tab());
+    assert!(
+        transcript.contains("is pi, because codex has used 100%"),
+        "{transcript}"
+    );
+    assert_eq!(board.step(), "reviewing");
+    assert_eq!(codex.asked(), 3);
+    let rounds = codex.rounds();
+    assert_eq!(rounds.len(), 3, "{rounds:?}");
+    let before = &rounds[1];
+    let last = &rounds[2];
+    assert_eq!(before["state"], "cancelled");
+    assert_eq!(
+        (&last["state"], &last["agent_kind"]),
+        (&json!("pending"), &json!("pi"))
+    );
+    assert_eq!(last["instead_of"]["resets_at"], time_of(renewal));
+    assert_eq!(last["instead_of"]["used_percent"], 100);
+    assert_eq!(before["commit"], last["commit"]);
+    assert_eq!(last["commit"], head.as_str());
+
+    // It is nobody's turn, and no Rework.
+    assert_eq!(board.notifications(), "");
+    for kind in ["auto_review_stopped", "auto_rework_requested"] {
+        assert_eq!(board.events(kind), 0, "{kind}");
+    }
+
+    // Only once: when the fallback stops too, the human is needed.
+    let fallback = last["reviewer_agent"].as_str().expect("a name");
+    let output = codex.stops(fallback);
+    let why = format!("S-1 needs you: {fallback} ended without a verdict");
+    assert!(output.contains(&why), "{output}");
+    assert_eq!((board.step(), codex.asked()), ("stopped".to_string(), 3));
+    assert_eq!(codex.rounds().len(), 3);
+    assert_eq!(board.notifications(), format!("herdr-scrum · demo|{why}\n"));
+}
+
 #[test]
 fn without_a_fallback_nobody_asks_for_the_quota() {
     for config in [
@@ -464,4 +642,36 @@ fn doctor_says_who_reviews_next() {
     }
     assert_eq!(line("[review]\nagent = \"codex\"\n"), "");
     assert_eq!(codex.asked(), asked);
+}
+
+#[test]
+fn doctor_uses_the_recorded_shortage_when_the_quota_is_unknown() {
+    let codex = Codex::new(FALLBACK);
+    let board = &codex.board;
+    let (renewal, _) = resets_in(2);
+    let at = time_of(renewal);
+    codex.has_used_until(false, 100, 16, (renewal, renewal));
+    board.report();
+    succeeded(board.run_tab());
+    assert_eq!(board.review()["agent_kind"], "pi");
+    board.ok(&["item", "review", "cancel", "S-1"]);
+
+    let line = || {
+        let output = board.ok(&["doctor"]);
+        let mut lines = output.lines().filter(|line| line.contains("fallback"));
+        let line = lines.next().unwrap_or_default().to_string();
+        assert_eq!(lines.next(), None, "{output}");
+        line
+    };
+    let expected = format!(
+        "[review]: the next Reviewer is the fallback pi, because codex has used 100% of its \
+         5-hour quota, which is renewed at {at}"
+    );
+    codex.does_not_answer();
+    assert_eq!(line(), expected);
+    codex.refuses();
+    assert_eq!(line(), expected);
+    fs::remove_file(board.bin().join("codex")).expect("remove codex");
+    std::os::unix::fs::symlink("not-installed", board.bin().join("codex")).expect("symlink");
+    assert_eq!(line(), expected);
 }

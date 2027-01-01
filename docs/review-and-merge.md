@@ -265,7 +265,14 @@ you change nothing. A board can have its own `fallback_agent` under
   is left. `--agent-arg` counts as a choice too, because arguments are for one kind of agent.
 - Looking it up uses nothing of the quota and takes about 3 seconds, 20 at most, in the tab
   that starts the Reviewer. The board and other reviews do not wait. If it cannot be looked
-  up, because Codex is not installed, not logged in, too old or too slow, Codex reviews.
+  up, because Codex is not installed, not logged in, too old or too slow, the last shortage
+  that a review recorded decides; every board counts, because the quota belongs to the
+  account. While the renewal it names has not passed, the quota still counts as used up and
+  the fallback reviews; once that time has passed, or if no review has ever recorded one,
+  Codex reviews as before. After a Reviewer of an automatic review stops without a verdict,
+  the same judgement applies when the quota cannot be looked up: while the recorded renewal
+  has not passed, the fallback reviews the same commit, once as above; otherwise the item
+  needs you.
 - `item show`, `item review show`, the details and the history say which kind of agent
   reviews, and for the fallback why and when the quota is renewed. `herdr-scrum doctor` says
   who would review now.

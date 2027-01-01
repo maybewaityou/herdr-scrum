@@ -1519,9 +1519,13 @@ herdr-scrum --board <slug> item review finish <key> --verdict rejected --note ".
   Codex, the configured `agent`, has used 90% or more of its 5-hour or weekly quota or cannot
   work any more. The quota is looked up for each review that starts, so `item review start`
   without `--agent` and `--agent-arg` can take some seconds longer; with either of them, the
-  chosen agent reviews. An unknown quota changes nothing. If the quota runs out during an
-  automatic review (`auto_review.step` is `checking_quota` for a moment), the round is
-  cancelled and the fallback reviews the same commit, once and without the human.
+  chosen agent reviews. If the quota cannot be looked up, the last shortage that a review on any
+  board recorded (`instead_of`) decides: while its `resets_at` is still ahead, the fallback
+  reviews; once it has passed, or if no shortage was ever recorded, Codex reviews. If the quota
+  runs out during an automatic review (`auto_review.step` is `checking_quota` for a moment), the
+  round is cancelled and the fallback reviews the same commit, once and without the human. The
+  same happens when the Reviewer stops without a verdict, the quota cannot be looked up, and the
+  recorded renewal is still ahead.
 - A review in `item show --json` and `item review show --json` has `agent_kind`, `null` in some
   old rounds, and `instead_of`: `null`, or for the fallback why the configured agent does not
   review, with `agent_kind`, `used_up`, `used_percent`, `window_minutes` (300 or 10080) and
@@ -2035,6 +2039,6 @@ TUI.
 | `doctor` warns that nothing runs the Facilitator | Tell the user, who can run `herdr-scrum watch install`; do not start a `sync --watch` for it. |
 | `doctor` warns that the directory of a board no longer exists | If the repository was moved, run `item list --sprint current` in its new place; otherwise tell the user, who may want to archive or delete the board. |
 | `doctor` warns that something in `[keys]` has no effect | The board ignores that entry, and everything else in the file counts. Tell the user; change their keys only when they ask. |
-| `doctor` warns that `fallback_agent` has no effect, or that the quota is not known | Tell the user. Reviews go on with the configured `agent`. |
+| `doctor` warns that `fallback_agent` has no effect, or that the quota is not known | Tell the user. Unless a recorded shortage has not been renewed yet, reviews go on with the configured `agent`. |
 | `doctor` warns that Git is too old | Tell the user to update Git. Until then, the [Base Branch](#hub-follow) of a board from another machine may not follow. |
 | `doctor` reports a Herdr problem | Report it to the user; do not try to repair the database. |

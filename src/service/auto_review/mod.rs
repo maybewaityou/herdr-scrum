@@ -1282,6 +1282,9 @@ impl<'a> Conductor<'a> {
     /// work, and the board only came to look once the computer had slept for hours. Otherwise it
     /// has stopped for another reason, which is for the human to see.
     ///
+    /// When the quota cannot be looked up, the last shortage that a review recorded on any board
+    /// decides: while its renewal has not passed, the fallback reviews just the same.
+    ///
     /// One that is only short of its quota could still have gone on.
     fn check_quota(&mut self, review: &AutoReview, out: &mut dyn Write) -> anyhow::Result<bool> {
         let Some(kind) = self.may_fall_back(review)? else {
@@ -1292,19 +1295,17 @@ impl<'a> Conductor<'a> {
             Some(Ok(quota)) => quota,
             Some(Err(why)) => {
                 let _ = writeln!(out, "it is not known: {why}");
-                return self.stop_without_verdict(review);
+                let recorded = self.store.last_shortage()?;
+                let Some(shortage) = quota::recorded_shortage(recorded.as_ref(), &kind, self.now)
+                else {
+                    return self.stop_without_verdict(review);
+                };
+                return self.fall_back(review, &kind, shortage, out);
             }
             None => return self.stop_without_verdict(review),
         };
         match quota.shortage(&kind) {
-            Some(shortage) if shortage.used_up => {
-                let _ = writeln!(out, "{}", shortage.message());
-                // If it is too late for that, whoever was faster has decided what comes next.
-                if self.store.ask_another_reviewer(review, &kind)? {
-                    self.shortage = Some(shortage);
-                }
-                Ok(true)
-            }
+            Some(shortage) if shortage.used_up => self.fall_back(review, &kind, shortage, out),
             // It is short, but could still have gone on.
             Some(_) => self.stop_without_verdict(review),
             None => {
@@ -1319,6 +1320,22 @@ impl<'a> Conductor<'a> {
         }
     }
 
+    /// Cancel the round of `kind` and have the fallback review the same commit for `shortage`.
+    fn fall_back(
+        &mut self,
+        review: &AutoReview,
+        kind: &str,
+        shortage: Shortage,
+        out: &mut dyn Write,
+    ) -> anyhow::Result<bool> {
+        let _ = writeln!(out, "{}", shortage.message());
+        // If it is too late for that, whoever was faster has decided what comes next.
+        if self.store.ask_another_reviewer(review, kind)? {
+            self.shortage = Some(shortage);
+        }
+        Ok(true)
+    }
+
     fn ask(
         &mut self,
         item: &Item,
@@ -1329,7 +1346,10 @@ impl<'a> Conductor<'a> {
         let options = match self.shortage.take() {
             Some(known) => ReviewOptions::with_shortage(self.config, self.board, Some(known)),
             None if self.same_reviewer => ReviewOptions::from_config(self.config, self.board, None),
-            None => ReviewOptions::for_next(self.config, self.board),
+            None => {
+                let recorded = self.store.last_shortage()?;
+                ReviewOptions::for_next(self.config, self.board, recorded.as_ref())
+            }
         };
         self.same_reviewer = false;
         let options = ReviewOptions {
