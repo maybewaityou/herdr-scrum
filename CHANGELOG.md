@@ -90,6 +90,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - `doctor` no longer says `no DoD checks to run before the Reviewer` based only on the global
   `[dod]`. It looks at the boards here that have Automatic Review on, names the ones with no
   checks, and leaves out archived boards and boards joined from another machine.
+- A requirements document is written only when it is whole: the text goes into a temporary file
+  beside it, which is renamed to the document's name. A failed write, such as on a full disk,
+  leaves no partial file behind, and a retry uses the name that it would have had.
+- When `hub status` finds the hub answering, the live connection tries a refused event stream
+  again at once instead of waiting for its next pause of up to an hour.
 - If the disk has too little room for the new files of a Base Branch, `hub follow` does not write
   them to `.git/objects` again every minute only to find that out. It notes how much is needed in
   `scrum-follow-room` in the Git directory, and tries again once there is that much, when the main
