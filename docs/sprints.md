@@ -379,8 +379,9 @@ board changes are committed, and only renamed into place afterwards; if the docu
 be written, neither changes, an existing document stays as it was, and writing again does not
 add the same feedback twice. If the final rename fails and the board changes cannot be taken
 back, the command and the board say both reasons and what stayed on the board. The overlays
-wrap a long message and scroll it with the document, so it can be read in full; a new
-message returns the view to the top so that it is visible. With
+wrap a long message and scroll it with the document, so it can be read in full, with
+PageUp/PageDown also while you type feedback; a new message returns the view to the top so
+that it is visible. With
 
 ```toml
 [sprint_review]

@@ -60,8 +60,9 @@ and what it is now:
 ```
 
 - In parentheses is where the value is from: the default, `config.toml`, or the section for the
-  board that you have named with `--board`. Without `--board`, these are the values for all boards,
-  and `[boards.<slug>]` lists what single boards have instead.
+  board that you have named with `--board`, under its slug here or on its main machine if it is
+  joined (see [Settings for one board](#settings-for-one-board)). Without `--board`, these are the
+  values for all boards, and `[boards.<slug>]` lists what single boards have instead.
 - It knows the settings of this computer only, also for the board of another machine. An item that
   comes from there [brings some of its settings
   along](machines.md#how-an-item-starts-there).
@@ -188,6 +189,11 @@ agent = ""           # this board accepts into Done without a finalizer
 - `base_branch` used to be in `[finalize]` and still works there, globally and
   per board. If both sections set it, `[worktree]` wins; a board's setting always
   wins over a global one.
+- A board of another machine that you have joined has two names: its slug on this computer, which
+  `herdr-scrum boards` lists, and the one it has on its main machine. `[boards.<slug>]` under
+  either one counts for it, also in `config list --board`. If both set the same field, the field
+  under its slug here wins, as for items that the main machine dispatches here; `config list` says
+  in which section it found the value.
 - `doctor` warns about an override whose slug matches no board.
 
 ## The look of the board

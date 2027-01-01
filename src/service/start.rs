@@ -17,8 +17,8 @@ use crate::domain::{
     DodItem, EventKind, FollowUp, Item, Message, Replaced, Rework, ReworkBy, Shortage, Status,
     event_note, replaced_since_start, reworks_since_acceptance, short_commit,
 };
+use crate::herdr::Herdr;
 use crate::herdr::client::HerdrError;
-use crate::herdr::{Agent, Herdr};
 use crate::process;
 use crate::store::{NewAgentLink, NewReview, NewRework, Store, StoreError, Tester};
 
@@ -2567,17 +2567,6 @@ fn linked_agent_alive(store: &mut Store, herdr: &Herdr, item: &Item) -> bool {
     match super::herdr_runs::running_agent(store, herdr, item) {
         Ok(look) => look.same.is_some(),
         Err(_) => true,
-    }
-}
-
-/// Whether this is the agent that `item` is linked to.
-///
-/// A pane on record is the better match: an agent can be renamed, while another agent can take
-/// its name later.
-pub(super) fn is_agent_of(agent: &Agent, item: &Item) -> bool {
-    match item.pane_id.as_deref() {
-        Some(pane) => agent.pane_id.as_deref() == Some(pane),
-        None => item.agent_name.is_some() && agent.name == item.agent_name,
     }
 }
 

@@ -4,12 +4,40 @@ use crate::domain::{
     AGENT_CHECKING, AGENT_QUEUED, Assignment, EditedField, EventKind, ItemEvent, ItemFinalize,
     Message, Rework, ReworkBy, ReworkKind, Shortage, Status, Value, Wording, ordinal,
 };
-use crate::tui::app::{Keymap, Lasted};
+use crate::tui::app::{BoardColumn, Keymap, Lasted};
 use crate::tui::ui::details::format_timestamp;
 
 /// Localized label for a status, for use in TUI messages.
 pub fn status_label(status: Status) -> &'static str {
     tr(status.label())
+}
+
+/// Names for the title of a column that has too little room for the beginning of its status, or
+/// whose status begins like that of another column. The longest comes first, and the last one takes
+/// two cells at most. No two columns have the same.
+pub(super) fn short_column_names(column: BoardColumn) -> &'static [&'static str] {
+    let BoardColumn::Status(status) = column else {
+        return match locale() {
+            Locale::En => &["Arc", "Ar"],
+            Locale::Zh => &["归档", "归"],
+        };
+    };
+    match (locale(), status) {
+        (Locale::En, Status::Backlog) => &["Bac", "Ba"],
+        (Locale::En, Status::Ready) => &["Rdy", "Rd"],
+        (Locale::En, Status::InProgress) => &["In"],
+        (Locale::En, Status::Blocked) => &["Blo", "Bl"],
+        (Locale::En, Status::Review) => &["Rev", "Rv"],
+        (Locale::En, Status::Done) => &["Do"],
+        (Locale::En, Status::Cancelled) => &["Can", "Ca"],
+        (Locale::Zh, Status::Backlog) => &["待"],
+        (Locale::Zh, Status::Ready) => &["就"],
+        (Locale::Zh, Status::InProgress) => &["进"],
+        (Locale::Zh, Status::Blocked) => &["阻"],
+        (Locale::Zh, Status::Review) => &["评"],
+        (Locale::Zh, Status::Done) => &["完"],
+        (Locale::Zh, Status::Cancelled) => &["取消", "取"],
+    }
 }
 
 /// Fill `{}` placeholders in a translated template, left to right.
@@ -356,6 +384,7 @@ pub(super) fn edited_field_label(field: EditedField) -> &'static str {
         EditedField::EstimateMinutes => "估时",
         EditedField::SpentMinutes => "实际用时",
         EditedField::Machine => "机器",
+        EditedField::BaseBranch => "基础分支",
         EditedField::Description => "描述",
         EditedField::Acceptance => "验收标准",
     }
@@ -2878,6 +2907,18 @@ translations! {
          to follow: {}" => {
             "基础分支 {} 不是本地分支（它可能是远程跟踪分支或标签），另一台机器无法跟随它；\
              请把 [worktree] base_branch 设为要跟随的本地分支：{}"
+        }
+        "{} was started from {} and still records it as its base branch while its branch {} \
+         exists, so [worktree] base_branch does not apply to it; {} is not a local branch in \
+         {} (it may be a remote-tracking branch or a tag), so another machine cannot follow \
+         it; set [worktree] base_branch to the local branch to follow, and to keep the work \
+         on {}, run `{}`, which continues from that local branch" => {
+            "{} 启动时使用的基础分支 {} 在工作项分支 {} 仍然存在时会一直被沿用，\
+             所以 [worktree] base_branch 对它不起作用；{} 不是 {} 中的本地分支\
+             （它可能是远程跟踪分支或标签），另一台机器无法跟随它；\
+             请把 [worktree] base_branch 设为要跟随的本地分支；\
+             若要保留 {} 上的进度并从这个本地分支继续，\
+             请运行 `{}`"
         }
         "{} was started from {}, which no longer exists; restore that branch, \
          or remove the item's worktree and its branch {} to start over" => {

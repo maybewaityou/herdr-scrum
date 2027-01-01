@@ -22,12 +22,13 @@ pub enum EditedField {
     EstimateMinutes,
     SpentMinutes,
     Machine,
+    BaseBranch,
     Description,
     Acceptance,
 }
 
 impl EditedField {
-    pub const ALL: [EditedField; 13] = [
+    pub const ALL: [EditedField; 14] = [
         EditedField::Title,
         EditedField::Kind,
         EditedField::Priority,
@@ -39,6 +40,7 @@ impl EditedField {
         EditedField::EstimateMinutes,
         EditedField::SpentMinutes,
         EditedField::Machine,
+        EditedField::BaseBranch,
         EditedField::Description,
         EditedField::Acceptance,
     ];
@@ -57,6 +59,7 @@ impl EditedField {
             Self::EstimateMinutes => "estimate_minutes",
             Self::SpentMinutes => "spent_minutes",
             Self::Machine => "machine",
+            Self::BaseBranch => "base_branch",
             Self::Description => "description",
             Self::Acceptance => "acceptance",
         }
@@ -80,6 +83,7 @@ impl EditedField {
             Self::EstimateMinutes => before.estimate_minutes != after.estimate_minutes,
             Self::SpentMinutes => before.spent_minutes != after.spent_minutes,
             Self::Machine => before.machine != after.machine,
+            Self::BaseBranch => before.base_branch != after.base_branch,
             Self::Description => !says_the_same(&before.description, &after.description),
             Self::Acceptance => !says_the_same(&before.acceptance, &after.acceptance),
         };
