@@ -31,14 +31,16 @@ fn board() -> App {
         app.store
             .start_item_link(board, &key, &format!("w{number}"), &pane, None, "dev")
             .expect("start");
-        // Their agents have reported them, so they wait for the human.
+        // Their agents have reported them, and Automatic Review has nothing to begin with, so they
+        // wait for the human.
         let moved = match number {
             4 | 7 => app
                 .store
                 .report_completion(board, &key, "done", Some(&pane)),
             _ => app.store.move_item(board, &key, Status::Review),
         };
-        moved.expect("review");
+        let item = moved.expect("review");
+        app.store.settle_due_review(item.id).expect("settle");
     }
     start_review(&mut app, "S-2");
     let first = FirstStep::Checking { commit: None };
