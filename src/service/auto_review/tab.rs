@@ -99,23 +99,51 @@ impl Alive {
         Some(store.path()?.with_extension(format!("{name}.lock")))
     }
 
+    /// The file that lets only one process look at or take over a lock file of `store` at a
+    /// time, see [`Self::guarded`].
+    fn guard_path(store: &Store) -> Option<PathBuf> {
+        Some(store.path()?.with_extension("alive.guard"))
+    }
+
+    /// Run `work` while no other process looks at or takes over a lock file of `store`.
+    ///
+    /// A file that a killed process has left is unlocked until a process takes it over. A look
+    /// that comes in between would take it for one that was killed, and a look that gets the
+    /// lock first would keep the new process away. So taking over and looking come one after
+    /// the other. The guard is held for moments only, and no process holds it for as long as
+    /// it is alive.
+    fn guarded<T>(store: &Store, work: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+        let Some(path) = Self::guard_path(store) else {
+            return work();
+        };
+        let Ok(guard) = File::options().create(true).write(true).open(&path) else {
+            return work();
+        };
+        if guard.lock().is_err() {
+            return work();
+        }
+        work()
+    }
+
     /// `None` when another process does it.
     pub(in crate::service) fn hold(store: &Store, name: &str) -> io::Result<Option<Self>> {
-        let Some(path) = Self::path(store, name) else {
-            return Ok(Some(Self { lock: None }));
-        };
-        loop {
-            let tried = match File::options().write(true).open(&path) {
-                Ok(file) => Self::lock(&path, file)?,
-                Err(error) if error.kind() == io::ErrorKind::NotFound => Self::create(&path)?,
-                Err(error) => return Err(error),
+        Self::guarded(store, || {
+            let Some(path) = Self::path(store, name) else {
+                return Ok(Some(Self { lock: None }));
             };
-            match tried {
-                Tried::Held(alive) => return Ok(Some(alive)),
-                Tried::Taken => return Ok(None),
-                Tried::Gone => {}
+            loop {
+                let tried = match File::options().write(true).open(&path) {
+                    Ok(file) => Self::lock(&path, file)?,
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => Self::create(&path)?,
+                    Err(error) => return Err(error),
+                };
+                match tried {
+                    Tried::Held(alive) => return Ok(Some(alive)),
+                    Tried::Taken => return Ok(None),
+                    Tried::Gone => {}
+                }
             }
-        }
+        })
     }
 
     /// Make the file, which is locked before anybody can find it: to others, one without a lock
@@ -167,30 +195,40 @@ impl Alive {
     }
 
     pub(in crate::service) fn is_held(store: &Store, name: &str) -> bool {
-        let Some(path) = Self::path(store, name) else {
-            return true;
-        };
-        match File::open(path) {
-            Ok(file) => file.try_lock().is_err(),
-            Err(error) => error.kind() != io::ErrorKind::NotFound,
-        }
+        Self::guarded(store, || {
+            let Some(path) = Self::path(store, name) else {
+                return Ok(true);
+            };
+            Ok(match File::open(path) {
+                Ok(file) => file.try_lock().is_err(),
+                Err(error) => error.kind() != io::ErrorKind::NotFound,
+            })
+        })
+        .unwrap_or(true)
     }
 
     /// Whether a process that did `name` was killed.
     pub(in crate::service) fn was_killed(store: &Store, name: &str) -> bool {
-        let Some(path) = Self::path(store, name) else {
-            return false;
-        };
-        // A process that ends by itself removes the file, maybe since it was opened here.
-        File::open(&path)
-            .is_ok_and(|file| file.try_lock().is_ok() && is_at(&file, &path).unwrap_or_default())
+        Self::guarded(store, || {
+            let Some(path) = Self::path(store, name) else {
+                return Ok(false);
+            };
+            // A process that ends by itself removes the file, maybe since it was opened here.
+            Ok(File::open(&path).is_ok_and(|file| {
+                file.try_lock().is_ok() && is_at(&file, &path).unwrap_or_default()
+            }))
+        })
+        .unwrap_or(false)
     }
 
     /// Remove what a killed process leaves behind.
     pub(in crate::service) fn forget(store: &Store, name: &str) {
-        if let Some(path) = Self::path(store, name) {
-            let _ = fs::remove_file(path);
-        }
+        let _ = Self::guarded(store, || {
+            if let Some(path) = Self::path(store, name) {
+                let _ = fs::remove_file(path);
+            }
+            Ok(())
+        });
     }
 }
 
@@ -217,6 +255,7 @@ mod tests {
     use super::*;
 
     use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc::channel;
 
     /// Whoever ends removes the file, and others may have just opened it.
     #[test]
@@ -275,5 +314,74 @@ mod tests {
             looks.join().expect("no panic")
         });
         assert_eq!(killed, 0);
+    }
+
+    /// A killed process leaves its file unlocked. A look that comes meanwhile waits for the
+    /// process that takes it over, instead of calling it killed.
+    #[test]
+    fn a_file_left_by_a_killed_process_is_not_taken_for_killed_while_it_is_taken_over() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db = dir.path().join("scrum.db");
+        let store = Store::open(&db).expect("store");
+        let mut killed = Alive::hold(&store, "work").expect("lock").expect("free");
+        // It does not remove the file, as a killed process does not.
+        drop(killed.lock.take());
+        assert!(Alive::was_killed(&store, "work"), "it was left behind");
+
+        let (begun, begun_at) = channel();
+        let (looked, looked_at) = channel();
+        thread::scope(|scope| {
+            let looks = scope.spawn(move || {
+                let store = Store::open(&db).expect("store");
+                begun_at.recv().expect("the takeover has begun");
+                looked
+                    .send(Alive::was_killed(&store, "work"))
+                    .expect("tell");
+            });
+            let held = Alive::guarded(&store, || {
+                let path = Alive::path(&store, "work").expect("a path");
+                let file = File::options().write(true).open(&path)?;
+                file.lock()?;
+                begun.send(()).expect("tell");
+                // The look waits for the takeover instead of seeing the file unlocked.
+                assert!(looked_at.recv_timeout(Duration::from_millis(100)).is_err());
+                Ok(file)
+            });
+            let _held = held.expect("taken over");
+            assert!(!looked_at.recv().expect("a look"), "it found the new process");
+            looks.join().expect("no panic");
+        });
+    }
+
+    /// A process that takes over the file of a killed one is not kept away by a look that gets
+    /// the exclusive lock of the unlocked file for a moment.
+    #[test]
+    fn a_look_does_not_keep_the_next_process_from_taking_over() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db = dir.path().join("scrum.db");
+        let store = Store::open(&db).expect("store");
+        let is_over = AtomicBool::new(false);
+        let missed = thread::scope(|scope| {
+            let looks = scope.spawn(|| {
+                let store = Store::open(&db).expect("store");
+                while !is_over.load(Ordering::Relaxed) {
+                    let _ = Alive::was_killed(&store, "work");
+                }
+            });
+            let mut missed = 0;
+            for _ in 0..500 {
+                let mut killed = Alive::hold(&store, "work").expect("lock").expect("free");
+                // Leave the file behind, unlocked, as a killed process does.
+                drop(killed.lock.take());
+                match Alive::hold(&store, "work").expect("lock") {
+                    Some(next) => drop(next),
+                    None => missed += 1,
+                }
+            }
+            is_over.store(true, Ordering::Relaxed);
+            looks.join().expect("no panic");
+            missed
+        });
+        assert_eq!(missed, 0, "a look was taken for a process at work");
     }
 }
