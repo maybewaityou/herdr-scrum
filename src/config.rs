@@ -3313,8 +3313,9 @@ mod tests {
                 panic!("{error}");
             };
             let expected = format!(
-                "[machines.vps] color must be one of cyan, sky, blue, violet, lavender, pink, or \
-                 like \"#a98bfb\", not \"{wrong}\""
+                "[machines.vps] color must be one of cyan, sky, blue, violet, lavender, pink, teal, \
+                 mint, indigo, purple, magenta, rose, coral, orange, brown, silver, or like \
+                 \"#a98bfb\", not \"{wrong}\""
             );
             assert_eq!(source.message(), expected, "{error}");
         }

@@ -279,10 +279,32 @@ alias = "Mac M6"
 color = "violet"      # or "#a98bfb"
 ```
 
-- `cyan`, `sky`, `blue`, `violet`, `lavender` and `pink` are the six colours that the board itself
-  gives to machines. They can be read on a dark and on a light background, because each
-  [theme](configuration.md#theme) has its own shade of them. The theme `mono` takes the nearest
-  colour of your terminal, where `lavender` and `pink` are the same.
+These colours have a name:
+
+| Name | Colour |
+|---|---|
+| `cyan` | cyan, between blue and green |
+| `sky` | sky blue |
+| `blue` | blue |
+| `violet` | blue-violet |
+| `lavender` | pale purple |
+| `pink` | pink with some purple |
+| `teal` | blue-green |
+| `mint` | mint green |
+| `indigo` | indigo, between blue and violet |
+| `purple` | deep purple |
+| `magenta` | purplish red |
+| `rose` | rosy pink |
+| `coral` | coral, between pink and orange |
+| `orange` | orange |
+| `brown` | brown |
+| `silver` | silver grey |
+
+- They can be read on a dark and on a light background, because each
+  [theme](configuration.md#theme) has its own shade of them: on a light background all are dark.
+  The theme `mono` takes the nearest colour of your terminal, where several names look the same.
+- The first six, from `cyan` to `pink`, are those that the board itself gives to machines. It uses
+  the others only if you choose them.
 - `#rrggbb` is shown exactly as you write it in the dark and the light theme, so see for yourself
   that it can be read on both if you use both. With `mono`, which only has the colours of the
   terminal, the machine looks as if nothing were set.
