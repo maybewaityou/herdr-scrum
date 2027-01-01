@@ -72,14 +72,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
   it out before the points. Cancelled and archived items have none, nor does an item that
   was never In Progress. The details add a `cycle time` line with the total and the start
   and end times.
-- A column of the board can be expanded with `z`, or by a double click on its title or where
-  it has no card: the board then shows only it and its two neighbours, which keep the width
-  of a column, while it takes the rest, and the line above the columns names the hidden
-  columns with their item counts. `h`/`l` and the arrow keys move to the next column and
-  expand it, `Esc` restores all columns after the marks and the filter, and `y`, the filter
-  or an item that changes status expands the column of the card it selects. The expanded
-  column belongs to the open board and is not saved; `[keys] toggle_expand = "..."` changes
-  the key.
+- A column of the board can be expanded with `z`, or by a double click anywhere in it, also on
+  a card: the board then shows only it and its two neighbours, which keep the width of a
+  column, while it takes the rest, and the line above the columns names the hidden columns with
+  their item counts. `h`/`l` and the arrow keys move to the next column and expand it, and so
+  does a click anywhere in another column; the wheel never changes the widths. Two taps of a
+  finger that are a few cells apart count as a double click there. `Esc` restores all columns
+  after the marks and the filter, and `y`, the filter or an item that changes status expands
+  the column of the card it selects. The expanded column belongs to the open board and is not
+  saved; `[keys] toggle_expand = "..."` changes the key.
 - The cards of an expanded column show more: the title is not cut and what a narrow column
   shortens or leaves out is written in full. Beyond the ordinary lines, at most three more
   show the beginning of the description, the labels and the items it waits for in Backlog,
@@ -373,14 +374,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
   each, shows you one table, writes nothing before you confirm, and then queues all of them at
   once. The board starts them from there, so the agent need not stay. It works without a hub as
   well.
-- The mouse selects everywhere, not only cards, and a double click does what Enter does
-  there. A click on the title of a column or below its cards returns to the card you had
-  selected in it. In an overlay, it selects an entry or a field. A double click opens the
-  details of a card, moves the item, switches to the board, or opens the options or the
-  editor of a field; in the list of dependencies it adds or removes one, and in the
-  Retrospective it marks an action for the Product Backlog or takes the mark away, like
-  `Space`. A click outside an overlay, or on a question, a chart or the rest of a text,
-  changes nothing. The help (`?`) lists it, unless `[ui] mouse = false`.
+- The mouse selects everywhere, not only cards. A click on the title of a column or below
+  its cards returns to the card you had selected in it. In an overlay, it selects an entry
+  or a field, and a double click does what Enter does there: it moves the item, switches to
+  the board, or opens the options or the editor of a field; in the list of dependencies it
+  adds or removes one, and in the Retrospective it marks an action for the Product Backlog
+  or takes the mark away, like `Space`. A click outside an overlay, or on a question, a
+  chart or the rest of a text, changes nothing. The help (`?`) lists it, unless
+  `[ui] mouse = false`.
 - Items can be assigned to one of your machines, by a name such as `mini`. The card shows it
   below the title, as `▣ mini`, each machine in a colour of its own, and so do the details,
   `item show` and `item list`. `M` on the board assigns the selected item or all marked ones:
