@@ -304,7 +304,10 @@ fn title_line(view: &BoardView, width: usize) -> Line<'static> {
         shown
     };
     let close = overdue.filter(|_| view.joined.is_none());
-    let close = close.and_then(|_| room.take_whole(tr("X to close"), dot));
+    let close = close.and_then(|_| {
+        let key = view.keymap.key(KeyAction::SprintClose)?;
+        room.take_whole(&fill("{} to close", &[key]), dot)
+    });
     // The view of a sprint names it already.
     let named = sprint.filter(|_| !matches!(view.sprint_view, SprintView::Sprint(_)));
     let name = named.and_then(|sprint| room.take(&sprint.name, dot, LEAST));
@@ -1233,14 +1236,25 @@ fn card_warnings(view: &BoardView, item: &Item) -> Vec<StateLine> {
     // It says so once, whatever else needs the human.
     if let Some(review) = auto_review.filter(|review| !review.needs_process()) {
         let text = match review.waiting_agent() {
-            Some(waiting) => fill(
-                "{} waits for you in {}: f, then {}",
-                &[
-                    waiting.agent.as_str(),
-                    waiting.repo_name(),
-                    waiting.assignment.key(),
-                ],
-            ),
+            Some(waiting) => {
+                let focus = view.keymap.label(KeyAction::Focus);
+                let then = match waiting.assignment.key() {
+                    "s" => KeyAction::Start,
+                    "w" => KeyAction::Rework,
+                    "v" => KeyAction::Review,
+                    _ => KeyAction::Done,
+                };
+                let then = view.keymap.label(then);
+                fill(
+                    "{} waits for you in {}: {}, then {}",
+                    &[
+                        waiting.agent.as_str(),
+                        waiting.repo_name(),
+                        focus.as_str(),
+                        then.as_str(),
+                    ],
+                )
+            }
             None => tr(review.step.label()).to_string(),
         };
         states.push((WARNING, text, yellow(), Pace::Waits));
@@ -2171,6 +2185,31 @@ pub(super) mod tests {
                 lines.map(|it| format!("Scrum   {it}"))
             );
         }
+    }
+
+    #[test]
+    fn the_header_names_the_key_that_closes_an_overdue_sprint() {
+        TEST_LOCALE.set(Some(Locale::En));
+        let mut view = sprint_board(GOALS[0].1, -1);
+        assert!(title(&view, 200).contains("X to close"));
+        let bind = |key: &str| {
+            let keys = [("sprint_close".to_string(), key.to_string())];
+            Keymap::from_config(&keys.into())
+        };
+        view.keymap = bind("K");
+        let shown = title(&view, 200);
+        assert!(shown.contains("K to close"), "{shown}");
+        assert!(!shown.contains("X to close"), "{shown}");
+        TEST_LOCALE.set(Some(Locale::Zh));
+        let shown = title(&view, 200);
+        assert!(shown.contains("按 K 关闭"), "{shown}");
+        assert!(!shown.contains("按 X 关闭"), "{shown}");
+
+        TEST_LOCALE.set(Some(Locale::En));
+        view.keymap = bind("\t");
+        let shown = title(&view, 200);
+        assert!(!shown.contains("to close"), "{shown}");
+        TEST_LOCALE.set(None);
     }
 
     #[test]
@@ -4199,6 +4238,51 @@ pub(super) mod tests {
             states(&view),
             ["    ⚠ codex 在 demo 等你确认：先按 f，再按 v"]
         );
+    }
+
+    #[test]
+    fn a_card_names_the_keys_from_the_config_that_answer_a_waiter() {
+        let keys = [
+            ("focus", "g"),
+            ("start", "h"),
+            ("rework", "k"),
+            ("review", "x"),
+            ("done", "l"),
+        ]
+        .map(|(name, key)| (name.to_string(), key.to_string()));
+        for (assignment, then) in [
+            (Assignment::Start, "h"),
+            (Assignment::Rework, "k"),
+            (Assignment::Review, "x"),
+            (Assignment::Finalize, "l"),
+        ] {
+            let mut view = sample_view();
+            view.items[0].status = Status::Review;
+            let mut review = auto_review(1, AutoReviewStep::Stopped);
+            review.stop_cause = Some(StopCause::Failed);
+            let waiting = Waiting {
+                assignment,
+                agent: "codex".to_string(),
+                repo: "~/work/demo".to_string(),
+            };
+            review.note = Some(waiting.to_string());
+            view.auto_reviews.insert(1, review);
+            view.keymap = Keymap::from_config(&keys.clone().into());
+
+            TEST_LOCALE.set(Some(Locale::En));
+            assert_eq!(
+                states(&view),
+                [format!("    ⚠ codex waits for you in demo: g, then {then}")],
+                "{assignment:?}"
+            );
+            TEST_LOCALE.set(Some(Locale::Zh));
+            assert_eq!(
+                states(&view),
+                [format!("    ⚠ codex 在 demo 等你确认：先按 g，再按 {then}")],
+                "{assignment:?}"
+            );
+        }
+        TEST_LOCALE.set(None);
     }
 
     #[test]

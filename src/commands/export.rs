@@ -236,34 +236,47 @@ fn render_markdown(board: &Board, sprint: Option<&Sprint>, items: &[Item]) -> St
             .iter()
             .filter(|item| item.column() == status)
             .collect::<Vec<_>>();
-        out.push_str(&format!("## {} ({})\n\n", status.label(), group.len()));
+        render_markdown_section(&mut out, status, &group);
+    }
 
-        if group.is_empty() {
-            out.push_str("_None._\n\n");
-            continue;
-        }
-
-        for item in group {
-            let points = item
-                .points
-                .map(|points| format!(" · {points}pt"))
-                .unwrap_or_default();
-            let difficulty = item
-                .difficulty
-                .map(|difficulty| format!(" · {difficulty}"))
-                .unwrap_or_default();
-            let agent = item
-                .agent_name
-                .as_ref()
-                .map(|agent| format!(" · {agent}"))
-                .unwrap_or_default();
-            out.push_str(&format!(
-                "- **{}** {} — P{}{}{}{}\n",
-                item.key, item.title, item.priority, points, difficulty, agent
-            ));
-        }
-        out.push('\n');
+    // Cancelled items have a column of their own, shown only when there are any.
+    let cancelled = items
+        .iter()
+        .filter(|item| item.column() == Status::Cancelled)
+        .collect::<Vec<_>>();
+    if !cancelled.is_empty() {
+        render_markdown_section(&mut out, Status::Cancelled, &cancelled);
     }
 
     out
+}
+
+fn render_markdown_section(out: &mut String, status: Status, group: &[&Item]) {
+    out.push_str(&format!("## {} ({})\n\n", status.label(), group.len()));
+
+    if group.is_empty() {
+        out.push_str("_None._\n\n");
+        return;
+    }
+
+    for item in group {
+        let points = item
+            .points
+            .map(|points| format!(" · {points}pt"))
+            .unwrap_or_default();
+        let difficulty = item
+            .difficulty
+            .map(|difficulty| format!(" · {difficulty}"))
+            .unwrap_or_default();
+        let agent = item
+            .agent_name
+            .as_ref()
+            .map(|agent| format!(" · {agent}"))
+            .unwrap_or_default();
+        out.push_str(&format!(
+            "- **{}** {} — P{}{}{}{}\n",
+            item.key, item.title, item.priority, points, difficulty, agent
+        ));
+    }
+    out.push('\n');
 }

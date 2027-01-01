@@ -65,7 +65,8 @@ fix the problem and retry. If writing the board then fails, the document is
 removed again, and so are `docs/requirements` and `docs` if the plan created them. The document
 goes into a temporary file beside its target, which is renamed to its name, so a failed write
 leaves no partial file; a temporary file that a killed save left is deleted by the next save of
-the same document once it is ten minutes old, while other files and newer temporary files stay.
+any requirements document once it is ten minutes old, while other files and newer temporary
+files stay.
 Each backend runs without write-capable tools (`pi`/`omp`
 use `--no-tools`, Claude Code uses `--tools ""`, Codex uses
 `--sandbox read-only`); the app writes the document.
@@ -168,7 +169,8 @@ file instead of a chat:
   [hard](machines.md#which-machines-get-new-items) for its machine, it is still saved; the
   preview, the applied plan and `warnings` of `--json` warn.
 - `--dry-run` validates and prints the preview without writing anything,
-  including which items would be reused and what each item waits for.
+  including which items would be reused and what each item waits for. It checks
+  the sprint name as applying would: trimmed, not empty and not already used.
 - The dry run, in text or with `--json`, and the board's plan preview show each item's
   `"id"` and dependencies. Applying with `--json` adds `depends_on` to items that wait for
   something, resolved to their keys.
@@ -195,8 +197,8 @@ herdr-scrum boards goal show            # active goal + history (--json)
 herdr-scrum boards goal achieve --note "v1 shipped"   # or: abandon
 ```
 
-A new goal can only be set after the active one is achieved or abandoned;
-closed goals stay as history (and in backups). The TUI header shows the
+A new goal can only be set after the active one is achieved or abandoned; its
+text must not be blank. Closed goals stay as history (and in backups). The TUI header shows the
 active goal (`◆`) if there is room, the sprint planner is asked to serve it, and `sprint
 review` prints it.
 
@@ -264,7 +266,8 @@ points; you pick the number with `item edit KEY --points N`.
 - **Cancel**: `sprint cancel --reason "..."` ends the active sprint early when
   its goal became obsolete. Unfinished work returns to the backlog (with a
   `sprint_cancelled` event), Done work stays with the sprint, and the sprint
-  records no velocity, so forecasts and `report velocity` ignore it.
+  records no velocity, so forecasts and `report velocity` ignore it. A closed or
+  cancelled sprint cannot be edited; `sprint edit` says which one it is.
 - **Scope changes**: joining or leaving a sprint is logged as
   `added_to_sprint` / `removed_from_sprint` events. Closing a sprint freezes
   the points added or removed after its first day, counted by local date
@@ -355,7 +358,10 @@ each piece of stakeholder feedback into a Product Backlog story (`external_ref =
 review:<sprint>`, label `feedback`). *Follow-ups* lists what agents left for later on the
 items of the sprint and you have not [decided about](review-and-merge.md#follow-ups). The
 TUI `I` key opens the same review; `a` adds feedback and `w` writes the document, asking
-first if there is one already. With
+first if there is one already. The document and the feedback it adds to the Product Backlog
+change together or not at all: if either the document or the board cannot be written, neither
+changes, an existing document stays as it was, and writing again does not add the same
+feedback twice. With
 
 ```toml
 [sprint_review]
@@ -371,10 +377,14 @@ current branch) as `sprint/<name>`, anchoring the Increment.
 `retro write` writes the Retrospective to `docs/retro/<sprint-name>.md` (or
 `--out`). It starts with what the board recorded: dates, goal, capacity, committed
 points, velocity, remaining points at close, completed and returned items, every
-Rework and Impediment with its reason, and the time in each stage. The sections
+Rework and Impediment with its reason, and the time in each stage. A cancelled
+sprint records no velocity, so its Retrospective has no Velocity line. The sections
 "What went well / What to improve / Action items" are for your notes. An existing
 file is not overwritten unless `--force`; `--edit` opens it in [your
-editor](board.md#your-editor) when running in a terminal.
+editor](board.md#your-editor) when running in a terminal. The document and the
+selected actions it puts into the Product Backlog change together or not at all: if
+either the document or the board cannot be written, neither changes, an existing
+document stays as it was, and writing again does not add the same action twice.
 
 With `--draft` the planner backend (`[sprint_planner]`) drafts these notes from
 the board's records. It opens them in your editor and writes the document only

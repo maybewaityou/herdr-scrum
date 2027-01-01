@@ -110,6 +110,12 @@ and that the README links to every page.
 and the total; `scripts/slow-tests.sh unit` or `scripts/slow-tests.sh integration` runs only
 the unit tests or only the integration tests.
 
+Tests tell the programs and stand-ins that they start which process of the tests has started
+them, in `HERDR_SCRUM_TEST_PID`. A debug build of `herdr-scrum` that finds it ends when that
+process is gone, however the test ended, so that no `hub run`, `watch run` or board stays
+behind. A release build does not read the variable. Stand-ins end on the same process, or
+when the test removes the directory that it gave them.
+
 ## Continuous integration
 
 `.github/workflows/ci.yml` runs on every push to `main` and every pull request. Its jobs run at

@@ -355,6 +355,363 @@ fn retro_actions_become_improvements_and_carry_into_the_next_retro() {
     assert_eq!(all.as_array().unwrap().len(), 1);
 }
 
+/// A regular document whose name leaves no room for the temporary file beside it, so that
+/// writing it fails before it is replaced.
+fn old_document_without_room(temp: &tempfile::TempDir, contents: &[u8]) -> PathBuf {
+    let path = temp.path().join(format!("{}.md", "a".repeat(246)));
+    fs::write(&path, contents).expect("old document");
+    path
+}
+
+fn sprint_column(state: &std::path::Path, column: &str) -> Option<String> {
+    let database = rusqlite::Connection::open(state.join("scrum.db")).expect("database");
+    database
+        .query_row(
+            &format!("SELECT {column} FROM sprint WHERE name = 's1'"),
+            [],
+            |row| row.get(0),
+        )
+        .expect("sprint column")
+}
+
+#[test]
+fn a_failed_retro_write_changes_neither_the_board_nor_the_document() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["sprint", "start", "--name", "s1", "--json"],
+    );
+    scrum_json(&state, &config, &project, &["sprint", "close", "--json"]);
+    let notes = temp.path().join("notes.md");
+    fs::write(
+        &notes,
+        "## What went well\n\n- calm\n\n## What to improve\n\n- slow\n\n\
+         ## Action items\n\n- [x] Write more tests\n",
+    )
+    .expect("notes");
+
+    let old = old_document_without_room(&temp, b"old retrospective\n");
+    let failed = scrum(
+        &state,
+        &config,
+        &project,
+        &[
+            "retro",
+            "write",
+            "--sprint",
+            "s1",
+            "--from",
+            notes.to_str().unwrap(),
+            "--out",
+            old.to_str().unwrap(),
+            "--force",
+        ],
+    );
+    assert!(!failed.status.success(), "{failed:?}");
+    assert_eq!(
+        fs::read(&old).expect("old document"),
+        b"old retrospective\n",
+        "the old document stays byte for byte"
+    );
+    let items = scrum_json(&state, &config, &project, &["item", "list", "--json"]);
+    assert!(items.as_array().unwrap().is_empty(), "{items}");
+    assert_eq!(sprint_column(&state, "retro_held_at"), None);
+
+    // Retrying writes the action once, and writing again does not add it twice.
+    let path = project.join("retro.md");
+    let args = [
+        "retro",
+        "write",
+        "--sprint",
+        "s1",
+        "--from",
+        notes.to_str().unwrap(),
+        "--out",
+        path.to_str().unwrap(),
+        "--force",
+        "--json",
+    ];
+    let written = scrum_json(&state, &config, &project, &args);
+    assert_eq!(written["actions"].as_array().unwrap().len(), 1, "{written}");
+    let again = scrum_json(&state, &config, &project, &args);
+    assert!(again["actions"].as_array().unwrap().is_empty(), "{again}");
+    let actions = scrum_json(&state, &config, &project, &["retro", "actions", "--json"]);
+    assert_eq!(actions.as_array().unwrap().len(), 1, "{actions}");
+    assert_eq!(actions[0]["key"], "S-1");
+    assert_eq!(actions[0]["title"], "Write more tests");
+    let document = fs::read_to_string(&path).expect("retro document");
+    assert!(
+        document.contains("- [ ] S-1 Write more tests — Backlog"),
+        "{document}"
+    );
+    assert!(sprint_column(&state, "retro_held_at").is_some());
+}
+
+#[test]
+fn a_failed_review_write_changes_neither_the_board_nor_the_document() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["sprint", "start", "--name", "s1", "--json"],
+    );
+
+    let old = old_document_without_room(&temp, b"old review\n");
+    let failed = scrum(
+        &state,
+        &config,
+        &project,
+        &[
+            "sprint",
+            "review",
+            "--sprint",
+            "s1",
+            "--feedback",
+            "Better search",
+            "--out",
+            old.to_str().unwrap(),
+            "--force",
+        ],
+    );
+    assert!(!failed.status.success(), "{failed:?}");
+    assert_eq!(
+        fs::read(&old).expect("old document"),
+        b"old review\n",
+        "the old document stays byte for byte"
+    );
+    let items = scrum_json(&state, &config, &project, &["item", "list", "--json"]);
+    assert!(items.as_array().unwrap().is_empty(), "{items}");
+    assert_eq!(sprint_column(&state, "review_held_at"), None);
+
+    // Retrying writes the feedback once, and writing again does not add it twice.
+    let path = project.join("review.md");
+    let args = [
+        "sprint",
+        "review",
+        "--sprint",
+        "s1",
+        "--feedback",
+        "Better search",
+        "--out",
+        path.to_str().unwrap(),
+        "--force",
+        "--json",
+    ];
+    let written = scrum_json(&state, &config, &project, &args);
+    assert_eq!(
+        written["created_feedback"].as_array().unwrap().len(),
+        1,
+        "{written}"
+    );
+    let again = scrum_json(&state, &config, &project, &args);
+    assert!(
+        again["created_feedback"].as_array().unwrap().is_empty(),
+        "{again}"
+    );
+    let items = scrum_json(&state, &config, &project, &["item", "list", "--json"]);
+    let feedback: Vec<&Value> = items
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["external_ref"] == "review:s1")
+        .collect();
+    assert_eq!(feedback.len(), 1, "{items}");
+    assert_eq!(feedback[0]["key"], "S-1");
+    assert_eq!(feedback[0]["title"], "Better search");
+    let document = fs::read_to_string(&path).expect("review document");
+    assert!(document.contains("Better search"), "{document}");
+    assert!(sprint_column(&state, "review_held_at").is_some());
+}
+
+#[test]
+fn retro_write_leaves_no_document_when_the_board_cannot_be_written() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["sprint", "start", "--name", "s1", "--json"],
+    );
+    scrum_json(&state, &config, &project, &["sprint", "close", "--json"]);
+    let notes = temp.path().join("notes.md");
+    fs::write(
+        &notes,
+        "## What went well\n\n- calm\n\n## What to improve\n\n- slow\n\n\
+         ## Action items\n\n- [x] Write more tests\n",
+    )
+    .expect("notes");
+
+    let database = rusqlite::Connection::open(state.join("scrum.db")).expect("database");
+    database
+        .execute_batch(
+            "CREATE TRIGGER refuse_action BEFORE INSERT ON item
+             WHEN NEW.title = 'Write more tests'
+             BEGIN SELECT RAISE(ABORT, 'action refused'); END",
+        )
+        .expect("trigger");
+    let new = temp.path().join("new-retro.md");
+    let failed = scrum(
+        &state,
+        &config,
+        &project,
+        &[
+            "retro",
+            "write",
+            "--sprint",
+            "s1",
+            "--from",
+            notes.to_str().unwrap(),
+            "--out",
+            new.to_str().unwrap(),
+            "--json",
+        ],
+    );
+    assert!(!failed.status.success(), "{failed:?}");
+    assert!(!new.exists(), "the new document is not left behind");
+    let items = scrum_json(&state, &config, &project, &["item", "list", "--json"]);
+    assert!(items.as_array().unwrap().is_empty(), "{items}");
+    assert_eq!(sprint_column(&state, "retro_held_at"), None);
+
+    // The event itself is refused as well, after the item was written in its transaction.
+    database
+        .execute_batch(
+            "DROP TRIGGER refuse_action;
+             CREATE TRIGGER refuse_held BEFORE UPDATE OF retro_held_at ON sprint
+             BEGIN SELECT RAISE(ABORT, 'held refused'); END",
+        )
+        .expect("trigger");
+    let old = project.join("docs/retro/s1.md");
+    fs::create_dir_all(old.parent().unwrap()).expect("docs");
+    fs::write(&old, b"old retrospective\n").expect("old document");
+    let failed = scrum(
+        &state,
+        &config,
+        &project,
+        &[
+            "retro",
+            "write",
+            "--sprint",
+            "s1",
+            "--from",
+            notes.to_str().unwrap(),
+            "--force",
+            "--json",
+        ],
+    );
+    assert!(!failed.status.success(), "{failed:?}");
+    let stderr = String::from_utf8_lossy(&failed.stderr);
+    assert!(stderr.contains("held refused"), "stderr: {stderr}");
+    assert_eq!(
+        fs::read(&old).expect("old document"),
+        b"old retrospective\n",
+        "the old document stays byte for byte"
+    );
+    let items = scrum_json(&state, &config, &project, &["item", "list", "--json"]);
+    assert!(items.as_array().unwrap().is_empty(), "{items}");
+    assert_eq!(sprint_column(&state, "retro_held_at"), None);
+}
+
+#[test]
+fn sprint_review_leaves_no_document_when_the_board_cannot_be_written() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["sprint", "start", "--name", "s1", "--json"],
+    );
+
+    let database = rusqlite::Connection::open(state.join("scrum.db")).expect("database");
+    database
+        .execute_batch(
+            "CREATE TRIGGER refuse_feedback BEFORE INSERT ON item
+             WHEN NEW.external_ref LIKE 'review:%'
+             BEGIN SELECT RAISE(ABORT, 'feedback refused'); END",
+        )
+        .expect("trigger");
+    let new = temp.path().join("new-review.md");
+    let failed = scrum(
+        &state,
+        &config,
+        &project,
+        &[
+            "sprint",
+            "review",
+            "--sprint",
+            "s1",
+            "--feedback",
+            "Better search",
+            "--out",
+            new.to_str().unwrap(),
+            "--json",
+        ],
+    );
+    assert!(!failed.status.success(), "{failed:?}");
+    let stderr = String::from_utf8_lossy(&failed.stderr);
+    assert!(stderr.contains("feedback refused"), "stderr: {stderr}");
+    assert!(!new.exists(), "the new document is not left behind");
+    let items = scrum_json(&state, &config, &project, &["item", "list", "--json"]);
+    assert!(items.as_array().unwrap().is_empty(), "{items}");
+    assert_eq!(sprint_column(&state, "review_held_at"), None);
+
+    // The event itself is refused as well, after the feedback was written in its transaction.
+    database
+        .execute_batch(
+            "DROP TRIGGER refuse_feedback;
+             CREATE TRIGGER refuse_held BEFORE UPDATE OF review_held_at ON sprint
+             BEGIN SELECT RAISE(ABORT, 'held refused'); END",
+        )
+        .expect("trigger");
+    let old = project.join("docs/review/s1.md");
+    fs::create_dir_all(old.parent().unwrap()).expect("docs");
+    fs::write(&old, b"old review\n").expect("old document");
+    let failed = scrum(
+        &state,
+        &config,
+        &project,
+        &[
+            "sprint",
+            "review",
+            "--sprint",
+            "s1",
+            "--feedback",
+            "Better search",
+            "--force",
+            "--json",
+        ],
+    );
+    assert!(!failed.status.success(), "{failed:?}");
+    let stderr = String::from_utf8_lossy(&failed.stderr);
+    assert!(stderr.contains("held refused"), "stderr: {stderr}");
+    assert_eq!(
+        fs::read(&old).expect("old document"),
+        b"old review\n",
+        "the old document stays byte for byte"
+    );
+    let items = scrum_json(&state, &config, &project, &["item", "list", "--json"]);
+    assert!(items.as_array().unwrap().is_empty(), "{items}");
+    assert_eq!(sprint_column(&state, "review_held_at"), None);
+}
+
 #[test]
 fn a_drafted_retro_is_written_only_after_the_human_edited_it() {
     let temp = tempfile::tempdir().expect("tempdir");

@@ -615,6 +615,7 @@ translations! {
         "{}d left" => "剩 {} 天",
         "overdue {}d" => "已超期 {} 天",
         "X to close" => "按 X 关闭",
+        "{} to close" => "按 {} 关闭",
         "your turn: {} ({})" => "轮到你：{}（{}）",
         "other boards: {} ({})" => "其他看板：{}（{}）",
         "other boards: {}" => "其他看板：{}",
@@ -801,7 +802,7 @@ translations! {
         "the Developer Agent {} is not waiting any more" => "实现 Agent {} 不再等待",
         "the Reviewer {} is not waiting any more" => "审核者 {} 不再等待",
         "the Finalizer {} is not waiting any more" => "收尾 Agent {} 不再等待",
-        "{} waits for you in {}: f, then {}" => "{} 在 {} 等你确认：先按 f，再按 {}",
+        "{} waits for you in {}: {}, then {}" => "{} 在 {} 等你确认：先按 {}，再按 {}",
         "starting a Reviewer was interrupted" => "启动审核者时被中断",
         "returning it for Rework was interrupted" => "退回返工时被中断",
         "approved, but it could not be accepted: {}" => "已通过，但无法接受：{}",
@@ -2284,7 +2285,7 @@ translations! {
             "排队等待启动 · 等机器有空位，前面 {} 项"
         }
         "queued to start · waits until a machine is online" => "排队等待启动 · 等机器上线",
-        "queued to start · no machine takes it" => "排队等待启动 · 没有可选的机器",
+        "queued to start · no machine takes it" => "排队等待启动 · 没有机器接受它",
         "queued to start · waits for a machine" => "排队等待启动 · 等机器",
         "already queued · goes to {} next" => "已经在排队 · 接下来去 {}",
         "already queued · next once a machine has room" => {
@@ -2294,13 +2295,14 @@ translations! {
             "已经在排队 · 等机器有空位，前面 {} 项"
         }
         "already queued · waits until a machine is online" => "已经在排队 · 等机器上线",
-        "already queued · no machine takes it" => "已经在排队 · 没有可选的机器",
+        "already queued · no machine takes it" => "已经在排队 · 没有机器接受它",
         "already queued · waits for a machine" => "已经在排队 · 等机器",
         "goes to {} next" => "接下来去 {}",
         "waits until a machine has room" => "等机器有空位",
         "waits until a machine has room, {} ahead" => "等机器有空位，前面 {} 项",
         "waits until a machine is online" | "once one is online" => "等机器上线",
-        "no machine takes it" | "no machine to choose" => "没有可选的机器",
+        "no machine takes it" => "没有机器接受它",
+        "no machine to choose" => "没有可选的机器",
         "waits for a machine" => "等机器",
         "for a machine that the queue chooses" => "由队列选机器",
         "the start queue chose {}" => "由队列选定 {}",
@@ -2846,5 +2848,21 @@ mod tests {
         for (english, chinese) in TRANSLATIONS.iter().filter(|(text, _)| has_words(text)) {
             assert!(chinese.contains(is_chinese), "{english} => {chinese}");
         }
+    }
+    #[test]
+    fn what_no_machine_takes_is_told_from_what_there_is_to_choose() {
+        TEST_LOCALE.set(Some(Locale::Zh));
+        let takes = [
+            "no machine takes it",
+            "queued to start · no machine takes it",
+            "already queued · no machine takes it",
+        ]
+        .map(|template| translate(&Message::new(template, [])));
+        for text in &takes {
+            assert!(text.contains("没有机器接受"), "{text}");
+        }
+        let choose = translate(&Message::new("no machine to choose", []));
+        assert_eq!(choose, "没有可选的机器");
+        TEST_LOCALE.set(None);
     }
 }
