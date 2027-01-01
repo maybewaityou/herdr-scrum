@@ -57,6 +57,11 @@ impl Mark {
         Span::styled(text, style.fg((self.color)()))
     }
 
+    /// Without a blank, for a place of one cell in a line that has the `style`.
+    pub fn alone(self, style: Style) -> Span<'static> {
+        Span::styled(self.symbol.trim_end(), style.fg((self.color)()))
+    }
+
     /// Such as `▲ hard`, for where there is room to say what the mark means.
     pub fn label(self) -> String {
         format!("{}{}", self.symbol, tr(self.meaning))
@@ -106,7 +111,7 @@ mod tests {
     /// What the code of the cards has besides marks: punctuation, the bar, the selected card,
     /// the lower border of a column and the Product Goal in the header. `●` stands before what
     /// an agent is doing if nobody knows its kind, and the word behind it says all there is.
-    const NO_MARKS: &str = "·→━─▸↑↓◆●×";
+    const NO_MARKS: &str = "·…→━─▸↑↓◆●×";
 
     #[test]
     fn the_help_explains_every_mark_in_the_code_of_the_cards() {

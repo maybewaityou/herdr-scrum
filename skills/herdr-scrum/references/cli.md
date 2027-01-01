@@ -2143,11 +2143,13 @@ board but nothing runs it.
 
 It only reads, creates neither a file nor a database, and opens the database only for `--board`.
 Without `--board`, the values are those for all boards. They are the settings of this computer, also
-for a board of another machine: what an item brings along from there is in its task brief. The text is in the language of the user's
+for a board of another machine: what an item brings along from there is in its task brief. A joined
+board's section may be under its slug on this computer or the one it has on its main machine, the
+one here first; `source` names the section that it read. The text is in the language of the user's
 board, so use `--json`, whose fields are the same in every language:
 
-- `config`: the path of `config.toml`; `exists`: whether it is there; `board`: the slug of `--board`,
-  or `null`.
+- `config`: the path of `config.toml`; `exists`: whether it is there; `board`: the slug on this
+  computer of the board that `--board` names, or `null`.
 - `error`: `null`, or `line` (can be `null`) and `message` if the file cannot be read. Then each
   `value` and `source` is `null`, only the defaults are known, and the command fails after it has
   printed them. Tell the user; do not correct their file unasked.

@@ -78,6 +78,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
   branch exists, and gives the command `herdr-scrum item edit KEY --base-branch BRANCH` to keep
   the work on that branch and continue from the local branch. The CLI and the board say the same
   thing, in English and Chinese.
+- `herdr-scrum config list --board` now reads the settings of a joined board under the slug it has on
+  this computer or the one it has on its main machine, as an item dispatched there does: the value
+  under its own slug here wins when both set it, and the list names the section that it read.
 - `retro write` and `sprint review` now write the whole document to a temporary file before they commit
   the new items and the held record on the board, and only rename it into place at the end, so a
   document that cannot be written leaves the board as it was even when the disk is full. If the final
@@ -113,9 +116,20 @@ intends to follow [Semantic Versioning](https://semver.org/).
   has the recorded agent session, so a renamed agent, one in another tab, and one whose session
   Herdr restored after a restart still get it. If nothing confirms it, `item prompt` sends
   nothing and says why, and `item rework` starts a new agent and says why.
-- A card whose marks have no room behind its key shows the whole key alone. It ended in `…` right
-  behind the key, as at 80 columns with Cancelled and Archived shown, which looked like a longer key
-  that was cut.
+- A card in a very narrow column, as in a window of 40 cells or at 80 with Cancelled and Archived
+  shown, says whether it is marked. Where its marks have no room behind the key, the first of `✓`,
+  `⛓` and `◎` goes into the free cell before it, as in `▸✓S-372`. The key stays whole and at its
+  place. Until now it ended in `…`, which looked like a longer key that was cut.
+- Two columns no longer have the same title in a narrow window. Ready and Review could both be `Re…`,
+  and Cancelled and Archived both `已…` in Chinese. Where the beginning of the status is not enough,
+  the title has a short name, such as `Rdy (5)` and `Rev (4)`.
+  [More](https://github.com/maybewaityou/herdr-scrum/blob/main/docs/board.md#what-a-narrow-column-shortens).
+- Stopping the agent of an item follows the same identity rule. Finishing, cancelling or taking
+  back an item, or starting it again over an earlier agent, closes the pane of the confirmed
+  agent also after it was renamed and moved to another pane. Another agent that has taken its
+  name or pane is left alone; when nothing confirms the agent, no pane is closed. Without an
+  agent session on record, it still goes by the item's pane, or by the agent's name when the item
+  has no pane.
 
 ## [0.5.0] - 2027-01-01
 

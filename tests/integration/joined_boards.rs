@@ -615,6 +615,84 @@ fn config_list_has_the_settings_of_this_computer_for_a_joined_board() {
     assert_eq!(setting["source"], "[boards.demo]");
 }
 
+/// `mini` has its own board `demo`, so the board of `mac` is `demo-2` there. Its settings may
+/// be under either name, its own first, and the list names the section that it read.
+#[test]
+fn config_list_knows_the_name_of_a_joined_board_on_its_main_machine() {
+    let machines = Machines::new();
+    let mini = &machines.mini;
+    let repo = mini.path("clone");
+    fs::create_dir_all(&repo).expect("a directory");
+    let _live = machines.join_in(&repo);
+    let listing = |board: &str, name: &str| -> Value {
+        let listed = json_of(mini, &["--board", board, "config", "list", name, "--json"]);
+        let settings = listed["settings"].as_array().expect("settings");
+        assert_eq!(settings.len(), 1, "{name}");
+        settings[0].clone()
+    };
+
+    mini.configure("[boards.demo.worktree]\nsetup = \"of host\"\nsetup_timeout_secs = 33\n");
+    let setup = listing("demo-2", "worktree.setup");
+    assert_eq!(setup["value"], "of host");
+    assert_eq!(setup["source"], "[boards.demo]");
+    let timeout = listing("demo-2", "worktree.setup_timeout_secs");
+    assert_eq!(timeout["value"], 33);
+    assert_eq!(timeout["source"], "[boards.demo]");
+    let printed = mini.ok(&["--board", "demo-2", "config", "list", "worktree.setup"]);
+    assert!(
+        printed.contains("Now: \"of host\" ([boards.demo])"),
+        "{printed}"
+    );
+
+    mini.configure("[boards.demo-2.worktree]\nsetup = \"of local\"\n");
+    let setup = listing("demo-2", "worktree.setup");
+    assert_eq!(setup["value"], "of local");
+    assert_eq!(setup["source"], "[boards.demo-2]");
+    let timeout = listing("demo-2", "worktree.setup_timeout_secs");
+    assert_eq!(timeout["value"], 600);
+    assert_eq!(timeout["source"], "default");
+
+    mini.configure(
+        "[boards.demo.worktree]\nsetup = \"of host\"\nsetup_timeout_secs = 33\n\
+         [boards.demo-2.worktree]\nsetup = \"of local\"\n",
+    );
+    let setup = listing("demo-2", "worktree.setup");
+    assert_eq!(setup["value"], "of local");
+    assert_eq!(setup["source"], "[boards.demo-2]");
+    let timeout = listing("demo-2", "worktree.setup_timeout_secs");
+    assert_eq!(timeout["value"], 33);
+    assert_eq!(timeout["source"], "[boards.demo]");
+
+    mini.configure(
+        "[boards.demo.worktree]\nsetup = \"of host\"\nsetup_timeout_secs = 33\n\
+         [boards.demo-2.worktree]\nsetup = \"of local\"\nsetup_timeout_secs = 12\n",
+    );
+    let setup = listing("demo-2", "worktree.setup");
+    assert_eq!(setup["value"], "of local");
+    assert_eq!(setup["source"], "[boards.demo-2]");
+    let timeout = listing("demo-2", "worktree.setup_timeout_secs");
+    assert_eq!(timeout["value"], 12);
+    assert_eq!(timeout["source"], "[boards.demo-2]");
+
+    // Named by the slug it has on `mac`, the board is still this computer's `demo-2`.
+    mini.ok(&["boards", "delete", "demo", "--yes"]);
+    let listed = json_of(
+        mini,
+        &[
+            "--board",
+            "demo",
+            "config",
+            "list",
+            "worktree.setup",
+            "--json",
+        ],
+    );
+    assert_eq!(listed["board"], "demo-2");
+    let setting = &listed["settings"][0];
+    assert_eq!(setting["value"], "of local");
+    assert_eq!(setting["source"], "[boards.demo-2]");
+}
+
 /// The settings and the commits of `mini` say nothing about the board of `mac`.
 #[test]
 fn an_item_in_review_has_the_stages_that_have_begun_on_the_main_machine() {

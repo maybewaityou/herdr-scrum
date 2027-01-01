@@ -149,8 +149,10 @@ impl Git<'_> {
             .args(["--allow-unrelated-histories", ours, theirs])
             .env("GIT_ATTR_SOURCE", first);
         let output = self.run(&mut merge)?;
-        // 1 says that there are conflicts.
-        if !matches!(output.status.code(), Some(0 | 1)) {
+        // 1 says that there are conflicts. Git 2.39 also ends with 1 when it cannot read an
+        // object, and says why on the standard error.
+        let conflicts_only = output.status.code() == Some(1) && output.stderr.is_empty();
+        if !matches!(output.status.code(), Some(0)) && !conflicts_only {
             return Err(failed(&merge, &output));
         }
         let (tree, files) = read_merge(&output.stdout);

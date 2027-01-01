@@ -955,8 +955,9 @@ name](#items-without-a-machine) with that.
   before it starts the agent, which takes up to three seconds. If the main machine does not
   answer in that time, the last copy counts, and an item that is not in there is medium.
 - If the setup has to be another one there, put it into the
-  [configuration](configuration.md) of that computer, under the name of the board. It then
-  replaces that of the main machine. A setup for all boards there does not:
+  [configuration](configuration.md) of that computer, under either name of the board (see
+  [Settings for one board](configuration.md#settings-for-one-board)). It then replaces that of the
+  main machine. A setup for all boards there does not:
 
   ```toml
   [boards.demo.worktree]

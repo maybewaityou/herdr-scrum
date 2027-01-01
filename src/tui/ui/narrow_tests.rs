@@ -62,6 +62,13 @@ fn rows(view: &BoardView, screen: Rect) -> Vec<String> {
     cells.iter().map(|row| row.concat()).collect()
 }
 
+/// Whether the arrow is at this key, with or without a mark between them.
+fn is_selected_on(screen: &str, key: &str) -> bool {
+    let gaps = [" ", "✓", "⛓", "◎"].into_iter();
+    gaps.map(|gap| format!("▸{gap}{key}"))
+        .any(|heading| screen.contains(&heading))
+}
+
 /// A board in a window of this size, and a hand on its keys and its mouse.
 struct Desk {
     app: App,
@@ -208,13 +215,20 @@ fn assert_whole(view: &BoardView, screen: Rect, case: &str) {
     let layout = board_layout(view, screen);
     let columns = view.visible_columns();
     assert_eq!(columns.len(), layout.columns.len(), "{case}");
+    let mut names = Vec::new();
     for ((index, column), area) in columns.into_iter().zip(layout.columns) {
         let title = text(area.y, area);
-        let count = format!(" ({})", COUNTS[index]);
-        assert!(title.contains(&count), "{case}: {title}");
+        let count = format!("({})", COUNTS[index]);
+        let (name, _) = title.split_once(&count).expect(case);
         // It says of which column, and not only how many items.
-        let name = tr(column.label()).chars().next().expect("a name");
-        assert!(title.trim().starts_with(name), "{case}: {title}");
+        let name = name.trim().trim_end_matches('…').to_string();
+        assert!(!name.is_empty(), "{case}: {title}");
+        for other in view.columns().into_iter().filter(|other| *other != column) {
+            let other = tr(other.label());
+            assert!(!other.starts_with(&name), "{case}: {title}, {other}");
+        }
+        assert!(!names.contains(&name), "{case}: {title}");
+        names.push(name);
 
         let items = view.items_in_column(index);
         let mut cards = 0;
@@ -228,12 +242,122 @@ fn assert_whole(view: &BoardView, screen: Rect, case: &str) {
             }
             cards += 1;
             let heading = text(y, area);
-            let (arrow, key) = heading.split_at(heading.char_indices().nth(2).unwrap().0);
-            assert!(["▸ ", "  "].contains(&arrow), "{case}: {heading}");
+            let (gutter, key) = heading.split_at(heading.char_indices().nth(2).unwrap().0);
+            let is_selected = (index, row) == (view.selected_col, view.selected_row);
+            let arrow = if is_selected { '▸' } else { ' ' };
+            assert!(gutter.starts_with(arrow), "{case}: {heading}");
             let key = key.split(' ').next();
             assert_eq!(key, Some(items[row].key.as_str()), "{case}: {heading}");
+            let is_marked = view.marked.contains(&items[row].key);
+            assert_eq!(heading.contains('✓'), is_marked, "{case}: {heading}");
         }
         assert!(cards > 0, "{case}");
+    }
+}
+
+/// Before an action on all marked items, the board has to say which ones these are.
+#[test]
+fn a_marked_card_says_so_in_a_very_narrow_column() {
+    for screen in [LOW, SMALL] {
+        for row in [0, 1] {
+            let case = format!("{screen} {row}");
+            let mut view = board(6);
+            view.items
+                .iter_mut()
+                .for_each(|item| item.goal_item = false);
+            view.select(BACKLOG, row);
+            let before = rows(&view, screen);
+            view.marked.insert("S-100".to_string());
+            view.marked.insert("S-112".to_string());
+            let marked = rows(&view, screen);
+            // Nothing else changes below the header, so no key has moved.
+            let (arrow, other) = if row == 0 { ('▸', ' ') } else { (' ', '▸') };
+            let heading = &marked[4];
+            let start = format!("  │{arrow}✓S-100");
+            assert!(heading.starts_with(&start), "{case}: {heading}");
+            assert!(heading.contains("│ ✓S-112"), "{case}: {heading}");
+            assert_eq!(heading.replace('✓', " "), before[4], "{case}");
+            assert_eq!(marked[3], before[3], "{case}");
+            // The last row has the keys for what is marked.
+            assert_eq!(marked[5..11], before[5..11], "{case}");
+            let next = format!("{other} S-101");
+            assert!(marked.concat().contains(&next), "{case}");
+        }
+    }
+}
+
+/// As it was before very narrow columns had a mark at another place.
+#[test]
+fn marks_with_room_behind_the_key_stay_there() {
+    for (locale, expected) in [
+        (
+            Locale::En,
+            [
+                "┌Backl… (12)┐┌ Ready (5) ─┐┌In Pro… (3)┐┌Blocked (1)┐┌ Review (4) ┐┌ Done (40) ┐",
+                "│▸ S-100 ✓ …││  S-112 ◎ P2││  S-117 ◎  ││  S-120 ◎  ││  S-121 ◎ P2││  S-125 ◎  │",
+                "│  S-101 ✓ ⛓││  S-113 ✓ P2││    ───────││           ││    ────────││  S-126 P2 │",
+                "│  S-103 ✓  ││  S-115 3·P2││    task   ││           ││    task    ││  S-128 P2 │",
+            ],
+        ),
+        (
+            Locale::Zh,
+            [
+                "┌ 待办 (12) ┐┌ 就绪 (5) ──┐┌进行中 (3)─┐┌ 阻塞 (1) ─┐┌ 评审 (4) ──┐┌ 完成 (40) ┐",
+                "│▸ S-100 ✓ …││  S-112 ◎ P2││  S-117 ◎  ││  S-120 ◎  ││  S-121 ◎ P2││  S-125 ◎  │",
+                "│  S-101 ✓ ⛓││  S-113 ✓ P2││    ───────││           ││    ────────││  S-126 P2 │",
+                "│  S-103 ✓  ││  S-115 3·P2││    任务   ││           ││    任务    ││  S-128 P2 │",
+            ],
+        ),
+    ] {
+        TEST_LOCALE.set(Some(locale));
+        let mut view = board(6);
+        for key in ["S-100", "S-101", "S-103", "S-113", "S-114"] {
+            view.marked.insert(key.to_string());
+        }
+        view.dependencies.insert(101, vec![102]);
+        view.items[0].difficulty = Some(Difficulty::Hard);
+        let shown = rows(&view, USUAL);
+        for row in expected {
+            assert!(shown.iter().any(|shown| shown == row), "{row}: {shown:#?}");
+        }
+    }
+}
+
+#[test]
+fn similar_columns_have_different_titles_in_a_narrow_window() {
+    for (locale, screen, columns, selected, titles) in [
+        (
+            Locale::En,
+            SMALL,
+            6,
+            BACKLOG,
+            "Bac(12) Rdy (5) In… (3) Bl… (1)",
+        ),
+        (
+            Locale::En,
+            SMALL,
+            6,
+            DONE,
+            "In… (3) Bl… (1) Rev (4) D… (40)",
+        ),
+        (Locale::En, LOW, 6, REVIEW, "In … (3) Blo… (1) Rev… (4)"),
+        (
+            Locale::Zh,
+            SMALL,
+            6,
+            BACKLOG,
+            "待办 (12) 就绪 (5) 进行中 (3)",
+        ),
+        (Locale::Zh, LOW, 6, REVIEW, "进… (3) 阻塞 (1) 评审 (4)"),
+        (Locale::Zh, LOW, 8, 7, "完… (40) 取消 (2) 归档 (7)"),
+    ] {
+        TEST_LOCALE.set(Some(locale));
+        let mut view = board(columns);
+        view.select_column(selected);
+        let top = rows(&view, screen).swap_remove(3);
+        let shown = top.split(['┌', '┐', '─']).map(str::trim);
+        let shown: Vec<_> = shown.filter(|title| !title.is_empty()).collect();
+        assert_eq!(shown.join(" "), titles, "{locale:?} {screen}");
     }
 }
 
@@ -274,10 +398,7 @@ fn what_is_found_in_a_hidden_column_is_shown() {
         let item = desk.app.view.selected_item().expect("an item");
         assert_eq!(item.key, key);
         assert_eq!(visible(&desk.app.view), columns, "{key}");
-        let is_there = desk
-            .draw()
-            .iter()
-            .any(|row| row.contains(&format!("▸ {key}")));
+        let is_there = is_selected_on(&desk.draw().concat(), key);
         assert!(is_there, "{key}");
     }
 
@@ -515,7 +636,7 @@ fn a_window_without_room_for_a_column_shows_the_selected_one() {
                 let case = format!("{width} {column}");
                 let shown = rows(&view, Rect::new(0, 0, width, height)).concat();
                 let key = &view.selected_item().expect("an item").key;
-                assert!(shown.contains(&format!("▸ {key}")), "{case}: {shown}");
+                assert!(is_selected_on(&shown, key), "{case}: {shown}");
             }
         }
     }

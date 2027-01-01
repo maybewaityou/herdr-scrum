@@ -376,6 +376,8 @@ Herdr 会恢复你的工作区,编号、名字和里面的 Agent 都不变,其�
 
 工作项的 Agent 是不是原来那一个,还按另一套规则判断。关联或启动工作项时,看板会记下 Herdr 报告的 Agent 会话;当时还不知道的,由下一次同步补上。只有 Agent 在工作项的窗格里,或者它的会话就是记下的那个,才算同一个;只凭名字从来不算。后来用了原来那个名字或窗格的另一个 Agent 什么也收不到:`item prompt` 会说明原因,`item rework` 会启动新的 Agent 并说明原因。
 
+停止工作项的 Agent 也按同样的规则:完成、取消或收回工作项,或者新的启动要停掉先前的 Agent 时,关掉的窗格只属于这样确认过的那个 Agent。改了名字的 Agent 仍然会在它现在所在的窗格被关掉;用了它的名字或窗格的另一个 Agent 不会被关。确认不了时不关任何窗格。没有记下 Agent 会话时,仍然按工作项的窗格判断;工作项没有窗格时按 Agent 的名字判断,和以前一样。
+
 ## Herdr 侧边栏里的徽章
 
 `sync` 和 `badges` 会在每个已关联标签页的窗格上发布 `scrum_key`、`scrum_status`、`scrum_agent`、`scrum_points` 和 `scrum_sprint` 令牌。在共享模式下,改为由工作区本身携带汇总:`scrum_items`、`scrum_working`、`scrum_blocked` 和 `scrum_review`。在 per-item 与 worktree 模式下,工作项令牌留在其专用工作区上。Herdr 会拒绝带点的令牌键,因此名称使用下划线。把这些自定义令牌加入你的侧边栏配置,例如 `rows = [["state_icon", "workspace", "tab"], ["agent", "$scrum_status"]]`。`startup` 钩子会在服务重启后为每个看板重新应用徽章。
