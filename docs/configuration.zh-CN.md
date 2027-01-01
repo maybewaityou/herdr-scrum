@@ -32,6 +32,7 @@
 | `[review]` `auto_done` | 自动接受 | [自动接受](review-and-merge.zh-CN.md#自动接受automatic-acceptance) |
 | `[finalize]` `agent`、`merge_args` | 接受之后的测试、合并和清理 | [接受与合并](review-and-merge.zh-CN.md#接受与合并) |
 | `[finalize]` `prepare_ahead` | 一项合并时要不要提前准备下一项(默认 `false`) | [提前准备下一项](review-and-merge.zh-CN.md#提前准备下一项) |
+| `[agent_tests]` `max_mins` | Agent 用 `item test`、`item review test` 或 `item finalize test` 在后台运行命令时,看板最多等多久,1 到 1440 分钟(默认 60);按运行命令的那台机器自己的设置算 | [Agent 在后台等的命令](working-with-agents.zh-CN.md#item-test) |
 | `[dod]` `items`、`enforce`、`timeout_secs` | 每个 Done 工作项必须满足什么 | [完成定义](review-and-merge.zh-CN.md#完成定义definition-of-done) |
 | `[dod]` `max_running` | 这台电脑最多同时校验几个工作项,所有看板合在一起算(默认不限制) | [校验队列](review-and-merge.zh-CN.md#校验队列check-queue) |
 | `[dor]` `require_acceptance`、`require_points`、`require_description`、`require_dependencies_done`、`max_points`、`enforce` | 每个 Ready 工作项必须具备什么 | [就绪定义](sprints.zh-CN.md#就绪定义definition-of-ready与-backlog-细化) |

@@ -56,8 +56,8 @@ pub use absence::{AWAY, Absence, Away, AwayPayload};
 pub use acceptance::{Acceptance, AcceptancePart, hanging, quoted};
 pub use agent_sync::{
     AGENT_CHECKING, AGENT_GONE, AGENT_QUEUED, AGENT_WORKING, AgentStatus, AgentSyncDecision,
-    ItemChecks, SettlesIn, agent_stop_wait, agent_sync_transition, checks_grace, is_waiting,
-    review_settle_grace, waits_for_checks,
+    DEFAULT_TEST_LIMIT, ItemChecks, SettlesIn, agent_stop_wait, agent_sync_transition,
+    checks_grace, is_waiting, review_settle_grace, waits_for_checks,
 };
 pub use agent_wait::{AgentRole, AgentWait, WaitsInHistory};
 pub use assignment::{Assignment, Waiting};

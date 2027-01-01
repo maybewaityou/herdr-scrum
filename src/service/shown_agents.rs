@@ -16,9 +16,10 @@ pub(super) fn record(
     store: &mut Store,
     board: &Board,
     updates: &[AgentStateUpdate],
+    config: &Config,
 ) -> Result<(), StoreError> {
     if store.shared_board(board.id)?.is_some() {
-        store.record_seen_agents(board.id, updates)?;
+        store.record_seen_agents(board.id, updates, config.agent_test_limit())?;
     }
     Ok(())
 }
@@ -112,7 +113,13 @@ mod tests {
             let agents: Vec<_> = agent.into_iter().collect();
             let is_in = "UPDATE seen_agent SET herdr_socket = ?1";
             self.sql(is_in, [socket_path().to_str().expect("UTF-8")]);
-            record(&mut self.both.mac.store, &self.both.demo, &agents).expect("record");
+            record(
+                &mut self.both.mac.store,
+                &self.both.demo,
+                &agents,
+                &Config::default(),
+            )
+            .expect("record");
             self.sql(is_in, [self.socket.to_str().expect("UTF-8")]);
         }
 
@@ -135,7 +142,8 @@ mod tests {
                 ..Agent::default()
             };
             let statuses: HashMap<i64, String> =
-                agent_statuses(&copy.store, &copy.board, &[other]).expect("statuses");
+                agent_statuses(&copy.store, &copy.board, &[other], &Config::default())
+                    .expect("statuses");
             let copies = self.both.hub.copies("demo").len();
             (statuses.into_values().next(), copies)
         }
