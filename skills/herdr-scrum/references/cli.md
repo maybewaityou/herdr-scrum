@@ -1331,7 +1331,8 @@ for the human, unless `[review] auto_done = true` [accepts it](#automatic-accept
   `dispatch.check` once they are over, or if one of the two machines has an older version.
 - `item show --json` → `acceptance_ahead` is how many other runs come first while the item
   waits in the [Check Queue](#check-queue) to be accepted, `null` if it does not. `item show`
-  says `queued to be checked (2 ahead)` under `dod checks` meanwhile.
+  says `queued to be checked (2 ahead)` under `dod checks` meanwhile. On a copy of a board of
+  another machine, it is what the main machine has written down, so it can be a little late.
 - `dod.checked_commit` is the commit of the last results, `null` if the checkout had
   uncommitted changes. `dod.entries[].check_failure` has `command`, `exit_code`
   (`null` after a timeout) and `output`, the end of what the check printed.

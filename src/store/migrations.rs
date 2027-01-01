@@ -21,6 +21,7 @@ macro_rules! versions {
 versions! {
     // Those after v71 in order, one per line: `v72,` is the one in `migrations/v72.rs`.
     v72,
+    v73,
 }
 
 /// The last version whose step is in this file.

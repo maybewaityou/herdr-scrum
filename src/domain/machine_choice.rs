@@ -95,6 +95,26 @@ pub enum Lack {
     Machine,
 }
 
+impl Lack {
+    /// The word of the protocol and of the copies.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Room => "room",
+            Self::Online => "online",
+            Self::Machine => "machine",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "room" => Some(Self::Room),
+            "online" => Some(Self::Online),
+            "machine" => Some(Self::Machine),
+            _ => None,
+        }
+    }
+}
+
 /// Find out what the queue would choose now for each of the items that this is up to.
 ///
 /// Whoever is before another one gets the last place, also if it is assigned to the Machine.

@@ -84,6 +84,7 @@ pub mod shared_boards;
 mod shell;
 mod shown_agents;
 mod shown_aliases;
+mod shown_queue;
 pub mod skills;
 mod snapshot;
 pub mod sprint_events;

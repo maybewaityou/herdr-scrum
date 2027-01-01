@@ -60,6 +60,7 @@ mod sent_progress;
 mod sessions;
 mod shared_boards;
 mod shown_agents;
+mod shown_queue;
 mod sprint_close;
 mod sprint_plan;
 mod sprints;

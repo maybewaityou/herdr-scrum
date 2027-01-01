@@ -149,9 +149,10 @@ fn is_long_ago(at: Option<&str>, now: Timestamp) -> bool {
     since.is_none_or(|since| since >= TOLD_AGAIN_AFTER)
 }
 
-/// The agents that were linked to the items of a board before it is shared may be long gone.
+/// The agents that were linked to the items of a board before it is shared may be long gone, and
+/// so may the places of its acceptances.
 pub(super) fn forget_seen_agents(conn: &Connection, board_id: i64) -> rusqlite::Result<()> {
-    for table in ["seen_agent", "shown_agent"] {
+    for table in ["seen_agent", "shown_agent", "shown_acceptance"] {
         let forget = format!(
             "DELETE FROM {table} WHERE item_id IN (SELECT id FROM item WHERE board_id = ?1)"
         );
@@ -271,6 +272,78 @@ impl Store {
             }
         }
         Ok(())
+    }
+
+    /// Have the next copy of a board say how many runs of checks are before each acceptance
+    /// that waits in the Check Queue, if it has changed long enough ago. Those that no longer
+    /// wait are forgotten at once.
+    pub fn show_acceptances(
+        &mut self,
+        board_id: i64,
+        ahead: &[(i64, u32)],
+        now: Timestamp,
+    ) -> Result<(), StoreError> {
+        let desired: HashMap<i64, u32> = ahead.iter().copied().collect();
+        let existing: HashMap<i64, (u32, String)> = {
+            let mut stmt = self.conn.prepare_cached(
+                "SELECT a.item_id, a.ahead, a.at FROM shown_acceptance a
+                 JOIN item i ON i.id = a.item_id WHERE i.board_id = ?1",
+            )?;
+            let rows = stmt.query_map([board_id], |row| {
+                Ok((row.get(0)?, (row.get(1)?, row.get(2)?)))
+            })?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        let mut changes = Vec::new();
+        for (&item_id, &ahead) in &desired {
+            match existing.get(&item_id) {
+                Some((before, _)) if *before == ahead => {}
+                Some((_, at)) if !is_long_ago(Some(at), now) => {}
+                _ => changes.push((item_id, Some(ahead))),
+            }
+        }
+        for &item_id in existing.keys() {
+            if !desired.contains_key(&item_id) {
+                changes.push((item_id, None));
+            }
+        }
+        if changes.is_empty() {
+            return Ok(());
+        }
+        let tx = self.write_tx()?;
+        for (item_id, ahead) in changes {
+            match ahead {
+                Some(ahead) => tx.execute(
+                    "INSERT INTO shown_acceptance (item_id, ahead, at) VALUES (?1, ?2, ?3)
+                     ON CONFLICT(item_id) DO UPDATE SET ahead = excluded.ahead, at = excluded.at",
+                    params![item_id, ahead, now.to_string()],
+                )?,
+                None => tx.execute("DELETE FROM shown_acceptance WHERE item_id = ?1", [item_id])?,
+            };
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// How many runs of checks are before each acceptance that waits, by the ids of their items,
+    /// if this is the copy of a board.
+    pub fn shown_acceptances(&self, board_id: i64) -> Result<HashMap<i64, u32>, StoreError> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT a.item_id, a.ahead FROM shown_acceptance a
+             JOIN item i ON i.id = a.item_id WHERE i.board_id = ?1",
+        )?;
+        let rows = stmt.query_map([board_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// How many runs of checks are before the acceptance of the item `item_id`, if this is the
+    /// copy of a board and it waits.
+    pub fn shown_acceptance(&self, item_id: i64) -> Result<Option<u32>, StoreError> {
+        let ahead = "SELECT ahead FROM shown_acceptance WHERE item_id = ?1";
+        Ok(self
+            .conn
+            .query_row(ahead, [item_id], |row| row.get(0))
+            .optional()?)
     }
 
     /// How the agents on the Main Machine are, by the ids of their items, if this is the copy of

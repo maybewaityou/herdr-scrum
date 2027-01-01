@@ -205,3 +205,51 @@ fn a_joined_board_shows_the_agents_of_the_main_machine_as_they_are_there() {
     session.agent_is(None);
     both_say(Value::Null);
 }
+
+/// An acceptance that waits in the Check Queue of the Main Machine shows its place on the copy.
+#[test]
+fn a_copy_shows_where_an_acceptance_waits() {
+    let (machines, _live) = Machines::joined();
+    let Machines { mac, mini, .. } = &machines;
+    mac.configure(CHECK);
+    mini.configure("[ui]\nrefresh_secs = 300");
+    let session = Session {
+        mac,
+        socket: mac.path("herdr.sock"),
+    };
+    let _listener = session.listen();
+    for key in ["S-1", "S-2"] {
+        session.ok(&["item", "move", key, "ready"]);
+        session.ok(&["item", "move", key, "in-progress"]);
+    }
+    session.ok(&["item", "move", "S-1", "review"]);
+    fs::write(mac.path("hold-first"), "").expect("hold the first check");
+    let mut check = Process::start(session.command(&["item", "check", "S-2"]));
+    wait_until("the first check", || mac.path("first").exists());
+    let mut accept = Process::start(session.command(&["item", "move", "S-1", "done"]));
+    wait_until("the acceptance waits", || {
+        mac.command(&["item", "show", "S-1", "--json"])
+            .output()
+            .is_ok_and(|output| {
+                output.status.success()
+                    && serde_json::from_slice::<Value>(&output.stdout)
+                        .is_ok_and(|shown| shown["acceptance_ahead"] == 1)
+            })
+    });
+    fs::write(mac.path("state/hub-wake"), "").expect("wake the live connection");
+    wait_until("the copy shows the place of the acceptance", || {
+        json_of(mini, &["item", "show", "S-1", "--json"])["acceptance_ahead"] == 1
+    });
+    let on_mac = mac.ok(&["item", "show", "S-1"]);
+    let on_mini = mini.ok(&["item", "show", "S-1"]);
+    for shown in [&on_mac, &on_mini] {
+        assert!(
+            shown.contains("  dod checks:  queued to be checked (1 ahead)\n"),
+            "{shown}"
+        );
+    }
+    fs::remove_file(mac.path("hold-first")).expect("let the checks go on");
+    wait_until("both commands to end", || {
+        accept.has_ended() && check.has_ended()
+    });
+}
