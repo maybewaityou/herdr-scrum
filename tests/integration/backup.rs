@@ -785,7 +785,7 @@ fn a_backup_out_that_fails_keeps_the_old_file() {
             None,
             &["backup", "--out", existing],
         );
-        let mut sh = Command::new("sh");
+        let mut sh = start("sh");
         let limit = format!("ulimit -c 0; ulimit -f 5000; {signal} exec \"$@\"");
         sh.args(["-c", &limit, "sh"])
             .arg(command.get_program())
