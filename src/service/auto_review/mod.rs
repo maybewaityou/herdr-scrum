@@ -256,6 +256,13 @@ pub(super) fn request(
     if store.is_received(item.id)? {
         return Ok(None);
     }
+    // Once a Finalizer is at work the item is accepted; a report is only a correction.
+    if store
+        .current_finalize(item.id)?
+        .is_some_and(|round| round.is_pending())
+    {
+        return Ok(None);
+    }
     let current = store.current_auto_review(item.id)?;
     if !is_on(config, board) {
         // Nobody reviews what its agent has done since the approval, unless the

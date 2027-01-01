@@ -300,3 +300,69 @@ fn a_reviewer_started_before_the_step_was_recorded_is_waited_for() {
     );
     assert!(progress.notices.is_empty(), "{:?}", progress.notices);
 }
+
+/// A report that an agent sends while the Finalizer of an accepted item is at work is only a
+/// correction of the report; it does not start another Automatic Review next to the merge.
+#[test]
+fn a_report_while_a_finalizer_is_at_work_does_not_start_an_automatic_review() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut store = Store::open_in_memory().expect("store");
+    let board = store
+        .get_or_create_board("demo", "Demo", Some(dir.path()))
+        .expect("board");
+    let mut config = Config::default();
+    config.review.auto = Some(true);
+    let item = store
+        .create_item(
+            board.id,
+            &NewItem {
+                kind: ItemKind::Task,
+                title: "being merged".to_string(),
+                description: None,
+                acceptance: None,
+                priority: 3,
+                points: Some(1),
+                difficulty: None,
+                labels: Vec::new(),
+                external_ref: None,
+                workspace_id: None,
+                pane_id: None,
+                tab_id: None,
+                agent_name: None,
+                due_on: None,
+                estimate_minutes: None,
+                spent_minutes: None,
+                goal_item: false,
+                machine: None,
+            },
+            None,
+        )
+        .expect("item");
+    for status in [Status::Ready, Status::InProgress, Status::Review] {
+        store.move_item(board.id, &item.key, status).expect("move");
+    }
+    store
+        .start_finalize(crate::store::NewFinalize {
+            queued: None,
+            board_id: board.id,
+            key: &item.key,
+            agent: "finalize-demo-s-1",
+            pane_id: None,
+            workspace_id: None,
+            tab_id: None,
+            token: "finalize-token",
+            base_ref: Some("main"),
+            head_ref: Some("scrum/demo/s-1"),
+            worktree_path: None,
+            source_checkout: None,
+            auto_review: None,
+            ahead: None,
+        })
+        .expect("finalize");
+    let item = store.get_item(board.id, &item.key).unwrap().unwrap();
+
+    let notice = request(&mut store, &board, &config, &item).expect("report");
+    assert!(notice.is_none(), "{notice:?}");
+    let review = store.current_auto_review(item.id).expect("look up");
+    assert!(review.is_none(), "{review:?}");
+}
