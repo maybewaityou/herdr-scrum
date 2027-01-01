@@ -63,7 +63,7 @@ standup_at = "off"
 
 无论用 CLI 还是 TUI,写入 Sprint Review 或 Retrospective 的文档时,都会在冲刺上记录举行时间
 (`review_held_at`、`retro_held_at`)。只输出或只起草不算举行;文档已存在而没有写入也不算,
-除非你在 TUI 中选择保留它。哪些提醒已发送记录在单独的表中,不进备份。`doctor` 会校验 `[facilitator]`。
+除非你在 TUI 中选择保留它。哪些提醒已发送记录在单独的表中,不进备份。`doctor` 会校验 `[facilitator]`,并写出哪些看板的设置和全局不同、不同在哪里。
 
 ## 通知
 

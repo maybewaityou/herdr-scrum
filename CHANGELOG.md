@@ -407,10 +407,21 @@ intends to follow [Semantic Versioning](https://semver.org/).
   DoD checks when a `[boards.<slug>.review]` section turns Automatic Review on for them.
 - `doctor` shows the Facilitator settings of a board that enables it through
   `[boards.<slug>.facilitator]`, instead of the global defaults around it.
+- `doctor` no longer warns that the hub knows no machine with a name in `[machines]` when the
+  hub did not answer this time: the list from an earlier answer says nothing about now.
+- A value under `[keys]` that is not a string, such as `help = 1`, now only means that this entry
+  has no effect and gets a warning, as the other entries under `[keys]` do; the rest of the file
+  counts, and other type mistakes still make the whole file invalid.
+- `doctor` now shows how `[boards.<slug>.facilitator]` overrides change the Facilitator settings,
+  naming each board whose settings differ from the global ones and where; without overrides the
+  summary is as short as before.
 - `hub status` and `hub connect` now warn when `config.toml` cannot be read and use the
   built-in defaults, as the other commands do.
 - `hub machine` no longer reports that the machine is unknown after clearing the last alias
   or colour of a machine that was written with dotted keys or an inline table.
+- `hub machine NAME` on a computer that shows another machine's board now reads the alias, the
+  colour and the main machine from the copy even when `config.toml` here has a mistake, as it
+  already did when changing them.
 - The sprint planner detects skills that a Claude plugin declares in `.claude-plugin/plugin.json`
   as one path string, or as a directory that contains the skills.
 
