@@ -99,6 +99,10 @@ pub fn facilitate(
     tz: &TimeZone,
     agents: &[Agent],
 ) -> anyhow::Result<Vec<Notice>> {
+    // An archived board is done with and stays quiet.
+    if board.archived_at.is_some() {
+        return Ok(Vec::new());
+    }
     let _lock = super::sync::lock(store, "facilitator").context("lock the Facilitator")?;
     let mut notices = Vec::new();
     escalate(store, board, settings, config, now, &mut notices)?;
@@ -1915,6 +1919,18 @@ mod tests {
         store.move_item(board.id, &item.key, Status::Ready).unwrap();
         let notices = run(&mut store, &board, Timestamp::now());
         assert!(refine_notices(&notices).is_empty(), "{notices:?}");
+    }
+
+    #[test]
+    fn an_archived_board_gets_no_facilitator_notices() {
+        let (mut store, board) = fixture();
+        store.start_sprint(board.id, "S1", 1, None).unwrap();
+        store
+            .create_item(board.id, &new_item("later"), None)
+            .unwrap();
+        let archived = store.archive_board(board.id).unwrap();
+        let notices = run(&mut store, &archived, Timestamp::now());
+        assert!(notices.is_empty(), "{notices:?}");
     }
 
     #[test]
