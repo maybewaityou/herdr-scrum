@@ -194,7 +194,8 @@ Whoever comes when that many are going on waits for their turn, first come, firs
   under `dod checks`, and `item show --json` has the number in `acceptance_ahead`, `null` when it
   does not wait, while `check_round.ahead` is only about a Check Round. The item stays in its
   column, and an agent that waits for its checks [has not
-  stopped](working-with-agents.md#how-an-item-follows-its-agent).
+  stopped](working-with-agents.md#how-an-item-follows-its-agent). A copy of the board on another
+  machine shows the same number, written down by its main machine, so it can be a little late.
 - With `max_running` greater than 1, a run that waits for a checkout directory that another run
   uses does not take a place while it waits, so runs in other directories can go on before it.
   Items that share a checkout (`shared` and `per-item` mode) still take turns on it, and the

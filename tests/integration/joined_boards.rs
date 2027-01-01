@@ -817,3 +817,45 @@ fn an_item_that_the_main_machine_has_done_has_its_name_on_every_board() {
         shown.replace(' ', "").contains("在mac上开始")
     });
 }
+
+/// The copy of a board shows what the Start Queue of the Main Machine chose, although it does
+/// not know the settings there.
+#[test]
+fn a_copy_shows_the_start_queue_choice_of_the_main_machine() {
+    let (machines, _live) = Machines::joined();
+    let Machines { mac, mini, .. } = &machines;
+    mac.configure("[wip_limits.machines]\nmini = 0\n[machines.mac]\nmax_difficulty = \"medium\"\n");
+    mac.ok(&["item", "move", "S-1", "ready"]);
+    mac.ok(&["item", "edit", "S-1", "--difficulty", "hard"]);
+    mac.ok(&["item", "start", "S-1", "--queue", "--json"]);
+    let on_mac = json_of(mac, &["item", "show", "S-1", "--json"]);
+    assert_eq!(
+        on_mac["queued_start"]["machine_choice"]["waits_for"],
+        "room"
+    );
+    fs::write(mac.path("state/hub-wake"), "").expect("wake the live connection");
+    wait_until("the copy shows the queue choice", || {
+        let shown = json_of(mini, &["item", "show", "S-1", "--json"]);
+        shown["queued_start"]["machine_choice"] == on_mac["queued_start"]["machine_choice"]
+    });
+    let on_mac = json_of(mac, &["item", "show", "S-1", "--json"]);
+    let on_mini = json_of(mini, &["item", "show", "S-1", "--json"]);
+    assert_eq!(on_mini["queued_start"], on_mac["queued_start"]);
+    let shown = [mac, mini].map(|home| {
+        let shown = home.ok(&["item", "show", "S-1"]);
+        let start = shown
+            .lines()
+            .find(|line| line.trim_start().starts_with("start:"))
+            .expect("a start line");
+        assert_eq!(
+            start.trim(),
+            "start:       queued to start · next once a machine has room (claude)"
+        );
+        assert!(
+            shown.contains("  machine:     chosen by the queue\n"),
+            "{shown}"
+        );
+        shown
+    });
+    assert_eq!(shown[0], shown[1]);
+}

@@ -1111,3 +1111,28 @@ fn a_done_item_of_the_copy_shows_its_cycle_time() {
     assert!(details.contains("cycletime"), "{details}");
     assert!(details.contains("<1m·"), "{details}");
 }
+
+/// An acceptance that waits in the Check Queue of the Main Machine shows its place on the copy
+/// as well, from what the copy has written down.
+#[test]
+fn a_copy_shows_where_an_acceptance_waits() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("scrum.db");
+    let mut store = Store::open(&path).expect("store");
+    let board = store
+        .get_or_create_board("demo", "Demo", None)
+        .expect("board");
+    let item = store
+        .create_item(board.id, &sample_new_item("work"), None)
+        .expect("item");
+    store
+        .show_acceptances(board.id, &[(item.id, 2)], Timestamp::now())
+        .expect("show");
+    let copy = store.copy_of_board(board.id).expect("copy");
+    let copy = Store::open_copy(&copy.database).expect("open copy");
+    let board = copy.list_boards().expect("boards").remove(0);
+    let mut app = App::for_board(copy, board, Config::default());
+    app.reload();
+    assert_eq!(app.view.acceptances_ahead.get(&item.id), Some(&2));
+    assert_eq!(app.view.checks_ahead(item.id), Some(2));
+}

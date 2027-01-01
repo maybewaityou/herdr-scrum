@@ -1078,6 +1078,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A copy of a board on another machine shows the same as the main machine for three things that
+  only affect what is shown. Its Start Queue shows the choice of the main machine, by the settings
+  there, including a machine that the queue chooses only because an item is too hard for the main
+  machine; until now the copy showed such an item as waiting for room in In Progress. An
+  acceptance that waits in the main machine's Check Queue shows how many runs are ahead on the
+  copy as well, with the same card, details, `item show` and `acceptance_ahead`. And after a
+  Dispatch is over, a link that the main machine recorded names the machine that has worked on
+  the item last, not the main machine. The database moves to schema v72; an older version cannot
+  open the new copies and says so.
 - Saving an item in `item edit` or the board's editor keeps a description or acceptance criteria
   that has a line `# Description` or `# Acceptance` in any capitalisation. Until now that line was
   lost and the text after it moved to the other field. In the template such a line, and a line

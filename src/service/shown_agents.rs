@@ -39,10 +39,13 @@ pub(super) fn show(store: &mut Store, config: &Config, board_id: i64) -> anyhow:
 
     let mut waiting: Vec<CheckRound> = store.current_checks(board_id)?.into_values().collect();
     waiting.retain(|round| round.state == CheckState::Pending && round.is_under_way());
+    let queue = CheckQueue::read(store, config)?;
     if !waiting.is_empty() {
-        CheckQueue::read(store, config)?.note_in(&mut waiting);
+        queue.note_in(&mut waiting);
         store.show_places(&waiting, now)?;
     }
+    let ahead = queue.acceptances_ahead(config);
+    store.show_acceptances(board_id, &ahead, now)?;
     Ok(())
 }
 

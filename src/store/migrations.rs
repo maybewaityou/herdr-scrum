@@ -2,7 +2,7 @@
 
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 71;
+pub const SCHEMA_VERSION: i64 = 72;
 
 pub fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -443,6 +443,12 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
     if version < 71 {
         conn.execute_batch(SCHEMA_V71)?;
         conn.pragma_update(None, "user_version", 71)?;
+    }
+
+    if version < 72 {
+        add_columns(conn, SCHEMA_V72_COLUMNS)?;
+        conn.execute_batch(SCHEMA_V72)?;
+        conn.pragma_update(None, "user_version", 72)?;
     }
 
     Ok(())
@@ -1988,4 +1994,31 @@ CREATE TABLE IF NOT EXISTS machine_alias (
   name TEXT PRIMARY KEY,
   alias TEXT NOT NULL
 ) WITHOUT ROWID;
+";
+
+/// v72 shows on the copies of a board what its Main Machine shows in its Start Queue and in its
+/// Check Queue for an acceptance.
+///
+/// `queued_start.shown_choice`, `shown_now` and `shown_waits_for` are the choice of the queue for
+/// the entry, as the settings and the Machines of the Main Machine saw it when the last copy was
+/// made. The copies do not have those settings, so they go by this instead of their own. An older
+/// Main Machine leaves them empty, and a copy falls back to what it knows.
+///
+/// `shown_acceptance` is how many runs of checks are before an acceptance that waits in the Check
+/// Queue of the Main Machine, and since when the copies say so. It only counts while the
+/// acceptance waits; the Main Machine itself asks its Check Queue.
+///
+/// It is about processes and settings of this computer, so it is not backed up or restored.
+const SCHEMA_V72_COLUMNS: &[(&str, &str, &str)] = &[
+    ("queued_start", "shown_choice", "INTEGER"),
+    ("queued_start", "shown_now", "TEXT"),
+    ("queued_start", "shown_waits_for", "TEXT"),
+];
+
+const SCHEMA_V72: &str = "
+CREATE TABLE IF NOT EXISTS shown_acceptance (
+  item_id INTEGER PRIMARY KEY REFERENCES item(id),
+  ahead INTEGER NOT NULL,
+  at TEXT NOT NULL
+);
 ";

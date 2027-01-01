@@ -18,7 +18,7 @@ use super::machine_choice::{chosen_queue, claim_chosen};
 use super::machines::{AT_WORK_ROWS, assign_in_tx, at_work_by_machine};
 use super::received::is_not_started;
 use super::{Store, UnusedTab, clean_text, now_rfc3339};
-use crate::domain::machine_choice::count_ahead;
+use crate::domain::machine_choice::{Lack, count_ahead};
 use crate::domain::{
     Destination, Difficulty, Item, MachineRules, Message, Presence, QueueChoice, QueuedStart,
     StartState, Status, event_note,
@@ -53,10 +53,12 @@ fn from_json<T: DeserializeOwned>(
     })
 }
 
-/// `max_difficulty_here` is that of the [`MachineRules`].
+/// `max_difficulty_here` is that of the [`MachineRules`]. With `shown`, this is a copy, which
+/// goes by the choice that its Main Machine has written down when it made the copy.
 fn map_queued(
     row: &Row<'_>,
     max_difficulty_here: Option<Difficulty>,
+    shown: bool,
 ) -> rusqlite::Result<(String, QueuedStart)> {
     let agent_args: Option<String> = row.get("agent_args")?;
     let state: String = row.get("state")?;
@@ -65,6 +67,28 @@ fn map_queued(
     let difficulty: Option<Difficulty> = difficulty.and_then(|value| value.parse().ok());
     let difficulty = difficulty.unwrap_or_default();
     let is_too_hard = row.get("is_for_here")? && !difficulty.is_within(max_difficulty_here);
+    let choice = if shown {
+        match row.get::<_, Option<i64>>("shown_choice")? {
+            Some(has) => {
+                let now: Option<String> = row.get("shown_now")?;
+                let waits_for: Option<String> = row.get("shown_waits_for")?;
+                (has != 0).then(|| QueueChoice {
+                    now,
+                    waits_for: waits_for.as_deref().and_then(Lack::parse),
+                    difficulty,
+                })
+            }
+            None => (is_too_hard || row.get("is_chosen")?).then(|| QueueChoice {
+                difficulty,
+                ..QueueChoice::default()
+            }),
+        }
+    } else {
+        (is_too_hard || row.get("is_chosen")?).then(|| QueueChoice {
+            difficulty,
+            ..QueueChoice::default()
+        })
+    };
     let queued = QueuedStart {
         id: row.get("id")?,
         item_id: row.get("item_id")?,
@@ -88,10 +112,7 @@ fn map_queued(
             waits_until_online: true,
             is_away: false,
         }),
-        choice: (is_too_hard || row.get("is_chosen")?).then(|| QueueChoice {
-            difficulty,
-            ..QueueChoice::default()
-        }),
+        choice,
         awaits_work_from: None,
     };
     Ok((row.get("key")?, queued))
@@ -127,8 +148,9 @@ const ENTRIES: &str = "SELECT i.key, i.difficulty, q.*,
 pub(super) fn start_queue(
     conn: &Connection,
     board_id: i64,
+    shown: bool,
 ) -> Result<Vec<(String, QueuedStart)>, StoreError> {
-    start_queue_within(conn, board_id, None)
+    start_queue_within(conn, board_id, None, shown)
 }
 
 /// See [`Store::start_queue_within`].
@@ -136,11 +158,14 @@ pub(super) fn start_queue_within(
     conn: &Connection,
     board_id: i64,
     max_difficulty_here: Option<Difficulty>,
+    shown: bool,
 ) -> Result<Vec<(String, QueuedStart)>, StoreError> {
     let mut stmt = conn.prepare_cached(&format!(
         "{ENTRIES} WHERE i.board_id = ?1 AND q.state = 'queued' ORDER BY q.is_first DESC, q.id"
     ))?;
-    let rows = stmt.query_map([board_id], |row| map_queued(row, max_difficulty_here))?;
+    let rows = stmt.query_map([board_id], |row| {
+        map_queued(row, max_difficulty_here, shown)
+    })?;
     let mut queue = rows.collect::<rusqlite::Result<Vec<_>>>()?;
     find_absent(conn, queue.iter_mut().map(|(_, queued)| queued))?;
     find_awaiting(conn, queue.iter_mut().map(|(_, queued)| queued))?;
@@ -175,8 +200,9 @@ fn find_absent<'a>(
 pub(super) fn queued_start(
     conn: &Connection,
     item: &Item,
+    shown: bool,
 ) -> Result<Option<QueuedStart>, StoreError> {
-    let queue = start_queue(conn, item.board_id)?;
+    let queue = start_queue(conn, item.board_id, shown)?;
     let mut queue = queue.into_iter().map(|(_, queued)| queued);
     Ok(queue.find(|queued| queued.item_id == item.id))
 }
@@ -264,7 +290,7 @@ pub(super) fn end_queued_start(
     item: &Item,
     turn: Option<i64>,
 ) -> Result<(), StoreError> {
-    let queued = queued_start(tx, item)?;
+    let queued = queued_start(tx, item, false)?;
     match (turn, queued) {
         (Some(turn), Some(queued)) if queued.id == turn => {}
         (Some(_), _) => return Err(StoreError::LeftStartQueue(item.key.clone())),
@@ -324,7 +350,7 @@ fn queue_new_in_tx(
     rules: &MachineRules,
     request: NewQueuedStart<'_>,
 ) -> Result<NewStarts, StoreError> {
-    let mut kept = chosen_queue(tx, board_id, rules)?;
+    let mut kept = chosen_queue(tx, board_id, rules, false)?;
     kept.retain(|(key, _)| keys.contains(key));
     let is_new = |key: &&String| !kept.iter().any(|(queued, _)| queued == *key);
     let new: Vec<String> = keys.iter().filter(is_new).cloned().collect();
@@ -384,7 +410,7 @@ fn queue_in_tx(
 
     let here = hub_link(tx)?.map(|link| link.name);
     let mut at_work = at_work_here(tx, board_id)?;
-    for (_, queued) in chosen_queue(tx, board_id, rules)? {
+    for (_, queued) in chosen_queue(tx, board_id, rules, false)? {
         // Those for other Machines need no room here, and leave the queue when they are
         // dispatched.
         let has_room = request.limit.is_none_or(|limit| at_work < limit);
@@ -424,7 +450,7 @@ fn queue_in_tx(
         )?;
     }
 
-    let queue = chosen_queue(tx, board_id, rules)?.into_iter();
+    let queue = chosen_queue(tx, board_id, rules, false)?.into_iter();
     let mut queue: HashMap<i64, QueuedStart> =
         queue.map(|(_, queued)| (queued.item_id, queued)).collect();
     let queued = items.into_iter().filter_map(|item| {
@@ -507,7 +533,7 @@ impl Store {
     /// The items of a board that wait to be started, or whose agent is being started, in
     /// the order in which they were queued, with their keys.
     pub fn start_queue(&self, board_id: i64) -> Result<Vec<(String, QueuedStart)>, StoreError> {
-        start_queue(&self.conn, board_id)
+        start_queue(&self.conn, board_id, self.is_copy)
     }
 
     /// The same, in which the queue also chooses for the items without a Machine that are harder
@@ -517,12 +543,12 @@ impl Store {
         board_id: i64,
         max_difficulty_here: Option<Difficulty>,
     ) -> Result<Vec<(String, QueuedStart)>, StoreError> {
-        start_queue_within(&self.conn, board_id, max_difficulty_here)
+        start_queue_within(&self.conn, board_id, max_difficulty_here, self.is_copy)
     }
 
     /// The place of an item in the Start Queue, also while its agent is being started.
     pub fn queued_start(&self, item: &Item) -> Result<Option<QueuedStart>, StoreError> {
-        queued_start(&self.conn, item)
+        queued_start(&self.conn, item, self.is_copy)
     }
 
     /// The entry `id` as it is now, also once the item has left the queue. The `rules` are for
@@ -533,7 +559,7 @@ impl Store {
         rules: &MachineRules,
     ) -> Result<Option<QueuedStart>, StoreError> {
         let query = format!("{ENTRIES} WHERE q.id = ?1");
-        let map = |row: &Row<'_>| map_queued(row, rules.max_difficulty_here);
+        let map = |row: &Row<'_>| map_queued(row, rules.max_difficulty_here, self.is_copy);
         let found = self.conn.query_row(&query, [id], map).optional()?;
         let Some((_, over)) = found else {
             return Ok(None);
@@ -618,7 +644,7 @@ impl Store {
     /// Whether some process is to start the agent of `item` for this entry of the queue.
     /// It is not any more once a human has taken the item out.
     pub fn is_start_turn(&self, item: &Item, id: i64) -> Result<bool, StoreError> {
-        let queued = queued_start(&self.conn, item)?;
+        let queued = queued_start(&self.conn, item, self.is_copy)?;
         Ok(queued.is_some_and(|queued| queued.id == id && queued.is_starting()))
     }
 
@@ -725,7 +751,7 @@ impl Store {
 }
 
 pub(super) fn guard_not_queued(conn: &Connection, item: &Item) -> Result<(), StoreError> {
-    match queued_start(conn, item)? {
+    match queued_start(conn, item, false)? {
         Some(queued) => Err(StoreError::WaitsToBeStarted {
             key: item.key.clone(),
             standing: queued.standing(),

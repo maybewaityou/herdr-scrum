@@ -460,7 +460,11 @@ machine to do it. Commands that only read, such as `item list`, `item show`, `st
 `report`, get the newest copy and read that. `f` and `item focus` go to
 the agent of an item that this computer received, and [ask the other
 machine](#go-to-an-agent-on-another-machine) for that of any other item. The Herdr ids recorded in
-a copy belong to the main machine, and are never used here.
+a copy belong to the main machine, and are never used here. The Start Queue on a copy shows the
+choice of the main machine, by the settings there, also when it chooses another machine only
+because an item is too hard for it. An acceptance that waits in the Check Queue of the main
+machine shows how many runs are ahead there as well. After a Dispatch is over, a recorded link
+belongs to the machine that has worked on the item last, not to the main machine.
 
 **How the agents are.** An agent that works on the main machine looks the same as there: the card,
 the details and `standup` say `working`, `checking`, `queued`, `idle` or that it waits for you, and

@@ -402,7 +402,12 @@ impl App {
         // A copy of another Machine's board has what that has written down, and here nobody runs its
         // checks.
         if self.store.is_copy() {
-            return false;
+            let Ok(ahead) = self.store.shown_acceptances(self.board.id) else {
+                return false;
+            };
+            let has_moved = self.view.acceptances_ahead != ahead;
+            self.view.acceptances_ahead = ahead;
+            return has_moved;
         }
         let Ok(queue) = CheckQueue::read(&self.store, &self.config) else {
             return false;
