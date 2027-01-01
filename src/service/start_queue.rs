@@ -427,8 +427,13 @@ pub(super) fn open_tab(
     let label = format!("{} · start", item_label(item));
     let target = create_side_tab(store, herdr, board, item, configured, repo, &label)?;
     store.set_queued_start_tab(queued.id, &target.workspace_id, target.tab_id.as_deref())?;
-    let command = format!("item start-queued {} --id {}", item.key, queued.id);
-    tab::run(herdr, board, &target, &command)?;
+    let id = queued.id.to_string();
+    tab::run(
+        herdr,
+        board,
+        &target,
+        &["item", "start-queued", &item.key, "--id", &id],
+    )?;
     Ok(target.tab_id.unwrap_or(target.pane_id))
 }
 
