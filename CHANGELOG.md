@@ -110,6 +110,21 @@ intends to follow [Semantic Versioning](https://semver.org/).
   Completion Reports that have arrived are still taken in, and the computer stays online; the next
   sync goes on once the file is corrected. The existing config error notices of the board,
   `hub status` and `watch status` say that dispatch is paused.
+- Turning the wheel between two clicks makes the second one a new click even where the wheel
+  scrolled nothing, such as at the end of a list or over an empty column, so it no longer acts
+  as a double click that expands a column or moves an item.
+- A second tap right after a button that acts at once, the push label of the header or the
+  chosen button of the push question, does nothing more instead of scrolling the reason,
+  closing the next question or selecting what is behind it.
+- The form for a machine's alias and colour keeps showing why a value was not saved in a low
+  window instead of dropping the reason when there are only a few rows.
+- `item edit` now refuses a field together with its `--clear-*` flag, such as `--points 5
+  --clear-points`, instead of clearing the field and silently ignoring the value; the other fields
+  already did.
+- `sync --watch --interval` now refuses an interval shorter than 1s instead of silently using 1s,
+  and its help and error examples no longer suggest 500ms.
+- `sprint review --print --json` always has `tag`, `null` when the sprint has no tag, instead of
+  leaving the field out.
 - `report flow` and the Flow window now keep a row for each machine even when one machine's alias
   is the name of another machine, instead of joining the two into one row.
 - The Flow window wraps lines that are wider than its frame, so in a narrow window the longest
@@ -166,6 +181,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
   work on the branch again and create the worktree again if it is gone; once the branch has no
   commits or its commits are merged, they follow the new mode. Your own checkouts are left as
   they are.
+- When `workspace_mode` was changed from `worktree` to `shared` or `per-item` after the item's
+  worktree was gone, `item check`, accepting and Automatic Review ran the Definition of Done
+  checks in the main checkout even though the item's branch still had commits that the Base
+  Branch lacks. They now check the branch again and create the worktree again if it is gone;
+  once the branch has no commits or its commits are merged, the new mode counts.
+- When Herdr had been told to create worktrees in another directory, a Reviewer or the new agent
+  of a Rework that reopened a removed worktree created it where Herdr creates worktrees now
+  instead of where the board recorded it. They now create it again at the recorded path, as the
+  refusal command of `item check` and accepting does, and open that checkout in Herdr.
 - The Start Queue of a joined machine now shows an item whose machine was sent away as waiting
   until that machine is back, and an item handed over from it as waiting for the last work from it,
   as the main machine does. Copies of a board left out which machines were away and which
@@ -204,6 +228,16 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - `plan --dry-run` now checks `--name` as applying does: a blank name or one already used
   by another sprint is refused instead of printing a preview. A dry run shows the trimmed
   name that applying would write.
+- `plan --dry-run` now refuses reuse keys that applying the plan would refuse: an unknown
+  key, or one of a Done or Cancelled item, no longer prints a preview that applying would
+  reject.
+- `retro add-action --accept` now takes acceptance criteria that start with `-` (a Markdown
+  list), as `item new --accept` and `item edit --accept` do, instead of refusing the value
+  as an unknown option.
+- CLI help and the documentation now match the commands: native agent arguments are the
+  value of `--agent-arg` and may start with `-`, `item list --text` also matches labels,
+  `item list --ready` counts archived blockers as no longer open and excludes only
+  assignment to another machine, and adding an existing dependency does nothing.
 - `sprint edit` on a cancelled sprint now says that it is cancelled and cannot be edited,
   instead of calling it closed.
 - `standup --since` now refuses negative durations such as `-5h` and timestamps in the
@@ -390,10 +424,21 @@ intends to follow [Semantic Versioning](https://semver.org/).
   DoD checks when a `[boards.<slug>.review]` section turns Automatic Review on for them.
 - `doctor` shows the Facilitator settings of a board that enables it through
   `[boards.<slug>.facilitator]`, instead of the global defaults around it.
+- `doctor` no longer warns that the hub knows no machine with a name in `[machines]` when the
+  hub did not answer this time: the list from an earlier answer says nothing about now.
+- A value under `[keys]` that is not a string, such as `help = 1`, now only means that this entry
+  has no effect and gets a warning, as the other entries under `[keys]` do; the rest of the file
+  counts, and other type mistakes still make the whole file invalid.
+- `doctor` now shows how `[boards.<slug>.facilitator]` overrides change the Facilitator settings,
+  naming each board whose settings differ from the global ones and where; without overrides the
+  summary is as short as before.
 - `hub status` and `hub connect` now warn when `config.toml` cannot be read and use the
   built-in defaults, as the other commands do.
 - `hub machine` no longer reports that the machine is unknown after clearing the last alias
   or colour of a machine that was written with dotted keys or an inline table.
+- `hub machine NAME` on a computer that shows another machine's board now reads the alias, the
+  colour and the main machine from the copy even when `config.toml` here has a mistake, as it
+  already did when changing them.
 - The sprint planner detects skills that a Claude plugin declares in `.claude-plugin/plugin.json`
   as one path string, or as a directory that contains the skills.
 

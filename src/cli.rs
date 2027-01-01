@@ -334,9 +334,9 @@ pub struct ItemListArgs {
     #[arg(long, value_enum, default_value_t = SprintFilterArg::All)]
     pub sprint: SprintFilterArg,
 
-    /// Only Ready items that are free to be worked on here: their blockers are all Done or
-    /// Cancelled, and they are neither in the start queue nor assigned to a machine.
-    /// With --machine, those of that machine
+    /// Only Ready items that are free to be worked on here: their blockers are all Done,
+    /// Cancelled or archived, and they are neither in the start queue nor assigned to
+    /// another machine. With --machine, those of that machine
     #[arg(long)]
     pub ready: bool,
 
@@ -364,7 +364,7 @@ pub struct ItemListArgs {
     #[arg(long, value_name = "NAME", value_parser = machine_name)]
     pub machine: Option<String>,
 
-    /// Match key, title, description, acceptance or external ref
+    /// Match key, title, description, acceptance, external ref or labels
     #[arg(long)]
     pub text: Option<String>,
 
@@ -455,7 +455,7 @@ pub struct ItemStartArgs {
     #[arg(long)]
     pub agent: Option<String>,
 
-    /// Native argument passed to the agent binary (repeatable, after `--`).
+    /// Native argument passed to the agent binary (repeatable; may start with `-`).
     /// Replaces all that `agent_args` and `extra_agent_args` in the config have for its kind.
     #[arg(long = "agent-arg", value_name = "ARG", allow_hyphen_values = true)]
     pub agent_args: Vec<String>,
@@ -556,7 +556,7 @@ pub struct ReviewStartArgs {
     #[arg(long)]
     pub agent: Option<String>,
 
-    /// Native argument passed to the agent binary (repeatable, after `--`).
+    /// Native argument passed to the agent binary (repeatable; may start with `-`).
     #[arg(long = "agent-arg", value_name = "ARG", allow_hyphen_values = true)]
     pub agent_args: Vec<String>,
 
@@ -686,7 +686,7 @@ pub struct FinalizeStartArgs {
     #[arg(long)]
     pub agent: Option<String>,
 
-    /// Native argument passed to the agent binary (repeatable, after `--`)
+    /// Native argument passed to the agent binary (repeatable; may start with `-`)
     #[arg(long = "agent-arg", value_name = "ARG", allow_hyphen_values = true)]
     pub agent_args: Vec<String>,
 
@@ -810,7 +810,7 @@ pub struct ItemReworkArgs {
     #[arg(long)]
     pub agent: Option<String>,
 
-    /// Native argument for a new agent (repeatable, after `--`).
+    /// Native argument for a new agent (repeatable; may start with `-`).
     /// Replaces all that `agent_args` and `extra_agent_args` in the config have for its kind.
     #[arg(long = "agent-arg", value_name = "ARG", allow_hyphen_values = true)]
     pub agent_args: Vec<String>,
@@ -937,7 +937,7 @@ pub struct ItemEditArgs {
     #[arg(long, value_enum)]
     pub kind: Option<KindArg>,
 
-    #[arg(long)]
+    #[arg(long, conflicts_with = "clear_points")]
     pub points: Option<u32>,
 
     #[arg(long)]
@@ -954,26 +954,36 @@ pub struct ItemEditArgs {
     #[arg(long, value_parser = clap::value_parser!(u8).range(1..=5))]
     pub priority: Option<u8>,
 
-    #[arg(long, alias = "description", allow_hyphen_values = true)]
+    #[arg(
+        long,
+        alias = "description",
+        allow_hyphen_values = true,
+        conflicts_with = "clear_desc"
+    )]
     pub desc: Option<String>,
 
     #[arg(long)]
     pub clear_desc: bool,
 
-    #[arg(long, alias = "acceptance", allow_hyphen_values = true)]
+    #[arg(
+        long,
+        alias = "acceptance",
+        allow_hyphen_values = true,
+        conflicts_with = "clear_accept"
+    )]
     pub accept: Option<String>,
 
     #[arg(long)]
     pub clear_accept: bool,
 
-    #[arg(long = "label")]
+    #[arg(long = "label", conflicts_with = "clear_labels")]
     pub labels: Vec<String>,
 
     #[arg(long)]
     pub clear_labels: bool,
 
     /// External reference, for example github:owner/repo#123
-    #[arg(long = "external-ref")]
+    #[arg(long = "external-ref", conflicts_with = "clear_external_ref")]
     pub external_ref: Option<String>,
 
     /// Clear the external reference
@@ -1340,7 +1350,7 @@ pub struct RetroAddActionArgs {
     pub points: Option<u32>,
 
     /// How to tell the improvement worked
-    #[arg(long, alias = "acceptance")]
+    #[arg(long, alias = "acceptance", allow_hyphen_values = true)]
     pub accept: Option<String>,
 
     #[arg(long)]
@@ -1721,7 +1731,7 @@ pub struct SyncArgs {
     #[arg(long)]
     pub watch: bool,
 
-    /// Watch interval: 500ms, 10s, 1m (default 10s, minimum 1s, maximum 1h)
+    /// Watch interval: 1s, 10s, 1m (default 10s, minimum 1s, maximum 1h)
     #[arg(long, value_name = "DURATION")]
     pub interval: Option<String>,
 

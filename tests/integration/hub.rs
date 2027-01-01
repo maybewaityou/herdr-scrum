@@ -490,6 +490,25 @@ fn doctor_finds_what_is_wrong_with_the_connection() {
     assert!(shown.contains("ERROR the hub cannot be reached"), "{shown}");
 }
 
+/// A list of machines that the hub gave earlier says nothing about now when it does not answer.
+#[test]
+fn doctor_does_not_call_a_machine_unknown_when_the_hub_did_not_answer() {
+    let hub = TestHub::start();
+    let mac = Home::new();
+    connect(&mac, &hub, "mac");
+    mac.ok(&["watch", "install"]);
+    mac.configure("[machines.ghost]\npriority = 1\n");
+    let warning = "[machines.ghost]: WARNING the hub knows no machine with this name";
+    let shown = mac.ok(&["doctor"]);
+    assert!(shown.contains("hub: OK"), "{shown}");
+    assert!(shown.contains(warning), "{shown}");
+
+    drop(hub);
+    let shown = mac.ok(&["doctor"]);
+    assert!(shown.contains("hub: ERROR"), "{shown}");
+    assert!(!shown.contains(warning), "{shown}");
+}
+
 #[test]
 fn without_a_connection_everything_is_as_before() {
     let hub = TestHub::start();

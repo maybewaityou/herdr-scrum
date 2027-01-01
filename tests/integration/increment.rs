@@ -247,6 +247,33 @@ fn closing_a_sprint_can_tag_the_increment() {
 }
 
 #[test]
+fn sprint_review_without_a_tag_reports_tag_as_null() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["sprint", "start", "--name", "s1", "--json"],
+    );
+
+    let review = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["sprint", "review", "--print", "--json"],
+    );
+    assert!(
+        review.as_object().expect("object").contains_key("tag"),
+        "tag is always present: {review}"
+    );
+    assert!(review["tag"].is_null(), "{review}");
+}
+
+#[test]
 fn the_increment_tag_lands_on_the_boards_base_branch() {
     let temp = tempfile::tempdir().expect("tempdir");
     let state = temp.path().join("state");
@@ -774,4 +801,38 @@ fn a_drafted_retro_is_written_only_after_the_human_edited_it() {
     assert_eq!(fs::read_to_string(&document).unwrap(), text);
     let actions = json(&["retro", "actions", "--json"]);
     assert_eq!(actions.as_array().unwrap().len(), 1, "{actions}");
+}
+
+/// Acceptance criteria are usually written as a Markdown list, so they start with a dash.
+#[test]
+fn a_retrospective_action_takes_criteria_that_start_with_a_dash() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["sprint", "start", "--name", "s1", "--json"],
+    );
+    let action = scrum_json(
+        &state,
+        &config,
+        &project,
+        &[
+            "retro",
+            "add-action",
+            "Write smaller PRs",
+            "--accept",
+            "- a pull request stays under 300 lines",
+            "--json",
+        ],
+    );
+    assert_eq!(action["kind"], "improvement");
+    assert_eq!(
+        action["acceptance"],
+        "- a pull request stays under 300 lines"
+    );
 }

@@ -38,6 +38,7 @@ use super::release::LeftOpen;
 use super::rework::{failed_checks, finalize_failure, rejection, rework_item};
 use super::sessions::{OtherSessions, has_ended};
 use super::start::{ReviewOptions, StartOptions, create_side_tab, item_label, request_review};
+use super::worktree::mode_of_the_work_in;
 use crate::config::{Config, ReviewSettings};
 use crate::domain::{
     AutoReview, AutoReviewStep, Board, CheckState, Enforce, EventKind, FinalizeState, Item,
@@ -510,8 +511,13 @@ fn checkout_dir(
     config: &Config,
     item: &Item,
 ) -> anyhow::Result<PathBuf> {
-    check_dir(store, board, item, config.workspace_mode_of(board, item))?
-        .ok_or_else(|| anyhow!("the board has no repository checkout"))
+    check_dir(
+        store,
+        board,
+        item,
+        mode_of_the_work_in(store, board, config, item),
+    )?
+    .ok_or_else(|| anyhow!("the board has no repository checkout"))
 }
 
 /// Where the checks and agents of Automatic Review run, creating the worktree again if its
@@ -522,8 +528,13 @@ fn checkout_dir_ready(
     config: &Config,
     item: &Item,
 ) -> anyhow::Result<(PathBuf, Option<Message>)> {
-    check_dir_ready(store, board, item, config.workspace_mode_of(board, item))?
-        .ok_or_else(|| anyhow!("the board has no repository checkout"))
+    check_dir_ready(
+        store,
+        board,
+        item,
+        mode_of_the_work_in(store, board, config, item),
+    )?
+    .ok_or_else(|| anyhow!("the board has no repository checkout"))
 }
 
 fn waits_for_checks(store: &Store, item_id: i64) -> anyhow::Result<bool> {
@@ -1240,7 +1251,7 @@ impl<'a> Conductor<'a> {
             warnings.push(warning);
         }
         let label = format!("{} · {what}", item_label(item));
-        let mode = self.config.workspace_mode_for(&self.board.slug);
+        let mode = mode_of_the_work_in(self.store, self.board, self.config, item);
         let target = create_side_tab(self.store, herdr, self.board, item, mode, &dir, &label)?;
         if let Some(old) = &review.tab_id
             && self.store.auto_review_tab_is_here(review.id)?
