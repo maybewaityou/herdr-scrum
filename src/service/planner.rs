@@ -1071,11 +1071,19 @@ fn run_codex(
         message,
         planner.timeout(),
         Some(&out_file),
-    )?;
-
-    let id = find_codex_session_id(cwd, started).unwrap_or_else(|| "last".to_string());
-    let _ = std::fs::write(&id_file, id);
-    Ok(reply)
+    );
+    // Remember the thread also when this turn failed, so that the next one can go on with the
+    // conversation instead of starting a new one.
+    match (find_codex_session_id(cwd, started), reply.is_ok()) {
+        (Some(id), _) => {
+            let _ = std::fs::write(&id_file, id);
+        }
+        (None, true) => {
+            let _ = std::fs::write(&id_file, "last");
+        }
+        (None, false) => {}
+    }
+    reply
 }
 
 fn codex_exec_args(base: &[String], out: &Path) -> Vec<String> {
