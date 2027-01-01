@@ -8,6 +8,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `herdr-scrum config list` shows every setting: what it can be, its default, what it is now, and
+  whether that is the default, from `config.toml` or from `[boards.<slug>]` (with `--board`). A name
+  such as `machines` or `review.auto` lists only that section or setting, and for machines, agents
+  and boards it also lists what you have set for each. If something else counts than what is
+  written, such as a number that is too large, it shows both. The descriptions are in the language of
+  the board; `--json` has the same fields in every language. If the file cannot be read, it says why
+  and in which line, still lists the settings with their defaults, and fails.
+- `herdr-scrum config template` prints what a new `config.toml` starts with, such as the list of the
+  colours for machines. Until now only those who had no file yet saw it.
 - A merge commit that also changes files without a conflict is no longer merged unnoticed. Since only
   accepted commits are merged, such a commit could still bring in something else. `item finalize
   finish` now makes every merge commit that is newer than the acceptance again in memory and compares
@@ -34,6 +43,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The [table of all
+  settings](https://github.com/maybewaityou/herdr-scrum/blob/main/docs/configuration.md#all-settings)
+  in the documentation has a row for each setting, with what it can be and its default. `config list`
+  prints the same descriptions.
 - A window that is too narrow for all columns shows only those that have room, instead of cutting
   the keys of the cards to `S-…` and the numbers out of the column titles. The selected column is
   always among them, and they move only as far as it takes to show it, with `h` and `l`, `y`, the

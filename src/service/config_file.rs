@@ -9,7 +9,7 @@ use anyhow::Context;
 use super::unsaved::{editor_command, run_editor};
 
 /// What a new file starts with. Prose has a blank after the `#`, and a setting has none.
-const TEMPLATE: &str = include_str!("config_template.toml");
+pub const TEMPLATE: &str = include_str!("config_template.toml");
 
 /// Let the human edit the config file. If there is none yet, they get a template, which
 /// does not stay if they leave it as it is. Returns whether the file has changed.

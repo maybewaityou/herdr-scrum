@@ -25,7 +25,8 @@ serde_json = "1.0.157"
 signal-hook = "0.3.18"
 tempfile = "3.27.0"
 thiserror = "2.0.21"
-toml = "1.2.3"
+# So that `config list` shows a table of the config file as it is in there.
+toml = { version = "1.2.3", features = ["preserve_order"] }
 ureq = { version = "3.6.1", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "socks-proxy"] }
 unicode-width = "0.2.3"
 

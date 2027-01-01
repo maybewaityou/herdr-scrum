@@ -8,6 +8,7 @@ pub mod badges;
 mod base_branches;
 pub mod board;
 pub mod boards;
+pub mod config;
 pub mod context;
 pub mod doctor;
 pub mod export;

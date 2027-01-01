@@ -4,6 +4,7 @@
 # else has its default. A wrong name or value makes the whole file invalid: the board then
 # says in which line it is, and keeps the settings it had.
 #
+# What each one can be, and what it is now: herdr-scrum config list
 # All settings: https://github.com/maybewaityou/herdr-scrum/blob/main/docs/configuration.md
 # 全部设置: https://github.com/maybewaityou/herdr-scrum/blob/main/docs/configuration.zh-CN.md
 #

@@ -89,7 +89,7 @@ Each fact has one home among the pages for users. Change it there, and link to i
 | What happens from an agent's report to Done: diff, checks, review, Rework, merge, push, follow-ups | `docs/review-and-merge.md` |
 | Connecting computers through the Hub, supported systems, what is known about other machines | `docs/machines.md` |
 | Reminders, desktop notifications, the background timer | `docs/facilitator-and-notifications.md` |
-| A setting | the page of its feature, and the table in `docs/configuration.md`; `[ui]` and `[keys]` are explained there |
+| A setting | the page of its feature, and its row in the table of `docs/configuration.md`, which `config list` prints: plain text, one sentence. How to find the value of a new one goes into `FIND` of `src/service/settings.rs`. `[ui]` and `[keys]` are explained in `docs/configuration.md` |
 | Updating, versions, going back, uninstalling | `docs/updating.md` |
 | Building, layout, publishing | `docs/development.md` |
 | Installing, the first steps, the most used keys and commands, a new page | `README.md` |

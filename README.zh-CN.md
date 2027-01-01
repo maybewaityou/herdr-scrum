@@ -73,7 +73,7 @@ herdr-scrum doctor                  # 检查各项设置是否正常
 | [审核与合并](docs/review-and-merge.zh-CN.md) | 查看改动、[完成定义](docs/review-and-merge.zh-CN.md#完成定义definition-of-done)、审核、返工、合并、[不用你操作的流程](docs/review-and-merge.zh-CN.md#自动审核automatic-review)、[推送](docs/review-and-merge.zh-CN.md#推送已合并的工作) |
 | [多台机器](docs/machines.zh-CN.md) | [支持的系统](docs/machines.zh-CN.md#支持的系统)、把几台电脑连在一起、哪些在线、[共享看板](docs/machines.zh-CN.md#共享看板)、[在另一台机器上打开看板](docs/machines.zh-CN.md#在另一台机器上打开看板)、[每台机器上的最新提交](docs/machines.zh-CN.md#每台机器上的基础分支)、[出问题时怎么办](docs/machines.zh-CN.md#出问题时) |
 | [Facilitator 与通知](docs/facilitator-and-notifications.zh-CN.md) | 提醒、[会通知你什么](docs/facilitator-and-notifications.zh-CN.md#通知)、[后台定时任务](docs/facilitator-and-notifications.zh-CN.md#后台定时任务) |
-| [配置](docs/configuration.zh-CN.md) | [全部设置](docs/configuration.zh-CN.md#全部设置)、单个看板的设置、配色、语言、按键 |
+| [配置](docs/configuration.zh-CN.md) | [全部设置](docs/configuration.zh-CN.md#全部设置)、[现在的值](docs/configuration.zh-CN.md#查看设置)、单个看板的设置、配色、语言、按键 |
 | [更新与退回](docs/updating.zh-CN.md) | 更新、版本、[退回旧版本](docs/updating.zh-CN.md#退回旧版本)、卸载 |
 | [开发](docs/development.zh-CN.md) | 构建、目录结构、检查、发布 |
 

@@ -80,7 +80,7 @@ herdr-scrum doctor                  # is everything set up?
 | [Review and merge](docs/review-and-merge.md) | seeing the changes, [Definition of Done](docs/review-and-merge.md#definition-of-done), review, Rework, merge, [doing it without you](docs/review-and-merge.md#automatic-review), [pushing](docs/review-and-merge.md#push-what-is-merged) |
 | [Several machines](docs/machines.md) | [supported systems](docs/machines.md#supported-systems), connecting your computers, which are online, [sharing a board](docs/machines.md#share-a-board), [opening it on another machine](docs/machines.md#open-a-board-on-another-machine), [the latest commits on each](docs/machines.md#the-base-branch-on-every-machine), [what to do when it fails](docs/machines.md#when-something-is-wrong) |
 | [Facilitator and notifications](docs/facilitator-and-notifications.md) | reminders, [what you are told](docs/facilitator-and-notifications.md#notifications), [background timer](docs/facilitator-and-notifications.md#background-timer) |
-| [Configuration](docs/configuration.md) | [every setting](docs/configuration.md#all-settings), settings for one board, theme, language, keys |
+| [Configuration](docs/configuration.md) | [every setting](docs/configuration.md#all-settings), [what is set](docs/configuration.md#see-what-is-set), settings for one board, theme, language, keys |
 | [Updating and going back](docs/updating.md) | update, version, [an older version](docs/updating.md#go-back-to-an-older-version), uninstall |
 | [Development](docs/development.md) | building, layout, checks, publishing |
 

@@ -63,12 +63,39 @@ pub enum Command {
     Backup(BackupArgs),
     /// Restore a backup into a fresh board
     Restore(RestoreArgs),
+    /// Show every setting with its value, or a template to copy settings from
+    Config(ConfigArgs),
     /// Print Herdr and plugin diagnostics
     Doctor,
     /// Startup hook used by the Herdr plugin manifest
     Startup,
     /// Event hook used by the Herdr plugin manifest when an agent's status changes
     AgentEvent,
+}
+
+#[derive(Debug, Args)]
+pub struct ConfigArgs {
+    #[command(subcommand)]
+    pub command: ConfigCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ConfigCommand {
+    /// List the settings: what each can be, its default, its value now and where that is set
+    ///
+    /// Without --board, the values are those for all boards.
+    List(ConfigListArgs),
+    /// Print what a new config.toml starts with, to copy from it
+    Template,
+}
+
+#[derive(Debug, Args)]
+pub struct ConfigListArgs {
+    /// Only this section or setting, such as `machines` or `review.auto`
+    pub name: Option<String>,
+
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Debug, Args)]

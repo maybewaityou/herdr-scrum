@@ -56,6 +56,13 @@ pub(super) fn hanging_lines<'a>(
     rows
 }
 
+/// [`hanging`] for a command, which prints text without styles.
+pub fn hanging_text(first: &str, further: &str, text: &str, width: usize) -> Vec<String> {
+    let [first, further] = [first, further].map(|before| Span::raw(before.to_string()));
+    let rows = hanging(first, further, text, Style::default(), width);
+    rows.iter().map(Line::to_string).collect()
+}
+
 /// Blanks that are as wide as `first`, for the lines after it.
 pub(super) fn blanks(first: &Span<'_>) -> Span<'static> {
     Span::raw(" ".repeat(first.width()))

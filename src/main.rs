@@ -42,7 +42,7 @@ fn main() -> anyhow::Result<()> {
 
 fn run(cli: cli::Cli) -> anyhow::Result<()> {
     // Load the plugin config once per operation and hand it down. Restore and hub
-    // need none. Doctor and watch load it themselves, to report parse errors
+    // need none. Doctor, watch and config load it themselves, to report parse errors
     // instead of going on with the defaults.
     let needs_config = !matches!(
         cli.command,
@@ -50,6 +50,7 @@ fn run(cli: cli::Cli) -> anyhow::Result<()> {
             | cli::Command::Doctor
             | cli::Command::Watch(_)
             | cli::Command::Hub(_)
+            | cli::Command::Config(_)
     );
     let config = if needs_config {
         config::Config::load()
@@ -81,6 +82,7 @@ fn run(cli: cli::Cli) -> anyhow::Result<()> {
         cli::Command::Import(args) => commands::import::run(args, ctx),
         cli::Command::Backup(args) => commands::backup::run(args, ctx),
         cli::Command::Restore(args) => commands::restore::run(args),
+        cli::Command::Config(args) => commands::config::run(args, ctx.board),
         cli::Command::Doctor => commands::doctor::run(),
         cli::Command::Startup => commands::startup::run(&config),
         cli::Command::AgentEvent => commands::agent_event::run(&config),
