@@ -1057,6 +1057,22 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- If an item was dispatched again to a computer on which `herdr-scrum watch install` had been run
+  in two Herdr sessions, an earlier agent in the first session was not closed, and worked on in the
+  same worktree next to the new one. It is closed in every session in which an agent of the item
+  was started. If such a session does not answer, nothing starts, and the main machine says why.
+- On a computer that has joined a board, `item check`, `item block`, `item unblock`, `item steps`
+  and `item move KEY review` changed an item that was dispatched to it also if they did not come
+  from its agent, although everybody else sees the board of the main machine there. They are
+  refused now unless they come from the pane of the agent or its worktree.
+- When an item was dispatched again to the same computer, `f` and `item focus` could go to the agent
+  of the time before, which was about to be closed, also from the main machine. They say that the
+  agent has not started yet, until the new one is there.
+- If Herdr listed one agent in the pane of a finalizer and another one with its name, it could take
+  until the next sync before the board noticed that the finalizer had stopped.
+- `boards leave` and `hub disconnect` could miss an item that arrived and was finished while they
+  were cleaning up, and leave its agent, its worktree and its branch behind. They keep messages from
+  being handled until they are through, and first wait up to ten seconds for those that are.
 - If `item finalize finish` was interrupted after it had merged an item and removed its worktree,
   accepting the item again moved it to Done, but its branch stayed and the merge was missing in the
   history of the item. Now the branch is deleted and the merge recorded, and the finalizer is told

@@ -782,8 +782,9 @@ name](#items-without-a-machine) with that.
   ```
 
 - The agent uses the same commands as always. `item show`, `item check`, `item block`, `item
-  unblock` and `item move KEY review` work on the item as that computer has it, as long as they
-  come from the pane of the agent or its worktree. Everybody else there sees the copy.
+  unblock`, `item steps` and `item move KEY review` work on the item as that computer has it, as
+  long as they come from the pane of the agent or its worktree. Everybody else there sees the copy,
+  and can only change the item on the main machine.
 
 ### Earlier work on another machine
 
@@ -826,7 +827,8 @@ once](facilitator-and-notifications.md#notifications) why, if
   starts hours later;
 - `mini` cannot start the agent: the Herdr session is not open, the setup has failed, with the end
   of its output, or the start was interrupted, for example because the computer was switched off.
-  An agent that was only half started is closed there;
+  An agent that was only half started is closed there. Nothing starts either while an earlier agent
+  of the item is in another Herdr session there that does not answer: close its pane yourself then;
 - the herdr-scrum at `mini` is too old for what it was sent. Update it there;
 - the hub refuses it, or the commits cannot be sent;
 - the hub has lost the commits before `mini` got them, which it only keeps for a limited time.
@@ -836,7 +838,7 @@ seen to the cause, or start it on another machine with `--on`. Only if the clone
 out to lack commits that the work builds on, they are sent once more without you.
 
 If you start an item there again, the new start counts. An earlier agent of the item is closed
-there. The next one goes on with [what the main machine has of the
+there, also in another Herdr session. The next one goes on with [what the main machine has of the
 item](#earlier-work-on-another-machine), or, if that has nothing, with what is in the worktree there.
 
 ### Unfinished work is saved here
@@ -1094,7 +1096,9 @@ stopped, or another `hub clean-up` is still cleaning up after one of these items
 refused, and say which item it is and why. The connection, the board and all items stay as they
 are then, but the agents that could be stopped have ended. Run the command again once Herdr
 answers or the cleanup has finished. If Herdr answers but cannot close the pane of the agent,
-close it yourself first. For `boards leave`, only the items of that board count.
+close it yourself first. For `boards leave`, only the items of that board count. Both commands
+first wait up to ten seconds for messages that are just arriving, and say so if that takes longer:
+run them again then.
 
 If the main machine or the hub is gone for good, nobody can take the items back. Then run
 `herdr-scrum hub disconnect --force` on the other machine: it stops the agents of these items and
