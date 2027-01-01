@@ -1124,7 +1124,7 @@ in one SQLite transaction.
 | `report velocity [--last N] [--format md\|json] [--out FILE]` | Recent closed sprints: committed, done, completion |
 | `report cycle [--format md\|json] [--out FILE]` | Lead/cycle time for Done items |
 | `report flow [--sprint NAME] [--json] [--out FILE]` | Stage times of Done items by machine, rework counts and merge capacity |
-| `report aging [--hours N] [--stale] [--format md\|json] [--out FILE]` | In-flight items by time in their status |
+| `report aging [--hours N] [--stale] [--format md\|json] [--out FILE]` | In-flight items by time in their status; `--hours` is a whole number of at least 1 |
 | `report impediments [--sprint NAME] [--format md\|json] [--out FILE]` | Blocked periods with reason, raiser, duration, resolution |
 | `retro write [--sprint NAME] [--draft\|--from FILE] [--out FILE] [--force] [--edit] [--json]` | Write a sprint's Retrospective; `--draft` lets the planner draft the notes |
 | `retro add-action [--sprint NAME] TEXT [--priority N] [--points N] [--accept TEXT] [--json]` | Record a retrospective action as an `improvement` backlog item |

@@ -116,7 +116,8 @@ the merge capacity; `↑`/`↓` scroll when there is more than fits, and Esc or 
 ## Aging and Impediments
 
 - **WIP aging**: `report aging [--hours 48] [--stale]` lists In Progress, Blocked and
-  Review items by how long they have sat in their status. One whose agent [waits for you in
+  Review items by how long they have sat in their status. `--hours` must be a whole number
+  of at least 1; other values are refused. One whose agent [waits for you in
   Review](working-with-agents.md#when-an-agent-waits-for-you-in-review) is Blocked here, since
   the agent began to wait. That is a blocked period in the next report as well.
 - **Impediments**: `report impediments [--sprint NAME]` pairs every block with its

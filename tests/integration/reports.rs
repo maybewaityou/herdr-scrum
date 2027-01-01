@@ -380,6 +380,41 @@ fn aging_and_impediment_reports_read_the_event_log() {
     assert!(burndown.contains("Burnup"), "{burndown}");
 }
 
+#[test]
+fn report_aging_accepts_only_hours_of_at_least_one() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+
+    for hours in ["0", "-5"] {
+        let output = scrum(
+            &state,
+            &config,
+            &project,
+            &["report", "aging", "--hours", hours],
+        );
+        assert!(
+            !output.status.success(),
+            "--hours {hours} should be refused: {output:?}"
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("--hours"), "{hours}: {stderr}");
+        assert!(stderr.contains("at least 1"), "{hours}: {stderr}");
+        assert!(stderr.contains(hours), "{hours}: {stderr}");
+        assert!(!stderr.contains("panicked"), "{hours}: {stderr}");
+    }
+
+    let aging = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["report", "aging", "--hours", "1", "--format", "json"],
+    );
+    assert_eq!(aging["threshold_hours"], 1);
+}
+
 fn flow_item_id(db: &Connection, key: &str) -> i64 {
     db.query_row("SELECT id FROM item WHERE key = ?1", [key], |row| {
         row.get(0)

@@ -73,6 +73,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `report aging --hours` now accepts only a whole number of at least 1 and refuses other
+  values with a message; `0` and negative numbers no longer show a threshold that differs
+  from the one the report uses.
 - `boards goal set` with a blank text now says the Product Goal must not be empty, instead
   of speaking of an item title.
 - `export --format md` now includes cancelled items in a `## Cancelled` section at the end,

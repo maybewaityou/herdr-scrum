@@ -1189,7 +1189,7 @@ pub struct ReportFlowArgs {
 #[derive(Debug, Args)]
 pub struct ReportAgingArgs {
     /// Flag items older than this many hours in their status (default 48)
-    #[arg(long, default_value_t = 48)]
+    #[arg(long, default_value_t = 48, allow_hyphen_values = true)]
     pub hours: i64,
 
     /// Only list flagged items
