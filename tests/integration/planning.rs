@@ -453,13 +453,190 @@ fn m7_plan_rejects_unknown_reuse_keys() {
     );
     assert!(!output.status.success(), "unknown key must fail");
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("not found"), "stderr: {stderr}");
+    assert!(
+        stderr.contains("S-99") && stderr.contains("not an item on the board"),
+        "stderr: {stderr}"
+    );
 
     let current = scrum_json(&state, &config, &project, &["sprint", "current", "--json"]);
     assert!(
         current["items"].as_array().expect("items").is_empty(),
         "failed plan must not add items"
     );
+}
+
+/// A dry run refuses a reused item that applying would refuse, in text and with `--json`, so a
+/// plan that looks possible is not rejected only later.
+#[test]
+fn plan_dry_run_refuses_missing_done_and_cancelled_reuse() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("dry-reuse-project");
+    fs::create_dir_all(&project).expect("project dir");
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "done work", "--json"],
+    );
+    for status in ["ready", "in-progress", "review", "done"] {
+        scrum_json(
+            &state,
+            &config,
+            &project,
+            &["item", "move", "S-1", status, "--json"],
+        );
+    }
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "cancelled work", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-2", "cancelled", "--json"],
+    );
+
+    for key in ["S-99", "S-1", "S-2"] {
+        fs::write(
+            project.join("reuse.json"),
+            format!(r#"{{"items":[{{"title":"reuse","existing_key":"{key}"}}]}}"#),
+        )
+        .expect("plan");
+        for extra in [&[][..], &["--json"][..]] {
+            let mut args = vec!["plan", "--from", "reuse.json", "--dry-run"];
+            args.extend_from_slice(extra);
+            let output = scrum(&state, &config, &project, &args);
+            assert!(
+                !output.status.success(),
+                "{key} {extra:?} was accepted: {output:?}"
+            );
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(stderr.contains(key), "{key} {extra:?}: {stderr}");
+            assert!(
+                stderr.contains("not an item on the board")
+                    || stderr.contains("cannot join a sprint"),
+                "{key} {extra:?}: {stderr}"
+            );
+        }
+    }
+    let current = scrum_json(&state, &config, &project, &["sprint", "current", "--json"]);
+    assert!(current["sprint"].is_null(), "{current}");
+}
+
+/// A preview shows the points that the sprint will have after applying the plan: a reused item
+/// keeps the points it has on the board, and a different number in the plan does not take
+/// effect. The text, `--json` and applying agree.
+#[test]
+fn plan_preview_uses_the_board_points_of_reused_items() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("reuse-points-project");
+    fs::create_dir_all(&project).expect("project dir");
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "reused work", "--points", "5", "--json"],
+    );
+    let plan_path = project.join("plan.json");
+
+    // The plan writes no points for the reused item: the preview shows the board's 5.
+    fs::write(
+        &plan_path,
+        r#"{"items":[
+            {"title":"fresh","points":2},
+            {"title":"reused work","existing_key":"S-1"}
+        ]}"#,
+    )
+    .expect("plan");
+    let preview = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["plan", "--from", "plan.json", "--dry-run", "--json"],
+    );
+    assert_eq!(preview["items"][0]["points"], 2);
+    assert_eq!(preview["items"][1]["points"], 5);
+    assert!(
+        preview["items"][1].get("ignored_points").is_none(),
+        "{preview}"
+    );
+    assert_eq!(preview["sprint"]["total_points"], 7);
+    assert_eq!(preview["warnings"], serde_json::json!([]));
+
+    let text = scrum(
+        &state,
+        &config,
+        &project,
+        &["plan", "--from", "plan.json", "--dry-run"],
+    );
+    assert!(text.status.success(), "{text:?}");
+    let said = String::from_utf8(text.stdout).expect("utf-8");
+    assert!(said.contains("items: 2  (7 points)"), "{said}");
+    let reused_line = said
+        .lines()
+        .find(|line| line.contains("(reuse S-1)"))
+        .expect("reused item line");
+    assert!(reused_line.contains(" 5 "), "{reused_line}");
+    assert!(!said.contains("warning:"), "{said}");
+
+    // The plan writes another number: the board's 5 stays and the preview says so.
+    fs::write(
+        &plan_path,
+        r#"{"items":[{"title":"reused work","existing_key":"S-1","points":2}]}"#,
+    )
+    .expect("plan");
+    let preview = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["plan", "--from", "plan.json", "--dry-run", "--json"],
+    );
+    assert_eq!(preview["items"][0]["points"], 5);
+    assert_eq!(preview["items"][0]["ignored_points"], 2);
+    assert_eq!(preview["sprint"]["total_points"], 5);
+    let warning =
+        "S-1 already has 5 points on the board; the 2 points in the plan do not take effect";
+    assert_eq!(preview["warnings"], serde_json::json!([warning]));
+
+    let text = scrum(
+        &state,
+        &config,
+        &project,
+        &["plan", "--from", "plan.json", "--dry-run"],
+    );
+    assert!(text.status.success(), "{text:?}");
+    let said = String::from_utf8(text.stdout).expect("utf-8");
+    assert!(said.contains("items: 1  (5 points)"), "{said}");
+    let reused_line = said
+        .lines()
+        .find(|line| line.contains("(reuse S-1)"))
+        .expect("reused item line");
+    assert!(reused_line.contains(" 5 "), "{reused_line}");
+    assert!(said.contains(&format!("warning: {warning}")), "{said}");
+
+    // Applying keeps the board's 5, as the preview said.
+    let applied = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["plan", "--from", "plan.json", "--json"],
+    );
+    assert_eq!(applied["reused"][0]["points"], 5);
+    assert_eq!(applied["warnings"], serde_json::json!([warning]));
+    let shown = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "show", "S-1", "--json"],
+    );
+    assert_eq!(shown["item"]["points"], 5);
 }
 
 #[test]
@@ -1174,9 +1351,9 @@ fn a_plan_dry_run_refuses_reuse_keys_that_applying_refuses() {
             assert!(stderr.contains(expected), "{key}: {stderr}");
         }
     };
-    check("S-99", "not found");
-    check("S-2", "cannot move a done item");
-    check("S-3", "cannot move a cancelled item");
+    check("S-99", "not an item on the board");
+    check("S-2", "Done and cannot join a sprint");
+    check("S-3", "Cancelled and cannot join a sprint");
 
     fs::write(
         project.join("plan.json"),
@@ -1240,6 +1417,7 @@ fn a_codex_planner_turn_that_did_not_answer_still_keeps_its_thread() {
             "#!/bin/sh\n\
              printf 'TURN\\n' >> '{log}'\n\
              for arg in \"$@\"; do printf '%s\\n' \"$arg\" >> '{log}'; done\n\
+             printf 'TURN-END\\n' >> '{log}'\n\
              if [ -f '{marker}' ]; then printf 'answer'; exit 0; fi\n\
              mkdir -p '{sessions}'\n\
              printf '{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"thread-1\",\"cwd\":\"%s\"}}}}\\n' \
@@ -1286,7 +1464,7 @@ fn a_codex_planner_turn_that_did_not_answer_still_keeps_its_thread() {
     screen.send("\r");
     screen.wait_until("the second planner turn", |_| {
         fs::read_to_string(&log)
-            .map(|text| text.lines().filter(|line| *line == "TURN").count() >= 2)
+            .map(|text| text.lines().filter(|line| *line == "TURN-END").count() >= 2)
             .unwrap_or(false)
     });
 

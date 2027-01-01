@@ -2074,9 +2074,11 @@ translations! {
             "{} 上有 {} 个工作项在进行中或已派出；那里的 WIP 上限是 {}"
         }
         "Review has {} item(s); the WIP limit is {}" => "“评审”有 {} 个工作项；WIP 上限是 {}",
-        "config: {}; keeping the previous config" => "配置：{}；沿用之前的配置",
-        "config.toml, line {}: {}; keeping the previous config" => {
-            "config.toml 第 {} 行：{}；沿用之前的配置"
+        "config: {}; keeping the previous config; dispatch paused" => {
+            "配置：{}；沿用之前的配置；派发已暂停"
+        }
+        "config.toml, line {}: {}; keeping the previous config; dispatch paused" => {
+            "config.toml 第 {} 行：{}；沿用之前的配置；派发已暂停"
         }
         "there is no setting `{}`" => "没有 `{}` 这个设置",
         "`[{}]` has no setting `{}`" => "`[{}]` 里没有 `{}` 这个设置",
@@ -2418,6 +2420,12 @@ translations! {
          change its difficulty or this setting, or assign it to another machine" => {
             "{} 的难度现在是{}，超过了 {} 的难度上限（{}）：配置里写了 `[machines.{}] \
              max_difficulty = \"{}\"`；它不能在那里启动，除非改它的难度或这项设置，或者换一台机器"
+        }
+        "{} already has {} points on the board; the {} points in the plan do not take effect" => {
+            "{} 在看板上已有 {} 点；计划里的 {} 点不会生效"
+        }
+        "{} has no points on the board; the {} points in the plan do not take effect" => {
+            "{} 在看板上没有点数；计划里的 {} 点不会生效"
         }
         "{} cannot be queued: it is {}, and no machine of the board takes such items, see \
          `[machines.NAME] max_difficulty` in config.toml; change the difficulty of the item or \

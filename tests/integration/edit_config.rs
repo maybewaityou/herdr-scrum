@@ -136,7 +136,7 @@ fn a_mistake_is_named_in_the_language_of_the_board_and_can_be_corrected() {
     };
     says(
         &board,
-        "第3行：`[ui]`里没有`theem`这个设置；沿用之前的配置·按,修改",
+        "第3行：`[ui]`里没有`theem`这个设置；沿用之前的配置；派发已暂停·按,修改",
     );
 
     desk.next("[ui]\nlocale = \"zh\"\ntheme = \"dark\"\n");

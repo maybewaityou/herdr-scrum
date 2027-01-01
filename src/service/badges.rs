@@ -5,6 +5,9 @@ use crate::domain::{Board, Item, Status};
 use crate::herdr::Herdr;
 use crate::store::{ItemFilter, SprintFilter, Store};
 
+use super::tips::Tips;
+use super::worktree::modes_without_the_branch;
+
 pub const BADGE_KEYS: [&str; 5] = [
     "scrum_key",
     "scrum_status",
@@ -13,13 +16,13 @@ pub const BADGE_KEYS: [&str; 5] = [
     "scrum_sprint",
 ];
 
-/// `configured` is the board's `workspace_mode` from the plugin config; items
-/// that are marked, or whose target says otherwise (see [`item_workspace_mode`]),
-/// still get the right badges.
+/// `config` is that of this computer; each item gets the badges of the work that is on its
+/// branch, also when the board's `workspace_mode` has changed since (see
+/// [`super::worktree::mode_of_the_work`]).
 pub fn refresh_board_badges(
     store: &Store,
     board: &Board,
-    configured: WorkspaceMode,
+    config: &Config,
 ) -> anyhow::Result<usize> {
     let items = store.list_items(
         board.id,
@@ -30,18 +33,28 @@ pub fn refresh_board_badges(
         },
     )?;
     let herdr = Herdr::new();
-    let mode = configured;
     let board = store
         .board_by_id(board.id)?
         .unwrap_or_else(|| board.clone());
     let shared_workspace = board.workspace_id.as_deref();
+    let linked: Vec<Item> = items
+        .iter()
+        .filter(|item| {
+            (item.workspace_id.is_some() || item.pane_id.is_some()) && is_here(store, item)
+        })
+        .cloned()
+        .collect();
+    let otherwise = modes_without_the_branch(store, &board, config, &linked);
+    let base = config.base_branch_for(&board.slug);
+    let tips = Tips::of(&board, &linked, base.as_deref());
     let mut count = 0;
 
-    for item in &items {
-        if item.workspace_id.is_none() && item.pane_id.is_none() || !is_here(store, item) {
-            continue;
-        }
-        let item_mode = mode_for_workspace(shared_workspace, item, mode.for_item(item));
+    for item in &linked {
+        let without = otherwise[&item.id];
+        let item_mode = match &tips {
+            Some(tips) => tips.mode_of_the_work(&board, item, without),
+            None => without,
+        };
         refresh_item_badges_in_mode(&herdr, item, item_mode);
         count += 1;
     }
@@ -51,7 +64,7 @@ pub fn refresh_board_badges(
             .iter()
             .any(|item| item.workspace_id.as_deref() == Some(shared))
     });
-    if mode == WorkspaceMode::Shared || has_shared_items {
+    if config.workspace_mode_for(&board.slug) == WorkspaceMode::Shared || has_shared_items {
         refresh_shared_summary(&herdr, &board, &items);
     }
 
@@ -88,7 +101,7 @@ pub fn refresh_all_badges(store: &Store, config: &Config) -> anyhow::Result<usiz
     let boards = store.list_boards()?;
     let mut count = 0;
     for board in &boards {
-        count += refresh_board_badges(store, board, config.workspace_mode_for(&board.slug))?;
+        count += refresh_board_badges(store, board, config)?;
     }
     Ok(count)
 }
