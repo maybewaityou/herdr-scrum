@@ -22,7 +22,7 @@ use anyhow::{Context, anyhow, bail};
 
 use super::auto_review::tab::Alive;
 use super::bundle::{self, Bundle, BundleError, Destination, Keep};
-use super::finalize::{branch_is_merged, rev_parse};
+use super::finalize::{branch_is_merged, rev_parse, shell_word};
 use super::incoming::move_branch;
 use super::live_connection;
 use super::messages::Files;
@@ -332,6 +332,7 @@ fn have_base_branch(repo: &Path, base: &Base) -> anyhow::Result<()> {
 
 /// What the agent has to do before anything else if the branch could not be moved.
 fn merge_first(reference: &str, language: &AgentLanguage) -> String {
+    let reference = shell_word(reference);
     if language.is_chinese() {
         format!(
             "主机上这个工作项的分支还有这里没有的提交，例如合并过基础分支。先提交手头的改动，\
@@ -366,4 +367,34 @@ fn into_review(store: &mut Store, board: &Board, item: &Item) -> anyhow::Result<
         store.unlink_item(board.id, &item.key)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::service::bundle::tests::{branches, shell};
+
+    /// A reference with shell characters still reaches Git as one word.
+    #[test]
+    fn a_reference_with_shell_characters_is_quoted_when_it_is_merged() {
+        for reference in ["fix\"x", "a$b", "a;b", "it's"] {
+            let (_dir, repo) = branches(&[reference]);
+            for language in [AgentLanguage::English, AgentLanguage::Chinese] {
+                let text = merge_first(reference, &language);
+                let command = text
+                    .split('`')
+                    .skip(1)
+                    .step_by(2)
+                    .find(|part| part.starts_with("git merge "))
+                    .unwrap_or_else(|| panic!("no merge command in {text}"));
+                shell(&repo, command);
+            }
+        }
+        let ordinary = merge_first("refs/scrum/incoming/s-1", &AgentLanguage::English);
+        assert!(
+            ordinary.contains("`git merge refs/scrum/incoming/s-1`"),
+            "{ordinary}"
+        );
+        assert!(!ordinary.contains("'refs/"), "{ordinary}");
+    }
 }

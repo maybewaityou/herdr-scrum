@@ -22,7 +22,7 @@ use crate::commands::context::{
 };
 use crate::commands::follow_up::{print_follow_up, print_recorded};
 use crate::commands::hub::presence_text;
-use crate::commands::refusal::with_advice;
+use crate::commands::refusal::{waiting_command, waiting_commands_in, with_advice};
 use crate::commands::sync::print_notices;
 use crate::commands::{start, start_queue};
 use crate::config::Config;
@@ -820,8 +820,14 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let queued = finalize.as_ref().filter(|round| round.is_queued());
     // The place in the queue says more than that the item is being accepted.
     if let Some(review) = auto_review.as_ref().filter(|_| queued.is_none()) {
-        let (step, detail) = (review.step.label(), review.detail());
-        println!("  auto review: {step}{}", in_brackets(detail));
+        let detail = review
+            .detail()
+            .map(|(template, value)| (template, waiting_commands_in(&value, &item.key)));
+        println!(
+            "  auto review: {}{}",
+            review.step.label(),
+            in_brackets(detail)
+        );
     }
     if let Some(event) = automatic_acceptance(&events) {
         let grounds = event.note.as_deref().unwrap_or("review approved");
@@ -830,7 +836,7 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     if let Some(queued) = queued {
         println!("  finalize:    {}", queued.standing());
         if let Some(note) = queued.waits_prepared().and_then(|it| it.note.as_ref()) {
-            println!("               {note}");
+            println!("               {}", waiting_commands_in(note, &item.key));
         }
     }
     if let Some(finalize) = finalize.filter(ItemFinalize::has_stopped) {
@@ -898,7 +904,7 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             println!("    fallback: {}", shortage.message());
         }
         if let Some(note) = &review.note {
-            println!("{}", indent(note));
+            println!("{}", indent(&waiting_commands_in(note, &item.key)));
         }
     }
     if !follow_ups.is_empty() {
@@ -918,7 +924,7 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
                 // Printed in full above.
                 event.note = None;
             }
-            print_event(&event);
+            print_event(&event, &item.key);
         }
     }
 
@@ -1037,8 +1043,10 @@ fn move_item(args: ItemMoveArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
                 },
                 options,
                 own_pane_id().as_deref(),
-            )?,
-            None => move_one(&mut store, &board, config, key, status.into(), options)?,
+            )
+            .map_err(|error| waiting_command(error, key))?,
+            None => move_one(&mut store, &board, config, key, status.into(), options)
+                .map_err(|error| waiting_command(error, key))?,
         },
         (None, None, Some(to)) if !args.keys.is_empty() => {
             move_many(&mut store, &board, config, &args.keys, to.into(), options)?
@@ -1334,7 +1342,8 @@ fn rework(args: ItemReworkArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         &options,
         // A setup can take minutes. stdout is for the result.
         &mut |step| eprintln!("{key}: {step}"),
-    )?;
+    )
+    .map_err(|error| waiting_command(error, key))?;
 
     if args.json {
         println!("{}", serde_json::to_string_pretty(&outcome)?);
@@ -2003,7 +2012,7 @@ fn print_item(item: &Item) {
     println!("  {}", item.title);
 }
 
-fn print_event(event: &ItemEvent) {
+fn print_event(event: &ItemEvent, key: &str) {
     let transition = match (event.from_status, event.to_status) {
         (Some(from), Some(to)) => format!("{from} -> {to}"),
         (None, Some(to)) => format!("-> {to}"),
@@ -2011,7 +2020,11 @@ fn print_event(event: &ItemEvent) {
         (None, None) => String::new(),
     };
     println!("    {}  {:<14} {}", event.at, event.kind, transition);
-    for line in event.note.iter().flat_map(|note| note.lines()) {
+    let note = event
+        .note
+        .as_deref()
+        .map(|note| waiting_commands_in(note, key));
+    for line in note.iter().flat_map(|note| note.lines()) {
         println!("      {line}");
     }
 }

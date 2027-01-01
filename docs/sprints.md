@@ -24,7 +24,9 @@ The board can run the whole sprint loop without the CLI:
 `G` opens a full-screen, multi-turn requirements chat. Type what the sprint
 should achieve; the assistant asks clarifying questions. When the requirements
 are clear, press `Ctrl+G`: the assistant is asked for a strict JSON plan, and a
-preview opens with the goal, timebox and work items.
+preview opens with the goal, timebox and work items. The message box at the bottom
+keeps its line being typed and its frame also in a low window; the conversation above it
+gives up the room.
 
 - `y` / Enter starts the sprint and writes its new items, reused items, Sprint
   Goal items and the link to the requirements document in **one SQLite

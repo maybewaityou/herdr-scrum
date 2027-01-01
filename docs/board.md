@@ -460,7 +460,9 @@ most useful ones stay, and `?` and the quit key (`q` by default) are always ther
 cards](#cards) and lists all keys as `[keys]` binds them, in two columns from 116 columns on;
 `no key` stands for an action that has [left its key to another one](configuration.md#keys), or
 is bound to something no key sends, such as a tab, and the name to set under `[keys]` is behind
-it. While you type a filter, or a form or another overlay is open, the footer shows the keys for
+it. Messages that tell what to do with an item whose agent is Waiting for Approval name the
+keys bound in `[keys]` as well, also in the details and the history, and name an action
+without a key as `no key`. While you type a filter, or a form or another overlay is open, the footer shows the keys for
 that instead, and the one that ends or closes it is always there. The line above the columns
 shows what an action came to, or why a key did nothing, until you press the next key. What a
 background start or merge reports while a form or another overlay is open appears once that is
@@ -603,8 +605,9 @@ The wheel or a trackpad scrolls what is under the pointer:
   column it does nothing.
 - **The Details panel**: its text scrolls, and the selection stays.
 - **An overlay**, wherever the pointer is: a text scrolls by one line for each event, and in
-  a list the selected row moves and stops at the ends. Fields, questions and charts take no
-  notice, so the wheel never changes what you have entered.
+  a list the selected row moves and stops at the ends. The fields of a form scroll when the
+  form is too low for all of them, and the field with the keys stays in sight; questions,
+  charts and forms that fit take no notice. The wheel never changes what you have entered.
 
 One notch of a wheel moves the selection by about one card, and it stops when your hand
 does. A scroll belongs to the place where it began, until the wheel has been still for 0.3
@@ -644,7 +647,10 @@ is selected again.
 The board opens without the Details panel, so that the columns have the whole
 height. `i` shows the panel for the selected item under the columns and hides it
 again. With `[ui] details = true` the board opens with it. The key only affects the
-board that is open, never the config file.
+board that is open, never the config file. If the window is too low for the panel to
+show a row of text beside the columns, it takes no rows and the columns keep them; the
+line under the header then says `Enter opens details (window too low)`, and Enter opens
+the same information in the popup.
 
 The Details panel (`i`) shows the last ten events and any event notes (block reasons,
 unblock notes), with times in your local time zone. `J` / `K` (or PageDown / PageUp) and
@@ -678,7 +684,10 @@ none, nor does an item that was never In Progress.
 
 The TUI `n` key opens a full new-item form: Title, Kind, Priority, Sprint,
 Points, Difficulty, Labels, Description, Acceptance and a Create button. Tab / Shift-Tab
-moves between fields.
+moves between fields. When the window is too low for all fields, the form scrolls: the
+field with the keys is always on the screen, the wheel or a touch scroll scrolls the
+others, and the buttons stay in sight at the bottom. Every form of the board works like
+this, such as the one that starts an agent and the one that edits a sprint.
 
 Kind / Priority / Sprint / Difficulty are dropdowns: Enter or Space opens the list, ↑/↓
 selects and Enter confirms (←/→ also cycles quickly). Description and
