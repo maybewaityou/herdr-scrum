@@ -143,13 +143,7 @@ fn clearing_the_last_setting_of_a_machine_written_with_dots_succeeds() {
          [ui]\nlocale = \"zh\"\n",
     )
     .expect("write");
-    let shown = home.ok(&[
-        "hub",
-        "machine",
-        "mini",
-        "--clear-alias",
-        "--clear-color",
-    ]);
+    let shown = home.ok(&["hub", "machine", "mini", "--clear-alias", "--clear-color"]);
     assert_eq!(shown, "mini\n  alias: none\n  color: automatic\n");
     assert_eq!(text(&home), "[ui]\nlocale = \"zh\"\n");
 }

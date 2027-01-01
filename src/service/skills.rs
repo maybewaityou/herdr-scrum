@@ -424,7 +424,11 @@ mod tests {
         let install = claude.join("plugins/cache/market/superpowers/7.0.2");
         // The skills are not in the usual `skills` directory but where the manifest says.
         write_skill(&install.join("workflows"), "using-superpowers", "router");
-        write_skill(&install.join("workflows"), "brainstorming", "brainstorm body");
+        write_skill(
+            &install.join("workflows"),
+            "brainstorming",
+            "brainstorm body",
+        );
         fs::create_dir_all(install.join(".claude-plugin")).unwrap();
         fs::write(
             install.join(".claude-plugin/plugin.json"),

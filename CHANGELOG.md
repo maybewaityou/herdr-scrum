@@ -317,6 +317,18 @@ intends to follow [Semantic Versioning](https://semver.org/).
   for Review, `等待你确认` for Waiting for Approval, `报告了完工` for reporting completion,
   `匹配过滤条件` for matching the filter, `跳过，直接整理回顾` for skipping to the Retrospective, and
   `解除阻塞`/`解除关联` in the key help.
+- `doctor` now reports `[dod] enforce = "block"` without any item that has a check also when
+  `[dod]` has no items, instead of saying that the Definition of Done is not configured.
+- `doctor` no longer names archived boards or boards joined from another machine as lacking
+  DoD checks when a `[boards.<slug>.review]` section turns Automatic Review on for them.
+- `doctor` shows the Facilitator settings of a board that enables it through
+  `[boards.<slug>.facilitator]`, instead of the global defaults around it.
+- `hub status` and `hub connect` now warn when `config.toml` cannot be read and use the
+  built-in defaults, as the other commands do.
+- `hub machine` no longer reports that the machine is unknown after clearing the last alias
+  or colour of a machine that was written with dotted keys or an inline table.
+- The sprint planner detects skills that a Claude plugin declares in `.claude-plugin/plugin.json`
+  as one path string, or as a directory that contains the skills.
 
 ## [0.4.0] - 2027-01-01
 

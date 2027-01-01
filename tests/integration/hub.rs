@@ -530,11 +530,8 @@ fn without_a_connection_everything_is_as_before() {
 fn hub_commands_warn_when_the_config_cannot_be_read() {
     let hub = TestHub::start();
     let mac = Home::new();
-    fs::write(
-        mac.path("config/config.toml"),
-        "[ui]\ntheem = \"dark\"\n",
-    )
-    .expect("break the config");
+    fs::write(mac.path("config/config.toml"), "[ui]\ntheem = \"dark\"\n")
+        .expect("break the config");
     for args in [
         vec!["hub", "connect", hub.first_code("mac").as_str()],
         vec!["hub", "status"],
@@ -542,10 +539,7 @@ fn hub_commands_warn_when_the_config_cannot_be_read() {
         let output = mac.run(&args);
         assert!(output.status.success(), "{args:?}: {output:?}");
         let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            stderr.contains("warning: parse "),
-            "{args:?}: {stderr}"
-        );
+        assert!(stderr.contains("warning: parse "), "{args:?}: {stderr}");
         assert!(
             stderr.contains("continuing with built-in defaults"),
             "{args:?}: {stderr}"
