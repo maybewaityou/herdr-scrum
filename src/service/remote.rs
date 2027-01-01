@@ -96,8 +96,10 @@ impl Addresses {
 }
 
 /// Where herdr-scrum keeps where a branch is at the first push address when that is not the
-/// address that Git fetches from. Only a hash of the address without user and password is part of
-/// it, so that another push address is not told by what was learned of the old one.
+/// address that Git fetches from. Only a hash of the address is part of it, as
+/// [`address_for_command`] names it: without a password, and without the user name of addresses
+/// other than `ssh`, so that another push address or another `ssh` user is not told by what was
+/// learned of the old one.
 fn pushed_place(name: &str, branch: &str, address: &str) -> String {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in address.bytes() {
@@ -105,6 +107,19 @@ fn pushed_place(name: &str, branch: &str, address: &str) -> String {
         hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     }
     format!("refs/scrum/pushed/{name}/{hash:016x}/{branch}")
+}
+
+/// The object that `reference` points at, of whatever type, if it is there.
+fn object_at(repo: &Path, reference: &str) -> Option<String> {
+    let output = git(repo, &["rev-parse", "--verify", "--quiet", reference]).ok()?;
+    let object = String::from_utf8_lossy(&output).trim().to_string();
+    (!object.is_empty()).then_some(object)
+}
+
+/// The tree of the commit that is checked out. It is no commit, so it can say that a branch is
+/// not there without being taken for where it is.
+fn tree_of_head(repo: &Path) -> Option<String> {
+    object_at(repo, "HEAD^{tree}")
 }
 
 /// The branch here in which Git keeps where the one that `branch` is pushed to was when it last
@@ -121,12 +136,12 @@ pub(super) fn tracking_branch(repo: &Path, branch: &str) -> anyhow::Result<Optio
         let Some(remote_branch) = target.strip_prefix(HEADS) else {
             return Ok(None);
         };
-        let shown = addresses.shown_pushed();
-        let Some(address) = shown.first() else {
+        let Some(address) = addresses.pushed.first() else {
             return Ok(None);
         };
-        let place = pushed_place(&name, remote_branch, address);
-        return Ok(rev_parse(repo, &place).is_some().then_some(place));
+        let place = pushed_place(&name, remote_branch, &address_for_command(address));
+        // The ref may point at a tree, which says that the branch was found not to be there.
+        return Ok(object_at(repo, &place).is_some().then_some(place));
     }
     Ok(kept_in(repo, &name, &target).map(|kept| kept.place))
 }
@@ -329,18 +344,21 @@ impl Remote {
         Ok(found.map(|(commit, _)| commit.to_string()))
     }
 
-    /// Have Git keep that the branch there is at `commit`, which is here, as a fetch does. When
-    /// pushes go to another address than fetches, that is kept under `refs/scrum/pushed/`, see
-    /// [`pushed_place`].
+    /// Have Git keep that the branch there is at `commit`, which is here, as a fetch does. With
+    /// `None`, a question has found that the branch is not there: the ref then points at a tree,
+    /// which no commit can be taken for, and everything merged so far counts as unpushed.
+    ///
+    /// When pushes go to another address than fetches, that is kept under `refs/scrum/pushed/`,
+    /// see [`pushed_place`].
     ///
     /// This is done for a human who only looks, so nothing but what Git knows of its remotes ever
     /// moves. The settings can also name a tag or anything else of the user. A fetch takes care of
     /// those, and of commits that only a `+` may take away, but `update-ref` does not.
-    pub fn note(&self, commit: &str) -> anyhow::Result<()> {
+    pub fn note(&self, commit: Option<&str>) -> anyhow::Result<()> {
         let target = format!("{HEADS}{}", self.branch);
         let kept = match &self.ask_at {
-            Some(_) => self.addresses.first().map(|address| Kept {
-                place: pushed_place(&self.name, &self.branch, address),
+            Some(address) => Some(Kept {
+                place: pushed_place(&self.name, &self.branch, &address_for_command(address)),
                 is_forced: true,
             }),
             None => kept_in(&self.repo, &self.name, &target)
@@ -349,8 +367,17 @@ impl Remote {
         let Some(kept) = kept else {
             return Ok(());
         };
-        let before = rev_parse(&self.repo, &kept.place);
-        if let Some(before) = &before
+        if commit.is_none() && !kept.is_forced {
+            return Ok(());
+        }
+        // The ref can point at a tree, which says that the branch was not there: it is the old
+        // value of a ref that is to be a commit again, but no commit to compare with.
+        let before = match kept.is_forced {
+            true => object_at(&self.repo, &kept.place),
+            false => rev_parse(&self.repo, &kept.place),
+        };
+        if let Some(commit) = commit
+            && let Some(before) = &before
             && !kept.is_forced
         {
             let lost = format!("{commit}..{before}");
@@ -359,10 +386,21 @@ impl Remote {
                 return Ok(());
             }
         }
-        // Without a commit before, there must be none. It can be another name for a branch here.
+        let at = match commit {
+            Some(commit) => commit.to_string(),
+            None => match tree_of_head(&self.repo) {
+                Some(tree) => tree,
+                None => return Ok(()),
+            },
+        };
+        // Without an object before, there must be none. It can be another name for a branch here.
         let before = before.unwrap_or_default();
         let note = ["update-ref", "--no-deref", "-m", "push: asked"];
-        let args = [&note[..], &[&kept.place, commit, &before]].concat();
+        let args = [
+            &note[..],
+            &[kept.place.as_str(), at.as_str(), before.as_str()],
+        ]
+        .concat();
         git(&self.repo, &args)?;
         Ok(())
     }
@@ -1160,7 +1198,7 @@ mod tests {
             .expect("settings")
             .expect("a remote");
         let commit = git(&repo, &["rev-parse", "HEAD"]);
-        target.note(&commit).expect("note where it is");
+        target.note(Some(&commit)).expect("note where it is");
         let place = tracking_branch(&repo, "main")
             .expect("settings")
             .expect("kept");
@@ -1182,6 +1220,77 @@ mod tests {
         assert_eq!(
             tracking_branch(&repo, "main").expect("settings").as_deref(),
             Some("refs/remotes/origin/main")
+        );
+    }
+
+    #[test]
+    fn another_ssh_user_of_the_push_address_is_another_place_and_no_password_is_kept() {
+        let (_dir, repo) = repository();
+        let set = |name: &str, value: &str| git(&repo, &["config", name, value]);
+        set("branch.main.remote", "origin");
+        set("branch.main.merge", "refs/heads/main");
+        let commit = git(&repo, &["rev-parse", "HEAD"]);
+        let notice = |address: &str| {
+            set("remote.origin.pushurl", address);
+            let target = Remote::of(&repo, "main")
+                .expect("settings")
+                .expect("a remote");
+            target.note(Some(&commit)).expect("note where it is");
+            target
+        };
+        for (first, another_user) in [
+            ("git@host:team/a.git", "deploy@host:team/a.git"),
+            ("ssh://git@host/team/b.git", "ssh://deploy@host/team/b.git"),
+            (
+                "ssh://git@host:2222/team/c.git",
+                "ssh://deploy@host:2222/team/c.git",
+            ),
+        ] {
+            notice(first);
+            let kept = tracking_branch(&repo, "main").expect("settings");
+            assert!(
+                kept.as_deref()
+                    .is_some_and(|place| place.starts_with("refs/scrum/pushed/")),
+                "{first}: {kept:?}"
+            );
+            set("remote.origin.pushurl", another_user);
+            assert_eq!(
+                tracking_branch(&repo, "main").expect("settings"),
+                None,
+                "{first} and {another_user} are different places"
+            );
+        }
+
+        // A password is no part of the place, and neither what is saved nor what is shown holds it.
+        let stated = "ssh://alice:s3cret@host/team/pw.git";
+        let target = notice(stated);
+        let place = tracking_branch(&repo, "main")
+            .expect("settings")
+            .expect("kept");
+        assert!(
+            !place.contains("s3cret") && !place.contains("alice"),
+            "{place}"
+        );
+        let saved = git(&repo, &["for-each-ref", "refs/scrum"]);
+        assert!(
+            !saved.contains("s3cret") && !saved.contains("alice"),
+            "{saved}"
+        );
+        for shown in [
+            target.addresses().join(" "),
+            target.command_address(),
+            format!("{target:?}"),
+        ] {
+            assert!(!shown.contains("s3cret"), "{shown}");
+        }
+        // Another password of the same address is the same place.
+        set(
+            "remote.origin.pushurl",
+            "ssh://alice:other@host/team/pw.git",
+        );
+        assert_eq!(
+            tracking_branch(&repo, "main").expect("settings").as_deref(),
+            Some(place.as_str())
         );
     }
 

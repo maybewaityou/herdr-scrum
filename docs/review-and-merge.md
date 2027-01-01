@@ -847,9 +847,13 @@ another computer, it is only right after the next question or `git fetch`. A que
 but the branches of the remote below `refs/remotes/`: if you have set Git to fetch a branch to a tag
 or to another place, that stays as it is. When pushes go to another address than fetches, what a
 question or a push learns of that address is kept below `refs/scrum/pushed/`, and a `git fetch` from
-the fetch address does not change it. Until a question or a push has learned where the branch is at
-that push address, the number is not shown instead of being counted from the fetch address. The
-number is also not there if Git does not say where to push, and on
+the fetch address does not change it. A question that finds no branch at the push address records
+that as well; every commit merged into the Base Branch then counts as unpushed. Nothing kept there
+holds a password, and the record belongs to the address as a command names it: the user name of an
+`ssh` address counts as part of it, so changing only that user name hides the old number until the
+new address is asked. Until a question or a push has learned where the branch is at that push
+address, the number is not shown instead of being counted from the fetch address. The number is
+also not there if Git does not say where to push, and on
 [the board of another machine](machines.md#open-a-board-on-another-machine).
 
 Press `>` or click it once. The board asks the remote what it lacks, and then shows the same as the

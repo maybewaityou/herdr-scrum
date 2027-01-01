@@ -125,6 +125,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
   shown. The board's "not pushed" count now counts against the first push address when `pushurl`
   points elsewhere than the fetch address, and is hidden until a question or a push has learned
   where the branch is there instead of counting from the fetch address.
+- The board's "not pushed" count now also appears after a question when the push address has no
+  branch yet: every commit merged into the Base Branch counts as unpushed, and a push records where
+  the branch is as usual. What is kept of a push address changes with the user name of an `ssh`
+  address, so changing only that user name hides the old count until the new address is asked, and
+  no password is saved.
 - The advice about a missing password after a push failure appears only when Git could not log in.
   When a `pre-push` hook or the remote refuses the push, or when that cannot be told, only what Git
   says is shown. Git is asked again in English (`LC_ALL=C`) with `--dry-run --no-verify` to tell,

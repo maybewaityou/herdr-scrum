@@ -228,10 +228,11 @@ fn ask(
                 return Err(NotPushed::Moving { branch, remote }.into());
             }
         }
-        // The board counts from there what is not pushed yet, see `service::unpushed`. At worst it
-        // goes on with what Git knew before.
-        let _ = target.note(there);
     }
+    // The board counts from there what is not pushed yet, see `service::unpushed`. A question that
+    // found no branch there says that everything merged is unpushed. At worst it goes on with what
+    // Git knew before.
+    let _ = target.note(there.as_deref());
     let commit = tip()?;
     if let Some(there) = &there {
         let commits = count(&repo, &[there, &format!("^{commit}")])?;
@@ -384,7 +385,7 @@ pub fn push(
     })?;
 
     // Where the branch is there is known now, for the count on the board.
-    let _ = plan.target.note(&plan.commit);
+    let _ = plan.target.note(Some(&plan.commit));
     let mut warnings = Vec::new();
     let who = own_name(&plan.repo).or_else(|| env::var("USER").ok());
     let who = who.as_deref().unwrap_or("somebody");
