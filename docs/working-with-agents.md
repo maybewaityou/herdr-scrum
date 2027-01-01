@@ -771,9 +771,11 @@ supported agents include Claude Code, Codex, pi, oh-my-pi (omp), and
 Antigravity.
 
 The skill ships a small `scripts/scrum.sh` wrapper that finds the
-`herdr-scrum` binary through `HERDR_SCRUM_BIN`, `PATH`, the checkout's
-`target/release/`, a Herdr plugin installation, or an optional
-`.herdr-scrum-bin` file, so agents do not need the binary on `PATH`.
+`herdr-scrum` binary through `HERDR_SCRUM_BIN`, an optional `.herdr-scrum-bin`
+file, `PATH`, the checkout's `target/release/`, or an installed Herdr plugin
+(`~/.config/herdr/plugins/github-installations/<plugin>/<install>/checkout/target/release/herdr-scrum`),
+so agents do not need the binary on `PATH`. It never runs
+`./target/release/herdr-scrum` from the current directory.
 
 [agent-skills]: https://agentskills.io
 [skills-cli]: https://skills.sh

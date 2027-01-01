@@ -100,8 +100,12 @@ fn unfinished_work_is_kept_here_and_goes_on_the_branch_when_the_item_is_taken_ba
     let line = progress_line(mac).expect("a line");
     assert!(line.ends_with("; mini was asked for the rest"), "{line}");
 
-    wait_until_saved(&machines, "the last changes have come", |it| {
+    // The saved progress says that the last one arrived before the process that keeps the
+    // commits has put them on the branch and recorded that in the history.
+    wait_until_saved(&machines, "the last changes are on the branch", |it| {
         it["last"] == true
+            && machines.on_mac(1) == second
+            && events(mac, 1, "progress_saved").len() >= 2
     });
     assert_eq!(machines.on_mac(1), second);
     assert_eq!(saved_file(mac, "notes"), "nearly");

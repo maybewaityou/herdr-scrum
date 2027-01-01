@@ -6,13 +6,14 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 
-use super::i18n::{fill, tr, translate};
+use super::i18n::{fill, tr};
 use super::machines::machine_color;
 use super::marks::{GOAL, MACHINE, difficulty_label};
 use super::theme::{accent, green, muted_text, priority_color, red, yellow};
 use super::wrap::{blanks, hanging, hanging_lines, wrapped};
 use super::{
     centered_rect, clear_popup, discard_question, keep_in_range, max_scroll, points_label,
+    translate_in,
 };
 use crate::tui::app::{BoardView, ChatRole, PlannerPreview};
 
@@ -165,7 +166,10 @@ pub(super) fn draw_planner_preview(
         let blank = blanks(&number);
         let machine = item.machine.as_ref().map(|name| {
             let style = Style::default().fg(machine_color(view, name));
-            Span::styled(format!("  {}{name}", MACHINE.symbol), style)
+            Span::styled(
+                format!("  {}{}", MACHINE.symbol, view.display_name(name)),
+                style,
+            )
         });
         let machine = machine.unwrap_or_default();
         let item = Line::from(vec![
@@ -194,7 +198,7 @@ pub(super) fn draw_planner_preview(
     if !preview.warnings.is_empty() {
         lines.push(Line::from(""));
         for warning in &preview.warnings {
-            let warning = format!("⚠ {}", translate(warning));
+            let warning = format!("⚠ {}", translate_in(view, warning));
             lines.push(Line::from(Span::styled(
                 warning,
                 Style::default().fg(yellow()),

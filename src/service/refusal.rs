@@ -40,6 +40,18 @@ pub enum Refusal {
     #[error("board {board} can only be changed on its main machine {machine}")]
     OnMainMachine { board: String, machine: String },
 
+    /// The Main Machine has dispatched the item to this computer, but somebody else than its
+    /// agent wants to change it.
+    #[error(
+        "board {board} can only be changed on its main machine {machine}; here, only the agent of \
+         {key} changes that item, from its pane or its worktree"
+    )]
+    WorkedOnHere {
+        key: String,
+        board: String,
+        machine: String,
+    },
+
     #[error("{key} is blocked by {}", .blockers.join(", "))]
     OpenDependencies { key: String, blockers: Vec<String> },
 

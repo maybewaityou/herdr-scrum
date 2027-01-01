@@ -1,21 +1,19 @@
 //! Pickers, previews and confirmation dialogs.
 
-use std::cell::Cell;
-use std::slice;
-
 use jiff::Timestamp;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, ListItem, Paragraph};
+use std::cell::Cell;
 
-use super::i18n::{WORDING, fill, status_label, tr, translate};
+use super::i18n::{WORDING, fill, status_label, tr};
 use super::theme::{accent, cyan, gray, green, muted_text, red, yellow};
 use super::wrap::{blanks, clamped, hanging, wrapped};
 use super::{
     centered_rect, centered_rect_fixed, clear_popup, draw_list, draw_popup_list, keep_in_range,
-    max_scroll, padded,
+    max_scroll, padded, translate_in, translate_in_full,
 };
 use crate::domain::{
     Acceptance, AcceptancePart, CheckFailure, Completion, DodEntryStatus, DodStatus, GoalOutcome,
@@ -110,6 +108,7 @@ pub(super) struct DoneEvidence<'a> {
 
 pub(super) fn draw_done_modal(
     frame: &mut Frame,
+    view: &BoardView,
     key: &str,
     evidence: &DoneEvidence<'_>,
     scroll: &Cell<u16>,
@@ -160,7 +159,10 @@ pub(super) fn draw_done_modal(
             Style::default().add_modifier(Modifier::BOLD),
         )));
         for entry in &dod.entries {
-            lines.extend(dod_entry_lines(entry, inner_width));
+            lines.extend(dod_entry_lines(view, entry, inner_width));
+            if let Some(failure) = &entry.check_failure {
+                lines.extend(check_failure_lines(view, failure, 0, inner_width, false));
+            }
         }
         if dod.entries.iter().any(|entry| entry.check.is_some()) {
             let hint = match (open_checks, obstacle) {
@@ -249,7 +251,7 @@ pub(super) fn draw_round_dialog(
     lines.push(Line::from(""));
 
     let since = || time_since(&round.requested_at());
-    let standing = translate(&round.standing());
+    let standing = translate_in(view, &round.standing());
     let mut fields = match (is_open, is_queued) {
         (true, true) => vec![("Queue", standing), ("Waiting for", since())],
         (true, false) => vec![("Running for", since())],
@@ -260,14 +262,14 @@ pub(super) fn draw_round_dialog(
         fields.insert(0, (agent, round.agent().to_string()));
     }
     if let Some(machine) = round.machine() {
-        fields.insert(0, ("Machine", machine.to_string()));
+        fields.insert(0, ("Machine", view.display_name(machine).to_string()));
     }
     let chosen = match round {
         Round::Start(queued) => queued.chosen(),
         _ => None,
     };
     if let Some(chosen) = &chosen {
-        fields.insert(0, ("Machine", translate(chosen)));
+        fields.insert(0, ("Machine", translate_in(view, chosen)));
     }
     let widths = fields.iter().map(|(label, _)| Span::raw(tr(label)).width());
     let label_width = widths.max().unwrap_or_default();
@@ -288,7 +290,7 @@ pub(super) fn draw_round_dialog(
             lines.push(Line::from(match round.machine() {
                 Some(machine) => fill(
                     "Its agent starts by itself once every dependency is Done, and {} is online and has room.",
-                    &[machine],
+                    &[view.display_name(machine)],
                 ),
                 None if chosen.is_some() => {
                     tr("Its agent starts by itself once every dependency is Done and a machine that gets new items is online and has room. The queue chooses that machine.")
@@ -307,7 +309,7 @@ pub(super) fn draw_round_dialog(
         lines.push(Line::from(match round.machine() {
             Some(machine) => fill(
                 "If you cancel it, the item stays Ready and assigned to {}. You can start or queue it again.",
-                &[machine],
+                &[view.display_name(machine)],
             ),
             None if is_start => {
                 tr("If you cancel it, the item stays Ready. You can start or queue it again.")
@@ -407,7 +409,11 @@ fn verdict_color(met: Option<bool>) -> Color {
 }
 
 /// One DoD entry: mark, text and where the verdict came from.
-pub(super) fn dod_entry_lines(entry: &DodEntryStatus, width: usize) -> Vec<Line<'static>> {
+pub(super) fn dod_entry_lines(
+    view: &BoardView,
+    entry: &DodEntryStatus,
+    width: usize,
+) -> Vec<Line<'static>> {
     let blank = Span::raw("      ");
     let mark = Span::styled(
         format!("  {} ", entry.mark()),
@@ -419,9 +425,9 @@ pub(super) fn dod_entry_lines(entry: &DodEntryStatus, width: usize) -> Vec<Line<
         sources.push(tr(if met { "review ✓" } else { "review ✗" }).to_string());
     }
     if let Some(passed) = entry.check_passed {
-        sources.push(match entry.check_machine.as_ref().map(slice::from_ref) {
-            Some(machine) if passed => fill("check on {} ✓", machine),
-            Some(machine) => fill("check on {} ✗", machine),
+        sources.push(match entry.check_machine.as_deref() {
+            Some(machine) if passed => fill("check on {} ✓", &[view.display_name(machine)]),
+            Some(machine) => fill("check on {} ✗", &[view.display_name(machine)]),
             None => tr(if passed { "check ✓" } else { "check ✗" }).to_string(),
         });
     }
@@ -441,15 +447,22 @@ pub(super) fn dod_entry_lines(entry: &DodEntryStatus, width: usize) -> Vec<Line<
     lines
 }
 
-/// Why a check failed: the command and the end of its output.
+/// Why a check failed: the command and the end of its output. With `with_name`, the real name of
+/// the Machine stands next to its alias, as the details show it.
 pub(super) fn check_failure_lines(
+    view: &BoardView,
     failure: &CheckFailure,
     count: usize,
     width: usize,
+    with_name: bool,
 ) -> Vec<Line<'static>> {
     let blank = Span::raw("      ");
     let red = Style::default().fg(red());
-    let summary = translate(&failure.summary());
+    let message = failure.summary();
+    let summary = match with_name {
+        true => translate_in_full(view, &message),
+        false => translate_in(view, &message),
+    };
     let mut lines = hanging(blank.clone(), blank, &summary, red, width);
     let gray = Style::default().fg(gray());
     let bar = Span::styled("      │ ", gray);
@@ -838,9 +851,12 @@ mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::buffer::Cell;
+    use ratatui::text::Line;
 
+    use super::dod_entry_lines;
     use crate::domain::{
-        Completion, DodItem, DodStatus, Enforce, EntryVerdict, Item, Sprint, SprintState, Status,
+        Completion, DodEntryStatus, DodItem, DodStatus, Enforce, EntryVerdict, Item, Sprint,
+        SprintState, Status,
     };
     use crate::service::ScopeChange;
     use crate::tui::app::{
@@ -849,6 +865,67 @@ mod tests {
     };
     use crate::tui::ui::test_support::*;
     use crate::tui::ui::{StatusText, draw};
+
+    #[test]
+    fn a_machine_in_a_dialog_shows_its_alias() {
+        let mut view = sample_view();
+        view.machine_aliases
+            .insert("mini".to_string(), "M6 主机".to_string());
+        let entry = DodEntryStatus {
+            text: "tests pass".to_string(),
+            check: Some("cargo test".to_string()),
+            review: None,
+            review_note: None,
+            check_passed: Some(true),
+            check_machine: Some("mini".to_string()),
+            check_failure: None,
+        };
+        let lines = dod_entry_lines(&view, &entry, 80);
+        let text: String = lines.iter().map(Line::to_string).collect();
+        assert!(text.contains("check on M6 主机 ✓"), "{text}");
+
+        view.round_dialog = Some(crate::tui::app::RoundDialog {
+            item_key: "S-1".to_string(),
+            round: crate::service::Round::Dispatch {
+                dispatch: dispatch_to("mini"),
+                is_open: true,
+            },
+            confirms: false,
+        });
+        let cells = screen_cells(120, 30, |frame| draw(frame, &view));
+        let shown: String = cells.concat().concat();
+        assert!(shown.contains("M6 主机"), "{shown}");
+        assert!(!shown.contains("mini"), "{shown}");
+    }
+
+    #[test]
+    fn the_done_dialog_shows_a_failed_check_with_the_alias_of_the_machine() {
+        let mut view = sample_view();
+        view.pending_done = Some("S-1".to_string());
+        view.machine_aliases
+            .insert("mini".to_string(), "M6 主机".to_string());
+        let results = [crate::domain::DodCheckResult {
+            text: "tests pass".to_string(),
+            command: "cargo test".to_string(),
+            passed: false,
+            exit_code: None,
+            output: "boom".to_string(),
+            commit: None,
+            machine: Some("mini".to_string()),
+        }];
+        let entries = [DodItem {
+            text: "tests pass".to_string(),
+            check: Some("cargo test".to_string()),
+        }];
+        let checks = Some(("2026-12-10T00:01:00Z", &results[..]));
+        view.dod
+            .insert(1, DodStatus::build(&entries, Enforce::Warn, &[], checks));
+        let cells = screen_cells(120, 40, |frame| draw(frame, &view));
+        let shown = cells.concat().concat();
+        assert!(shown.contains("`cargo test` failed on M6 主机"), "{shown}");
+        assert!(shown.contains("check on M6 主机 ✗"), "{shown}");
+        assert!(!shown.contains("mini"), "{shown}");
+    }
 
     #[test]
     fn renders_move_picker_without_panicking() {

@@ -187,8 +187,13 @@ fn open_tab(
     let mode = config.workspace_mode_for(&board.slug);
     let target = create_side_tab(store, herdr, board, item, mode, dir, &label)?;
     store.set_start_tab(round.id, &target.workspace_id, target.tab_id.as_deref())?;
-    let command = format!("item finalize continue {} --id {}", item.key, round.id);
-    tab::run(herdr, board, &target, &command)?;
+    let round_id = round.id.to_string();
+    tab::run(
+        herdr,
+        board,
+        &target,
+        &["item", "finalize", "continue", &item.key, "--id", &round_id],
+    )?;
     Ok(target.tab_id.unwrap_or(target.pane_id))
 }
 

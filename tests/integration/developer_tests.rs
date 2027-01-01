@@ -11,7 +11,7 @@ use std::time::Duration;
 use serde_json::json;
 
 use crate::auto_review::{Board, PANE, slow, succeeded};
-use crate::common::{list_agent, write_config};
+use crate::common::{herdr_scrum, list_agent, write_config};
 use crate::notifications::everybody_syncs;
 use crate::own_checks::{
     STOPPED, agent_is, agent_status, in_progress, in_review_for_the_human, state,
@@ -208,7 +208,7 @@ fn the_command_runs_as_usual_also_if_the_board_cannot_take_it_down() {
     assert_eq!(taken_down(), 1);
 
     assert_runs_as_usual(test(&board, "S-9", &COMMAND), "no such item");
-    let mut elsewhere = Command::new(env!("CARGO_BIN_EXE_herdr-scrum"));
+    let mut elsewhere = herdr_scrum();
     elsewhere.args(["--board", "nowhere", "item", "test", "S-1", "--"]);
     let state = board.temp.path().join("state");
     elsewhere

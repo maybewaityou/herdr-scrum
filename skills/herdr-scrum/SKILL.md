@@ -24,7 +24,8 @@ sh scripts/scrum.sh item list --sprint current --json
 `scripts/scrum.sh` is relative to this `SKILL.md`. It resolves, in order:
 `$HERDR_SCRUM_BIN`, an optional `.herdr-scrum-bin` record, `herdr-scrum` on
 `PATH`, the repo checkout's `target/release/herdr-scrum`, and Herdr plugin
-installations. If it fails, ask the user to run
+installations. It never runs `./target/release/herdr-scrum` from the current
+directory. If it fails, ask the user to run
 `cargo build --release` in the plugin checkout or install the Herdr plugin;
 then set `HERDR_SCRUM_BIN` to the binary path.
 
@@ -138,7 +139,7 @@ as `watch install`.
 | `item prompt` | if it answers `sent to MACHINE`, the agent gets the message there later: do not send it again |
 | `item focus` | switches what the user sees in Herdr |
 | `item link`, `item unlink` | Herdr's workflow takes care of the links |
-| `--machine`, `--clear-machine`, `machine` in a plan | you may propose machines: `hub status --json` says which there are, which are online and which one this computer is. Use only names from there, from `sprint current` or from the user. Do not clear an assignment to do the item here |
+| `--machine`, `--clear-machine`, `machine` in a plan | you may propose machines: `hub status --json` says which there are, which are online and which one this computer is. Use only names from there, from `items[].machine` of `sprint current --json`, or from the user. Do not clear an assignment to do the item here |
 | `--parent`, `--clear-parent` | changes which item an item belongs to |
 | `--force` | overrides a refusal, such as the one for an open dependency |
 | `item transfer` | archives the source item, unless it is a `--copy` |
@@ -365,7 +366,9 @@ the board, it can only be changed on its main machine: ask the user to go on the
      only get items of a board that is in `shared_boards` and that it has joined: those that
      have are in its `base_branch.machines`. With `"connected": false`, or if no machine has
      joined the board, everything is done on this computer: leave the machines out of the
-     plan and the table. All other steps are the same.
+     plan and the table. All other steps are the same. `alias` is only what the board shows
+     for a machine (`null` if it has none): when the user speaks of a machine by its alias,
+     use the real `name` in commands, plans, settings and briefs.
    - **Room.** `[wip_limits]` in `config.toml` says how many items may be In Progress on a
      machine: `in_progress`, or its own number in `[wip_limits.machines]`. Without a limit,
      everything that waits for no other item starts at once. Count the items in

@@ -198,6 +198,7 @@ fn explained(error: &anyhow::Error) -> Option<String> {
             format!("; `item show {key}` says when it has")
         }
         Refusal::OnMainMachine { .. }
+        | Refusal::WorkedOnHere { .. }
         | Refusal::MachineExcluded { .. }
         | Refusal::TooHard { .. }
         | Refusal::TooHardForAll { .. }

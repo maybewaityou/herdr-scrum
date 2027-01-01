@@ -89,7 +89,11 @@ pub enum HubError {
     TimedOut,
 
     /// A code that has no meaning of its own here.
-    #[error("the hub refused: {message} ({code})")]
+    #[error(
+        "the hub refused: {message} ({code}); check the address in the connection code, and \
+         whether the hub is up to date; if this computer is no longer accepted, get a new \
+         connection code and run `herdr-scrum hub connect CODE`"
+    )]
     Refused { code: String, message: String },
 
     #[error(
@@ -97,6 +101,11 @@ pub enum HubError {
          connection code"
     )]
     NotAHub(String),
+
+    /// Recorded when no request has a chance until the human has done something, see
+    /// [`HubStop::Unusable`](crate::domain::HubStop::Unusable).
+    #[error("{0}")]
+    Unusable(String),
 }
 
 impl HubError {
@@ -150,7 +159,8 @@ impl HubError {
             | Self::DamagedFile
             | Self::Certificate(_)
             | Self::Refused { .. }
-            | Self::NotAHub(_) => false,
+            | Self::NotAHub(_)
+            | Self::Unusable(_) => false,
         }
     }
 
@@ -164,6 +174,16 @@ impl HubError {
         match self {
             Self::Revoked => Some(HubStop::Revoked),
             Self::ProtocolUnsupported { .. } => Some(HubStop::Protocol(PROTOCOL)),
+            // Other 4xx than a temporary one, a certificate that is not valid, and what answers
+            // there is not a Hub for herdr-scrum: trying again changes nothing.
+            Self::Refused { .. } | Self::NotAHub(_) | Self::Certificate(_) => {
+                Some(HubStop::Unusable {
+                    reason: self.to_string(),
+                })
+            }
+            Self::Unusable(reason) => Some(HubStop::Unusable {
+                reason: reason.clone(),
+            }),
             _ => None,
         }
     }
@@ -190,6 +210,7 @@ impl HubError {
             Self::TimedOut => "timed_out",
             Self::Refused { .. } => "refused",
             Self::NotAHub(_) => "not_a_hub",
+            Self::Unusable(_) => "unusable",
         }
     }
 }
@@ -203,6 +224,7 @@ impl From<HubStop> for HubError {
                 min: None,
                 max: None,
             },
+            HubStop::Unusable { reason } => Self::Unusable(reason),
         }
     }
 }
@@ -275,9 +297,10 @@ mod tests {
             (from("TOO_MANY_REQUESTS", 429), "in a minute", true, false),
             (from("INTERNAL_SERVER_ERROR", 500), "HTTP 500", true, false),
             (from("SOMETHING", 503), "HTTP 503", true, false),
-            (from("BAD_REQUEST", 400), "no (BAD_REQUEST)", false, false),
-            (from("UNAUTHORIZED", 401), "no (UNAUTHORIZED)", false, false),
-            (from("NOT_FOUND", 404), "no (NOT_FOUND)", false, false),
+            (from("BAD_REQUEST", 400), "no (BAD_REQUEST)", false, true),
+            (from("UNAUTHORIZED", 401), "no (UNAUTHORIZED)", false, true),
+            (from("NOT_FOUND", 404), "no (NOT_FOUND)", false, true),
+            (HubError::Unusable("stop".to_string()), "stop", false, true),
             (
                 HubError::Unreachable("refused".to_string()),
                 "check the network",
@@ -289,13 +312,13 @@ mod tests {
                 HubError::Certificate("expired".to_string()),
                 "one that browsers accept",
                 false,
-                false,
+                true,
             ),
             (
                 HubError::NotAHub("HTTP 404".to_string()),
                 "check the address",
                 false,
-                false,
+                true,
             ),
         ] {
             assert!(error.to_string().contains(says), "{error}");

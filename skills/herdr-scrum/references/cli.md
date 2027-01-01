@@ -484,6 +484,10 @@ machine](#start-on-another-machine).
 - `item new ... --machine mini` and `item edit KEY --machine mini` assign it, and
   `item edit KEY --clear-machine` cancels that. A name has 1 to 32 lowercase letters, digits
   or hyphens; any other is refused.
+- `[machines.NAME] alias = "M6 主机"` changes only how the board and notifications show the
+  machine; `hub status` writes `NAME (alias)`. Commands, `--machine`, settings keys, `machine`
+  in JSON, history and briefs keep `NAME` and accept no alias. When the user names a machine by
+  its alias, use its real `name` in commands.
 - `machine` is the name or `null`, in `item show --json`, `item list --json` and
   `sprint current --json`. The table of `item list` has the column `MACHINE` only if one of
   the listed items has a machine.
@@ -593,7 +597,8 @@ machine](#start-on-another-machine).
   before then: run them again once Herdr answers or the cleanup has finished. `--force` disconnects
   all the same, cleans up what it can, and prints a warning for each agent that may still be at
   work and for what stays here; report these to the user. For `boards leave`, only the items of
-  that board count.
+  that board count. If they fail with `still exchanging data with the hub`, run them again in a
+  moment.
 - Backups, `restore` and `item transfer` keep the assignment. Only a copy (`--copy`) is not
   assigned to a machine that does not take it, because of `assign` or `max_difficulty`; the output
   has a warning then. A machine that the item only has because it was started there (`started on
@@ -1449,7 +1454,8 @@ herdr-scrum --board <slug> item review finish <key> --verdict rejected --note ".
 
 - If the acceptance criteria or the description have changed since the work on the item began, the
   brief has the earlier text as well, with who changed it. Coming back from Blocked or for Rework
-  does not begin the work anew.
+  does not begin the work anew. A change by an agent stays until the item is accepted, also when
+  the item goes back to Ready and is started again; accepting the item settles earlier changes.
 - `--criteria-json` has one object per acceptance criterion:
   `{"index": 1, "met": true, "note": "..."}`, with the number from the brief, or with
   `text` instead of `index`. `note` is optional.
@@ -1756,9 +1762,11 @@ and returns:
 
 - `url`, `machine` (the name of this computer) and `can_invite` (whether it is the first
   machine, which alone can use `invite` and `revoke`).
-- `machines`: `name`, `this_computer`, `platform`, `program_version`, `last_seen_at`,
-  `state` (`online`, `offline`, `never_connected`, or `unknown` while the hub does not answer),
-  what [`[machines]`](#machines) in the `config.toml` of this computer says, which is `priority`
+- `machines`: `name`, `alias` (what the board shows for the machine, or `null`; only for
+  display, commands and JSON keep `name`), `this_computer`, `platform`, `program_version`,
+  `last_seen_at`, `state` (`online`, `offline`, `never_connected`, or `unknown` while the hub
+  does not answer), what [`[machines]`](#machines) in the `config.toml` of this computer says,
+  which is `priority`
   (1 to 5), `assign` (`false` if the machine gets no new items), `max_difficulty` (the hardest
   that it takes, `null` for all) and `hand_over_after_mins` (or `null`), `away` (`null`, or since
   when the user has [sent it away](#machines) as `since`, with `keep` if it finishes what it has),
@@ -1922,6 +1930,7 @@ mini = 2                  # instead of in_progress, on this machine
 priority = 5              # 1 (first) to 5 (last), 3 by default
 max_difficulty = "medium" # the hardest items that it takes: easy | medium | hard; all by default
 assign = false            # this machine gets no new items
+# alias = "VPS 主机"      # only what the board shows; commands still use vps
 
 [backup]
 dir = "/path/to/backups"
@@ -1976,6 +1985,7 @@ TUI.
 | `<key> is being worked on at NAME, so its checks run there` | Its agent on that machine runs them, and the results come with its report. Do not run them here instead. |
 | `the report of <key> from NAME has to wait: ...` | It is tried again by itself. Correct the cause if you can, then run `item take-in <key>`; otherwise tell the user. |
 | `board X can only be changed on its main machine NAME` | This computer only shows the board. Tell the user to make the change on that machine. |
+| `...; here, only the agent of <key> changes that item, from its pane or its worktree` | The item was dispatched to this computer. If you are its agent, run the command in your worktree. Otherwise leave the item alone. |
 | `no active sprint` / `sprint` is `null` | There is no active sprint; use the backlog or ask the user to start one. |
 | `plan` fails with `<sprint> is active` | Close it first; starting and closing are human decisions. |
 | Board appears empty in a worktree | The worktree resolved to its own board; use the main checkout or `--board <slug>`. |
