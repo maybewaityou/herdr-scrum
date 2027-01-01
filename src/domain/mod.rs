@@ -18,6 +18,7 @@ pub mod dod;
 pub mod edit;
 pub mod event;
 pub mod event_note;
+pub mod event_payload;
 pub mod facilitator;
 pub mod failure;
 pub mod finalize;
@@ -69,6 +70,11 @@ pub use dod::{
 };
 pub use edit::{EditDetail, EditedField, Replaced, replaced_since_start};
 pub use event::{EventKind, ItemEvent};
+pub use event_payload::{
+    AgentLinkPayload, AgentSyncPayload, CompletionPayload, EditPayload, EventPayload,
+    MachinePayload, PromptNotDeliveredPayload, PromptedPayload, ReviewRequestedPayload,
+    ReworkPayload, ScopePayload, WaitPayload,
+};
 pub use failure::{Failure, FailureKind};
 pub use finalize::{ChosenAgent, FinalizeState, ItemFinalize};
 pub use focus_request::{
@@ -78,7 +84,10 @@ pub use focus_request::{
 pub use follow_up::{FollowUp, FollowUpSource, FollowUpState};
 pub use item::{BlockedBy, DomainError, Item, ItemKind, NewItem, ShownItem, is_valid_item_key};
 pub use joined_board::JoinedBoard;
-pub use machine::{HubLink, HubStop, Machine, Presence, machine_display_name, machine_name};
+pub use machine::{
+    AliasProblem, HubLink, HubStop, Machine, Presence, guard_own_alias, machine_alias,
+    machine_display_name, machine_name, valid_aliases,
+};
 pub use machine_choice::{MachineRule, MachineRules, QueueChoice};
 pub use machine_message::{
     Incoming, LARGEST_PAYLOAD, MESSAGE_FORMAT, MessageStatus, NOT_UNDERSTOOD, NewMessage, Outcome,

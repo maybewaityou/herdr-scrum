@@ -99,7 +99,7 @@ Consequences for agents:
 | `item depend <key> --on BLOCKER [--json]` | Make `key` wait for `BLOCKER` |
 | `item undepend <key> --on BLOCKER [--json]` | Remove that dependency |
 | `item transfer <key> --to-board BOARD [--copy] [--json]` | Copy or move an item to another board |
-| `item refine <key> [--from FILE] [--apply] [--json]` | **Human-confirmed**: planner suggests acceptance, points, difficulty and a split; `--apply` writes it. Without it, the human is asked on stderr, or nothing is written if stdin or stderr is no terminal. All of it is written or nothing. It fails with `changed on the board in the meantime: acceptance` if somebody has changed what it would replace (`acceptance`, `points`, `difficulty`, `description`) while the planner was at work: run it again |
+| `item refine <key> [--from FILE] [--apply] [--json]` | **Human-confirmed**: planner suggests acceptance, points, difficulty and a split; `--apply` writes it. Without it, the human is asked on stderr, or nothing is written if stdin or stderr is no terminal. All of it is written or nothing. `--from FILE` takes a hand-written refinement or the saved output of `--json` as it is; a refinement that proposes nothing fails. It fails with `changed on the board in the meantime: acceptance` if somebody has changed what it would replace (`acceptance`, `points`, `difficulty`, `description`) while the planner was at work: run it again |
 | `item estimate <key> [--runs N] [--json]` | Independent planner estimates with range/median; never writes points |
 | `item archive <key> [--json]` | Soft-archive: hide but keep history and events |
 | `item unarchive <key> [--json]` | Make an archived item visible again |
@@ -142,7 +142,9 @@ the item out of the sprint.
 
 Pass at least one flag. Without flags the command opens `$VISUAL` / `$EDITOR`, or
 else `nvim`, `vim` or `vi`; agents must never do that. What the human wrote there and could not save is kept in
-`unsaved/` in the state directory, and their next edit goes on from it: leave it alone.
+`unsaved/` in the state directory, and their next edit goes on from it: leave it alone. In the
+template, a description or acceptance line `# Description` or `# Acceptance` is shown with a
+leading `\`, and a line starting with `\` gets another one; saving restores the text as it was.
 
 Only the fields that the flags name are written, and the editor only saves those that the human has
 changed there. So you can edit an item while the human has it open. If both of you have changed the
@@ -487,7 +489,8 @@ machine](#start-on-another-machine).
 - `[machines.NAME] alias = "M6 主机"` changes only how the board and notifications show the
   machine; `hub status` writes `NAME (alias)`. Commands, `--machine`, settings keys, `machine`
   in JSON, history and briefs keep `NAME` and accept no alias. When the user names a machine by
-  its alias, use its real `name` in commands.
+  its alias, use its real `name` in commands. Set it on the main machine of a shared board only:
+  the other computers show what is set there, whatever their own `config.toml` says.
 - `machine` is the name or `null`, in `item show --json`, `item list --json` and
   `sprint current --json`. The table of `item list` has the column `MACHINE` only if one of
   the listed items has a machine.
@@ -932,7 +935,7 @@ has an answer, has stopped or has exited:
 - `item archive` warns that the item was `blocked`. `item refine --apply --json` has the item in
   `item` as `item show --json` does, with `status` `blocked` and `waiting`, and so do the
   `reused` items of `plan --json`. Without `--apply`, `item refine --json` only prints `key`,
-  `applied` (`false`) and `refinement`.
+  `applied` (`false`) and `refinement`, which `--from FILE` accepts as it is.
 
 ## Sprint commands
 
@@ -1099,7 +1102,7 @@ in one SQLite transaction.
 | `export --format md\|json\|csv\|html [--out FILE] [--include-events]` | Whole-board snapshot (read-only; events are JSON-only) |
 | `import markdown --from FILE\|- [--sprint S] [--dry-run] [--json]` | Import unchecked checklist bullets |
 | `import github --repo OWNER/REPO [--label L] [--state open\|all] [--limit N] [--sprint S] [--dry-run] [--json]` | Import issues via `gh` |
-| `backup [--out FILE] [--json]` | Versioned full-board backup, including sprint/event history, burndowns and follow-ups (read-only) |
+| `backup [--out FILE] [--json]` | Versioned full-board backup, including sprint/event history, burndowns and follow-ups; `--out` replaces a regular file as a whole or not at all and writes a symbolic link, pipe or device through (read-only) |
 | `restore --from FILE\|- --as-slug SLUG [--repo-root PATH] [--dry-run] [--json]` | Restore a backup into a new board; the slug and item keys must be in the usual shape; Herdr links, queues, results of checks and reviews, and what other machines have are not restored |
 | `sync [--watch] [--interval D] [--notify] [--capture] [--json]` | Map Herdr agent states onto linked items |
 | `watch install\|uninstall` | Set up or remove the background timer, with the live connection if there is a hub; a human decides that |
@@ -1125,7 +1128,7 @@ in one SQLite transaction.
 | `boards leave [SLUG] [--json]` | End that, and delete the copy here; only when the user asks |
 | `boards delete <SLUG\|ID> [--yes] [--with-backups] [--json]` | Delete a board and all its data, after a last backup if `[backup] dir` is set; only when the user asks |
 | `doctor` | Print Herdr/plugin diagnostics, with the versions of Herdr and Git (read-only); the first line is that of `--version` |
-| `--version` | Version and commit of this build, such as `herdr-scrum 0.3.0 (6f2e672)`; only the number without Git information, `(debug)` for a debug build |
+| `--version` | Version and commit of this build, such as `herdr-scrum 0.4.0 (6f2e672)`; only the number without Git information, `(debug)` for a debug build |
 | `board [--overlay]` | **Interactive TUI**; agents must not run it. `--overlay` shows it in its one Herdr pane, which it moves to the pane with the focus |
 | `startup` | Herdr startup hook; agents must not run it |
 | `agent-event` | Herdr event hook for agent status changes; agents must not run it |
@@ -1762,8 +1765,8 @@ and returns:
 
 - `url`, `machine` (the name of this computer) and `can_invite` (whether it is the first
   machine, which alone can use `invite` and `revoke`).
-- `machines`: `name`, `alias` (what the board shows for the machine, or `null`; only for
-  display, commands and JSON keep `name`), `this_computer`, `platform`, `program_version`,
+- `machines`: `name`, `alias` (what the boards of this computer show for the machine, or `null`;
+  only for display, commands and JSON keep `name`), `this_computer`, `platform`, `program_version`,
   `last_seen_at`, `state` (`online`, `offline`, `never_connected`, or `unknown` while the hub
   does not answer), what [`[machines]`](#machines) in the `config.toml` of this computer says,
   which is `priority`
@@ -1930,7 +1933,8 @@ mini = 2                  # instead of in_progress, on this machine
 priority = 5              # 1 (first) to 5 (last), 3 by default
 max_difficulty = "medium" # the hardest items that it takes: easy | medium | hard; all by default
 assign = false            # this machine gets no new items
-# alias = "VPS 主机"      # only what the board shows; commands still use vps
+# alias = "VPS 主机"      # only what the board shows; commands still use vps. Set it on the
+                          # main machine: joined boards show what is set there
 
 [backup]
 dir = "/path/to/backups"

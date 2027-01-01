@@ -2,14 +2,17 @@
 
 use rusqlite::{Connection, Transaction, params};
 
-use super::agents::link_payload;
+use super::agents::this_server;
 use super::auto_review::guard_returning;
 use super::error::StoreError;
 use super::items::query_item;
 use super::reviews::guard_unattended;
 use super::transitions::{apply_transition, await_linked_agent};
 use super::{Store, now_rfc3339};
-use crate::domain::{EventKind, Item, Rework, ReworkBy, ReworkKind, Status};
+use crate::domain::{
+    AgentLinkPayload, EventKind, EventPayload, Item, Rework, ReworkBy, ReworkKind, ReworkPayload,
+    Status,
+};
 
 /// A Rework to record.
 #[derive(Debug, Clone, Copy)]
@@ -77,20 +80,18 @@ pub(super) fn return_in_tx(
         rework.by.event_kind(),
         Some(rework.reason),
     )?;
-    let mut payload = serde_json::Map::new();
-    if let Some(kind) = rework.kind {
-        payload.insert("kind".to_string(), kind.as_str().into());
-    }
-    if let Some(agent_kind) = rework.agent_kind {
-        payload.insert("agent_kind".to_string(), agent_kind.into());
-    }
-    if let Some(commit) = rework.commit {
-        payload.insert("commit".to_string(), commit.into());
-    }
-    if !payload.is_empty() {
+    if rework.kind.is_some() || rework.agent_kind.is_some() || rework.commit.is_some() {
         tx.execute(
             "UPDATE item_event SET payload_json = ?1 WHERE id = ?2",
-            params![serde_json::Value::Object(payload).to_string(), event_id],
+            params![
+                EventPayload::Rework(ReworkPayload {
+                    kind: rework.kind,
+                    agent_kind: rework.agent_kind.map(str::to_string),
+                    commit: rework.commit.map(str::to_string),
+                })
+                .to_json_for(rework.by.event_kind()),
+                event_id
+            ],
         )?;
     }
     Ok(())
@@ -141,7 +142,11 @@ impl Store {
                         now_rfc3339(),
                         EventKind::Started.as_str(),
                         agent.agent_name,
-                        link_payload(Some(agent.kind))
+                        EventPayload::AgentLink(AgentLinkPayload {
+                            herdr_socket: this_server(),
+                            agent_kind: Some(agent.kind.to_string()),
+                        })
+                        .to_json_for(EventKind::Started)
                     ],
                 )?;
             }

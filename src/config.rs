@@ -2,15 +2,16 @@
 //! directories and files that herdr-scrum uses.
 
 use jiff::SignedDuration;
-use serde::de::Error as _;
+use serde::de::Error;
 use serde::{Deserialize, Deserializer};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use toml::de::{DeTable, DeValue};
-use unicode_width::UnicodeWidthStr;
 
-use crate::domain::{Board, Difficulty, Item, Message};
+use crate::domain::{
+    AliasProblem, Board, Difficulty, Item, Message, guard_own_alias, machine_alias,
+};
 
 pub const PLUGIN_ID: &str = "maybewaityou.scrum";
 
@@ -933,8 +934,8 @@ pub struct MachineConfig {
     /// How hard the hardest items are that it gets. `None` if it gets all.
     #[serde(deserialize_with = "difficulty_limit")]
     pub max_difficulty: Option<Difficulty>,
-    /// How the Machine is shown to the human on the board, if it is not its name. It is trimmed
-    /// and at most [`MAX_ALIAS_WIDTH`] display columns wide.
+    /// How the Machine is shown to the human on the board, if it is not its name. It is as
+    /// [`machine_alias`] and [`guard_own_alias`] want it.
     pub alias: Option<String>,
 }
 
@@ -949,9 +950,6 @@ impl Default for MachineConfig {
         }
     }
 }
-
-/// How many display columns a Machine's alias may take.
-const MAX_ALIAS_WIDTH: usize = 20;
 
 impl MachineConfig {
     /// The priority of a Machine without one of its own.
@@ -989,6 +987,10 @@ fn difficulty_limit<'de, D: Deserializer<'de>>(
     Ok(Some(limit))
 }
 
+fn wrong_alias<E: Error>(name: &str, problem: &AliasProblem) -> E {
+    E::custom(format!("[machines.{name}] {problem}"))
+}
+
 /// [`by_machine`] for `[machines]`. The error names the Machine, which the line that a wrong
 /// number is in does not.
 fn machine_settings<'de, D: Deserializer<'de>>(
@@ -1009,46 +1011,17 @@ fn machine_settings<'de, D: Deserializer<'de>>(
             )));
         }
         if let Some(alias) = &mut machine.alias {
-            let trimmed = alias.trim();
-            if trimmed.is_empty() {
-                return Err(D::Error::custom(format!(
-                    "[machines.{name}] alias must not be empty"
-                )));
-            }
-            if trimmed.chars().any(char::is_control) {
-                return Err(D::Error::custom(format!(
-                    "[machines.{name}] alias must not contain control characters"
-                )));
-            }
-            let width = UnicodeWidthStr::width(trimmed);
-            if width > MAX_ALIAS_WIDTH {
-                return Err(D::Error::custom(format!(
-                    "[machines.{name}] alias must be at most {MAX_ALIAS_WIDTH} columns wide, not \
-                     {width}"
-                )));
-            }
-            *alias = trimmed.to_string();
+            *alias = machine_alias(alias).map_err(|problem| wrong_alias(name, &problem))?;
         }
     }
-    let mut taken_aliases: BTreeMap<&str, &str> = BTreeMap::new();
-    for (name, machine) in &settings {
-        let Some(alias) = machine.alias.as_deref() else {
-            continue;
-        };
-        if let Some(other) = taken_aliases.get(alias) {
-            return Err(D::Error::custom(format!(
-                "[machines.{name}] alias \"{alias}\" is already the alias of {other}"
-            )));
+    let machines = settings.iter();
+    let machines = machines.map(|(name, machine)| (name.as_str(), machine.alias.as_deref()));
+    let machines: BTreeMap<&str, Option<&str>> = machines.collect();
+    for (name, alias) in &machines {
+        if let Some(alias) = alias {
+            guard_own_alias(name, alias, &machines)
+                .map_err(|problem| wrong_alias(name, &problem))?;
         }
-        let named = settings
-            .keys()
-            .find(|other| other.as_str() != name.as_str() && other.as_str() == alias);
-        if let Some(other) = named {
-            return Err(D::Error::custom(format!(
-                "[machines.{name}] alias must not be the name of another machine: {other}"
-            )));
-        }
-        taken_aliases.insert(alias, name);
     }
     Ok(settings)
 }

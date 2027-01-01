@@ -12,7 +12,7 @@ plugin update` installs into a new directory and then moves the
 well. Herdr builds each version from source; there is no option to skip that.
 
 To see whether an update has arrived, run `herdr-scrum --version`. It shows the commit
-that the build was made from, such as `herdr-scrum 0.3.0 (6f2e672)`, and `doctor` starts
+that the build was made from, such as `herdr-scrum 0.4.0 (6f2e672)`, and `doctor` starts
 with the same line. `herdr plugin list` shows the commit that Herdr installed. A build
 from sources without Git information shows only the number, and a debug build shows
 `(debug)` instead of the commit.
@@ -20,7 +20,8 @@ from sources without Git information shows only the number, and a debug build sh
 A plugin update does not restart a board that is open; it goes on with the old
 version. From its next refresh on, the frame below the status line says that there
 is a new version: press `q` and open the board again when nothing in it is
-unfinished. The shortcut alone only moves the old one.
+unfinished. The shortcut alone only moves the old one. A board of version 0.3.0 or older
+does not say so: close it, and stop every `herdr-scrum sync --watch`, before you update.
 
 ## Go back to an older version
 
@@ -54,6 +55,10 @@ To go back, for example to 0.3.0 with schema v20:
    mkdir upgraded && mv scrum.db* upgraded/
    cp scrum-v20-20261226-153000.db scrum.db
    ```
+
+4. Remove the settings that the old version does not know from
+   [`config.toml`](configuration.md). Each command warns as long as there is one, names
+   it, and ignores the whole file.
 
 Changes made after the upgrade are only in `upgraded/`. Delete it once you no
 longer need them.

@@ -1,8 +1,68 @@
 //! The schema of the database, and the steps that bring an older database up to it.
+//!
+//! Those up to v71 are in this file and frozen. Each later version has a file of its own, which
+//! `versions!` lists.
 
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 71;
+#[cfg(test)]
+mod tests;
+
+/// Declare the module of each version, and collect them in [`VERSIONS`].
+macro_rules! versions {
+    ($($name:ident,)*) => {
+        $(mod $name;)*
+        const VERSIONS: &[Version] = &[
+            $(Version { name: stringify!($name), upgrade: $name::upgrade }),*
+        ];
+    };
+}
+
+versions! {
+    // Those after v71 in order, one per line: `v72,` is the one in `migrations/v72.rs`.
+    v72,
+}
+
+/// The last version whose step is in this file.
+const LAST_IN_THIS_FILE: i64 = 71;
+
+/// The version that [`migrate`] brings a database to.
+pub const SCHEMA_VERSION: i64 = last_number(VERSIONS);
+
+/// A version of the schema that has a file of its own.
+///
+/// The `//!` comment there says what the version adds, and whether a backup, a restore and a copy
+/// for other Machines have it.
+struct Version {
+    /// The name of its module, such as `v72`. The number is taken from it.
+    name: &'static str,
+    /// Bring a database there from the version before. [`migrate`] records the number afterwards.
+    ///
+    /// Some of it or all of it may have been done already, if an earlier attempt was interrupted
+    /// or a test has put the database back to an older version. `add_columns`, `widen_check` and
+    /// `IF NOT EXISTS` allow for that.
+    ///
+    /// This does not run in a transaction, because `widen_check` switches foreign keys off, which
+    /// only works outside of one. Changes that belong together need a transaction of their own.
+    upgrade: fn(&Connection) -> Result<(), rusqlite::Error>,
+}
+
+impl Version {
+    const fn number(&self) -> i64 {
+        let (_, number) = self.name.split_at(1);
+        match i64::from_str_radix(number, 10) {
+            Ok(number) => number,
+            Err(_) => panic!("the module of a version is named after its number, such as `v72`"),
+        }
+    }
+}
+
+const fn last_number(versions: &[Version]) -> i64 {
+    match versions.last() {
+        Some(version) => version.number(),
+        None => LAST_IN_THIS_FILE,
+    }
+}
 
 pub fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -14,6 +74,13 @@ pub fn is_current(conn: &Connection) -> Result<bool, rusqlite::Error> {
 }
 
 pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
+    migrate_through(conn, VERSIONS)
+}
+
+/// Take the steps of this file and then those of `later`, as far as the database does not have
+/// them. If one fails, the database stays at the version before it, and the next attempt goes on
+/// from there.
+fn migrate_through(conn: &Connection, later: &[Version]) -> Result<(), rusqlite::Error> {
     let version = schema_version(conn)?;
 
     if version < 1 {
@@ -441,8 +508,15 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
     }
 
     if version < 71 {
-        add_columns(conn, SCHEMA_V71_COLUMNS)?;
+        conn.execute_batch(SCHEMA_V71)?;
         conn.pragma_update(None, "user_version", 71)?;
+    }
+
+    for step in later {
+        if version < step.number() {
+            (step.upgrade)(conn)?;
+            conn.pragma_update(None, "user_version", step.number())?;
+        }
     }
 
     Ok(())
@@ -1976,11 +2050,16 @@ CREATE INDEX IF NOT EXISTS idx_finalizer_test_item ON finalizer_test(item_id);
 /// for other Machines does not have it.
 const SCHEMA_V70_COLUMNS: &[(&str, &str, &str)] = &[("hub", "stopped_reason", "TEXT")];
 
-/// v71 (M21) lets an Automatic Review ask its configured Reviewer once more when the Reviewer
-/// stopped without a verdict and its quota is there again.
+/// v71 (M20) has the copies of a board say what the human calls the Machines on its Main Machine.
 ///
-/// `auto_review.quota_retried` says that it was asked once more already, so that it is not
-/// asked again and again. Like the rest of an Automatic Review, it is not backed up or
-/// restored. Copies have the column.
-const SCHEMA_V71_COLUMNS: &[(&str, &str, &str)] =
-    &[("auto_review", "quota_retried", "INTEGER NOT NULL DEFAULT 0")];
+/// It is what the settings there said when the last copy was made. They belong to the computer and
+/// not to a board, so every copy has all of them, and deleting a board changes nothing. The
+/// settings are not backed up or restored, and neither is this.
+///
+/// Without a rowid, the same aliases make the same bytes, in whatever order they were written.
+const SCHEMA_V71: &str = "
+CREATE TABLE IF NOT EXISTS machine_alias (
+  name TEXT PRIMARY KEY,
+  alias TEXT NOT NULL
+) WITHOUT ROWID;
+";

@@ -37,6 +37,7 @@ mod hub;
 mod items;
 mod joined_boards;
 mod leftovers;
+mod machine_aliases;
 mod machine_choice;
 mod machine_commits;
 mod machines;

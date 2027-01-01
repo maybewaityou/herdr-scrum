@@ -7,6 +7,7 @@ use std::sync::{LazyLock, Mutex, PoisonError};
 
 use rusqlite::backup::Backup;
 use rusqlite::{Connection, params};
+use serde_json::Value;
 
 use super::Store;
 use super::agents::this_server;
@@ -15,7 +16,8 @@ use super::delete_board::tests::board_with_everything;
 use super::finalize::NewFinalize;
 use super::reviews::NewReview;
 use crate::domain::{
-    Board, HubLink, Item, ItemFinalize, ItemKind, ItemReview, Machine, NewItem, Status,
+    Board, EventKind, EventPayload, HubLink, Item, ItemFinalize, ItemKind, ItemReview, Machine,
+    NewItem, Status,
 };
 use crate::store::migrations;
 use crate::test_dispatch::{self, TestDispatch};
@@ -114,11 +116,6 @@ pub fn board_with_every_column(store: &mut Store, slug: &str) -> Board {
              UPDATE item_event SET from_status = 'ready', to_status = 'in_progress', note = 'go',
                                    by_human = 1, announced_at = '2026-12-28'
                WHERE item_id = {parent};
-             INSERT INTO item_event (item_id, at, kind, payload_json)
-               VALUES ({parent}, '', 'added_to_sprint', json_object('sprint_id', {sprint})),
-                      ({child}, '', 'removed_from_sprint', json_object('sprint_id', {sprint})),
-                      ({child}, '', 'rework_requested',
-                       '{{\"kind\":\"review\",\"agent_kind\":\"claude\"}}');
              UPDATE item_dependency SET unmerged_branch = 'scrum/there/s-1', unmerged_base = 'main'
                WHERE blocked_id = {child};
              UPDATE follow_up SET agent = 'agent', settled_at = '2026-12-28'
@@ -127,6 +124,56 @@ pub fn board_with_every_column(store: &mut Store, slug: &str) -> Board {
                WHERE board_id = {id};"
         ))
         .expect("a value in every column");
+    let parent: i64 = store
+        .conn
+        .query_row(
+            "SELECT id FROM item WHERE board_id = ?1 AND key = 'S-1'",
+            [id],
+            |row| row.get(0),
+        )
+        .expect("the parent item");
+    let sprint: i64 = store
+        .conn
+        .query_row(
+            "SELECT id FROM sprint WHERE board_id = ?1 ORDER BY id LIMIT 1",
+            [id],
+            |row| row.get(0),
+        )
+        .expect("a sprint of the board");
+    let add_event = |item_id: i64, kind: &str, note: Option<&str>, payload: &str| {
+        store
+            .conn
+            .execute(
+                "INSERT INTO item_event (item_id, at, kind, note, payload_json)
+                 VALUES (?1, '', ?2, ?3, ?4)",
+                params![item_id, kind, note, payload],
+            )
+            .expect("an event with a payload");
+    };
+
+    // Every kind of payload content, for every event kind that carries it. The samples come
+    // from the types of the store, so a field that is added there reaches the backup test.
+    for (kind, mut payload) in crate::domain::event_payload::samples() {
+        if let EventPayload::Scope(scope) = &mut payload {
+            scope.sprint_id = sprint;
+        }
+        let note = match (&kind, &payload) {
+            (EventKind::AgentWaiting, EventPayload::Wait(wait)) => {
+                Some(wait.role.waiting().replace("{}", "agent"))
+            }
+            (EventKind::AgentWaitOver, EventPayload::Wait(wait)) => {
+                Some(wait.role.wait_over().replace("{}", "agent"))
+            }
+            _ => None,
+        };
+        add_event(
+            parent,
+            kind.as_str(),
+            note.as_deref(),
+            &payload.to_json_for(kind),
+        );
+    }
+
     store.board_by_id(id).expect("look up").expect("the board")
 }
 
@@ -137,6 +184,11 @@ pub struct StoredColumn {
     pub default: String,
     pub values: Vec<String>,
 }
+
+/// The name prefix of the fields inside `item_event.payload_json`, one "column" for each
+/// leaf field of each kind of event that has one, such as
+/// `item_event.payload_json.dod_checked.[].passed`.
+const PAYLOAD_PREFIX: &str = "item_event.payload_json.";
 
 /// The columns of all tables with rows of a board, by their table and name, such as
 /// `item.title`. The id of a row is given as its place among those of the board, such as `item#2`:
@@ -167,13 +219,12 @@ pub fn columns_of_board(store: &Store, board: &Board) -> BTreeMap<String, Stored
             let [name, default, refers_to] = &column[..] else {
                 unreachable!("three columns");
             };
+            if table == &"item_event" && name == "payload_json" {
+                // What is inside is compared field by field below.
+                continue;
+            }
             let own = format!("row_.{name}");
             let value = match (name.as_str(), refers_to.as_str()) {
-                ("payload_json", _) => {
-                    let sprint = format!("json_extract({own}, '$.sprint_id')");
-                    let place = place("sprint", &sprint);
-                    format!("iif({sprint} IS NULL, quote({own}), {place})")
-                }
                 ("id", "") => place(table, &own),
                 (_, "") => format!("quote({own})"),
                 (_, other) => format!("iif({own} IS NULL, 'NULL', {})", place(other, &own)),
@@ -189,7 +240,113 @@ pub fn columns_of_board(store: &Store, board: &Board) -> BTreeMap<String, Stored
             found.insert(format!("{table}.{name}"), column);
         }
     }
+    found.extend(payload_columns(&store.conn, board.id));
     found
+}
+
+/// The fields of every `item_event.payload_json` of a board, each as a column of its own with
+/// the event kind and path in its name. The rows are those of `item_event`, in their order, and
+/// `NULL` where the field is not there. A sprint id is given as its place, as everywhere else.
+fn payload_columns(conn: &Connection, board_id: i64) -> BTreeMap<String, StoredColumn> {
+    let sprint_places: BTreeMap<i64, usize> = conn
+        .prepare("SELECT id FROM sprint WHERE board_id = ?1 ORDER BY id")
+        .expect("sprints")
+        .query_map([board_id], |row| row.get::<_, i64>(0))
+        .expect("sprints")
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .expect("sprints")
+        .into_iter()
+        .enumerate()
+        .map(|(at, id)| (id, at + 1))
+        .collect();
+    let sql = "SELECT e.kind, e.payload_json FROM item_event e
+               WHERE e.item_id IN (SELECT id FROM item WHERE board_id = ?1)
+               ORDER BY e.rowid";
+    let rows: Vec<(String, Option<String>)> = conn
+        .prepare(sql)
+        .expect(sql)
+        .query_map([board_id], |row| Ok((row.get(0)?, row.get(1)?)))
+        .expect(sql)
+        .collect::<rusqlite::Result<_>>()
+        .expect(sql);
+    let mut columns: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (at, (kind, payload)) in rows.iter().enumerate() {
+        let Some(payload) = payload else {
+            continue;
+        };
+        let mut leaves = BTreeMap::new();
+        match serde_json::from_str::<Value>(payload) {
+            Ok(value) => flatten_payload(&value, "", &mut leaves),
+            Err(_) => {
+                leaves.insert("<raw>".to_string(), vec![payload.clone()]);
+            }
+        }
+        for (path, mut values) in leaves {
+            if path == "sprint_id" || path.ends_with(".sprint_id") {
+                for value in &mut values {
+                    if let Ok(sprint) = value.parse::<i64>()
+                        && let Some(place) = sprint_places.get(&sprint)
+                    {
+                        *value = format!("sprint#{place}");
+                    }
+                }
+            }
+            let value = match values.len() {
+                1 => values.remove(0),
+                _ => format!("[{}]", values.join(",")),
+            };
+            let name = format!("{PAYLOAD_PREFIX}{kind}.{path}");
+            let column = columns
+                .entry(name)
+                .or_insert_with(|| vec!["NULL".to_string(); rows.len()]);
+            column[at] = value;
+        }
+    }
+    columns
+        .into_iter()
+        .map(|(name, values)| {
+            (
+                name,
+                StoredColumn {
+                    default: "NULL".to_string(),
+                    values,
+                },
+            )
+        })
+        .collect()
+}
+
+/// The leaf fields of a JSON payload, by their path, such as `[].passed`.
+fn flatten_payload(value: &Value, path: &str, out: &mut BTreeMap<String, Vec<String>>) {
+    match value {
+        Value::Object(map) => {
+            if map.is_empty() && !path.is_empty() {
+                out.entry(path.to_string())
+                    .or_default()
+                    .push("{}".to_string());
+            }
+            for (key, child) in map {
+                let path = match path.is_empty() {
+                    true => key.clone(),
+                    false => format!("{path}.{key}"),
+                };
+                flatten_payload(child, &path, out);
+            }
+        }
+        Value::Array(items) => {
+            let path = format!("{path}[]");
+            if items.is_empty() {
+                out.entry(path.clone()).or_default().push("[]".to_string());
+            }
+            for item in items {
+                flatten_payload(item, &path, out);
+            }
+        }
+        scalar => {
+            let text = serde_json::to_string(scalar).expect("a JSON scalar");
+            out.entry(path.to_string()).or_default().push(text);
+        }
+    }
 }
 
 /// Connect to the Hub as in [`HubLink::sample`].

@@ -119,11 +119,6 @@ impl EditDetail {
         (!before.is_empty()).then_some(Self { before, by_human })
     }
 
-    /// What `item_event.payload_json` has of it. Who did it is in a column of its own.
-    pub fn payload(&self) -> String {
-        serde_json::json!({ "before": self.before }).to_string()
-    }
-
     /// The same read again. `None` for an edit from before this was kept.
     pub fn read(payload: &str, by_human: bool) -> Option<Self> {
         let detail = serde_json::from_str::<Self>(payload).ok()?;
@@ -243,6 +238,7 @@ fn work_beginnings(events: &[ItemEvent]) -> Vec<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::{EditPayload, EventPayload};
     use Status::{Blocked, Done, InProgress, Ready, Review};
 
     fn event(kind: EventKind, from: Option<Status>, to: Option<Status>) -> ItemEvent {
@@ -323,12 +319,19 @@ mod tests {
         let changed = EditedField::changed(&before, &after);
         assert_eq!(changed, [EditedField::Title, EditedField::Acceptance]);
         let detail = EditDetail::of(&before, &changed, true).expect("a text has changed");
-        assert_eq!(detail.payload(), r#"{"before":{"acceptance":"fast"}}"#);
-        assert_eq!(EditDetail::read(&detail.payload(), true), Some(detail));
+        let payload = |detail: &EditDetail| {
+            EventPayload::Edit(EditPayload {
+                before: detail.before.clone(),
+            })
+            .to_json_for(EventKind::Edited)
+        };
+        assert_eq!(payload(&detail), r#"{"before":{"acceptance":"fast"}}"#);
+        assert_eq!(EditDetail::read(&payload(&detail), true), Some(detail));
 
         assert_eq!(EditDetail::of(&before, &[EditedField::Title], true), None);
         let none = EditDetail::of(&item(None), &[EditedField::Acceptance], false);
-        let none = none.expect("there was no text").payload();
+        let none = none.expect("there was no text");
+        let none = payload(&none);
         assert_eq!(none, r#"{"before":{"acceptance":null}}"#);
         for other in [r#"{"kind":"review"}"#, r#"{"before":{}}"#, "", "[]"] {
             assert_eq!(EditDetail::read(other, true), None, "{other}");

@@ -1,11 +1,17 @@
 //! Machines, which items are assigned to: their names, and what the Hub says about them.
 
+use std::collections::BTreeMap;
+
 use jiff::{SignedDuration, Timestamp};
+use unicode_width::UnicodeWidthStr;
 
 use super::absence::{Absence, Away};
 use super::item::DomainError;
 
 const LONGEST: usize = 32;
+
+/// How many display columns a Machine's alias may take.
+const MAX_ALIAS_WIDTH: usize = 20;
 
 /// A list of the Machines that is older says nothing any more about who is Offline. The
 /// Hub takes a Machine for that after the same time.
@@ -21,6 +27,75 @@ const SHORT_BREAK: SignedDuration = SignedDuration::from_mins(2);
 /// How a Machine is shown to the human: its alias if it has one, otherwise its name.
 pub fn machine_display_name<'a>(name: &'a str, alias: Option<&'a str>) -> &'a str {
     alias.unwrap_or(name)
+}
+
+/// What is wrong with the alias of a Machine.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum AliasProblem {
+    #[error("alias must not be empty")]
+    Empty,
+    #[error("alias must not contain control characters")]
+    ControlCharacters,
+    #[error("alias must be at most {MAX_ALIAS_WIDTH} columns wide, not {0}")]
+    TooWide(usize),
+    #[error("alias \"{alias}\" is already the alias of {other}")]
+    Taken { alias: String, other: String },
+    #[error("alias must not be the name of another machine: {0}")]
+    NameOfAnother(String),
+}
+
+/// The alias of a Machine as somebody wrote it, trimmed, or what is wrong with it.
+/// [`guard_own_alias`] says whether it belongs to this Machine alone.
+pub fn machine_alias(text: &str) -> Result<String, AliasProblem> {
+    let alias = text.trim();
+    if alias.is_empty() {
+        return Err(AliasProblem::Empty);
+    }
+    if alias.chars().any(char::is_control) {
+        return Err(AliasProblem::ControlCharacters);
+    }
+    let width = UnicodeWidthStr::width(alias);
+    if width > MAX_ALIAS_WIDTH {
+        return Err(AliasProblem::TooWide(width));
+    }
+    Ok(alias.to_string())
+}
+
+/// Check that the alias of the Machine `name` stands for no other one of `machines`, which have
+/// their aliases next to their names. Of two with the same alias, the one whose name comes first
+/// keeps it.
+pub fn guard_own_alias(
+    name: &str,
+    alias: &str,
+    machines: &BTreeMap<&str, Option<&str>>,
+) -> Result<(), AliasProblem> {
+    let mut before = machines.range(..name);
+    if let Some((other, _)) = before.find(|(_, taken)| **taken == Some(alias)) {
+        return Err(AliasProblem::Taken {
+            alias: alias.to_string(),
+            other: other.to_string(),
+        });
+    }
+    if alias != name && machines.contains_key(alias) {
+        return Err(AliasProblem::NameOfAnother(alias.to_string()));
+    }
+    Ok(())
+}
+
+/// Those of these aliases, by the names of their Machines, that the settings would take as well.
+/// They come from another computer.
+pub fn valid_aliases(aliases: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+    let read = |(name, alias): (&String, &String)| (name.clone(), machine_alias(alias).ok());
+    let read: BTreeMap<String, Option<String>> = aliases.iter().map(read).collect();
+    let machines = read.iter();
+    let machines = machines.map(|(name, alias)| (name.as_str(), alias.as_deref()));
+    let machines = machines.collect();
+    let own = read.iter().filter_map(|(name, alias)| {
+        let alias = alias.as_ref()?;
+        guard_own_alias(name, alias, &machines).ok()?;
+        Some((name.clone(), alias.clone()))
+    });
+    own.collect()
 }
 
 /// The name of a Machine as somebody wrote it, or what is wrong with it.
@@ -270,6 +345,36 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    /// The messages, and that the settings refuse the same, are tested with the config.
+    #[test]
+    fn aliases_from_elsewhere_count_only_if_the_settings_would_take_them() {
+        let valid = |aliases: &[(&str, &str)]| {
+            let aliases = aliases.iter();
+            let aliases = aliases.map(|(name, alias)| (name.to_string(), alias.to_string()));
+            let valid = valid_aliases(&aliases.collect()).into_iter();
+            let valid = valid.map(|(name, alias)| format!("{name}={alias}"));
+            valid.collect::<Vec<_>>()
+        };
+        let widest = "一二三四五六七八九十";
+        let too_wide = format!("{widest}a");
+        assert_eq!(
+            valid(&[("air", "  M6 主机 "), ("mini", widest)]),
+            ["air=M6 主机".to_string(), format!("mini={widest}")]
+        );
+        for wrong in ["", "   ", "a\tb", "a\u{1b}[31mb", "a\nb", &too_wide] {
+            assert_eq!(
+                valid(&[("air", wrong), ("mini", "M4")]),
+                ["mini=M4"],
+                "{wrong:?}"
+            );
+        }
+        // The one that is wrong is the one that the settings complain about.
+        assert_eq!(valid(&[("air", "M4"), ("mini", " M4")]), ["air=M4"]);
+        assert_eq!(valid(&[("air", "mini"), ("mini", "M4")]), ["mini=M4"]);
+        assert_eq!(valid(&[("air", "mini"), ("mini", "")]), [""; 0]);
+        assert_eq!(valid(&[("air", "air")]), ["air=air"]);
     }
 
     #[test]

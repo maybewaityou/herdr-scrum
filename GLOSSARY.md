@@ -146,7 +146,7 @@ How early a **Machine** is to be considered when somebody chooses one for an ite
 _Avoid_: Weight, rank, order
 
 **Machine Alias**:
-A name that the human gives a **Machine** so that the board shows it that way instead of its name, such as `M6 主机`. It is only for display: commands, settings, the history of an item, task briefs and messages between **Machines** keep the real name, and take no alias as input. In Chinese it is 机器别名.
+A name that the human gives a **Machine** so that the board shows it that way instead of its name, such as `M6 主机`. It is only for display: commands, settings, the history of an item, task briefs and messages between **Machines** keep the real name, and take no alias as input. A **Joined Board** has those that are set on its **Main Machine**, which come with the **Board Copy**. In Chinese it is 机器别名.
 _Avoid_: Display name, nickname, label
 
 **Queue's Choice**:

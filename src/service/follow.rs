@@ -22,20 +22,28 @@ use super::bundle::{
     remove_unused_directories, without_hooks,
 };
 use super::finalize::{branch_is_merged, rev_parse, shell_quote, take_turn};
-use super::held_branch::{HeldBranch, NoAnswer};
+use super::held_branch::{HeldBranch, NoAnswer, limit};
 use super::held_index::{HeldIndex, copy_index};
 use super::old_files::{OldFiles, PutBack, WRITTEN, taken_place};
 use super::received_commits::{OwnCommits, ReceivedCommits};
 use crate::process;
 
 mod interrupted;
+mod locks;
+mod room;
 
-use interrupted::{LockFile, Record, has_readable_record, record_in, recover};
+use interrupted::{Record, has_readable_record, record_in, recover};
+use locks::{LockFile, LockPaths, LockRecord};
 
 /// How often to try, and how long to wait in between: two seconds in all. An editor locks
 /// the index for a moment whenever it refreshes its Git status.
 const ATTEMPTS: usize = 10;
 const PAUSE: Duration = Duration::from_millis(200);
+
+/// How long to wait for a Git that is to lock the branch once more, before old files are written.
+/// The one before it has just failed and may have been stuck for longer already. It is better to
+/// put the files back without the lock than to leave them for as long again.
+const AGAIN: Duration = Duration::from_secs(2);
 
 /// What has become of the branch here.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,12 +107,13 @@ pub enum Reason {
     },
 
     /// The process of an earlier attempt was killed. What Git had written was put back, except
-    /// for these `files`: the human has changed them since then, or has gone to another commit.
-    /// They are relative to the checkout, and `note` is a file that lists them.
+    /// for these `files`: the human has changed or deleted them since then, as far as anybody can
+    /// tell, or has gone to another commit. They are relative to the checkout, and `note` is a
+    /// file that lists them.
     #[error(
-        "an attempt to follow was interrupted, and these files in {} can hold parts of the new \
-         version besides changes of yours: {}; they stay as they are until you commit, stash or \
-         undo the changes",
+        "an attempt to follow was interrupted, and these files in {} can be missing or empty, or \
+         hold parts of the new version besides changes of yours: {}; they stay as they are until \
+         you commit, stash or undo the changes",
         .checkout.display(),
         list(.files)
     )]
@@ -171,9 +180,9 @@ fn list(files: &[PathBuf]) -> String {
 ///
 /// It fails if nothing has arrived yet, if Git cannot write one of the files, if somebody else
 /// keeps it from doing so for two seconds, or if Git does not say for ten seconds whether it
-/// has locked or moved the branch. Nothing has changed then either, or the error says which new
-/// files are still there. Before that, it waits for as long as a merge or the creation of a
-/// Worktree takes in this repository.
+/// has locked or moved the branch. It also fails if the disk has no room for the new files.
+/// Nothing has changed then either, or the error says which new files are still there. Before
+/// that, it waits for as long as a merge or the creation of a Worktree takes in this repository.
 ///
 /// If the process is killed in the middle, the next call puts back what it has left.
 pub fn fast_forward(repo: &Path, branch: &str) -> anyhow::Result<FastForward> {
@@ -205,7 +214,9 @@ pub fn fast_forward(repo: &Path, branch: &str) -> anyhow::Result<FastForward> {
             }
         };
         let directories = step.directories().map_err(write_failed)?;
-        step.rehearse(&directories).map_err(write_failed)?;
+        step.rehearse(&directories)
+            .map_err(|error| write_failed(room::explain(error, &step, &directories)))?;
+        room::check(&step, &directories).map_err(write_failed)?;
         match step.take(&directories) {
             Ok(()) => return Ok(FastForward::Advanced(step.commits)),
             // If the human has just done something here, the next look tells what. But a Git
@@ -458,6 +469,32 @@ impl Drop for Begun<'_> {
     }
 }
 
+/// The branch while nobody else can move it. If this process is killed, the next attempt knows
+/// which locks Git had for that.
+struct Hold {
+    branch: HeldBranch,
+    paths: LockPaths,
+    /// It goes after the locks.
+    record: LockRecord,
+}
+
+impl Hold {
+    /// The locks that are there now, which the next attempt then knows for certain.
+    fn locks(&mut self) -> Vec<LockFile> {
+        let locks = self.paths.locks();
+        self.record.note_held(&locks);
+        locks
+    }
+
+    /// See [`HeldBranch::release`].
+    fn release(self) -> anyhow::Result<()> {
+        let Self { branch, record, .. } = self;
+        let released = branch.release();
+        drop(record);
+        released
+    }
+}
+
 impl Step {
     fn find(repo: &Path, branch: &str) -> anyhow::Result<Result<Self, FastForward>> {
         Position::of(repo, branch)?.step(repo)
@@ -542,14 +579,14 @@ impl Step {
     /// If the process is killed at any moment, [`recover`] can tell from the [`Record`]s what has
     /// to be put back, and removes the locks.
     fn take(&self, directories: &[Temporary]) -> Result<(), Failure> {
-        let branch = self.hold_branch()?;
+        let mut branch = self.hold_branch(limit())?;
         if on_branch(worktrees(&self.repo)?, &self.reference) != self.checkouts {
             return Err(anyhow!("somebody is switching to {} now", self.reference).into());
         }
         for git_dir in &self.git_dirs {
             HeldIndex::check_free(git_dir)?;
         }
-        let locks = self.locks()?;
+        let locks = branch.locks();
         let paths = (&self.changed[..], &self.added[..]);
         let mut begun = Vec::new();
         let places = self.checkouts.iter().zip(&self.git_dirs);
@@ -595,21 +632,25 @@ impl Step {
         record.note_written()
     }
 
-    /// The files with which Git has locked the branch now.
-    fn locks(&self) -> anyhow::Result<Vec<LockFile>> {
-        let common = git_directory(&self.repo, "--git-common-dir")?;
-        let mut files = BTreeSet::from([common.join(format!("{}.lock", self.reference))]);
+    /// Where Git locks the branch. `common` is the directory that it keeps for the repository.
+    fn lock_paths(&self, common: &Path) -> LockPaths {
         // The first one is where `hold_branch` runs Git.
-        for directory in self.git_dirs.first().into_iter().chain([&common]) {
-            // Of a repository that keeps its branches in the other format.
-            files.insert(directory.join("reftable/tables.list.lock"));
+        let git_dir = self.git_dirs.first();
+        let directories =
+            BTreeSet::from_iter(git_dir.map(PathBuf::as_path).into_iter().chain([common]));
+        LockPaths {
+            branch: common.join(format!("{}.lock", self.reference)),
+            head: git_dir.map(|it| it.join("HEAD.lock")),
+            tables: directories
+                .into_iter()
+                .map(|it| it.join("reftable/tables.list.lock"))
+                .collect(),
         }
-        files.extend(self.git_dirs.first().map(|it| it.join("HEAD.lock")));
-        Ok(files.into_iter().filter_map(LockFile::at).collect())
     }
 
-    /// Fails if the branch is not at the old commit any more.
-    fn hold_branch(&self) -> anyhow::Result<HeldBranch> {
+    /// Fails if the branch is not at the old commit any more, or if Git is stuck for longer than
+    /// `limit`.
+    fn hold_branch(&self, limit: Duration) -> anyhow::Result<Hold> {
         // In a checkout that is on the branch, Git also writes the log of its HEAD, and
         // nobody can switch it to another branch until then.
         let place = self.checkouts.first().unwrap_or(&self.repo);
@@ -620,7 +661,15 @@ impl Step {
             "--stdin",
         ];
         let update = self.command(place, &update);
-        HeldBranch::take(update, &self.reference, [&self.old, &self.new])
+        let common = git_directory(&self.repo, "--git-common-dir")?;
+        let paths = self.lock_paths(&common);
+        let record = LockRecord::begin(&common, paths.clone(), &self.new)?;
+        let branch = HeldBranch::take(limit, update, &self.reference, [&self.old, &self.new])?;
+        Ok(Hold {
+            branch,
+            paths,
+            record,
+        })
     }
 
     /// Decide what becomes of the new files after the `error` of [`HeldBranch::release`]. It
@@ -628,7 +677,9 @@ impl Step {
     ///
     /// Git may have moved the branch and then not said so. And nobody holds it any more, so by
     /// now somebody else may have moved it as well. Only where it was do the old files fit:
-    /// anywhere else they would look like changes of the human.
+    /// anywhere else they would look like changes of the human. So it is held once more while
+    /// they are written. If that is not possible within a few seconds, they are written all the
+    /// same, unless the branch has moved by then.
     fn settle(
         &self,
         begun: &[Begun<'_>],
@@ -636,11 +687,32 @@ impl Step {
         directories: &[Temporary],
     ) -> Result<(), Failure> {
         let commit = format!("{}^{{commit}}", self.reference);
-        let at = git(&self.repo, &["rev-parse", "--verify", &commit]).map(|at| line_of(&at));
+        let find = || git(&self.repo, &["rev-parse", "--verify", &commit]).map(|at| line_of(&at));
         let has_new = |at: &str| branch_is_merged(&self.repo, &self.new, at).unwrap_or(false);
+        let mut at = find();
+        let mut held = None;
+        // Without new files, there is nothing to put back.
+        let mut attempts = if begun.is_empty() { 0 } else { ATTEMPTS };
+        while attempts > 0 && at.as_ref().is_ok_and(|at| *at == self.old) {
+            match self.hold_branch(limit().min(AGAIN)) {
+                Ok(hold) => {
+                    held = Some(hold);
+                    break;
+                }
+                Err(error) if error.is::<NoAnswer>() => attempts = 0,
+                // Somebody is moving it just now.
+                Err(_) => {
+                    attempts -= 1;
+                    thread::sleep(PAUSE);
+                }
+            }
+            at = find();
+        }
         let (place, at) = match at {
             Ok(at) if at == self.old => {
-                return Err(self.put_back(begun, begun.len(), error, directories));
+                let failure = self.put_back(begun, begun.len(), error, directories);
+                drop(held);
+                return Err(failure);
             }
             Ok(at) if at == self.new || has_new(&at) => return Ok(()),
             Ok(at) => (format!("{} is at {} now", self.reference, &at[..12]), at),
@@ -1251,7 +1323,7 @@ mod tests {
         }
 
         /// Pass on what `main` has on the Main Machine.
-        fn send(&self) -> String {
+        pub(super) fn send(&self) -> String {
             let packed = self.pack();
             self.receive(&packed)
         }
@@ -1349,6 +1421,7 @@ mod tests {
     fn take(step: &Step) -> Result<(), Failure> {
         let directories = step.directories()?;
         step.rehearse(&directories)?;
+        room::check(step, &directories)?;
         step.take(&directories)
     }
 
@@ -1938,6 +2011,7 @@ mod tests {
 
     /// A Git that holds the branch, and fails when it is to release it. Whether it has moved the
     /// branch before or not, nobody holds it any more when it runs `meanwhile` in `checkout`.
+    /// After that, it is the usual one.
     fn fail_to_release(
         machines: &Machines,
         checkout: &Path,
@@ -1951,11 +2025,97 @@ mod tests {
             // It never gets to read `commit`.
             "{ head -n 3; cat >/dev/null; } | git \"$@\""
         };
+        fail_to_release_and_then(machines, checkout, hold, meanwhile, "exec git \"$@\"")
+    }
+
+    /// The same with what it does when it is asked again.
+    fn fail_to_release_and_then(
+        machines: &Machines,
+        checkout: &Path,
+        hold: &str,
+        meanwhile: &str,
+        again: &str,
+    ) -> OtherGit {
+        let failed = machines.file("failed-to-release");
+        let _ = fs::remove_file(&failed);
         let script = format!(
-            "#!/bin/sh\n{hold}\ncd '{}' || exit\n{meanwhile}\necho 'it broke' >&2\nexit 1\n",
-            checkout.display()
+            "#!/bin/sh\nif [ -e '{failed}' ]; then\n{again}\nfi\n: >'{failed}'\n\
+             {hold}\ncd '{}' || exit\n{meanwhile}\necho 'it broke' >&2\nexit 1\n",
+            checkout.display(),
+            failed = failed.display(),
         );
         use_git(machines.dir.path(), &script, Duration::from_secs(60))
+    }
+
+    /// Otherwise they could end up on another commit.
+    #[test]
+    fn nobody_can_move_the_branch_while_the_old_files_come_back() {
+        let machines = Machines::new();
+        let here = &machines.here;
+        let log = machines.file("log");
+        let filter = machines.file("filter");
+        // It runs when Git writes the old `first` once more, which is not in the checkout.
+        write_fake(
+            &filter,
+            format!(
+                "#!/bin/sh\nif [ -e '{failed}' ]; then\n\
+                 unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE\n\
+                 git -C '{here}' update-ref refs/heads/main main~1 && echo moved >>'{log}'\n\
+                 echo tried >>'{log}'\nfi\nexec cat\n",
+                failed = machines.file("failed-to-release").display(),
+                here = here.display(),
+                log = log.display(),
+            ),
+        );
+        git(here, &["config", "filter.move.smudge", path(&filter)]);
+        fs::write(here.join(".git/info/attributes"), "first filter=move\n").expect("write");
+        machines.merge_there();
+        let before = state(here);
+
+        let other = fail_to_release(&machines, here, false, "");
+        let error = fast_forward(here, "main").expect_err("it is not released");
+        drop(other);
+
+        assert!(error.to_string().contains("it broke"), "{error:#}");
+        let log = fs::read_to_string(&log).expect("log");
+        assert!(log.contains("tried") && !log.contains("moved"), "{log}");
+        assert_eq!(state(here), before);
+        assert!(!here.join(".git/scrum-follow-locks").exists());
+    }
+
+    /// What is there and what the error says if the branch cannot be held once more, but
+    /// `again` happens instead.
+    fn follow_without_a_second_hold(machines: &Machines, again: &str) -> String {
+        let here = &machines.here;
+        let hold = "{ head -n 3; cat >/dev/null; } | git \"$@\"";
+        let again = format!("cd '{}'; {again}; exit 1", here.display());
+        let other = fail_to_release_and_then(machines, here, hold, "", &again);
+        let error = fast_forward(here, "main").expect_err("it is not released");
+        drop(other);
+        let text = format!("{error:#}");
+        assert!(text.contains("it broke"), "{text}");
+        text
+    }
+
+    /// This takes more than two seconds: for as long, it waits for whoever has the branch.
+    #[test]
+    fn the_old_files_come_back_also_if_the_branch_cannot_be_held_again() {
+        let machines = Machines::new();
+        machines.merge_there();
+        let before = state(&machines.here);
+        follow_without_a_second_hold(&machines, ":");
+        assert_eq!(state(&machines.here), before);
+    }
+
+    #[test]
+    fn no_old_files_are_written_if_somebody_moves_the_branch_before_it_is_held_again() {
+        let machines = Machines::new();
+        machines.merge_there();
+        let moves = "git update-ref refs/heads/main main~1";
+        let text = follow_without_a_second_hold(&machines, moves);
+        assert!(text.contains("refs/heads/main is at"), "{text}");
+        let first = fs::read_to_string(machines.here.join("first")).expect("read");
+        assert_eq!(first, "changed there");
     }
 
     /// What differs from the commit `new` in the files of a checkout, and in its index.

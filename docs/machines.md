@@ -255,8 +255,15 @@ alias = "M6 主机"
 - Commands, `[machines.NAME]` and `[wip_limits.machines]`, `machine` in JSON, the history of an
   item, task briefs and messages between machines keep the real name, and take no alias as
   input. A machine keeps the colour that its name gives it, and the filter `/` finds items by
-  both the alias and the real name. A joined board of another machine keeps the real names.
+  both the alias and the real name.
 - A change to the alias counts at the next refresh of an open board, without reopening it.
+
+**With several computers, set the aliases only on the main machine.** Each [copy](#share-a-board) of
+a board has them, so the board looks the same on every computer that has joined it. A change arrives
+with the next copy, and the board there need not be reopened. A joined board never goes by the
+aliases in the `config.toml` of the computer that shows it: those count for the boards of that
+computer itself, and for its `hub status` and notifications. If the main machine has an older
+herdr-scrum whose copies have no aliases, the board shows the real names.
 
 ### While a machine is offline
 
@@ -338,7 +345,8 @@ boards are shared.
 
 **What a copy contains.** Everything about this board: its items with their texts and
 history, comments, reports, reviews and sprints, the paths of its repository and
-worktrees, and [how its agents are](#open-a-board-on-another-machine). It has nothing of
+worktrees, and [how its agents are](#open-a-board-on-another-machine). It also has all [machine
+aliases](#machine-aliases) that are set on this computer. It has nothing of
 your other boards, no files of the repository, and none of the tokens with which
 reviewers and finalizers answer. The copy is signed, so that a machine
 notices if somebody has changed it, but it is not encrypted: whoever runs the hub can read
@@ -561,6 +569,12 @@ you have changed in the meantime is not touched. If a file cannot be put back ei
 says that it is not a change of yours, and gives the command that puts it aside with `git stash`.
 It also works when one of the files is already deleted in the index, and with spaces in their names.
 
+**If the disk has too little room,** no file in the checkout changes. The new files are tried out in
+`.git/objects` first, and those copies stay until the end, so for a while the files need room twice.
+The reason says which disk it is and how much the files still need there. It is tried again every
+minute, and the branch follows once there is room. This only matters for very large files, such as
+those of Git LFS.
+
 <a id="interrupted"></a>**If the process is killed while it writes the files,** or the computer goes
 off, the next attempt puts back what was written and then follows as usual. You need not do
 anything. Until then, Git may refuse to commit in that checkout, because `index.lock` exists.
@@ -568,6 +582,11 @@ anything. Until then, Git may refuse to commit in that checkout, because `index.
 - Files that you have changed after the interruption stay as they are. The reason names them,
   because they can also hold parts of the new version. Commit, stash or undo the changes, and the
   branch follows.
+- Files that you have deleted or emptied after it stay like that as well. Git itself removes a file
+  before it writes the new one, so a file that is missing or empty is put back only if that
+  certainly happened before the interruption. If it cannot be told, for example because something
+  else in the same directory has changed since then, the reason names the file, and
+  `git checkout -- <file>` brings it back.
 - If you have gone to another commit in the meantime, no old file is written there. The reason
   names what is left of the new version, except for files that you have changed since then: those
   stay as your uncommitted changes.
@@ -584,16 +603,22 @@ anything. Until then, Git may refuse to commit in that checkout, because `index.
 
 **If Git gets stuck** while the branch is locked for this, it is given up after 10 seconds.
 `hub follow` and `hub status` say so, and it is tried again a minute later. Git is then told to
-end. A Git that still holds a lock for the update gets up to 60 more seconds to remove its
-locks, because a busy computer may not get to that at once, and is killed only after that. If it
-has to be killed then, the locks it left are removed when Git confirmed that this update holds
-them: the lock on the branch, `HEAD.lock` of the checkout when it is on that branch, and in a
-repository whose references use reftable `reftable/tables.list.lock`, also in the Git directory
-of a linked worktree. Locks of another process stay. Should a lock of this update remain anyway,
-for example because Git was killed before it answered `prepare`, it can be removed once no Git
-is running: `HEAD.lock` in the Git directory of the checkout, the lock file of the branch under
-`refs/heads/`, or `reftable/tables.list.lock` in the common Git directory and in that of a
-linked worktree. The files are put back only if the branch is still where it was. If it has got
+end. If there are locks that it may hold, it gets up to 60 more seconds to remove them, because a
+busy computer may not get to that at once, and is killed only after that. If it has to be killed
+then, the locks it left are removed when Git confirmed that this update holds them: the lock on the
+branch, `HEAD.lock` of the checkout when it is on that branch, and in a repository whose references
+use reftable `reftable/tables.list.lock`, also in the Git directory of a linked worktree.
+
+**You need not remove any of these locks yourself,** also if Git was killed before it confirmed them
+or the computer went off at that moment. Which files Git is about to lock is in `scrum-follow-locks`
+in the common Git directory before it does so. The next attempt waits 10 seconds for what is left of
+them and then removes it. Locks of another process stay: those from before or from later, and a lock
+on the branch that is for another commit.
+
+**If Git fails to move the branch** after the files were written, they are put back only if the
+branch is still where it was. Git locks it again for that, so that nobody can move it in the
+meantime. This waits for 2 more seconds at most, and then the files are put back all the same. If
+the branch has got
 the new commits after all, the new files stay, also if you have already committed something on
 top of them. If the branch is anywhere else, they stay as well, and the reason says where it is
 and which commit the files are from.

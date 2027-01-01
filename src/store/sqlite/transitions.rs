@@ -241,7 +241,8 @@ fn rehome_from_closed_sprint(
 
 #[cfg(test)]
 mod tests {
-    use crate::domain::Status;
+    use crate::domain::{ReviewVerdict, Status};
+    use crate::store::EntryVerdicts;
     use crate::store::sqlite::items::ItemFilter;
     use crate::store::sqlite::sprints::SprintFilter;
     use crate::store::sqlite::test_support::*;
@@ -375,5 +376,50 @@ mod tests {
         assert_eq!(restored.archived_at, None);
         assert_eq!(restored.status, Status::Backlog);
         assert_eq!(restored.sprint_id, None);
+    }
+
+    #[test]
+    fn unarchiving_in_review_from_a_closed_sprint_ends_the_review_visit() {
+        let mut store = store();
+        let board = board(&mut store);
+        let sprint = store
+            .start_sprint(board.id, "sprint-1", 7, None)
+            .expect("sprint");
+        let item = item_in_review(&mut store, board.id, "parked");
+        store
+            .set_item_sprint(board.id, &item.key, Some(sprint.id))
+            .expect("in sprint");
+        let review = start_test_review(&mut store, board.id, &item.key);
+        store
+            .finish_review(
+                board.id,
+                &item.key,
+                ReviewVerdict::Approved,
+                Some("looks good"),
+                &review.token,
+                false,
+                EntryVerdicts::default(),
+            )
+            .expect("verdict");
+        assert!(store.current_review(item.id).expect("review").is_some());
+
+        store.archive_item(board.id, &item.key).expect("archive");
+        store.close_sprint(board.id).expect("close");
+        let restored = store
+            .unarchive_item(board.id, &item.key)
+            .expect("unarchive");
+        assert_eq!(
+            (restored.status, restored.sprint_id),
+            (Status::Backlog, None)
+        );
+
+        // The verdict of the earlier visit is not the current one any more.
+        for status in [Status::Ready, Status::InProgress, Status::Review] {
+            store.move_item(board.id, &item.key, status).expect("move");
+        }
+        assert!(store.current_review(item.id).expect("review").is_none());
+        let history = store.reviews_for_item(item.id).expect("history");
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].state, crate::domain::ReviewState::Approved);
     }
 }

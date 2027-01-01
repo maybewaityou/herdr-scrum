@@ -42,7 +42,7 @@
 | `[wip_limits]` `in_progress`、`review`、`machines` | 移动、启动或解除阻塞时在途工作超过多少会警告,以及排队的工作项何时[启动](working-with-agents.zh-CN.md#排队启动) | [容量与 WIP 上限](sprints.zh-CN.md#容量与-wip-上限) |
 | `[machines.<name>]` `priority`、`assign`、`max_difficulty` | 哪些机器接新的工作项,哪台优先,最难接受哪一档 | [哪些机器接新的工作项](machines.zh-CN.md#哪些机器接新的工作项) |
 | `[machines.<name>]` `hand_over_after_mins` | 一台机器离线多少分钟以后,由其他机器接着做它的工作项;不写就从不转交 | [机器离线太久时](machines.zh-CN.md#机器离线太久时) |
-| `[machines.<name>]` `alias` | 看板上显示这台机器用的别名,1 到 20 个显示列;只用于显示 | [机器别名](machines.zh-CN.md#机器别名) |
+| `[machines.<name>]` `alias` | 看板上显示这台机器用的别名,1 到 20 个显示列;只用于显示,在主机上设一次,每台电脑都生效 | [机器别名](machines.zh-CN.md#机器别名) |
 | `[facilitator]` `enabled`、`standup_at`、`approval_after_mins`、`impediment_after_hours` | 提醒与障碍升级 | [Facilitator](facilitator-and-notifications.zh-CN.md#facilitator推动者) |
 | `[notifications]` `enabled`、`command` | 桌面通知 | [通知](facilitator-and-notifications.zh-CN.md#通知) |
 | `[backup]` `dir`、`interval_hours`、`keep` | 自动备份 | [备份与恢复](commands.zh-CN.md#备份与恢复) |
@@ -120,7 +120,7 @@ diff_command = "git diff {base}...{branch}"   # 按 `D` 时运行的命令
 
 把一个动作移到别的键上以后,它原来的键就空出来了:设了 `edit = "x"`,`new_item` 就可以用 `e`。两个动作也可以互换按键,例如 `start = "e"` 加 `edit = "s"`。各项书写的先后没有影响。
 
-有些动作是 0.3.0 版之后加的:`diff`(`D`)、`rework`(`w`)、`retro`(`T`)、`toggle_details`(`i`)、`toggle_expand`(`z`)、`your_turn`(`y`)、`boards`(`o`)、`depend`(`a`)、`follow_ups`(`O`)、`assign`(`M`)和 `edit_config`(`,`)。你把别的动作设在这些键上时,键归你,升级后新加了这样的动作也一样。后来加的那个动作这时没有按键,直到你给它另设一个;帮助(`?`)里会标为`未绑定`,并写明要设的名称。
+有些动作是 0.4.0 版加的:`diff`(`D`)、`rework`(`w`)、`retro`(`T`)、`toggle_details`(`i`)、`toggle_expand`(`z`)、`your_turn`(`y`)、`boards`(`o`)、`depend`(`a`)、`follow_ups`(`O`)、`assign`(`M`)和 `edit_config`(`,`)。你把别的动作设在这些键上时,键归你,升级后新加了这样的动作也一样。后来加的那个动作这时没有按键,直到你给它另设一个;帮助(`?`)里会标为`未绑定`,并写明要设的名称。
 
 ```toml
 [keys]

@@ -632,8 +632,9 @@ board that is open, never the config file.
 The Details panel (`i`) shows the last ten events and any event notes (block reasons,
 unblock notes), with times in your local time zone. `J` / `K` (or PageDown / PageUp) and
 Home / End scroll it when the content is taller than the panel; they do nothing while it
-is hidden, and it always appears from the top. Press Enter on a card to open the same
-information as a read-only popup with the full event history, timestamps and wrapped
+is hidden, and it always appears from the top. Press Enter on a card to open a read-only
+popup with the same information as the panel, laid out in sections: every field of the panel
+is there, also when the panel is hidden, with timestamps, the full event history and wrapped
 description/acceptance text; `j`/`k`, PageUp/PageDown and Home/End scroll it, `r` reloads
 the snapshot in place (keeping the scroll position), and Esc, `q` or Enter closes it. Background
 refreshes leave the popup untouched so the text does not shift while it is being read,
@@ -693,7 +694,10 @@ digits.
 ### Your editor
 
 `item edit` without flags opens your editor on a simple template. The TUI `e` key does the
-same with terminal suspend/resume.
+same with terminal suspend/resume. The template divides the description from the acceptance
+criteria with `# Description` and `# Acceptance`. A line of either text that looks like such a
+heading, in any capitalisation, is written with a `\` in front, and a line that starts with
+`\` gets another one, as in Markdown; saved, the text is as it was.
 
 Your editor is what `$VISUAL` names, or else `$EDITOR`. An empty variable counts as not set. If
 neither is set, it is the first of `nvim`, `vim` and `vi` that is installed. A board that Herdr

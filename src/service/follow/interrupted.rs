@@ -5,36 +5,45 @@
 //! the disk, and it is gone again once all is done or put back. So whoever finds one knows that
 //! nobody got to the end, and which files are concerned. Nothing else could tell them from
 //! changes of the human.
+//!
+//! A file that is gone or empty says nothing about who has done that: Git removes the old one
+//! before it writes the new one. So the record also says until when the attempt was alive. What
+//! was changed after that is from the human, see [`OldFiles::lost`].
 
 use std::collections::HashSet;
+use std::ffi::OsStr;
 use std::fs::{self, File, TryLockError};
 use std::io::{self, Write};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::{Context, bail};
 use jiff::Timestamp;
 use rustix::process::Pid;
 
+use super::locks::{Date, LockFile, remove_left_locks, unlock, write_durably};
 use super::{
     Reason, Step, Worktree, git_directory, once_free, settings_for, still_differing, worktrees,
 };
 use crate::process;
-use crate::service::bundle::{finished, git, has, is_commit_id, sha256};
+use crate::service::bundle::{command, finished, git, has, is_commit_id, sha256};
 use crate::service::file_lock::FileLock;
 use crate::service::finalize::{branch_is_merged, rev_parse};
 use crate::service::held_branch::limit;
 use crate::service::held_index::HeldIndex;
-use crate::service::old_files::{OldFiles, Seen};
+use crate::service::old_files::{Interruption, OldFiles, Seen};
 
 /// The first entry. Whoever changes what follows after it has to change the number.
 const FORMAT: &[u8] = b"herdr-scrum follow 1";
 
-/// How often to look whether something is still there.
-const POLL: Duration = Duration::from_millis(50);
+/// How often an attempt says that it is alive while Git writes the files. What Git has done after
+/// the last time cannot be told from what the human does, so this is short.
+const ALIVE: Duration = Duration::from_millis(100);
 
 /// The file in the directory that Git keeps for a checkout.
 pub(super) fn record_in(git_dir: &Path) -> PathBuf {
@@ -75,23 +84,9 @@ impl Record {
         let sum = format!("{END}{}\0", sha256(&content));
         content.extend(sum.into_bytes());
 
-        let new = path.with_extension("new");
-        let write = || -> io::Result<File> {
-            let mut file = File::create(&new)?;
-            file.write_all(&content)?;
-            file.sync_all()?;
-            Ok(file)
-        };
-        let file = write().inspect_err(|_| {
-            // The disk may be full.
-            let _ = fs::remove_file(&new);
-        });
-        let file = file.with_context(|| format!("write {}", new.display()))?;
-        let lock = FileLock::try_exclusive(file).map_err(io::Error::from);
-        let lock = lock.with_context(|| format!("lock {}", new.display()))?;
-        fs::rename(&new, &path).with_context(|| format!("write {}", path.display()))?;
-        // Some disks do not have that for a directory.
-        let _ = File::open(git_dir).and_then(|directory| directory.sync_all());
+        let lock = write_durably(&path, &content, |file| {
+            FileLock::try_exclusive(file).map_err(io::Error::from)
+        })?;
         Ok(Self { path, lock })
     }
 
@@ -152,10 +147,50 @@ impl Record {
             .stderr(std::process::Stdio::piped());
         let output = process::spawn(command).and_then(|child| {
             let noted = self.add(&format!("{WRITER}{}\0", child.id()));
-            let output = child.wait_with_output()?;
+            let output = self.alive_during(|| child.wait_with_output())?;
             noted.map(|()| output)
         });
         finished(command, output).map(|_| ())
+    }
+
+    /// Keep the date of the record up to date while `work` goes on. Every entry does that too.
+    fn alive_during<T>(&self, work: impl FnOnce() -> T) -> T {
+        let (over, is_over) = channel::<()>();
+        thread::scope(|scope| {
+            scope.spawn(move || {
+                while is_over.recv_timeout(ALIVE) == Err(RecvTimeoutError::Timeout) {
+                    // Without it, more of what Git has done is taken for changes of the human.
+                    let _ = self.lock.touch();
+                }
+            });
+            let result = work();
+            drop(over);
+            result
+        })
+    }
+
+    /// Nobody is at this `attempt` any more. What tells how far it had got is written down before
+    /// anything changes: whoever puts it back can be interrupted as well.
+    fn note_over(&self, attempt: &Attempt, has_finished: bool) -> anyhow::Result<()> {
+        if attempt.over.is_some() {
+            return Ok(());
+        }
+        let (seconds, nanoseconds) = attempt.alive_at;
+        let finished = if has_finished { FINISHED } else { "" };
+        let over = format!("{OVER}{seconds} {nanoseconds}{finished}\0");
+        let added = self.add(&over);
+        added.with_context(|| format!("write {}", self.path.display()))
+    }
+
+    /// Git has removed these, or has begun to write them, and they are about to be put back.
+    fn note_lost(&self, files: &[PathBuf]) -> anyhow::Result<()> {
+        let mut file = File::options().append(true).open(&self.path)?;
+        let entries = files.iter().flat_map(|path| {
+            let path = path.as_os_str().as_bytes();
+            [LOST.as_bytes(), path, b"\0"]
+        });
+        file.write_all(&entries.collect::<Vec<_>>().concat())
+            .with_context(|| format!("write {}", self.path.display()))
     }
 
     /// The files and the index are as they should be. It only has to say so for as long as the
@@ -180,6 +215,9 @@ impl Record {
 const END: &str = "end ";
 const WRITER: &str = "writer ";
 const WRITTEN: &str = "written";
+const OVER: &str = "over, alive until ";
+const FINISHED: &str = " finished";
+const LOST: &str = "lost ";
 
 /// What a [`Record`] says.
 #[derive(Debug, PartialEq, Eq)]
@@ -192,13 +230,24 @@ pub(super) struct Attempt {
     /// The Git that writes the files, which leads a process group.
     writer: Option<Pid>,
     is_written: bool,
+    /// The last moment at which the attempt is known to have been at it.
+    alive_at: Date,
+    /// What somebody has found who was to put this back before: that moment, and whether Git had
+    /// written everything.
+    over: Option<(Date, bool)>,
+    /// The files that they were about to put back because Git had removed them.
+    lost: HashSet<PathBuf>,
 }
 
 impl Attempt {
     /// `None` if the file is damaged, or if another version has written something that this one
     /// does not know.
     pub fn read(path: &Path) -> Option<Self> {
-        Self::parse(&fs::read(path).ok()?)
+        let found = path.metadata().ok()?;
+        let mut attempt = Self::parse(&fs::read(path).ok()?)?;
+        let last = (found.mtime(), found.mtime_nsec());
+        attempt.alive_at = attempt.over.map_or(last, |(alive_at, _)| alive_at);
+        Some(attempt)
     }
 
     fn parse(content: &[u8]) -> Option<Self> {
@@ -236,81 +285,33 @@ impl Attempt {
             files: Seen::from_entries(known)?,
             writer: None,
             is_written: false,
+            alive_at: Date::default(),
+            over: None,
+            lost: HashSet::new(),
         };
         // These were added one by one, so the last one may not be complete.
-        for entry in entries.filter_map(|entry| str::from_utf8(entry).ok()?.strip_suffix('\0')) {
+        for entry in entries.filter_map(|entry| entry.strip_suffix(b"\0")) {
+            if let Some(path) = entry.strip_prefix(LOST.as_bytes()) {
+                attempt.lost.insert(OsStr::from_bytes(path).into());
+            }
+            let Ok(entry) = str::from_utf8(entry) else {
+                continue;
+            };
             attempt.is_written |= entry == WRITTEN;
+            if let Some(over) = entry.strip_prefix(OVER) {
+                attempt.over = attempt.over.or_else(|| {
+                    let date = over.strip_suffix(FINISHED);
+                    let (seconds, nanoseconds) = date.unwrap_or(over).split_once(' ')?;
+                    let date = (seconds.parse().ok()?, nanoseconds.parse().ok()?);
+                    Some((date, over.ends_with(FINISHED)))
+                });
+            }
             if let Some(writer) = entry.strip_prefix(WRITER) {
                 attempt.writer = writer.parse().ok().and_then(Pid::from_raw);
             }
         }
         Some(attempt)
     }
-}
-
-/// A file with which Git has locked the branch for an attempt. It is told from one that is there
-/// later by where it is on the disk, its size and its two dates.
-#[derive(Debug, PartialEq, Eq)]
-pub(super) struct LockFile {
-    path: PathBuf,
-    identity: String,
-}
-
-impl LockFile {
-    /// `None` if there is none at `path`.
-    pub fn at(path: PathBuf) -> Option<Self> {
-        let identity = identity_of(&path)?;
-        Some(Self { path, identity })
-    }
-
-    fn is_there(&self) -> bool {
-        identity_of(&self.path).as_ref() == Some(&self.identity)
-    }
-
-    fn entry(&self) -> Vec<u8> {
-        use std::os::unix::ffi::OsStrExt;
-        let path = self.path.as_os_str().as_bytes();
-        [self.identity.as_bytes(), b" ", path].concat()
-    }
-
-    fn from_entry(entry: &[u8]) -> Option<Self> {
-        use std::os::unix::ffi::OsStrExt;
-        let end = entry.iter().position(|byte| *byte == b' ')?;
-        Some(Self {
-            path: std::ffi::OsStr::from_bytes(&entry[end + 1..]).into(),
-            identity: String::from_utf8(entry[..end].to_vec()).ok()?,
-        })
-    }
-}
-
-/// Without the number of the disk, which can be another one after the computer was off.
-fn identity_of(path: &Path) -> Option<String> {
-    let found = path.symlink_metadata().ok()?;
-    let numbers = [
-        found.mtime(),
-        found.mtime_nsec(),
-        found.ctime(),
-        found.ctime_nsec(),
-    ];
-    let numbers = numbers.map(|number| number.to_string()).join(":");
-    Some(format!("{}:{}:{numbers}", found.ino(), found.size()))
-}
-
-/// Remove those that are still there. The Git that has them ends by itself when its parent is
-/// gone, and removes them. If they stay, it was killed as well, or the computer went off.
-fn unlock(locks: &[LockFile]) -> anyhow::Result<()> {
-    let deadline = Instant::now() + limit();
-    while locks.iter().any(LockFile::is_there) {
-        if Instant::now() < deadline {
-            thread::sleep(POLL);
-            continue;
-        }
-        for lock in locks.iter().filter(|lock| lock.is_there()) {
-            let removed = fs::remove_file(&lock.path);
-            removed.with_context(|| format!("remove {}", lock.path.display()))?;
-        }
-    }
-    Ok(())
 }
 
 /// Whether an attempt is at work in the checkout, or was interrupted there and the next one can
@@ -327,6 +328,7 @@ pub(super) fn has_readable_record(checkout: &Path) -> bool {
 /// `reference`, which is to follow. The others are in nobody's way until it is their turn.
 pub(super) fn recover(repo: &Path, reference: &str) -> anyhow::Result<()> {
     let common = git_directory(repo, "--git-common-dir")?;
+    remove_left_locks(&common)?;
     let linked = fs::read_dir(common.join("worktrees")).into_iter().flatten();
     let linked = linked.flatten().map(|entry| entry.path());
     let git_dirs = [common.clone()].into_iter().chain(linked);
@@ -354,10 +356,19 @@ fn recover_in(repo: &Path, worktree: &Worktree, git_dir: &Path) -> anyhow::Resul
     let Some(record) = Record::left_in(git_dir)? else {
         return Ok(());
     };
-    HeldIndex::tidy_up(record.mark())?;
     let checkout = &worktree.path;
     let attempt = Attempt::read(record.mark());
-    let Some(attempt) = attempt.filter(|it| has(repo, &it.new).unwrap_or(false)) else {
+    let attempt = attempt.filter(|it| has(repo, &it.new).unwrap_or(false));
+    let has_finished = attempt.as_ref().is_some_and(|it| {
+        it.is_written
+            || it.over.is_some_and(|(_, finished)| finished)
+            || has_written_index(checkout, &it.new, record.mark())
+    });
+    if let Some(attempt) = &attempt {
+        record.note_over(attempt, has_finished)?;
+    }
+    HeldIndex::tidy_up(record.mark())?;
+    let Some(attempt) = attempt else {
         // Nobody knows any more what it has written, so nothing is touched. If there is anything,
         // `Position::step` says so.
         let all = ["status", "--porcelain", "--untracked-files=all"];
@@ -374,7 +385,18 @@ fn recover_in(repo: &Path, worktree: &Worktree, git_dir: &Path) -> anyhow::Resul
     };
     if at == attempt.old {
         let is_on_branch = worktree.branch.as_ref() == Some(&attempt.reference);
-        put_back(repo, checkout, git_dir, &attempt, &record, is_on_branch)?;
+        let interruption = Interruption {
+            alive_at: attempt.alive_at,
+            has_finished,
+            lost: &attempt.lost,
+        };
+        put_back(
+            (repo, checkout, git_dir),
+            &attempt,
+            &record,
+            &interruption,
+            is_on_branch,
+        )?;
     } else if !(attempt.is_written && branch_is_merged(repo, &attempt.new, &at)?) {
         // The human has gone elsewhere, where the old files do not belong.
         name_differing(checkout, git_dir, &at, attempt.files.paths())?;
@@ -383,13 +405,21 @@ fn recover_in(repo: &Path, worktree: &Worktree, git_dir: &Path) -> anyhow::Resul
     Ok(())
 }
 
+/// Whether the Git that writes the files had got to the index that belongs to the record `mark`.
+/// It writes that last, in one step.
+fn has_written_index(checkout: &Path, new: &str, mark: &Path) -> bool {
+    let index = HeldIndex::own_of(mark);
+    let compare = ["diff-index", "--cached", "--quiet", new];
+    let mut compare = command(checkout, &super::read_only(&compare));
+    index.exists() && super::run(compare.env("GIT_INDEX_FILE", index)).is_ok()
+}
+
 /// The checkout is still at the old commit.
 fn put_back(
-    repo: &Path,
-    checkout: &Path,
-    git_dir: &Path,
+    (repo, checkout, git_dir): (&Path, &Path, &Path),
     attempt: &Attempt,
     record: &Record,
+    interruption: &Interruption<'_>,
     is_on_branch: bool,
 ) -> anyhow::Result<()> {
     let step = Step {
@@ -408,10 +438,14 @@ fn put_back(
     step.rehearse(&directories)?;
     // Until all is back, nobody can commit it. It is never released, so the branch stays.
     let _held = is_on_branch
-        .then(|| once_free(|| step.hold_branch()))
+        .then(|| once_free(|| step.hold_branch(limit())))
         .transpose()?;
 
     let mut files = OldFiles::seen(checkout, &attempt.files, directories[0].path());
+    // Before anything changes, which would give the directories another date.
+    let lost = files.lost(interruption);
+    record.note_lost(&lost.to_git)?;
+    files.leave_alone(&lost.to_human);
     let index = once_free(|| HeldIndex::take(record.mark()))?;
     if step.read_old_index(checkout, &index).is_ok() {
         index.install()?;

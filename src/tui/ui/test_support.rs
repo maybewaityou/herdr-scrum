@@ -646,6 +646,7 @@ pub(super) fn joined_overview(
     };
     JoinedOverview {
         joined,
+        main_alias: None,
         made_at,
         trouble,
     }

@@ -62,8 +62,9 @@ fn guide(view: &BoardView, reason: NoCards) -> (&'static str, Vec<Line<'static>>
             (tr(" No items yet "), lines)
         }
         NoCards::NoCopy => {
-            let machine = view.joined.iter().map(|joined| &joined.main_machine);
-            let machine: Vec<&String> = machine.collect();
+            let machine = view.joined.iter();
+            let machine = machine.map(|joined| view.display_name(&joined.main_machine));
+            let machine: Vec<&str> = machine.collect();
             lines.push(Line::from(fill(
                 "The board appears here once {} has sent its first copy",
                 &machine,
