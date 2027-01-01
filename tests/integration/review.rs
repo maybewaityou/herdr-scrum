@@ -1,13 +1,14 @@
 //! Agent review rounds.
 
 use std::fs;
+use std::path::PathBuf;
 
 use serde_json::json;
 
 use crate::auto_review::{Board, PANE, succeeded};
 use crate::common::{
     fake_herdr, git_init, item_in_review_with_fake, list_agent, review_token_from_log, scrum,
-    scrum_json, scrum_json_with_fake, write_config,
+    scrum_json, scrum_json_with_fake, scrum_with_fake, write_config,
 };
 
 #[test]
@@ -237,6 +238,58 @@ fn the_reviewer_is_told_to_diff_against_the_base_branch() {
     );
     let shown = run(&["item", "review", "show", &key, "--json"]);
     assert_eq!(shown["reviews"][0]["base_ref"], "main", "{shown}");
+}
+
+/// The board was changed to shared while the item awaited review: its work is still on the
+/// branch in its worktree, and the Reviewer has to look there.
+#[test]
+fn a_review_finds_the_worktree_of_the_item_after_the_mode_changed() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    git_init(&project);
+    write_config(&config, "workspace_mode = \"worktree\"\n");
+    let (herdr, log) = fake_herdr(temp.path());
+    let key = item_in_review_with_fake(&state, &config, &project, &herdr, &log);
+    let checkout = PathBuf::from(format!("{}.state/wt-checkout", log.display()));
+    let checkout = checkout.to_str().expect("UTF-8");
+    write_config(&config, "workspace_mode = \"shared\"\n");
+
+    let output = scrum_with_fake(
+        &state,
+        &config,
+        &project,
+        &herdr,
+        &log,
+        None,
+        &["item", "review", "start", &key, "--dry-run", "--json"],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let planned: serde_json::Value = serde_json::from_slice(&output.stdout).expect("json");
+    assert_eq!(planned["workspace_mode"], "worktree", "{planned}");
+    assert_eq!(planned["branch"], "scrum/demo-project/s-1", "{planned}");
+    let prompt = planned["prompt"].as_str().expect("a brief");
+    assert!(prompt.contains(checkout), "{prompt}");
+
+    let started = scrum_json_with_fake(
+        &state,
+        &config,
+        &project,
+        &herdr,
+        &log,
+        None,
+        &["item", "review", "start", &key, "--json"],
+    );
+    assert_eq!(started["workspace_mode"], "worktree", "{started}");
+    assert_eq!(started["branch"], "scrum/demo-project/s-1", "{started}");
+    assert_eq!(started["worktree_path"], checkout, "{started}");
+    let calls = fs::read_to_string(&log).expect("fake herdr log");
+    assert!(
+        calls.contains(&format!("agent prompt review-demo-project-s-1 ")),
+        "{calls}"
+    );
 }
 
 /// Elsewhere nobody would resolve a conflict after the review.

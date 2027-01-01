@@ -1135,7 +1135,7 @@ pub fn request_review(
     } = resolve_launch(
         board,
         item,
-        options.workspace_mode.for_item(item),
+        mode_of_the_work(store, board, item, options.workspace_mode),
         format!("{} · review", item_label(item)),
     )?;
     let repo = Path::new(repo_root);
@@ -1160,11 +1160,17 @@ pub fn request_review(
         record.passed = PassedChecks::find(store, &options.dod, item, &checkout)?;
     }
 
+    // The Reviewer works in the item's checkout, which is its worktree when it has one.
+    let known_worktree = branch
+        .as_ref()
+        .and_then(|_| item_worktree_path(board, item))
+        .map(|path| path.display().to_string());
     if options.dry_run {
+        let prompt_repo = known_worktree.clone().unwrap_or_else(|| repo_root.to_string());
         let prompt = build_review_prompt(
             item,
             &record,
-            repo_root,
+            &prompt_repo,
             &board.slug,
             &token,
             branch.as_deref(),
@@ -1184,7 +1190,7 @@ pub fn request_review(
             workspace_mode: effective_mode.as_str().to_string(),
             branch,
             base_branch,
-            worktree_path: None,
+            worktree_path: known_worktree,
             setup: None,
             prompt,
             agent_args: options.agent_args.clone(),
