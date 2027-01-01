@@ -19,6 +19,7 @@ pub mod edit;
 pub mod event;
 pub mod event_note;
 pub mod event_payload;
+pub mod extra_changes;
 pub mod facilitator;
 pub mod failure;
 pub mod finalize;
@@ -56,8 +57,8 @@ pub use absence::{AWAY, Absence, Away, AwayPayload};
 pub use acceptance::{Acceptance, AcceptancePart, hanging, quoted};
 pub use agent_sync::{
     AGENT_CHECKING, AGENT_GONE, AGENT_QUEUED, AGENT_WORKING, AgentStatus, AgentSyncDecision,
-    ItemChecks, SettlesIn, agent_stop_wait, agent_sync_transition, checks_grace, is_waiting,
-    review_settle_grace, waits_for_checks,
+    DEFAULT_TEST_LIMIT, ItemChecks, SettlesIn, agent_stop_wait, agent_sync_transition,
+    checks_grace, is_waiting, review_settle_grace, waits_for_checks,
 };
 pub use agent_wait::{AgentRole, AgentWait, WaitsInHistory};
 pub use assignment::{Assignment, Waiting};
@@ -77,6 +78,7 @@ pub use event_payload::{
     MachinePayload, PromptNotDeliveredPayload, PromptedPayload, ReviewRequestedPayload,
     ReworkPayload, ScopePayload, WaitPayload,
 };
+pub use extra_changes::ExtraChanges;
 pub use failure::{Failure, FailureKind};
 pub use finalize::{ChosenAgent, FinalizeState, ItemFinalize};
 pub use focus_request::{

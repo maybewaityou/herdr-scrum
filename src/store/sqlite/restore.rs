@@ -346,6 +346,9 @@ impl Store {
                             })
                             .to_json_for(EventKind::Edited),
                         )
+                    } else if let Some(extra) = event.extra_changes.as_ref() {
+                        let payload = EventPayload::ExtraChanges(extra.clone());
+                        Some(payload.to_json_for(EventKind::ExtraChanges))
                     } else {
                         sprint_of(event).map(|sprint_id| {
                             let kind = event.event_kind().unwrap_or(EventKind::AddedToSprint);

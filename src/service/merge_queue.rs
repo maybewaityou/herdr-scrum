@@ -356,6 +356,9 @@ fn say_taken(
         }
         Taken::Merged(finished) => {
             let _ = writeln!(out, "{key} was prepared ahead: merged and moved to Done");
+            for extra in &finished.extra_changes {
+                let _ = writeln!(out, "{}", extra.note());
+            }
             for warning in &finished.warnings {
                 let _ = writeln!(out, "warning: {warning}");
             }

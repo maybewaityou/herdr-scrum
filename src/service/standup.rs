@@ -393,6 +393,7 @@ mod tests {
                 to_status: Some(Status::Review),
                 note: None,
                 edit: None,
+                extra_changes: None,
                 rework: None,
             }],
         )]);
@@ -445,6 +446,7 @@ mod tests {
                 to_status: Some(Status::Review),
                 note: None,
                 edit: None,
+                extra_changes: None,
                 rework: None,
             }],
         )]);

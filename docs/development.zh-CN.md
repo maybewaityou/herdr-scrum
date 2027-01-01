@@ -147,7 +147,7 @@ herdr plugin install maybewaityou/herdr-scrum --yes
 
 给 `vX.Y.Z` 打 tag 会触发 `.github/workflows/release.yml`,先审计依赖,再发布 GitHub release,说明取自 CHANGELOG 中该版本的一节。发布不含预编译包,因为 Herdr 从源码构建插件。
 
-GitHub 的发布说明最多 125,000 个字符。一节超过这个长度时,说明里只有摘要,也就是第一个 `###` 标题之前的内容,再加上指向整节的链接。打 tag 之前想看说明,运行:
+GitHub 的发布说明最多 125,000 个字符,按改写之后的文字计算。指向仓库文件的相对链接会改写成该版本标签下的完整地址,并保留锚点,这样在发布页上也能打开;完整的地址、只有锚点的链接和代码块、行内代码里的文字保持不变。一节超过这个长度时,说明里只有摘要,也就是第一个 `###` 标题之前的内容,再加上指向整节的链接。打 tag 之前想看说明,运行:
 
 ```bash
 scripts/release-notes.sh v0.5.0

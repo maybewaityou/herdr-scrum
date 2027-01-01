@@ -11,8 +11,8 @@ use serde::Serialize;
 
 use crate::config::{AgentLanguage, AgentRole, Config, FinalizeSettings, WorkspaceMode};
 use crate::domain::{
-    Assignment, AutoReview, Board, ChosenAgent, DodItem, Item, ItemFinalize, MergeAhead, ShownItem,
-    Status, short_commit,
+    Assignment, AutoReview, Board, ChosenAgent, DodItem, ExtraChanges, Item, ItemFinalize,
+    MergeAhead, ShownItem, Status, short_commit,
 };
 use crate::herdr::{Herdr, WRITE_TIMEOUT, WorktreeEntry};
 use crate::process;
@@ -22,6 +22,7 @@ use crate::service::board_pane::{close_tab, close_workspace};
 use crate::service::boot::{Boot, close_waiting, is_waiting};
 use crate::service::dod::{PassedChecks, changes, head, is_clean};
 use crate::service::earlier_work;
+use crate::service::extra_changes::{self, NewWork};
 use crate::service::herdr_runs::recognize_link;
 use crate::service::leftovers::Leftovers;
 use crate::service::merge_queue;
@@ -48,7 +49,7 @@ use crate::store::{BuiltOn, FinalizeOutcome, NewFinalize, NewMerge, Store, Store
 /// agent runs it, and the tool that it does that with often stops a command after two
 /// minutes.
 const REMOVAL_LIMIT: Duration = WRITE_TIMEOUT.saturating_add(Duration::from_secs(10));
-const _: () = assert!(REMOVAL_LIMIT.as_secs() < 120);
+const _: () = assert!(REMOVAL_LIMIT.as_secs() + extra_changes::LIMIT.as_secs() < 120);
 
 /// Options for starting a finalizer agent.
 #[derive(Debug, Clone)]
@@ -61,6 +62,8 @@ pub struct FinalizeOptions {
     pub dry_run: bool,
     /// Language for the brief and the finalizer's replies.
     pub language: AgentLanguage,
+    /// How long the board waits for a command that the finalizer runs in the background.
+    pub agent_test_max_mins: u64,
     /// The Automatic Review that accepts the item; `None` for a human.
     pub auto_review: Option<i64>,
     /// What the branch of the item was at when the human decided, if that was a while ago: see
@@ -98,6 +101,7 @@ impl FinalizeOptions {
             is_chosen,
             dry_run: false,
             language: config.agent_language(),
+            agent_test_max_mins: config.agent_test_max_mins(),
             auto_review: None,
             accepted: None,
             returns_unmerged: auto_review::is_on(config, board),
@@ -150,6 +154,8 @@ pub struct FinalizeFinish {
     pub item: Item,
     /// Non-fatal cleanup problems, for example closing an already-gone tab.
     pub warnings: Vec<String>,
+    /// What merge commits change beyond the merge, for the human to look at.
+    pub extra_changes: Vec<ExtraChanges>,
     /// Workspace of the removed worktree, still open. The finalizer usually runs
     /// in it and dies with it, so the caller closes it as its very last step.
     #[serde(skip)]
@@ -542,6 +548,7 @@ impl Plan {
             approved.as_ref(),
             options.returns_unmerged,
             &options.language,
+            options.agent_test_max_mins,
         );
         Ok(Self {
             agent,
@@ -793,8 +800,12 @@ pub fn finish_finalize(
 
 /// Merge the tested work of a `round` into its Base Branch. `None` if there is nothing to merge.
 /// `ahead` is where it was tested if it was Prepared Ahead.
+///
+/// Once it is merged, this looks for Extra Changes and records them at once: whatever goes wrong
+/// later, the next attempt finds the work merged and does not look again. They keep nothing from
+/// being merged, and neither does it if they cannot be found.
 pub(super) fn merge_round(
-    store: &Store,
+    store: &mut Store,
     board: &Board,
     config: &Config,
     round: &ItemFinalize,
@@ -813,18 +824,37 @@ pub(super) fn merge_round(
             MergeError::Retry(anyhow!("no source checkout recorded for this finalize"))
         })?;
     let built_on = store.was_built_on(round.item_id);
-    merge_into_base(&Merging {
+    let accepted = accepted_commit(round);
+    let mut merged = merge_into_base(&Merging {
         repo: &repo,
         checkout: round.worktree_path.as_deref().map(Path::new),
         head,
         base,
         ahead,
-        accepted: accepted_commit(round),
+        accepted,
         is_judged: auto_review::is_on(config, board),
         built_on: &built_on.map_err(anyhow::Error::from)?,
         merge_args: &config.finalize_for(&board.slug).merge_args,
-    })
-    .map(Some)
+    })?;
+    if let (Some(from), Some(accepted)) = (&merged.from, accepted) {
+        let work = NewWork {
+            repo: &repo,
+            checkout: &from.place,
+            tested: &from.tested,
+            accepted,
+            old: &from.old,
+        };
+        let (extra, problem) = extra_changes::find(&work, extra_changes::LIMIT);
+        merged.warnings.extend(problem);
+        if !extra.is_empty()
+            && let Err(error) = store.record_extra_changes(round.item_id, &extra)
+        {
+            let problem = format!("the history lacks what merge commits also change: {error}");
+            merged.warnings.push(problem);
+        }
+        merged.extra = extra;
+    }
+    Ok(Some(merged))
 }
 
 /// The commit that was accepted with the merge `round`: what a Reviewer has approved if no human has
@@ -1036,7 +1066,7 @@ pub(super) fn complete(
     config: &Config,
     item: &Item,
     finalize: &ItemFinalize,
-    merged: Option<Merged>,
+    mut merged: Option<Merged>,
     note: Option<&str>,
 ) -> anyhow::Result<FinalizeFinish> {
     let fail = |store: &mut Store, error: &anyhow::Error| {
@@ -1064,6 +1094,11 @@ pub(super) fn complete(
 
     let herdr = Herdr::new();
     let mut warnings = Vec::new();
+    let mut extra_changes = Vec::new();
+    if let Some(merged) = &mut merged {
+        warnings.append(&mut merged.warnings);
+        extra_changes.append(&mut merged.extra);
+    }
     let path = finalize.worktree_path.as_deref();
     let branch = finalize.head_ref.as_deref();
     // While Git still knows the worktree. Nothing ends before the item is Done.
@@ -1113,6 +1148,7 @@ pub(super) fn complete(
         finalize: outcome.finalize,
         item: outcome.item,
         warnings,
+        extra_changes,
         worktree_workspace,
         leftovers,
     })
@@ -1141,6 +1177,20 @@ pub(super) struct Merged {
     pub commit: String,
     /// The tip of the item's branch, which `commit` contains.
     tip: String,
+    /// What was merged just now. `None` if the Base Branch had it already.
+    from: Option<MergedFrom>,
+    extra: Vec<ExtraChanges>,
+    /// What went wrong without keeping the work from being merged.
+    warnings: Vec<String>,
+}
+
+#[derive(Debug)]
+struct MergedFrom {
+    /// The checkout that it was tested in.
+    place: PathBuf,
+    tested: String,
+    /// Where the Base Branch was before.
+    old: String,
 }
 
 /// What is to be merged, and all that says whether it may be.
@@ -1180,10 +1230,13 @@ fn merge_into_base(merging: &Merging<'_>) -> Result<Merged, MergeError> {
         rev_parse(repo, &format!("refs/heads/{branch}"))
             .ok_or_else(|| anyhow!("branch {branch} does not exist in {}", repo.display()))
     };
-    let merged = |commit: String, tip: String| Merged {
+    let merged = |commit: String, tip: String, from: Option<MergedFrom>| Merged {
         repo: repo.to_path_buf(),
         commit,
         tip,
+        from,
+        extra: Vec::new(),
+        warnings: Vec::new(),
     };
     let _turn = take_turn(repo)?;
     let own = tip(head)?;
@@ -1202,7 +1255,7 @@ fn merge_into_base(merging: &Merging<'_>) -> Result<Merged, MergeError> {
     };
     if branch_is_merged(repo, &own, &old)? {
         // An earlier round got this far, or a human merged it.
-        return Ok(merged(old, own));
+        return Ok(merged(old, own, None));
     }
     // Work can only be merged into a local branch: a remote-tracking branch or a tag tells
     // where it would go, but moving it would change or replace what it names.
@@ -1281,7 +1334,10 @@ fn merge_into_base(merging: &Merging<'_>) -> Result<Merged, MergeError> {
     let is_ahead = merging.ahead.is_some();
     let commit = merge_in_checkout(place, &old, head, &tested, is_ahead, merging.merge_args)?;
     match advance(repo, base, &old, &commit) {
-        Ok(()) => Ok(merged(commit, own)),
+        Ok(()) => {
+            let place = place.to_path_buf();
+            Ok(merged(commit, own, Some(MergedFrom { place, tested, old })))
+        }
         Err(_) if tip(base)? != old => Err(untested(base, head)),
         Err(error) => Err(MergeError::Refused(error)),
     }
@@ -1827,6 +1883,7 @@ fn build_finalize_prompt(
     approved: Option<&AutoReview>,
     returns_unmerged: bool,
     language: &AgentLanguage,
+    agent_test_max_mins: u64,
 ) -> String {
     let none = if language.is_chinese() {
         "（无）"
@@ -1985,7 +2042,12 @@ change to the code, record the failure.\n"
         "{scrum} --board {} item finalize test {key} --token {token} --",
         board.slug
     );
-    let how_to_test = brief_rule(Tester::Finalizer, &test_command, language);
+    let how_to_test = brief_rule(
+        Tester::Finalizer,
+        &test_command,
+        language,
+        agent_test_max_mins,
+    );
     let fail = format!("{scrum} --board {} item finalize fail {key}", board.slug);
     // The plain command comes last: it is the one for everything else.
     // An agent that gets the item back works where its branch is checked out.
@@ -2767,6 +2829,7 @@ mod tests {
             approved,
             returns_unmerged,
             language,
+            crate::config::DEFAULT_AGENT_TEST_MAX_MINS,
         )
     }
 
@@ -2787,6 +2850,7 @@ mod tests {
         approved: Option<&AutoReview>,
         returns_unmerged: bool,
         language: &AgentLanguage,
+        agent_test_max_mins: u64,
     ) -> String {
         let mut store = Store::open_in_memory().expect("store");
         let board = store.get_or_create_board("demo", "Demo", None);
@@ -2802,6 +2866,7 @@ mod tests {
             approved,
             returns_unmerged,
             language,
+            agent_test_max_mins,
         )
     }
 
@@ -2948,7 +3013,15 @@ mod tests {
                 ["finish 命令会合并", "- 合并后运行相关测试"],
             ),
         ] {
-            let brief = brief_for(&target(true, None), None, None, None, false, &language);
+            let brief = brief_for(
+                &target(true, None),
+                None,
+                None,
+                None,
+                false,
+                &language,
+                crate::config::DEFAULT_AGENT_TEST_MAX_MINS,
+            );
             for part in [merged, finishes] {
                 assert_eq!(brief.matches(part).count(), 1, "{part}: {brief}");
             }
@@ -3084,7 +3157,15 @@ mod tests {
         for base in SPECIAL {
             for language in [AgentLanguage::English, AgentLanguage::Chinese] {
                 for checked in [None, Some("abc1234")] {
-                    let brief = brief_for(&target(base), None, checked, None, false, &language);
+                    let brief = brief_for(
+                        &target(base),
+                        None,
+                        checked,
+                        None,
+                        false,
+                        &language,
+                        crate::config::DEFAULT_AGENT_TEST_MAX_MINS,
+                    );
                     let commands: Vec<&str> = brief
                         .lines()
                         .map(str::trim)

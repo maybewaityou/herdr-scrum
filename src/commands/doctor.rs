@@ -63,6 +63,7 @@ pub fn run() -> anyhow::Result<()> {
             report_automatic_review(config);
             report_fallback(config);
             report_facilitator(config);
+            report_agent_tests(config);
             report_unknown_boards(config);
         }
         Err(error) => println!("config: ERROR {error}"),
@@ -160,6 +161,12 @@ fn report_git() {
         println!(
             "git version: {version} (WARNING: requires >= {minimum}; with this one, the base \
              branch of a board from another machine may not follow, and other things can fail)"
+        );
+    } else if is_older(&version, config::REDO_GIT_VERSION) {
+        println!(
+            "git version: {version} (with {} or newer, the board also says which files a merge \
+             commit changes beyond the merge)",
+            config::REDO_GIT_VERSION
         );
     } else {
         println!("git version: {version}");
@@ -458,6 +465,18 @@ fn report_dor(dor: &config::DorConfig) {
         "[dor]: OK ({}; enforce = {})",
         rules.join(", "),
         dor.enforce.as_str()
+    );
+}
+
+/// Say how long commands that agents run in the background are waited for, when it is not the
+/// default.
+fn report_agent_tests(config: &config::Config) {
+    if !config.agent_tests.is_set() {
+        return;
+    }
+    println!(
+        "[agent_tests]: max_mins = {}",
+        config.agent_tests.max_mins()
     );
 }
 

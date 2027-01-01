@@ -41,6 +41,16 @@ fn existing_question(path: &str) -> Line<'static> {
     ))
 }
 
+/// A message of an overlay in lines of at most `width` columns, so that a long one can
+/// be read in full and scrolls with the rest of the overlay's text.
+fn message_lines(message: &str, width: usize) -> Vec<Line<'static>> {
+    let style = Style::default().fg(yellow());
+    let lines = message
+        .split('\n')
+        .map(|line| Line::from(Span::styled(line.to_string(), style)));
+    wrapped(lines, width)
+}
+
 /// A document as the overlays show it, in lines of at most `width` columns; its title
 /// is in the border.
 fn document_lines(markdown: &str, width: usize) -> Vec<Line<'static>> {
@@ -135,27 +145,30 @@ pub(super) fn draw_sprint_review(
     let title = format!(" {} · {} ", tr("Sprint Review"), view.review.sprint.name);
     let [content, status] = report_popup(frame, title, asks, area);
 
+    let width = usize::from(content.width);
+    let mut lines = Vec::new();
+    if let Some(message) = view.message.as_deref()
+        && !message.is_empty()
+    {
+        lines.extend(message_lines(message, width));
+        lines.push(Line::from(""));
+    }
     let document = render_sprint_review(&view.review, WORDING);
-    let lines = document_lines(&document, usize::from(content.width));
+    lines.extend(document_lines(&document, width));
     let max_scroll = max_scroll(&lines, content.height);
     let offset = keep_in_range(&view.scroll, max_scroll);
     frame.render_widget(Paragraph::new(lines).scroll((offset, 0)), content);
 
-    let footer = match (&view.feedback_input, &view.message) {
-        _ if view.existing.is_some() => {
-            existing_question(view.existing.as_deref().unwrap_or_default())
-        }
-        (Some(input), _) => Line::from(vec![
+    let footer = match (&view.feedback_input, &view.existing) {
+        (_, Some(path)) => existing_question(path),
+        (Some(input), None) => Line::from(vec![
             Span::styled(
                 format!("{}: ", tr("feedback")),
                 Style::default().fg(accent()),
             ),
             Span::raw(format!("{input}▏")),
         ]),
-        (None, message) => Line::from(Span::styled(
-            message.as_deref().unwrap_or_default().to_string(),
-            Style::default().fg(yellow()),
-        )),
+        (None, None) => Line::from(""),
     };
     frame.render_widget(Paragraph::new(footer), status);
     max_scroll > 0
@@ -164,7 +177,14 @@ pub(super) fn draw_sprint_review(
 /// The sprint's data and the notes in lines of at most `width` columns, and which of
 /// them each proposed action has.
 fn retro_lines(view: &RetroView, width: usize) -> (Vec<Line<'static>>, Vec<Range<usize>>) {
-    let mut lines = document_lines(&render_data(&view.retro, WORDING), width);
+    let mut lines = Vec::new();
+    if let Some(message) = view.message.as_deref()
+        && !message.is_empty()
+    {
+        lines.extend(message_lines(message, width));
+        lines.push(Line::from(""));
+    }
+    lines.extend(document_lines(&render_data(&view.retro, WORDING), width));
     lines.push(Line::from(""));
     lines.extend(document_lines(&view.work.notes.reflection(WORDING), width));
     lines.push(Line::from(""));
@@ -229,16 +249,13 @@ pub(super) fn draw_retro(
 
     let status = if let Some(path) = &retro.existing {
         existing_question(path)
-    } else {
-        let status = if retro.work.drafting {
-            tr("the planner is drafting… you can close this meanwhile")
-        } else {
-            retro.message.as_deref().unwrap_or_default()
-        };
+    } else if retro.work.drafting {
         Line::from(Span::styled(
-            status.to_string(),
+            tr("the planner is drafting… you can close this meanwhile").to_string(),
             Style::default().fg(yellow()),
         ))
+    } else {
+        Line::from("")
     };
     frame.render_widget(Paragraph::new(status), status_area);
     max_scroll > 0
@@ -410,13 +427,14 @@ mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
-    use super::document_lines;
-    use crate::domain::{BlockedBy, ScrumEvent, Status};
+    use super::{document_lines, message_lines};
+    use crate::domain::{BlockedBy, GoalProgress, ScrumEvent, Status};
+    use crate::service::increment::SprintReview;
     use crate::service::retro::ProposedAction;
     use crate::service::{StandupItem, standup};
-    use crate::tui::app::{BoardView, SprintEventPrompt, StandupView};
-    use crate::tui::ui::draw;
+    use crate::tui::app::{BoardView, SprintEventPrompt, SprintReviewView, StandupView};
     use crate::tui::ui::test_support::*;
+    use crate::tui::ui::{StatusText, draw};
 
     fn screen(view: &BoardView, width: u16, height: u16) -> String {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("terminal");
@@ -579,5 +597,92 @@ mod tests {
         assert!(contents.contains("Blocked (on mini)"));
         assert!(contents.contains("blocked by human"));
         assert!(contents.contains("w Write Markdown"));
+    }
+
+    #[test]
+    fn a_long_message_is_readable_in_both_report_overlays() {
+        let items = (1..=10)
+            .map(|number| format!("S-{number} \"Fix the long item title number {number}\""))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let message = format!(
+            "write: write /repo/docs/s1.md: Permission denied (os error 13)\n\
+             could not undo the changes on the board: database error: undo refused\n\
+             left on the board: the Sprint Review of sprint s1 is recorded as held, \
+             and items {items} stay in the Product Backlog"
+        );
+        let mut retro_board = sample_view();
+        let mut retro = retro_view();
+        let sprint = retro.retro.sprint.clone();
+        retro.message = Some(StatusText::verbatim(message.clone()));
+        retro_board.retro = Some(retro);
+        let mut review_board = sample_view();
+        review_board.sprint_review = Some(SprintReviewView {
+            review: SprintReview {
+                sprint,
+                product_goal: None,
+                goal_progress: GoalProgress::default(),
+                increment: Vec::new(),
+                increment_points: 0,
+                excluded: Vec::new(),
+                unfinished: Vec::new(),
+                feedback: Vec::new(),
+                follow_ups: Vec::new(),
+                tag: None,
+            },
+            scroll: Default::default(),
+            feedback_input: None,
+            existing: None,
+            retro_next: false,
+            message: Some(StatusText::verbatim(message.clone())),
+        });
+        let readable = |contents: &str| {
+            contents
+                .replace('│', " ")
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let expected = [
+            "write",
+            "Permission denied",
+            "os error",
+            "undo refused",
+            "recorded as held",
+            "S-1",
+            "S-10",
+            "Fix the long item title number 10",
+            "Product Backlog",
+        ];
+        for (name, board) in [
+            ("Sprint Review", &review_board),
+            ("Retrospective", &retro_board),
+        ] {
+            for width in [120, 160, 200] {
+                let screen = readable(&screen(board, width, 40));
+                for part in expected {
+                    assert!(
+                        screen.contains(part),
+                        "{name} at {width} columns misses {part:?}:\n{screen}"
+                    );
+                }
+            }
+
+            // The message is part of the scrollable text, so a longer one can be read to
+            // its end even on a small screen.
+            let scroll = match name {
+                "Sprint Review" => &review_board.sprint_review.as_ref().unwrap().scroll,
+                _ => &retro_board.retro.as_ref().unwrap().scroll,
+            };
+            scroll.set(0);
+            let top = readable(&screen(board, 80, 12));
+            assert!(top.contains("Permission denied"), "{name}:\n{top}");
+            assert!(!top.contains("S-10"), "{name}:\n{top}");
+            let message_rows = message_lines(&message, 65).len();
+            scroll.set(u16::try_from(message_rows.saturating_sub(4)).unwrap());
+            let further = readable(&screen(board, 80, 12));
+            assert!(further.contains("S-10"), "{name}:\n{further}");
+            assert!(further.contains("Backlog"), "{name}:\n{further}");
+        }
     }
 }

@@ -553,6 +553,64 @@ fn a_hidden_column_is_beyond_the_edge_of_the_screen() {
     film.assert_still();
 }
 
+/// Four of six columns have room there, between the arrows.
+const NARROW: Rect = Rect::new(0, 0, 40, 12);
+
+#[test]
+fn a_column_without_room_in_the_window_is_beyond_its_edge() {
+    let items = [
+        (Status::Backlog, "stays"),
+        (Status::Ready, "out"),
+        (Status::Done, "in"),
+        (Status::Review, "nobody sees it"),
+    ];
+    let mut film = Film::new(board(&items), NARROW);
+    assert_eq!(film.view.visible_columns().len(), 4);
+    film.frame_after(&[(2, Status::Done)], 0);
+    let left = |frame: &Buffer| sides(frame).first().copied();
+    // It sets out from the second column, and goes past the arrow on the right.
+    assert_eq!(left(&film.last), Some(11));
+    assert!(left(film.frame(300)) > Some(25));
+    let frame = film.frame(ARRIVED).clone();
+    assert_eq!((sides(&frame), find(&frame, "S-2")), (vec![], vec![]));
+    film.frame(OVER);
+    film.assert_still();
+
+    film.frame_after(&[(3, Status::Backlog)], 2000);
+    assert!(sides(&film.last).is_empty(), "it is beside the screen");
+    let first = *sides(film.frame(2200)).first().expect("its left side");
+    assert!(sides(film.frame(2350))[0] < first);
+    film.frame(2000 + ARRIVED);
+    assert_eq!(film.landed(), [3]);
+    film.frame(2000 + OVER);
+    film.assert_still();
+
+    film.frame_after(&[(4, Status::Done)], 4000);
+    film.assert_still();
+}
+
+/// A card arrives at its place also if the human goes to a hidden column meanwhile.
+#[test]
+fn the_columns_can_move_while_a_card_glides() {
+    let items = [(Status::Backlog, "a"), (Status::InProgress, "b")];
+    let mut film = Film::new(board(&items), NARROW);
+    film.frame_after(&[(1, Status::Blocked)], 0);
+    film.frame(200);
+    film.view.select_column(5);
+    film.frame(225);
+    assert_eq!(film.view.visible_columns()[0].0, 2);
+    assert!(!sides(film.frame(300)).is_empty());
+    film.frame(ARRIVED);
+    assert_eq!(film.landed(), [1]);
+    film.frame(OVER);
+    film.assert_still();
+
+    // To go to another column alone is no movement of a card.
+    film.view.select_column(0);
+    film.frame(2000);
+    film.assert_still();
+}
+
 /// It is as wide as the column that it comes from and gets as wide as the one it goes to.
 #[test]
 fn a_card_takes_the_width_of_an_expanded_column_on_its_way() {

@@ -651,9 +651,12 @@ herdr-scrum --board demo item test S-1 -- ./measure.sh
 - The output and the exit code are those of the command. It runs in any case: if the board cannot
   take it down, for example because the item is already in Review, an agent that ends its turn
   counts as stopped, as it does without `item test`.
-- A command that takes longer than an hour does not keep the item In Progress any more, but goes
-  on itself. What else runs in the pane, such as a server that the agent has left running, never
-  counts: the board cannot tell it from something that the agent waits for.
+- A command counts for `[agent_tests] max_mins` (default 60 minutes; 1 to 1440). After that it does
+  not keep the item In Progress any more, but goes on itself. The same setting counts for the tests
+  of a Reviewer and a Finalizer. On the machine that runs the command, its own setting counts; a
+  command that already runs follows the setting as it is read now, without a restart. What else
+  runs in the pane, such as a server that the agent has left running, never counts: the board
+  cannot tell it from something that the agent waits for.
 
 An item that you hand back to its agent, with `item move KEY in-progress`,
 `item unblock` or `item rework`, stays In Progress until the agent has worked on
