@@ -332,7 +332,7 @@ herdr-scrum doctor
 
 ### 归档
 
-`item archive` 会软归档工作项:数据与事件历史都保留,但从列表、看板、站会和导出中隐藏。归档还会释放受管理的 Herdr 标签页/徽章并清除关联,避免 Agent 在后台继续运行而无人注意。归档已进入流程的项(Ready、In Progress、Blocked、Review)会打印警告,因为它会退出冲刺统计。警告按工作项[所在列](working-with-agents.zh-CN.md#agent-在-review-里等你)称呼它,所以在 Review 里等待的项写 Blocked。`item unarchive` 让它重新可见。归档项仍可用 `item show` 查看、会被 `backup` 包含,但不会出现在 `item list --ready` 中。看板也可同样归档:归档看板不会参与仓库自动解析(需用 `--board <slug>` 或 `boards unarchive` 访问)。要彻底去掉一个看板和它的数据,请[删除它](#删除看板)。
+`item archive` 会软归档工作项:数据与事件历史都保留,但从列表、看板、站会和导出中隐藏。归档还会释放受管理的 Herdr 标签页/徽章并清除关联,避免 Agent 在后台继续运行而无人注意。归档已进入流程的项(Ready、In Progress、Blocked、Review)会打印警告,因为它会退出冲刺统计。警告按工作项[所在列](working-with-agents.zh-CN.md#agent-在-review-里等你)称呼它,所以在 Review 里等待的项写 Blocked。若清除关联失败,工作项仍保持已归档,命令会打印警告;`--json` 仍然成功。`item unarchive` 让它重新可见。归档项仍可用 `item show` 查看、会被 `backup` 包含,但不会出现在 `item list --ready` 中。看板也可同样归档:归档看板不会参与仓库自动解析(需用 `--board <slug>` 或 `boards unarchive` 访问)。要彻底去掉一个看板和它的数据,请[删除它](#删除看板)。
 
 ### 转移到另一个看板
 

@@ -375,7 +375,7 @@ fn report_missing_repos(boards: &[Board]) {
             let (slug, path) = (&board.slug, path.display());
             println!(
                 "board {slug}: WARNING {path} no longer exists; if the repository has moved, \
-                 run `herdr-scrum item list` where it is now, \
+                 run `herdr-scrum item list --sprint current` where it is now, \
                  otherwise `herdr-scrum boards archive {slug}`"
             );
         }

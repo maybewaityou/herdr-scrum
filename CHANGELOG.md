@@ -358,7 +358,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
   every item in the view, the board says that instead, with the key that clears the filter.
   Until now the columns only said `empty`.
 - `boards` marks a board whose directory no longer exists with `(missing)`
-  (`repo_missing` in `--json`), and `doctor` warns about it and says what to do.
+  (`repo_missing` in `--json`), and `doctor` warns about it and says what to do; the hint runs
+  `herdr-scrum item list --sprint current` where the repository is now.
 - `boards delete SLUG|ID` deletes a board with all its data; until now a board could only be
   archived. It shows the board and asks for its slug, unless you pass `--yes`. With
   `[backup] dir` set it writes a last backup first and says how to restore it, and
@@ -1105,15 +1106,19 @@ intends to follow [Semantic Versioning](https://semver.org/).
   latest.
 - Archiving several marked items on the board no longer stops at the first item that is refused,
   for example because it has been dispatched to another machine. The other items are archived,
-  the board refreshes, the marks of the archived items are cleared, and the status line names
-  each item that stayed and why, such as `S-2 dispatched to mini`, before the count and any hint
-  that a tab stays open in another Herdr session, so both fit an 80-column window. Pressing `A`
-  again does not restore the items that were just archived. The board and `item archive` /
-  `item unarchive` now share one path for releasing tabs, clearing links and refreshing badges.
+  the board refreshes, and the marks of the archived items are cleared. When one item stayed, the
+  status line says which and why, such as `S-2 dispatched to mini`; when several stayed, it lists
+  only their keys, such as `failed: S-2, S-4`, before the count and any hint that a tab stays
+  open in another Herdr session, so they fit an 80-column window. If clearing the link of an
+  archived item fails, the CLI and the board say so instead of keeping silent; the item stays
+  archived. Pressing `A` again does not restore the items that were just archived. The board and
+  `item archive` / `item unarchive` now share one path for releasing tabs, clearing links and
+  refreshing badges.
 - Accepting a sprint plan, in the board's planner and in `plan`, writes the sprint and its items,
   its Sprint Goal items and the link to the requirements document in one transaction. If a
   Sprint Goal item or the document cannot be recorded, nothing stays behind: no sprint, no new
-  item, no goal mark, and a requirements document just written is removed again. The board and
+  item, no goal mark, and a requirements document just written is removed again, together with
+  the `docs/requirements` directory (and `docs`) if the plan created them. The board and
   `plan` share this path, and the JSON output of `plan` is unchanged. An error that the board
   used to overwrite with `started ...` is now shown in the planner.
 - Saving an item in your editor no longer undoes what others have changed in the meantime. Only
@@ -1128,14 +1133,22 @@ intends to follow [Semantic Versioning](https://semver.org/).
   acceptance criteria, the points or the difficulty have changed in that time and the proposal
   would replace them, it is refused and says so. The item and its split items are written together
   or not at all, so after a failure none of them are left over, and the next try creates none twice.
-- `boards join` refused a board whose slug the hub reported with anything but what herdr-scrum
-  makes (lowercase letters, digits and single hyphens in between). It stored that text and wrote
-  it into the commands that agents run. The join is now refused with the slug named, and nothing
-  of the board is left on this computer. Boards already in the database work as before.
+- `boards join` used to accept a board whose slug the hub reported with anything but what
+  herdr-scrum makes (lowercase letters, digits and single hyphens in between). It stored that
+  text and wrote it into the commands that agents run. The join is now refused with the slug
+  named, and nothing of the board is left on this computer. Boards already in the database work
+  as before.
 - `restore` and `restore --dry-run` now refuse an `--as-slug` that is not a slug of that shape,
   and a backup whose item keys are not `S-` followed by digits, naming the value and writing
   nothing. Item keys follow the same rule as dispatch messages. Backups and boards of the usual
   shape restore and join as before.
+- An item key that a database already had and that is not `S-` followed by digits is now quoted
+  where herdr-scrum writes it into the command of a Herdr tab (`item check`, `item review
+  continue` and the other long steps), so it cannot add arguments or another command.
+- The skill's `scripts/scrum.sh` now finds `herdr-scrum` in an installed Herdr plugin
+  (`~/.config/herdr/plugins/github-installations/<plugin>/<install>/checkout/target/release/herdr-scrum`)
+  when it is not on `PATH`, and it no longer runs `./target/release/herdr-scrum` from the current
+  directory, which could be another repository or an older build.
 - Scope changes at sprint close are now counted by local date instead of the UTC date of the
   event: an item added on the evening of the first day no longer counts as a change west of
   UTC, and one added early on the second day no longer slips through east of UTC. Removals

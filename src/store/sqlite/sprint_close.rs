@@ -587,8 +587,9 @@ mod tests {
         };
 
         // UTC-5 puts a first-evening event on the next UTC day; UTC+8 puts a
-        // second-morning event on the previous UTC day. Neither is a scope
-        // change by local date.
+        // second-morning event on the previous UTC day. By local date the first
+        // evening is still the first day and does not count, while the second
+        // morning is the second day and does count.
         for offset in [-5, 8] {
             let tz = TimeZone::fixed(jiff::tz::offset(offset));
             let day1_evening = "2026-01-01T19:30:00";

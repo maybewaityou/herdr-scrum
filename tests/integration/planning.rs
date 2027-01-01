@@ -588,10 +588,19 @@ fn a_plan_that_cannot_mark_a_goal_item_or_link_its_document_leaves_nothing_behin
     assert_eq!(items.len(), 1, "{items:?}");
     assert_eq!(items[0]["goal_item"], false);
     assert!(!document.exists(), "the document is removed again");
+    assert!(
+        !project.join("docs/requirements").exists(),
+        "the directory made for it is removed again"
+    );
+    assert!(
+        !project.join("docs").exists(),
+        "the directory made for it is removed again"
+    );
 
     database
         .execute_batch("DROP TRIGGER refuse_goal")
         .expect("drop trigger");
+    fs::create_dir_all(project.join("docs/requirements")).expect("existing requirements dir");
     database
         .execute_batch(
             "CREATE TRIGGER refuse_link BEFORE UPDATE OF requirements_path ON sprint
@@ -609,4 +618,8 @@ fn a_plan_that_cannot_mark_a_goal_item_or_link_its_document_leaves_nothing_behin
     assert_eq!(items.len(), 1, "{items:?}");
     assert_eq!(items[0]["goal_item"], false, "the goal mark is rolled back");
     assert!(!document.exists(), "the document is removed again");
+    assert!(
+        project.join("docs/requirements").is_dir(),
+        "a directory that was there before stays"
+    );
 }

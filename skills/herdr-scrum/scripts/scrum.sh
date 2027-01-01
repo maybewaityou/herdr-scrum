@@ -7,8 +7,10 @@
 #   3. herdr-scrum on PATH
 #   4. $HERDR_PLUGIN_ROOT/target/release/herdr-scrum
 #   5. the checkout this skill belongs to (skills/herdr-scrum/scripts/../../..)
-#   6. ./target/release/herdr-scrum from the current directory
-#   7. Herdr plugin installation directories
+#   6. Herdr plugin installation directories
+#
+# It never runs ./target/release/herdr-scrum from the current directory: that
+# may be a different repository, or an older build of the one being worked on.
 #
 # Set HERDR_SCRUM_BIN to override everything. This wrapper is intentionally
 # POSIX sh so it works the same on macOS and Linux.
@@ -57,8 +59,7 @@ resolve() {
 
     for candidate in \
         "$here/../../../target/release/herdr-scrum" \
-        "$here/../../target/release/herdr-scrum" \
-        "./target/release/herdr-scrum"; do
+        "$here/../../target/release/herdr-scrum"; do
         if [ -x "$candidate" ]; then
             printf '%s\n' "$candidate"
             return 0
@@ -66,7 +67,7 @@ resolve() {
     done
 
     for candidate in \
-        "$HOME"/.config/herdr/plugins/github-installations/*/target/release/herdr-scrum \
+        "$HOME"/.config/herdr/plugins/github-installations/*/*/checkout/target/release/herdr-scrum \
         "$HOME"/.local/share/herdr/plugins/*/target/release/herdr-scrum; do
         if [ -x "$candidate" ]; then
             printf '%s\n' "$candidate"

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use crate::domain::{Board, Item, Sprint};
 use crate::store::{SprintPlanWrite, Store};
 
-use super::planner::{SprintPlan, save_requirements_doc};
+use super::planner::{SprintPlan, requirements_dir, save_requirements_doc};
 
 /// Whether a plan starts a sprint of its own or adds to the active one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,7 +30,8 @@ pub struct AcceptedPlan {
 /// its Sprint Goal items and the link to the document in one transaction.
 ///
 /// If writing the board fails, no sprint, item, goal mark or document link stays, and
-/// the document that was just written is removed again.
+/// the document that was just written is removed again, together with the directories
+/// that had to be made for it.
 pub fn accept_plan(
     store: &mut Store,
     board: &Board,
@@ -39,14 +40,16 @@ pub fn accept_plan(
     name: &str,
     document_root: Option<&Path>,
 ) -> anyhow::Result<AcceptedPlan> {
-    let written: Option<(PathBuf, PathBuf)> = match (document_root, plan.requirements.as_deref()) {
-        (Some(root), Some(document)) => {
-            let path = save_requirements_doc(root, name, document)?;
-            Some((root.to_path_buf(), path))
-        }
-        _ => None,
-    };
-    let requirements_path = written.as_ref().map(|(root, path)| {
+    let written: Option<(PathBuf, PathBuf, Vec<PathBuf>)> =
+        match (document_root, plan.requirements.as_deref()) {
+            (Some(root), Some(document)) => {
+                let created = missing_dirs(&requirements_dir(root));
+                let path = save_requirements_doc(root, name, document)?;
+                Some((root.to_path_buf(), path, created))
+            }
+            _ => None,
+        };
+    let requirements_path = written.as_ref().map(|(root, path, _)| {
         path.strip_prefix(root)
             .unwrap_or(path)
             .display()
@@ -79,12 +82,30 @@ pub fn accept_plan(
             requirements_path,
         }),
         Err(error) => {
-            if let Some((_, path)) = written {
+            if let Some((_, path, created)) = written {
                 let _ = std::fs::remove_file(path);
+                for dir in created {
+                    let _ = std::fs::remove_dir(dir);
+                }
             }
             Err(error.into())
         }
     }
+}
+
+/// The directories that saving a requirements document under `dir` would make,
+/// deepest first: `dir` itself and those of its parents that are not there yet.
+fn missing_dirs(dir: &Path) -> Vec<PathBuf> {
+    let mut missing = Vec::new();
+    let mut at = Some(dir);
+    while let Some(path) = at {
+        if path.exists() {
+            break;
+        }
+        missing.push(path.to_path_buf());
+        at = path.parent();
+    }
+    missing
 }
 
 #[cfg(test)]
@@ -173,5 +194,13 @@ mod tests {
         assert_eq!(items[0].sprint_id, None);
         let document = repo.path().join("docs/requirements/sprint-test.md");
         assert!(!document.exists(), "the written document is removed again");
+        assert!(
+            !repo.path().join("docs/requirements").exists(),
+            "the directory made for it is removed again"
+        );
+        assert!(
+            !repo.path().join("docs").exists(),
+            "the directory made for it is removed again"
+        );
     }
 }
