@@ -137,6 +137,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - `plan --dry-run` now checks `--name` as applying does: a blank name or one already used
   by another sprint is refused instead of printing a preview. A dry run shows the trimmed
   name that applying would write.
+- `plan --dry-run` now refuses reuse keys that applying the plan would refuse: an unknown
+  key, or one of a Done or Cancelled item, no longer prints a preview that applying would
+  reject.
 - `sprint edit` on a cancelled sprint now says that it is cancelled and cannot be edited,
   instead of calling it closed.
 - `standup --since` now refuses negative durations such as `-5h` and timestamps in the

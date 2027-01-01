@@ -1109,3 +1109,92 @@ fn a_plan_dry_run_checks_the_sprint_name_like_applying_it() {
     let items = scrum_json(&state, &config, &project, &["item", "list", "--json"]);
     assert!(items.as_array().expect("items").is_empty(), "{items}");
 }
+
+/// A dry run refuses reuse keys that applying the plan would refuse.
+#[test]
+fn a_plan_dry_run_refuses_reuse_keys_that_applying_refuses() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("plan-project");
+    fs::create_dir_all(&project).expect("project dir");
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "backlog item", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "done item", "--json"],
+    );
+    for status in ["ready", "in-progress", "review", "done"] {
+        scrum_json(
+            &state,
+            &config,
+            &project,
+            &["item", "move", "S-2", status, "--json"],
+        );
+    }
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "cancelled item", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-3", "cancelled", "--json"],
+    );
+
+    let check = |key: &str, expected: &str| {
+        fs::write(
+            project.join("plan.json"),
+            format!(r#"{{"items":[{{"title":"reuse","existing_key":"{key}"}}]}}"#),
+        )
+        .expect("plan");
+        for extra in [&[][..], &["--json"][..]] {
+            let mut args = vec!["plan", "--from", "plan.json", "--name", "dry", "--dry-run"];
+            args.extend_from_slice(extra);
+            let output = scrum(&state, &config, &project, &args);
+            assert!(
+                !output.status.success(),
+                "{key}: dry run accepted: {output:?}"
+            );
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(stderr.contains(expected), "{key}: {stderr}");
+        }
+    };
+    check("S-99", "not found");
+    check("S-2", "cannot move a done item");
+    check("S-3", "cannot move a cancelled item");
+
+    fs::write(
+        project.join("plan.json"),
+        r#"{"items":[{"title":"reuse","existing_key":"S-1"}]}"#,
+    )
+    .expect("plan");
+    let preview = scrum_json(
+        &state,
+        &config,
+        &project,
+        &[
+            "plan",
+            "--from",
+            "plan.json",
+            "--name",
+            "dry",
+            "--dry-run",
+            "--json",
+        ],
+    );
+    assert_eq!(preview["items"][0]["existing_key"], "S-1");
+
+    let current = scrum_json(&state, &config, &project, &["sprint", "current", "--json"]);
+    assert!(current["sprint"].is_null(), "{current}");
+}
