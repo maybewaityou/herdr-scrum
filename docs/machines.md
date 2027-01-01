@@ -1334,7 +1334,7 @@ starts them without the variables of your shell.
 | The hub cannot be reached, or did not answer in time | Check the network, and whether the hub runs. If your shell uses a [proxy](#behind-a-proxy), check that it runs and reaches the hub. This computer tries again by itself, at least every minute. |
 | The certificate of the hub is not valid | Renew it, or correct the clock of this computer. |
 | The hub does not accept this computer any more | It was revoked. Get a new code and run `hub connect` again. |
-| The hub refuses a request for good, or what answers is not a hub for herdr-scrum | Check the address in the connection code, and whether the hub and herdr-scrum are up to date. If the hub no longer accepts this computer, get a new connection code and run `hub connect` again. This computer stops asking until `hub connect`, `hub status` or an update has helped. |
+| The hub refuses a request for good, or what answers is not a hub for herdr-scrum | Check the address in the connection code, and whether the hub and herdr-scrum are up to date. If the hub no longer accepts this computer, get a new connection code and run `hub connect` again. This computer stops asking; `hub connect` or `hub status` tries again, and an update of herdr-scrum tries once more. If the hub still refuses, it stays stopped until the next update. |
 | herdr-scrum or the hub is too old | Update the one that is named, then run `hub status`. |
 | The clock differs from that of the hub by more than 5 minutes | Have both computers set their time automatically. |
 | A message is not signed with the key of your machines | If the machine that is named was invited by an earlier first machine, revoke it and invite it again. If not, somebody has changed the message in the hub: find out who can get at it. |
@@ -1354,4 +1354,7 @@ starts them without the variables of your shell.
 - When only you can solve it, because the machine was revoked, a version is too old, the hub
   refuses the request for good or what answers is not a hub, this computer stops asking and
   [tells you once](facilitator-and-notifications.md#notifications). It goes on after `hub
-  connect`, `hub status` or an update has helped.
+  connect` or `hub status`; an update of herdr-scrum tries once more, and if the hub still
+  refuses, it stays stopped until the next update. A revoked connection needs a new connection
+  code. When the hub refuses only the [event stream](facilitator-and-notifications.md#live-connection),
+  the live connection tries it again later; that page says more.

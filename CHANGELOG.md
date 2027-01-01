@@ -6,6 +6,20 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- After the hub refuses this computer for good, an update of herdr-scrum makes the background
+  timer and the live connection try once more. If it works, they go on; if the hub still refuses,
+  they stay stopped until the next update. A revoked connection still needs a new connection code.
+  The database moves to schema v74; an older version cannot open the new copies and says so.
+- When the hub refuses only the event stream for good while the rest still answers, the live
+  connection goes on with the other requests and tries the stream again after a minute, then with
+  pauses that double up to an hour. Once the stream answers again, it connects by itself.
+- With several boards, the acceptances that the Check Queue shows on the copies of a shared
+  board are only those of that board. A waiting acceptance of another board no longer keeps a
+  row in `shown_acceptance` or makes a copy change, and rows that an earlier version wrote for a
+  board that is not shared any more are cleared.
+
 ## [0.4.0] - 2027-01-01
 
 What is new since 0.3.0, in short:

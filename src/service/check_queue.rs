@@ -571,6 +571,45 @@ mod tests {
         assert!(copy.shown_acceptances(board.id).expect("read").is_empty());
     }
 
+    /// The queue has the acceptances of all boards, but a copy of one board says only its own.
+    #[test]
+    fn a_copy_says_nothing_about_the_acceptances_of_another_board() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let (mut store, board, round) = store_with_a_round(temp.path());
+        let other = store
+            .get_or_create_board("other", "Other", None)
+            .expect("a board");
+        let theirs = store
+            .create_item(other.id, &new_item("theirs"), None)
+            .expect("an item");
+        let queue = directory(&store).expect("a directory");
+        let config: Config = toml::from_str("[dod]\nmax_running = 1\n").expect("config");
+        let _first = take(&queue, 100);
+        let _theirs = Place::take(&queue, Runner::Acceptance(theirs.id), None).expect("place");
+        let _mine = Place::take(&queue, Runner::Acceptance(round.item_id), None).expect("place");
+        crate::service::shown_agents::show(&mut store, &config, board.id).expect("show");
+        assert_eq!(
+            store.shown_acceptances(board.id).expect("shown"),
+            [(round.item_id, 2)].into()
+        );
+        assert!(
+            store.shown_acceptances(other.id).expect("shown").is_empty(),
+            "the other board is not shared and has no row"
+        );
+        let copy = store.copy_of_board(board.id).expect("copy");
+        let opened = Store::open_copy(&copy.database).expect("open");
+        assert_eq!(
+            opened.shown_acceptances(board.id).expect("shown"),
+            [(round.item_id, 2)].into()
+        );
+
+        // The acceptance of the other board does not change what is written or copied.
+        let before = store.own_writes();
+        crate::service::shown_agents::show(&mut store, &config, board.id).expect("show");
+        assert_eq!(store.own_writes(), before);
+        assert!(store.copy_of_board(board.id).expect("copy") == copy);
+    }
+
     #[test]
     fn an_acceptance_waits_as_long_as_the_limit_says() {
         let temp = tempfile::tempdir().expect("tempdir");

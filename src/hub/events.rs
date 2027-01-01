@@ -28,8 +28,13 @@ pub struct Pace {
     pub answer: Duration,
     /// With nothing at all from the Hub for so long, the connection is taken for broken.
     pub silence: Duration,
+    /// For a temporary error: at first, and at most.
     pub first_pause: Duration,
     pub longest_pause: Duration,
+    /// For an answer that will not get better, which may concern only the event stream while
+    /// the rest of the Hub works: longer at first, and longer each time up to the longest.
+    pub permanent_first_pause: Duration,
+    pub permanent_longest_pause: Duration,
 }
 
 impl Pace {
@@ -39,6 +44,8 @@ impl Pace {
         silence: Duration::from_secs(60),
         first_pause: Pauses::FIRST,
         longest_pause: Pauses::LONGEST,
+        permanent_first_pause: Duration::from_secs(60),
+        permanent_longest_pause: Duration::from_secs(60 * 60),
     };
 }
 
@@ -188,8 +195,8 @@ pub enum Signal {
     Connected,
     /// There may be something to ask for.
     News,
-    /// There is no connection. What is temporary is tried again; what is not, not until somebody
-    /// ends the listener or connects anew.
+    /// There is no connection. What is temporary is tried again soon; what is not, later and
+    /// less and less often, in case it concerns only the event stream.
     Lost(HubError),
 }
 
@@ -227,7 +234,8 @@ impl Listener {
 
 /// Connect again and again, until nobody wants to hear of it any more.
 fn listen(url: &HubUrl, token: &Secret, pace: Pace, tell: &Sender<Signal>, wanted: &Receiver<()>) {
-    let mut pauses = Pauses::new(pace.first_pause, pace.longest_pause);
+    let mut temporary = Pauses::new(pace.first_pause, pace.longest_pause);
+    let mut permanent = Pauses::new(pace.permanent_first_pause, pace.permanent_longest_pause);
     loop {
         let mut connected: Option<Instant> = None;
         let hub = Hub::new(url, token, pace.answer);
@@ -235,17 +243,20 @@ fn listen(url: &HubUrl, token: &Secret, pace: Pace, tell: &Sender<Signal>, wante
             return;
         };
         if let Some(connected) = connected {
-            pauses.reset_after(connected.elapsed());
+            let lasted = connected.elapsed();
+            temporary.reset_after(lasted);
+            permanent.reset_after(lasted);
         }
-        if !error.is_temporary() {
-            // The protocol wants no other 4xx tried again. Wait until somebody ends this
-            // listener or connects anew.
-            let _ = tell.send(Signal::Lost(error));
-            let _ = wanted.recv();
-            return;
-        }
-        // The rest may be repaired some day, but not within a second.
-        let pause = pauses.next();
+        let pause = if error.is_temporary() {
+            // The rest may be repaired some day, but not within a second.
+            temporary.next()
+        } else {
+            // What will not get better may be about the event stream alone, while the rest of
+            // the Hub answers. Try it again later, and less and less often, so that it comes
+            // back by itself once the stream works again. If nobody can help, the step stops
+            // and drops this listener.
+            permanent.next()
+        };
         if tell.send(Signal::Lost(error)).is_err()
             || wanted.recv_timeout(pause) != Err(RecvTimeoutError::Timeout)
         {
@@ -300,6 +311,8 @@ mod tests {
         silence: LONG,
         first_pause: Duration::from_millis(20),
         longest_pause: Duration::from_millis(80),
+        permanent_first_pause: Duration::from_millis(40),
+        permanent_longest_pause: Duration::from_millis(120),
     };
 
     fn start(hub: &TestHub, token: &str, pace: Pace) -> Listener {
@@ -396,15 +409,22 @@ mod tests {
     }
 
     #[test]
-    fn it_does_not_try_again_what_will_not_get_better() {
+    fn it_tries_again_later_what_will_not_get_better() {
         let hub = TestHub::start();
         hub.fail(Some(Fault::Text(404, "<html>Not Found</html>")));
         let listener = start(&hub, &hub.first_token("mac"), PACE);
-        assert!(matches!(lost(&listener), HubError::NotAHub(_)));
-        // The longest pause is far shorter than this, so a retry would have come.
-        let waited = Duration::from_millis(250);
-        assert_eq!(listener.wait(waited).expect("the thread runs"), None);
-        assert_eq!(hub.times(STREAM).len(), 1);
+        for _ in 0..5 {
+            assert!(matches!(lost(&listener), HubError::NotAHub(_)));
+        }
+        let times = hub.times(STREAM);
+        let pauses = times.windows(2).map(|pair| pair[1] - pair[0]);
+        // A busy machine only makes them longer: this is a lower bound, never an upper one.
+        for (pause, least) in pauses.zip([40, 80, 120, 120]) {
+            assert!(pause >= Duration::from_millis(least), "{pause:?} < {least}");
+        }
+        // The stream works again, and the listener connects by itself.
+        hub.fail(None);
+        assert_eq!(next(&listener), Signal::Connected);
     }
 
     #[test]
@@ -424,6 +444,11 @@ mod tests {
 
         assert_eq!(Pace::REAL.first_pause, Duration::from_secs(1));
         assert_eq!(Pace::REAL.longest_pause, Duration::from_secs(60));
+        assert_eq!(Pace::REAL.permanent_first_pause, Duration::from_secs(60));
+        assert_eq!(
+            Pace::REAL.permanent_longest_pause,
+            Duration::from_secs(60 * 60)
+        );
         assert_eq!(Pace::REAL.silence, Duration::from_secs(60));
     }
 
