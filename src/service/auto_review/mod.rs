@@ -529,11 +529,24 @@ pub fn advance(
     config: &Config,
     agents: &[AgentStateUpdate],
 ) -> anyhow::Result<Progress> {
+    advance_at(store, herdr, board, config, agents, Timestamp::now())
+}
+
+/// The same, judged as of `now`. The event hook passes the moment at which the sync read
+/// the agents, and waits for the next look from the same moment, see [`reviewer_settles_in`].
+pub fn advance_at(
+    store: &mut Store,
+    herdr: &Herdr,
+    board: &Board,
+    config: &Config,
+    agents: &[AgentStateUpdate],
+    now: Timestamp,
+) -> anyhow::Result<Progress> {
     let mut progress = Progress::default();
     checks::advance(store, herdr, board, config, &mut progress)?;
     let reviews = store.open_auto_reviews(board.id)?;
     let sessions = OtherSessions::new(herdr);
-    let mut conductor = Conductor::new(store, board, config);
+    let mut conductor = Conductor::at(store, board, config, now);
     for (key, _, session) in &reviews {
         if sessions.is_ours(session.as_deref()) {
             conductor.go_on(herdr, key, agents, &mut progress);
@@ -767,15 +780,22 @@ struct Conductor<'a> {
     config: &'a Config,
     /// Why the next Reviewer that this process starts is the fallback, if that is known already.
     shortage: Option<Shortage>,
+    /// The moment at which this pass judges the agents, also for what follows from it.
+    now: Timestamp,
 }
 
 impl<'a> Conductor<'a> {
     fn new(store: &'a mut Store, board: &'a Board, config: &'a Config) -> Self {
+        Self::at(store, board, config, Timestamp::now())
+    }
+
+    fn at(store: &'a mut Store, board: &'a Board, config: &'a Config, now: Timestamp) -> Self {
         Self {
             store,
             board,
             config,
             shortage: None,
+            now,
         }
     }
 
@@ -1040,11 +1060,15 @@ impl<'a> Conductor<'a> {
         agents: &[AgentStateUpdate],
     ) -> anyhow::Result<bool> {
         let agent = agents.iter().find(|agent| agent.is_reviewer_of(round));
-        if !agent.is_some_and(|it| it.status.is_at_rest()) || settles_in(review).is_some() {
+        if !agent.is_some_and(|it| it.status.is_at_rest())
+            || settles_in(review, self.now).is_some_and(|wait| wait.is_positive())
+        {
             return Ok(false);
         }
-        let tests = self.store.tests_of_reviewer(self.board.id, round)?;
-        Ok(tests.excuse_for(Timestamp::now()).is_none())
+        let tests = self
+            .store
+            .tests_of_reviewer(self.board.id, round, self.now)?;
+        Ok(tests.excuse_for(self.now).is_none())
     }
 
     /// The review round that `review` waits for, or acts on.
@@ -1488,22 +1512,27 @@ fn refused_because(error: &anyhow::Error) -> String {
     }
 }
 
-/// How long the state of a Reviewer says nothing yet: a new one is idle until it
-/// has read its brief, and what a sync knows about the agents may be a moment old.
-fn settles_in(review: &AutoReview) -> Option<SignedDuration> {
+/// How long the state of a Reviewer says nothing yet, as of `now`: a new one is idle until it
+/// has read its brief, and what a sync knows about the agents may be a moment old. A negative
+/// duration means that the grace is over already.
+fn settles_in(review: &AutoReview, now: Timestamp) -> Option<SignedDuration> {
     let began: Timestamp = review.opened_at.as_deref()?.parse().ok()?;
     let settled = began + review_settle_grace();
-    Some(Timestamp::now().duration_until(settled)).filter(SignedDuration::is_positive)
+    Some(now.duration_until(settled))
 }
 
-/// How long to wait before [`advance`] looks again whether the Reviewer in `pane_id` ended without
-/// a verdict, if it seems to have: no event will follow then, nor when its tests are through.
+/// How long to wait before [`advance_at`] looks again whether the Reviewer in `pane_id` ended
+/// without a verdict, if it seems to have: no event will follow then, nor when its tests are
+/// through. It is worked out as of `now`, the same moment at which [`advance_at`] judged the
+/// Reviewer. One whose grace is over is looked at again at once, not never, unless it has
+/// stopped already.
 pub fn reviewer_settles_in(
     store: &Store,
     config: &Config,
     board: &Board,
     pane_id: &str,
     agents: &[AgentStateUpdate],
+    now: Timestamp,
 ) -> anyhow::Result<Option<SignedDuration>> {
     if !is_on(config, board) {
         return Ok(None);
@@ -1526,12 +1555,16 @@ pub fn reviewer_settles_in(
         if !over || pane.as_deref() != Some(pane_id) {
             continue;
         }
-        longest = longest.max(settles_in(&review));
+        let settles = settles_in(&review, now).map(|wait| wait.max(SignedDuration::ZERO));
+        longest = longest.max(settles);
         // Nobody waits for the tests of one that is gone.
         if agent.is_some() {
-            let tests = store.tests_of_reviewer(board.id, &round)?;
-            longest = longest.max(tests.excuse_for(Timestamp::now()));
+            let tests = store.tests_of_reviewer(board.id, &round, now)?;
+            longest = longest.max(tests.excuse_for(now));
         }
     }
     Ok(longest)
 }
+
+#[cfg(test)]
+mod tests;

@@ -1023,6 +1023,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- When the short grace period after a Reviewer, a Finalizer or an agent began to run out, the
+  board could miss the stop if it ended while the event hook was at work: the hook judged it
+  once more before the end and worked out how long to wait afterwards, and then it expected no
+  event any more. The reminder that a Reviewer ended without a verdict, that a Finalizer waits
+  for you, or the move of an item to Review with its agent then waited for the next sync. The
+  board now judges and waits from the same moment and looks again at once when the grace has
+  ended in between.
 - On a shared board, an item that nobody has assigned to a machine has the name of the main machine
   once it goes to In Progress there, so that you see who has done it: on the card, in the details,
   in `item show`, `item list --machine` and `--json`, also in Review and Done and on your other

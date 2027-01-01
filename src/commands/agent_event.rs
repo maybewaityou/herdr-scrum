@@ -38,6 +38,9 @@ pub fn run(config: &Config) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
     loop {
         let sync = sync_agents(&mut store, &herdr, config, &boards)?;
+        // What was judged by the sync and what follows from it are judged at one moment, so
+        // that a grace which ends in between is waited for and looked at again.
+        let at = sync.at;
         let mut settles_in = None;
         for (board, changes) in boards.iter().zip(sync.boards) {
             let changes = changes?;
@@ -54,7 +57,7 @@ pub fn run(config: &Config) -> anyhow::Result<()> {
             // The agent may have reported completion, or judged or merged an item, in a
             // sandbox that keeps it from Herdr.
             let mut progress =
-                auto_review::advance(&mut store, &herdr, board, config, &sync.updates)?;
+                auto_review::advance_at(&mut store, &herdr, board, config, &sync.updates, at)?;
             progress.append(queue::advance(&mut store, &herdr, board, config));
             print_notices(&progress.notices, label, false);
             let undelivered = announce(&store, board, config, Undelivered::Drop);
@@ -62,14 +65,15 @@ pub fn run(config: &Config) -> anyhow::Result<()> {
                 eprintln!("warning: [{}] {warning}", board.slug);
             }
             settles_in = settles_in
-                .max(store.agent_settles_in(board.id, &pane_id, &sync.updates)?)
-                .max(store.finalizer_settles_in(board.id, &pane_id, &sync.updates)?)
+                .max(store.agent_settles_in(board.id, &pane_id, &sync.updates, at)?)
+                .max(store.finalizer_settles_in(board.id, &pane_id, &sync.updates, at)?)
                 .max(auto_review::reviewer_settles_in(
                     &store,
                     config,
                     board,
                     &pane_id,
                     &sync.updates,
+                    at,
                 )?);
         }
 
