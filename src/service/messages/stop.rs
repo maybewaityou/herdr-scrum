@@ -22,6 +22,7 @@ use crate::domain::{Incoming, Item, Outcome};
 use crate::herdr::{Herdr, HerdrError};
 use crate::hub::Hub;
 use crate::service::badges::clear_item_badges;
+use crate::service::herdr_runs::recognize_link;
 use crate::service::hub::limit;
 use crate::service::leftovers::Leftovers;
 use crate::service::live_connection;
@@ -113,11 +114,13 @@ pub(in crate::service) fn let_go(store: &mut Store) -> Result<Vec<NotStopped>, S
 /// Close the pane of the agent that works on an item, and have the programs ended that it has left
 /// running. Whatever else is open in the workspace of its worktree stays; if that was all, Herdr
 /// closes the workspace too.
-pub(in crate::service) fn stop_agent(store: &Store, item: &Item) -> anyhow::Result<()> {
+pub(in crate::service) fn stop_agent(store: &mut Store, item: &Item) -> anyhow::Result<()> {
     if item.linked_to().is_none() {
         return Ok(());
     }
     let herdr = herdr_of(store, item)?;
+    let item = &recognize_link(store, &herdr, item)?;
+    let store = &*store;
     let leftovers = |panes: &[&str]| {
         let Some(board) = store.board_by_id(item.board_id)? else {
             return Ok(Leftovers::default());

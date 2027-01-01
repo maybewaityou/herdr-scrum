@@ -176,6 +176,49 @@ fn an_unreadable_config_pauses_the_start_queue_until_it_is_fixed() {
     assert_eq!(queue.turns(), ["S-2"]);
 }
 
+/// The tab for S-2 was opened just before `config.toml` became unreadable. It starts nothing
+/// with the default settings, says why and gives the place back; once the file is readable
+/// again, the next sync starts S-2.
+#[test]
+fn a_start_tab_with_an_unreadable_config_gives_the_place_back_until_it_is_fixed() {
+    let queue = Queue::new(2, ONE);
+    queue.queue(&[1, 2]);
+    assert_eq!(queue.started(), ["S-1"]);
+    queue.board.ok(&["item", "move", "S-1", "review"]);
+    assert_eq!(queue.turns(), ["S-2"]);
+    assert!(!queue.show(2)["queued_start"]["starting_since"].is_null());
+
+    let config = queue.board.temp.path().join("config/config.toml");
+    let saved = fs::read_to_string(&config).expect("config");
+    write_config(&queue.board.temp.path().join("config"), "broken = [");
+    let transcript = succeeded(queue.board.run_tab());
+    assert!(
+        transcript.contains("config.toml cannot be read"),
+        "{transcript}"
+    );
+    assert_eq!(
+        queue.started(),
+        ["S-1"],
+        "no agent starts with default settings"
+    );
+    assert_eq!(queue.statuses(), ["review", "ready"]);
+    assert!(
+        queue.show(2)["queued_start"]["starting_since"].is_null(),
+        "the place is given back"
+    );
+
+    write_config(&queue.board.temp.path().join("config"), &saved);
+    queue.board.ok(&["sync"]);
+    assert_eq!(
+        queue.turns(),
+        ["S-2", "S-2"],
+        "the next sync starts it again"
+    );
+    let transcript = succeeded(queue.board.run_tab());
+    assert!(transcript.contains("works on S-2"), "{transcript}");
+    assert_eq!(queue.statuses(), ["review", "in_progress"]);
+}
+
 /// S-2 builds on S-1. S-3 is Ready as well, but nobody has asked for it.
 #[test]
 fn an_item_starts_by_itself_once_what_it_builds_on_is_done() {

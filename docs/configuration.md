@@ -17,11 +17,15 @@ of the computer that you are looking at.
 - An unknown name or another mistake makes the whole file invalid. Commands then print a
   warning and use the built-in defaults for what you run yourself. The steps that run by
   themselves pause what depends on the settings: dispatching from the start queue and choosing a
-  machine, starting queued items on this computer, and reporting the Base Branch. Messages still
-  go out and arrive, Completion Reports that have arrived are still taken in, and the computer
-  stays online; once the file is corrected, the next sync goes on by itself. A board that is open
-  keeps the settings it has and says above the columns in which line the mistake is and that
-  dispatch is paused, until you have corrected it. `doctor` says what is wrong as well.
+  machine, starting queued items on this computer, reporting the Base Branch, Automatic Review,
+  the Merge Queue, the Definition of Done checks and Prepare Ahead. A tab that was opened just
+  before the file became unreadable, or a Rework that was about to begin, does not go on with
+  the defaults either: it says why, gives back its place and leaves the step to the next sync.
+  Messages still go out and arrive, Completion Reports that have arrived are still taken in, and
+  the computer stays online; once the file is corrected, the next sync goes on by itself. A
+  board that is open keeps the settings it has and says above the columns in which line the
+  mistake is and that dispatch is paused, until you have corrected it. `doctor` says what is
+  wrong as well.
 - Under `[keys]`, a wrong name or value only means that this one entry has [no effect](#keys).
   The board and `doctor` warn of it, and everything else in the file counts.
 - Everything below a `[section]` belongs to it, up to the next one. A setting without a section,

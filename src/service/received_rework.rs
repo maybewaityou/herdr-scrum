@@ -129,6 +129,10 @@ pub fn go_on(
     let Some(_alive) = hold(store, received)? else {
         return Ok(None);
     };
+    if config.settings_unreadable {
+        store.release_rework(received)?;
+        return Ok(None);
+    }
     // Without that, another message could take its place meanwhile.
     if rework.begun_at.is_none() && !store.claim_rework(received)? {
         return Ok(None);

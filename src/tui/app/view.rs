@@ -10,9 +10,9 @@ use ratatui::layout::Size;
 use super::away::AwayDialog;
 use super::follow_ups::FollowUpsView;
 use super::forms::{
-    BatchMovePicker, CloseSprintPreview, DependencyPicker, Dropdown, LinkForm, MovePicker,
-    NewItemForm, NoteForm, PendingArchive, PendingUnplan, PromptForm, RenameForm, ReworkForm,
-    RoundDialog, SprintEditForm, SprintForm, StartForm,
+    BatchMovePicker, CloseSprintPreview, DependencyPicker, Dropdown, FormProblem, LinkForm,
+    MovePicker, NewItemForm, NoteForm, PendingArchive, PendingUnplan, PromptForm, RenameForm,
+    ReworkForm, RoundDialog, SprintEditForm, SprintForm, StartForm,
 };
 use super::keymap::Keymap;
 use super::machine_form::MachineForm;
@@ -718,6 +718,8 @@ pub struct BoardView {
     pub form_scroll: RefCell<HashMap<Modal, u16>>,
     /// The fields of the form on top as the last frame drew them, for the wheel.
     pub form_view: RefCell<Option<FormView>>,
+    /// Why a form was not submitted, by the overlay of that form.
+    pub form_problems: RefCell<HashMap<Modal, FormProblem>>,
     /// What a click can hit in the last frame.
     pub targets: RefCell<Targets>,
     /// Whether a card glides to another column and is highlighted there, and a light moves over
@@ -874,6 +876,25 @@ pub enum Modal {
     EventPrompt,
     /// In place of a board that has been deleted. It cannot be closed.
     Deleted,
+}
+
+impl Modal {
+    /// Whether this overlay is a form whose reason for not submitting is shown inside it.
+    pub fn is_form(self) -> bool {
+        matches!(
+            self,
+            Modal::NewItem
+                | Modal::RenameForm
+                | Modal::StartForm
+                | Modal::LinkForm
+                | Modal::ReworkForm
+                | Modal::SprintForm
+                | Modal::SprintEditForm
+                | Modal::MachineForm
+                | Modal::NoteForm
+                | Modal::PromptForm
+        )
+    }
 }
 
 impl BoardView {

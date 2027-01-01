@@ -106,6 +106,22 @@ intends to follow [Semantic Versioning](https://semver.org/).
   commits were pushed and where, and whether anything merged meanwhile is not pushed yet (or that
   the remote has all that is merged). On failure it shows the same reason that `>` opens from
   `push failed`. It closes with `Esc` or `Enter`, or with **Close** by click or tap.
+- Every form of the board now shows why it was not submitted inside the form itself, in the
+  error colour right above its buttons, also in a window of only a few rows where the status
+  line is covered. A field that has to change takes the keys and comes into sight, a long
+  reason wraps and scrolls with the wheel, touch or PgUp/PgDn, and the reason goes once the
+  content changes or the form is submitted again; the status line still says it as before.
+  The Done confirmation keeps why an item cannot be accepted at the top of its dialog, in
+  the error colour.
+- After Herdr has started again, the board no longer takes somebody else's workspace or agent for
+  that of an item. Herdr gives the ids of closed workspaces to new ones then, so the reason for a
+  Rework could go to another agent, an item could follow the state of that agent or refuse to start
+  because of it, and `item focus`, a start or a review could jump to another workspace, rename it or
+  open tabs in there. Now the board first makes sure that each workspace on record is still the
+  same. If it cannot tell, the workspace counts as closed and the item gets a new agent, see
+  [When Herdr starts again](docs/working-with-agents.md#when-herdr-starts-again). Workspaces and
+  agents that Herdr has restored, that you have renamed, or that were at work before this update go
+  on as before.
 - The sprint planner preview, `plan --dry-run` in text and `--json`, and the applied result now
   agree on the points of reused items: the preview shows the points the item has on the board and
   counts them in the total instead of the plan's points, and warns when the plan wrote different
@@ -121,6 +137,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
   Completion Reports that have arrived are still taken in, and the computer stays online; the next
   sync goes on once the file is corrected. The existing config error notices of the board,
   `hub status` and `watch status` say that dispatch is paused.
+- When `config.toml` cannot be read by the time a tab runs a command that the board had already
+  opened, that command no longer starts, merges, reviews, checks or prepares ahead with the
+  built-in defaults: `item start-queued`, `hub rework`, `item finalize continue`,
+  `item finalize prepare`, `item review continue` and `item check --round` say why, give back
+  their place, and leave the step to the next sync once the file is corrected. Commands that you
+  run yourself in a terminal still warn and use the built-in defaults.
 - The Facilitator's Sprint Review and Retrospective reminders write the sprint
   name as it is in their text and quote it in the commands they show only when
   the shell needs it: `--sprint S1` for an ordinary name, while a name with

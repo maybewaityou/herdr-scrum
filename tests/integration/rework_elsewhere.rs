@@ -689,6 +689,57 @@ fn a_rework_that_no_agent_begins_is_up_to_the_human_again() {
     assert_eq!(status(&machines.mini, 1), "in_progress");
 }
 
+/// A `hub rework` process was started just before `config.toml` became unreadable. It begins
+/// nothing with the default settings, says why and gives the Rework back; once the file is
+/// readable again, the next step begins it.
+#[test]
+fn a_rework_process_with_an_unreadable_config_gives_the_rework_back_until_it_is_fixed() {
+    let (machines, _) = Machines::in_review("", "work");
+    let id = machines.dispatches[0].id.clone();
+    machines.return_it("no tests");
+    succeeded(machines.mac.tick());
+    let status_before = status(&machines.mini, 1);
+
+    let config = machines.mini.path("config/config.toml");
+    let saved = fs::read_to_string(&config).expect("config");
+    write_config(&machines.mini.path("config"), "broken = [");
+    machines.mini.tick();
+    let query = "SELECT rework IS NOT NULL, rework_begun_at FROM received_dispatch WHERE id = ?1";
+    let read = |machines: &Machines| -> (bool, Option<String>) {
+        database(&machines.mini)
+            .query_row(query, [&id], |row| Ok((row.get(0)?, row.get(1)?)))
+            .expect("the rework")
+    };
+    let (has, begun) = read(&machines);
+    assert!(has && begun.is_none(), "the Rework waits: {begun:?}");
+
+    // As if a process had set out to begin it just before the file became unreadable.
+    let claimed = "UPDATE received_dispatch SET rework_begun_at = '2026-12-01T00:00:00Z',
+                   step = 'started' WHERE id = ?1";
+    database(&machines.mini)
+        .execute(claimed, [&id])
+        .expect("claim");
+    let said = succeeded(machines.mini.run(&["hub", "rework", "--", &id]));
+    assert!(said.contains("config.toml cannot be read"), "{said}");
+    let (has, begun) = read(&machines);
+    assert!(has && begun.is_none(), "the claim is given back: {begun:?}");
+    assert!(
+        machines.told_there(AGENT).is_empty(),
+        "no agent gets the reason with default settings"
+    );
+    assert_eq!(status(&machines.mini, 1), status_before);
+
+    write_config(&machines.mini.path("config"), &saved);
+    succeeded(machines.mini.tick());
+    machines.mini_is_done_with_it();
+    machines.pass_on();
+    let told = machines.told_there(AGENT);
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].contains("no tests"), "{}", told[0]);
+    assert_eq!(status(&machines.mini, 1), "in_progress");
+    assert_eq!(status(&machines.mac, 1), "in_progress");
+}
+
 #[test]
 fn a_machine_that_is_offline_gets_the_reason_once_it_is_back() {
     let (machines, _) = Machines::in_review("", "work");

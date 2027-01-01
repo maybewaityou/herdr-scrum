@@ -356,6 +356,18 @@ Agent 可能在后台启动了一个服务或一条很久才结束的命令,然�
 
 你自己标记的阻塞保持不变。在 `item start` 或 `item rework` 为工作项启动新 Agent 之前,它仍然属于已经结束的会话,但看板不再叫你到那里去:不再提示标签页没有关闭,也不记录 `tab_left_open` 事件;`item prompt` 说明那个会话已经结束,并给出在当前会话里为工作项启动新 Agent 的命令;`item focus` 打开工作项的 worktree,没有 worktree 时说明为什么没有地方可跳。无法判断会话是否已经结束时(例如沙箱看不到 Herdr 的 socket),仍按会话还在处理。
 
+### Herdr 重新启动以后
+
+Herdr 会恢复你的工作区,编号、名字和里面的 Agent 都不变,其中的工作项照常继续。但是,你关掉的工作区的编号,会给下一个新开的工作区用。所以 Herdr 重新启动以后,或者更新 Herdr、把窗格交给新的服务以后,看板会先逐个确认记下的工作区还是不是原来那个。下面几条有一条成立就算是:
+
+- 里面有 Agent 的名字或 Agent 会话是看板知道的。
+- 它的名字和上次同步时一样,或者就是看板给它起的名字。Herdr 自己起的名字(例如目录名)不算。
+- 里面有一个 shell 比记录还早,例如更新 Herdr 以后就是这样。
+
+一条都不成立的工作区当作已经关闭,里面的标签页和 Agent 也一样,哪怕其实弄错了:宁可新开一个 Agent,也不把消息发给不相干的。Agent 原来在里面的工作项,按 Agent 已经退出处理:`item rework` 和 `item start` 会启动新的 Agent,`item focus` 打开它的 worktree(如果有),什么都不会发给现在用着这个编号的那一个。记下的编号会留着,前面加上 `gone:`,例如工作项详情里的 `pane=gone:w5:p1`。如果弄错了而你想保留原来的 Agent,用 `item link` 重新关联它。
+
+你给工作区或 Agent 改了名字,看板从下一次同步起就知道。从还不会这样确认的旧版本更新上来时,看板也会这样确认一次。
+
 ## Herdr 侧边栏里的徽章
 
 `sync` 和 `badges` 会在每个已关联标签页的窗格上发布 `scrum_key`、`scrum_status`、`scrum_agent`、`scrum_points` 和 `scrum_sprint` 令牌。在共享模式下,改为由工作区本身携带汇总:`scrum_items`、`scrum_working`、`scrum_blocked` 和 `scrum_review`。在 per-item 与 worktree 模式下,工作项令牌留在其专用工作区上。Herdr 会拒绝带点的令牌键,因此名称使用下划线。把这些自定义令牌加入你的侧边栏配置,例如 `rows = [["state_icon", "workspace", "tab"], ["agent", "$scrum_status"]]`。`startup` 钩子会在服务重启后为每个看板重新应用徽章。

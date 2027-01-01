@@ -306,6 +306,11 @@ impl App {
                 Some((&self.view.details_scroll, step))
             }
             Place::Overlay(overlay) => {
+                // A reason longer than the form can show scrolls first; it is always in
+                // sight, right above the buttons.
+                if self.view.problem_max_scroll(overlay) > 0 {
+                    return self.view.scroll_form_problem(overlay, step.into());
+                }
                 if self.scroll_form(overlay, step) {
                     return true;
                 }
@@ -540,7 +545,7 @@ impl BoardView {
         is_open && chosen.is_some_and(|field| target == Target::Field(FormField::Push(field)))
     }
 
-    fn focus(&mut self, field: FormField) -> Option<()> {
+    pub(super) fn focus(&mut self, field: FormField) -> Option<()> {
         match field {
             FormField::Start(field) => self.start_form.as_mut()?.field = field,
             FormField::Link(field) => self.link_form.as_mut()?.field = field,

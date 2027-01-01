@@ -3,7 +3,7 @@
 use super::agents::shortened;
 use super::drafts::{self, FormDraft};
 use super::forms::{ReworkField, ReworkForm, TextEditRequest, TextTarget};
-use super::{App, SpawnKind, WorkerUpdate};
+use super::{App, FormField, Modal, SpawnKind, WorkerUpdate};
 use crate::domain::ReworkBy;
 use crate::service::{
     ReworkOutcome, StartOptions, rework_item, rework_recipient, suggested_reason,
@@ -35,15 +35,15 @@ impl App {
         }
         // Find out now that the agent waits for an answer, not after the human
         // wrote the reason.
-        let recipient = match rework_recipient(&self.store, &self.board, &self.config, &item, false)
-        {
-            Ok(recipient) => recipient,
-            Err(error) => {
-                let why = shortened(&self.explain(&error));
-                self.view.error(StatusText::verbatim(why));
-                return;
-            }
-        };
+        let recipient =
+            match rework_recipient(&mut self.store, &self.board, &self.config, &item, false) {
+                Ok(recipient) => recipient,
+                Err(error) => {
+                    let why = shortened(&self.explain(&error));
+                    self.view.error(StatusText::verbatim(why));
+                    return;
+                }
+            };
         let language = self.config.agent_language();
         let suggestion = match suggested_reason(&self.store, &item, &language) {
             Ok(suggestion) => suggestion.unwrap_or_default(),
@@ -69,6 +69,7 @@ impl App {
             form.text = saved;
         }
         self.view.rework_form = Some(form);
+        self.view.clear_form_problem(Modal::ReworkForm);
         self.long_text_request = None;
         self.view
             .info(status_text!("rework: check the reason, then send it"));
@@ -84,13 +85,16 @@ impl App {
     }
 
     pub(super) fn submit_rework(&mut self) {
+        self.view.clear_form_problem(Modal::ReworkForm);
         let Some(form) = &mut self.view.rework_form else {
             return;
         };
         if form.text.trim().is_empty() {
-            form.field = ReworkField::Reason;
-            self.view
-                .error(status_text!("rework: a reason is required"));
+            self.form_failed(
+                Modal::ReworkForm,
+                status_text!("rework: a reason is required"),
+                Some(FormField::Rework(ReworkField::Reason)),
+            );
             return;
         }
         let key = form.item_key.clone();
