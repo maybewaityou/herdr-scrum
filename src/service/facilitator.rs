@@ -142,19 +142,24 @@ pub fn facilitate(
             NoticeText::plain(reminder_text(&due.reminder)),
         ));
     }
-    remind_refinement(
-        store,
-        board,
-        settings,
-        config,
-        local.date(),
+    let step = RefineStep {
+        today: local.date(),
         tz,
-        active.as_ref(),
+        active: active.as_ref(),
         last_activity,
-        &marks,
-        &mut notices,
-    )?;
+        marks: &marks,
+    };
+    remind_refinement(store, board, settings, config, &step, &mut notices)?;
     Ok(notices)
+}
+
+/// What the refinement reminder reads from the Facilitator step.
+struct RefineStep<'a> {
+    today: jiff::civil::Date,
+    tz: &'a TimeZone,
+    active: Option<&'a Sprint>,
+    last_activity: Option<Timestamp>,
+    marks: &'a std::collections::HashMap<String, String>,
 }
 
 /// Remind the human once a day when fewer Ready items can start than `refine_below`
@@ -166,17 +171,13 @@ fn remind_refinement(
     board: &Board,
     settings: &FacilitatorSettings,
     config: &Config,
-    today: jiff::civil::Date,
-    tz: &TimeZone,
-    active: Option<&Sprint>,
-    last_activity: Option<Timestamp>,
-    marks: &std::collections::HashMap<String, String>,
+    step: &RefineStep<'_>,
     notices: &mut Vec<Notice>,
 ) -> anyhow::Result<()> {
     if !settings.enabled || settings.refine_below == 0 || board.archived_at.is_some() {
         return Ok(());
     }
-    if active.is_none() {
+    if step.active.is_none() {
         return Ok(());
     }
     let startable = ready_to_start(store, board, config, None)?.len();
@@ -192,16 +193,16 @@ fn remind_refinement(
         },
     )?;
     let input = RefineInput {
-        today,
-        tz,
+        today: step.today,
+        tz: step.tz,
         archived: board.archived_at.is_some(),
         active_sprint: true,
-        last_activity,
+        last_activity: step.last_activity,
         startable,
         backlog: &backlog,
         refine_below: settings.refine_below,
     };
-    if !refine_due(&input, marks) {
+    if !refine_due(&input, step.marks) {
         return Ok(());
     }
     let dor_active = config.dor_for(&board.slug).is_active();
@@ -214,7 +215,7 @@ fn remind_refinement(
         backlog.iter().map(|_| Vec::new()).collect()
     };
     let text = refinement_text(startable, &backlog, &problems, dor_active);
-    store.set_facilitator_mark(board.id, REFINE_MARK, &date_key(today))?;
+    store.set_facilitator_mark(board.id, REFINE_MARK, &date_key(step.today))?;
     notices.push(notice(board, NoticeKind::Reminder, NoticeText::plain(text)));
     Ok(())
 }
