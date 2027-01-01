@@ -439,7 +439,13 @@ pub fn join(
     let hub = hub::hub(&credentials);
     // For the name of the Main Machine, and whether it is online.
     let machines = refresh(store, &link, &hub)?;
-    let listed = hub.boards().context("ask the hub for the shared boards")?;
+    // Recording what the Hub said here may have taken longer than one request to it may. Its
+    // time begins again here, so that it is not said to have not answered although it was not
+    // asked.
+    let listed = hub
+        .within(hub::limit())
+        .boards()
+        .context("ask the hub for the shared boards")?;
     let board = choose(&listed, slug, &root, &link)?;
     if let Some(before) = &before
         && before.hub_id != board.id
@@ -464,7 +470,10 @@ pub fn join(
     // First here, where it can be refused. If the Hub then does not learn of it, it is
     // undone.
     let joined = store.join_board(own.map(|own| own.id), &repo, joins)?;
-    if let Err(error) = hub.join_board(&board.id) {
+    // Recording the board here may have taken longer than one request to the Hub may. Its
+    // time begins again here, so that it is not said to have not answered although it was not
+    // asked.
+    if let Err(error) = hub.within(hub::limit()).join_board(&board.id) {
         if before.is_none() {
             store.leave_board(joined.board_id)?;
         }
@@ -594,7 +603,9 @@ pub fn leave(
     }
     guard_nothing_here(store, &refused, Some(joined))?;
     let cleaned = guard_agents_stopped(store, config, &refused, Some(joined))?;
-    match hub.leave_board(&joined.hub_id) {
+    // Stopping the agents may have taken longer than one request to the Hub may. Its time
+    // begins again here, so that it is not said to have not answered although it was not asked.
+    match hub.within(hub::limit()).leave_board(&joined.hub_id) {
         Ok(()) => {}
         // The Hub has done so when this computer was revoked.
         Err(error @ HubError::Revoked) => record_stop(store, Some(&link), &error),

@@ -174,6 +174,10 @@ herdr-scrum plan --from plan.json --mode append
 herdr-scrum requirements list --json
 herdr-scrum requirements show sprint-2026-12-10
 
+# 推送已合并的工作,只确认一次(见 review-and-merge.zh-CN.md#推送已合并的工作)
+herdr-scrum push --dry-run
+herdr-scrum push
+
 # 站会报告(Markdown,可选输出到文件)
 herdr-scrum standup
 herdr-scrum standup --since 48h --out standup.md
@@ -191,6 +195,7 @@ herdr-scrum report cfd --sprint sprint-1 --format json --out cfd.json
 # 速率、前置时间与周期时间
 herdr-scrum report velocity --last 5
 herdr-scrum report cycle --format json
+herdr-scrum report flow --sprint sprint-1 --json    # 各阶段耗时、按机器比较与合并能力
 herdr-scrum report aging --hours 48 --stale          # 停留太久的在途工作
 herdr-scrum report impediments --sprint sprint-1     # 每次阻塞的时段、原因和时长
 

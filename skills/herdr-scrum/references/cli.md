@@ -168,6 +168,14 @@ command exits with the end of the output, and the item stays in Ready with a
 start again; every start repeats the preparation. `--dry-run` runs nothing and
 reports the command as `.setup`.
 
+In `worktree` mode no agent works in a checkout that somebody else has made. `item start`,
+`item rework` with a new agent, `item review start` and `item check` fail with `<key>: its branch
+... is checked out in ..., which the board has not created and does not work in`, and nothing
+changes there. The message has the command that gets the branch back into the item's worktree. It
+leaves the files of that checkout alone, but takes its branch away, so run it only when the user
+agrees. Only `item check` and `item review start` do look at such a checkout, as long as the board
+has not started the item: somebody works on it there by hand.
+
 If the new agent has a question of its own before it takes any work, such as whether
 to trust the repository, it gets no brief. The command fails with `... is Waiting for
 Approval in <repository>; answer it ..., then start the item again`, the agent's tab
@@ -492,9 +500,10 @@ machine](#start-on-another-machine).
   its alias, use its real `name` in commands. Set it on the main machine of a shared board only:
   the other computers show what is set there, whatever their own `config.toml` says.
 - `[machines.NAME] color = "violet"` changes only the colour of the machine on the board: `cyan`,
-  `sky`, `blue`, `violet`, `lavender`, `pink` or `"#rrggbb"`, in any case; anything else makes the
-  whole `config.toml` invalid. Without it the board gives the machine a colour. Like `alias`, set
-  it on the main machine only. No command shows it.
+  `sky`, `blue`, `violet`, `lavender`, `pink`, `teal`, `mint`, `indigo`, `purple`, `magenta`, `rose`,
+  `coral`, `orange`, `brown`, `silver` or `"#rrggbb"`, in any case; anything else makes the whole
+  `config.toml` invalid. Without it the board gives the machine one of the first six. Like `alias`,
+  set it on the main machine only. [`hub machine`](#hub-machine) shows and sets both.
 - `machine` is the name or `null`, in `item show --json`, `item list --json` and
   `sprint current --json`. The table of `item list` has the column `MACHINE` only if one of
   the listed items has a machine.
@@ -1114,6 +1123,7 @@ in one SQLite transaction.
 | `report cfd [--sprint NAME] [--format md\|json] [--out FILE]` | Cumulative flow: items per status per day |
 | `report velocity [--last N] [--format md\|json] [--out FILE]` | Recent closed sprints: committed, done, completion |
 | `report cycle [--format md\|json] [--out FILE]` | Lead/cycle time for Done items |
+| `report flow [--sprint NAME] [--json] [--out FILE]` | Stage times of Done items by machine, rework counts and merge capacity |
 | `report aging [--hours N] [--stale] [--format md\|json] [--out FILE]` | In-flight items by time in their status |
 | `report impediments [--sprint NAME] [--format md\|json] [--out FILE]` | Blocked periods with reason, raiser, duration, resolution |
 | `retro write [--sprint NAME] [--draft\|--from FILE] [--out FILE] [--force] [--edit] [--json]` | Write a sprint's Retrospective; `--draft` lets the planner draft the notes |
@@ -1127,6 +1137,7 @@ in one SQLite transaction.
 | `import github --repo OWNER/REPO [--label L] [--state open\|all] [--limit N] [--sprint S] [--dry-run] [--json]` | Import issues via `gh` |
 | `backup [--out FILE] [--json]` | Versioned full-board backup, including sprint/event history, burndowns and follow-ups; `--out` replaces a regular file as a whole or not at all and writes a symbolic link, pipe or device through (read-only) |
 | `restore --from FILE\|- --as-slug SLUG [--repo-root PATH] [--dry-run] [--json]` | Restore a backup into a new board; the slug and item keys must be in the usual shape; Herdr links, queues, results of checks and reviews, and what other machines have are not restored |
+| `push [--dry-run\|--yes] [--json]` | [Push](#push) what is merged into the Base Branch; only when the user asks, also with `--yes`; `--dry-run` only shows it |
 | `sync [--watch] [--interval D] [--notify] [--capture] [--json]` | Map Herdr agent states onto linked items |
 | `watch install\|uninstall` | Set up or remove the background timer, with the live connection if there is a hub; a human decides that |
 | `watch status [--json]` | Whether the background timer and the live connection work, and when the timer last ran (read-only) |
@@ -1136,6 +1147,7 @@ in one SQLite transaction.
 | `hub invite NAME` | Register another machine and print its connection code, once; leave it to the user |
 | `hub away [NAME] [--keep] [--yes] [--json]` | [Take another machine out](#machines) for a while, or this one without a name, and hand its unfinished items over; only when the user asks |
 | `hub back [NAME] [--json]` | Say that it is back; only when the user asks |
+| `hub machine NAME [--alias TEXT\|--clear-alias] [--color COLOR\|--clear-color] [--json]` | [How the board shows a machine](#hub-machine): without the flags for it only reads; change it only when the user asks |
 | `hub revoke NAME` | Remove another machine; only when the user asks |
 | `hub disconnect [--force]` | Delete the token and the key of this computer, and remove the live connection; `--force` gives up the items from other machines; only when the user asks |
 | `hub run` | The live connection, which launchd or systemd runs; agents must not run it |
@@ -1287,6 +1299,60 @@ closed before the column was introduced.
 `{ "items": [{ "key": "S-1", "lead_minutes": 120, "cycle_minutes": 60 }], "summary": { "count": 1, "average_lead_minutes": 120, "median_lead_minutes": 120, "average_cycle_minutes": 60, "median_cycle_minutes": 60 } }`.
 Lead runs from `created_at` to completion; cycle from the first `in_progress`
 event to completion.
+
+`report flow --json` returns the stage times of a sprint's Done items:
+
+```json
+{
+  "sprint": { "name": "s1", ... },
+  "items": [
+    { "key": "S-1", "development_minutes": 30, "review_minutes": 60,
+      "merge_minutes": 30, "total_minutes": 120, "reworks": 1,
+      "machine": "mini", "machine_alias": "M6 主机", "points": 3 }
+  ],
+  "summary": {
+    "completed": 1,
+    "development": { "count": 1, "median_minutes": 30, "average_minutes": 30,
+                     "longest_minutes": 30, "longest_key": "S-1" },
+    "review": { "count": 1, "median_minutes": 60, "average_minutes": 60,
+                "longest_minutes": 60, "longest_key": "S-1" },
+    "merge": { "count": 1, "median_minutes": 30, "average_minutes": 30,
+               "longest_minutes": 30, "longest_key": "S-1" },
+    "total": { "count": 1, "median_minutes": 120, "average_minutes": 120,
+               "longest_minutes": 120, "longest_key": "S-1" }
+  },
+  "machines": [
+    { "machine": "mini", "machine_alias": "M6 主机", "completed": 1,
+      "development": { ... }, "review": { ... }, "merge": { ... }, "total": { ... } }
+  ],
+  "merge_capacity": {
+    "merges": 3, "gaps": 2, "average_gap_minutes": 30.0,
+    "merges_per_hour": 2.0, "average_in_progress": 1.5
+  }
+}
+```
+
+Without `--sprint` it uses the active sprint, then the most recently closed one. Only Done
+items of the sprint are listed; Cancelled items are left out and archived Done items count.
+Development runs from the first In Progress to the first Completion Report; review and rework
+from there to the last approval; merge and queue from that approval to Done, and is `null` for
+an item that did not go through a merge step; total from the first In Progress to Done (the
+cycle time). A stage with nothing to measure is `null` and does not count in its statistics.
+`reworks` counts the Rework events in the item's history. The Markdown shows a Machine by its
+alias; JSON has both `machine` and `machine_alias` (`null` if there is no alias), and the same
+median, average and longest statistics per stage for each Machine. Time an agent waits for
+approval in Review counts as review and rework, as in the stage times (ADR 0006). The stages
+and summaries follow the rules of `report flow` in `docs/reports.md`.
+
+`merge_capacity` measures consecutive merges of the sprint's items for which the later item was
+already waiting in the Merge Queue when the earlier one completed: `gaps` such pairs,
+`average_gap_minutes`, `merges_per_hour` (gaps per hour of those gaps) and
+`average_in_progress`, the average number of items In Progress during those gaps, weighted by
+their actual overlap in seconds. The values are `null` when there is no such pair (`gaps` is
+`0`); `merges` is the number of completed items whose Finalizer actually merged a branch. An
+item whose merge was cancelled and was then moved to Done, or whose Finalizer only cleaned up
+without a branch, has no merge stage and does not count as a merge. `report flow` also accepts
+`--out FILE`; without `--json` it prints Markdown.
 
 ### `standup --json` shape
 
@@ -1519,9 +1585,13 @@ herdr-scrum --board <slug> item review finish <key> --verdict rejected --note ".
   Codex, the configured `agent`, has used 90% or more of its 5-hour or weekly quota or cannot
   work any more. The quota is looked up for each review that starts, so `item review start`
   without `--agent` and `--agent-arg` can take some seconds longer; with either of them, the
-  chosen agent reviews. An unknown quota changes nothing. If the quota runs out during an
-  automatic review (`auto_review.step` is `checking_quota` for a moment), the round is
-  cancelled and the fallback reviews the same commit, once and without the human.
+  chosen agent reviews. If the quota cannot be looked up, the last shortage that a review on any
+  board recorded (`instead_of`) decides: while its `resets_at` is still ahead, the fallback
+  reviews; once it has passed, or if no shortage was ever recorded, Codex reviews. If the quota
+  runs out during an automatic review (`auto_review.step` is `checking_quota` for a moment), the
+  round is cancelled and the fallback reviews the same commit, once and without the human. The
+  same happens when the Reviewer stops without a verdict, the quota cannot be looked up, and the
+  recorded renewal is still ahead.
 - A review in `item show --json` and `item review show --json` has `agent_kind`, `null` in some
   old rounds, and `instead_of`: `null`, or for the fallback why the configured agent does not
   review, with `agent_kind`, `used_up`, `used_percent`, `window_minutes` (300 or 10080) and
@@ -1567,7 +1637,9 @@ both are set. A board can have its own values, see
 (`scrum/<board>/<key>`) is cut from there and the Base Branch is recorded on the
 item (`item show --json` → `.item.base_branch`). Later changes to the setting do
 not affect it, and a restart keeps it while the item's branch exists. The start
-fails if that branch does not exist locally.
+fails if that branch does not exist locally. The item's own branch never counts: starting and
+accepting fail with `the base branch of <key> is not known` if the main checkout is on it and no
+other branch is recorded or configured.
 
 In the item's worktree, the agent merges the recorded Base Branch into the item's
 branch, runs the tests and then calls one of these. It skips the tests if its brief names
@@ -1613,6 +1685,10 @@ branch in a directory of their own or in the main checkout: nothing is merged or
 The message has the command that brings the worktree back. Run it only when the user agrees,
 because it may end a merge that was left in there, or take the branch out of the user's checkout;
 then the item can be accepted again.
+
+If the message says that `the board has no record of starting the item`, somebody has worked on it
+by hand. The board neither merges that branch nor removes its worktree, and the command in the
+message merges the branch instead. That changes the Base Branch, so leave it to the user.
 
 They fail with `<key> stays in Review: its repository <path> is not there, ...` if the board's
 repository is missing and the item was started on a branch. Accept it again once the directory is
@@ -1694,6 +1770,52 @@ merges and tests the next item on top of the commit of the current one, in a che
   merged in the ordinary way. Its branch and worktree have not changed.
 - The history has `preparing_ahead`, then `prepared_ahead` or `prepare_ahead_failed`, and
   `prepared_ahead_void` with the reason if it did not count.
+
+### `push`
+
+Sends the commits of the Base Branch that the remote lacks. It is the user's decision each time, and
+`--yes` does not change that: pass it only if they have asked for this push. Nothing else of
+herdr-scrum pushes.
+
+- It asks the remote where its branch is, then prints the commits, the items and where they go.
+  `--dry-run` ends there. Without `--yes` it asks once in the terminal; without a terminal it
+  pushes nothing and exits with 1.
+- It pushes exactly the commit that it has shown, never with force, and without tags. What was
+  merged meanwhile is left for the next push.
+- The remote and its branch come from Git: `branch.<name>.pushRemote`, `remote.pushDefault` or the
+  upstream. herdr-scrum has no setting for it.
+- It exits with 1 and pushes nothing if no remote is set, if the remote has commits that the Base
+  Branch lacks, if it does not answer within a minute, if Git would need a password, or if the
+  `pre-push` hook or the remote refuses. The message says what the user can do. Do not do it for
+  them: no merge, no `--force`, no `git push`.
+- What Git and the hook write goes to stderr as it is, without a user name or a password from the
+  address. A push that takes longer than 30 minutes is ended, the hook included.
+- It is refused for a [joined board](#machines): only its main machine pushes.
+- The history of each item gets a `pushed` event, such as `Ann pushed it to origin/main at 80fc2be`.
+  It begins with `an agent of` if the command ran in the pane of an agent of the board.
+
+With `--json`, stdout has only this, also if there is nothing to push (`commits` is 0):
+
+```json
+{
+  "board": "my-repo",
+  "branch": "main",
+  "commit": "80fc2bed...",
+  "remote": "origin",
+  "addresses": ["github.com:me/my-repo.git"],
+  "remote_branch": "main",
+  "remote_commit": "1a2b3c4d...",
+  "commits": 5,
+  "items": [{ "key": "S-12", "title": "Retry failed uploads", "status": "done" }],
+  "pushed": true,
+  "left": { "commits": 0, "items": [] }
+}
+```
+
+`remote_commit` is `null` if the push creates the branch. `left` is what was merged after the plan
+was made, and is missing if nothing was pushed. An item is listed if the board has merged it, if a
+merge commit names its branch, or if it is Done and its branch is among the commits; `status` is
+where the board shows it.
 
 ### `sync`
 
@@ -1810,9 +1932,13 @@ and returns:
   a machine is up to a minute late, and items that are started there begin later. It is not an
   error; tell the user that `herdr-scrum watch install` on that machine helps.
 - `problem`: `null`, or `kind` and `message`. The kinds are `unreachable`, `timed_out`,
-  `unavailable` and `too_many_requests`, which may be over soon; `revoked` and
-  `protocol_unsupported`, after which this computer stops asking by itself; and `certificate`,
-  `not_a_hub` and `refused`. The command succeeds all the same.
+  `unavailable` and `too_many_requests`, which may be over soon; `revoked`, after which this
+  computer stops asking by itself until a new connection code is set with `hub connect`;
+  `protocol_unsupported`, after which it stops asking by itself, and another build of
+  herdr-scrum with another protocol version tries again; and `certificate`, `not_a_hub` and
+  `refused`, after which it stops asking by itself as well, until `hub connect` or `hub status`
+  makes it try again, or an updated herdr-scrum tries once more; if the hub still refuses, it
+  stays stopped until the next update. The command succeeds all the same.
 - `listed_at`: when the list of the machines was received.
 - `live_connection`: `state` (`connected`, `disconnected`, or `off` if the process does not
   run), `since`, and `last_problem` (`null`, or `at` and `message`), which may be over.
@@ -1870,6 +1996,23 @@ of the board to the main machine.
 
 No output has the token or the key. They are in `hub.json` in the state directory: do not
 read or copy that file.
+
+#### `hub machine`
+
+`hub machine NAME` prints the alias and the colour of a machine, and with `--alias TEXT`,
+`--clear-alias`, `--color COLOR` or `--clear-color` changes them first. Change them only when the user
+asks for it. `NAME` is the real name, not an alias; for any other the error lists the names there are.
+
+- It writes only these two settings of `[machines.NAME]` in `config.toml`, and everything else in the
+  file stays as it is, so use this and do not edit the file for it. An open board shows the change at
+  its next refresh.
+- A wrong or taken alias, a wrong colour, and a `config.toml` that has a mistake already are refused
+  with the reason, and nothing is written. Tell the user about such a mistake; do not correct it
+  yourself.
+- `--json` has `name`, `alias` and `color` (each `null` if it is not set), `changed` (whether this
+  command has changed anything) and `main_machine`. That is `null` where these settings are decided,
+  and otherwise the name of the main machine of the joined board that you look at: its values are
+  shown, and a change is refused. Ask the user to run the command there; do not try another way.
 
 #### `hub follow`
 
@@ -1965,7 +2108,7 @@ max_difficulty = "medium" # the hardest items that it takes: easy | medium | har
 assign = false            # this machine gets no new items
 # alias = "VPS 主机"      # only what the board shows; commands still use vps. Set it on the
                           # main machine: joined boards show what is set there
-# color = "violet"        # on the board: cyan | sky | blue | violet | lavender | pink | "#rrggbb";
+# color = "violet"        # on the board: one of the 16 names under Machines, or "#rrggbb";
                           # set on the main machine, like alias
 
 [backup]
@@ -2031,6 +2174,6 @@ TUI.
 | `doctor` warns that nothing runs the Facilitator | Tell the user, who can run `herdr-scrum watch install`; do not start a `sync --watch` for it. |
 | `doctor` warns that the directory of a board no longer exists | If the repository was moved, run `item list --sprint current` in its new place; otherwise tell the user, who may want to archive or delete the board. |
 | `doctor` warns that something in `[keys]` has no effect | The board ignores that entry, and everything else in the file counts. Tell the user; change their keys only when they ask. |
-| `doctor` warns that `fallback_agent` has no effect, or that the quota is not known | Tell the user. Reviews go on with the configured `agent`. |
+| `doctor` warns that `fallback_agent` has no effect, or that the quota is not known | Tell the user. Unless a recorded shortage has not been renewed yet, reviews go on with the configured `agent`. |
 | `doctor` warns that Git is too old | Tell the user to update Git. Until then, the [Base Branch](#hub-follow) of a board from another machine may not follow. |
 | `doctor` reports a Herdr problem | Report it to the user; do not try to repair the database. |

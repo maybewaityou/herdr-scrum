@@ -152,8 +152,8 @@ starts each one by the rules [above](#items-that-start-by-themselves).
 - Which machine does an item is your decision. The agent only proposes one, or leaves it to the
   queue if you have [said which machines come first](machines.md#let-the-queue-choose-the-machine).
 - Accepting the items, unless the board has [Automatic
-  Acceptance](review-and-merge.md#automatic-acceptance), adding further ones and pushing stay
-  with you as well.
+  Acceptance](review-and-merge.md#automatic-acceptance), adding further ones and
+  [pushing](review-and-merge.md#push-what-is-merged) stay with you as well.
 - The [skill](../skills/herdr-scrum/SKILL.md#split-requirements-and-queue-all-the-work) says
   how the agent goes about it, and has an example with two machines.
 
@@ -222,6 +222,16 @@ another branch or a detached HEAD is checked out in it, nothing is changed. The
 command refuses and gives the `git -C ... switch ...` command that switches the
 directory back to the item's branch; run it yourself, because somebody may be
 working there.
+
+<a id="checkout-of-your-own"></a>No agent works in a checkout of your own. If you have the item's
+branch checked out in another directory than [the worktree that the board has
+created](review-and-merge.md#own-worktree), starting or restarting the item, a Rework with a new
+agent, starting a Reviewer and the checks are refused, and nothing changes in there. The refusal has
+the command that gets the branch back into the item's worktree: your directory keeps all its files
+and stays at the same commit, on a detached HEAD. Run it, then try again. An item that the board has
+not started is different, because you work on it by hand: the checks and the Reviewer look at it in
+your directory, and only a start or a Rework with a new agent is refused.
+
 Inside a worktree, `herdr-scrum` and the board shortcut use the board of the main
 checkout. Only if there is none, or if the worktree already has a board of its own
 from an earlier version, do they use one named after the worktree; archive that one
@@ -284,7 +294,10 @@ records it on the item, and the reviewer's diff and the finalize merge use the
 recorded branch, so changing the setting only affects items started later. A
 restart keeps it for as long as the item's branch exists. `item show` and the
 TUI details show it. The start is refused if the branch does not exist locally,
-or if none is configured and the main checkout is on a detached HEAD. In
+or if none is configured and the main checkout is on a detached HEAD. The item's
+own branch is never its Base Branch: if none is recorded or configured and the
+main checkout is on the item's branch, starting and accepting the item are
+refused until you switch the main checkout or set `base_branch`. In
 `shared` and `per-item` mode there is no Base Branch, because nothing is merged.
 
 Other computers that show the board of this one [get the new commits of this
@@ -559,8 +572,11 @@ board is open: Herdr then runs the plugin's event hook. Agents that do not work
 on any board cause no write. If an agent goes idle within the grace period, the
 hook waits until it is over. It does the same for a Reviewer or a Finalizer that
 stops soon after it has started, and looks again as soon as the grace is over.
-When an agent waits for its checks, the hook waits until they have ended, and
-looks again at once. Herdr reports no change when the pane of a working
+While an agent waits for its checks or for a test of its own, the hook does not
+wait with it, so it holds none of Herdr's plugin command slots. The process that
+ends the checks or the test has the board sync when the agent counts as stopped,
+so the board follows also without an event, a background timer or a live
+connection. Herdr reports no change when the pane of a working
 agent is closed; the next sync or TUI refresh notices that.
 
 An agent that starts [`item check`](review-and-merge.md#item-check) in the background and ends

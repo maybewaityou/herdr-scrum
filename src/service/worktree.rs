@@ -15,7 +15,7 @@ use super::dod::is_clean;
 use super::file_lock::FileLock;
 use super::finalize::{git, rev_parse, same_path, shell_quote};
 use super::refusal::Refusal;
-use crate::config::WorkspaceMode;
+use crate::config::{WorkspaceMode, herdr_worktrees};
 use crate::domain::{Board, Item, Message, Status};
 use crate::process;
 use crate::store::{Store, StoreError};
@@ -119,8 +119,8 @@ pub(super) enum BranchCheckout {
         path: PathBuf,
         locked: Option<String>,
     },
-    /// A directory that Herdr names for the branch exists, but another branch or a detached
-    /// HEAD is checked out in it. Nothing was changed; `switch` brings the branch back there.
+    /// The worktree that the board has created exists, but another branch or a detached HEAD is
+    /// checked out in it. Nothing was changed; `switch` brings the branch back there.
     Elsewhere {
         switch: String,
     },
@@ -132,22 +132,30 @@ pub(super) enum BranchCheckout {
     NoBranch,
 }
 
-pub(super) fn branch_checkout(repo: &Path, branch: &str) -> BranchCheckout {
+/// Where the branch of the item with the worktree `own` is. If several checkouts have it, that
+/// worktree counts.
+pub(super) fn branch_checkout(repo: &Path, own: &OwnWorktree) -> BranchCheckout {
     let listing = worktree_listing(repo).unwrap_or_default();
-    checkout_in(&listing, repo, branch, || local_branch_exists(repo, branch))
+    let exists = || local_branch_exists(repo, &own.branch);
+    checkout_in(&listing, repo, &own.branch, Some(own), exists)
 }
 
 /// [`branch_checkout`] for whoever has the `listing` of the worktrees already, and says whether
-/// the branch `exists`.
+/// the branch `exists`. Without `own`, one that is not on the branch is not found.
 pub(super) fn checkout_in(
     listing: &str,
     repo: &Path,
     branch: &str,
+    own: Option<&OwnWorktree>,
     exists: impl FnOnce() -> bool,
 ) -> BranchCheckout {
     let records = worktree_records(listing);
-    let linked = || records.iter().skip(1);
-    if let Some(record) = linked().find(|record| record.branch.as_deref() == Some(branch)) {
+    let on_branch = || {
+        let linked = records.iter().skip(1);
+        linked.filter(|record| record.branch.as_deref() == Some(branch))
+    };
+    let is_own = |record: &&WorktreeRecord| own.is_some_and(|own| own.is_at(&record.path));
+    if let Some(record) = on_branch().find(is_own).or_else(|| on_branch().next()) {
         if record.path.is_dir() {
             return BranchCheckout::Worktree(record.path.clone());
         }
@@ -162,17 +170,8 @@ pub(super) fn checkout_in(
     if !exists() {
         return BranchCheckout::NoBranch;
     }
-    let expected = branch_worktree_name(branch);
-    if let Some(record) = linked().find(|record| {
-        record.path.is_dir()
-            && record
-                .path
-                .file_name()
-                .is_some_and(|name| name == OsStr::new(&expected))
-    }) {
-        return BranchCheckout::Elsewhere {
-            switch: switch_command(&record.path, branch, record.branch.is_none()),
-        };
+    if let Some(switch) = own.and_then(|own| own.switch_back_in(&records)) {
+        return BranchCheckout::Elsewhere { switch };
     }
     BranchCheckout::Missing {
         reopen: reopen_command(repo, branch),
@@ -180,25 +179,85 @@ pub(super) fn checkout_in(
 }
 
 /// The worktree that the board has created for an item, or would create. Every other checkout of
-/// the branch belongs to somebody else: nothing is merged in there, and it is never removed.
+/// the branch belongs to somebody else: no agent changes anything in there, nothing is merged there,
+/// and it is never removed.
 pub(super) struct OwnWorktree {
     branch: String,
-    /// `None` if nobody has recorded it. It has the name then that Herdr gives to one.
-    recorded: Option<PathBuf>,
+    /// Where it is, or where Herdr creates it.
+    place: PathBuf,
+    /// Whether that it was created there is on record, or at least that the board has started the
+    /// item. Otherwise somebody else has made what is there.
+    is_known: bool,
 }
 
 impl OwnWorktree {
-    pub fn of(store: &Store, item: &Item, branch: &str) -> Result<Self, StoreError> {
+    pub fn of(store: &Store, repo: &Path, item: &Item, branch: &str) -> Result<Self, StoreError> {
+        let recorded = store.recorded_worktree(item.id)?;
+        // Older versions have only recorded these. A start that failed has the Base Branch, and an
+        // item that came from its Main Machine has the branch.
+        let is_known = recorded.is_some()
+            || item.base_branch.is_some()
+            || item.branch.is_some()
+            || store.was_started(item.id)?;
         Ok(Self {
             branch: branch.to_string(),
-            recorded: store.recorded_worktree(item.id)?,
+            place: recorded.unwrap_or_else(|| herdr_worktree(repo, branch)),
+            is_known,
         })
     }
 
     pub fn is_at(&self, path: &Path) -> bool {
-        match &self.recorded {
-            Some(recorded) => same_path(recorded, path),
-            None => path.file_name() == Some(OsStr::new(&branch_worktree_name(&self.branch))),
+        self.is_known && same_path(&self.place, path)
+    }
+
+    /// Whether the board has started the item, as far as anybody knows.
+    pub fn is_known(&self) -> bool {
+        self.is_known
+    }
+
+    /// Refuse, without changing anything, when only a human may change the place where the item
+    /// `key` is to be worked on: its worktree is on another branch or a detached HEAD, or is locked
+    /// and its directory gone, or its branch is in a checkout of somebody else.
+    pub fn guard(&self, repo: &Path, key: &str) -> Result<(), Refusal> {
+        match branch_checkout(repo, self) {
+            BranchCheckout::Elsewhere { switch } => Err(Refusal::WorktreeElsewhere {
+                key: key.to_string(),
+                switch,
+            }),
+            BranchCheckout::Deleted {
+                path,
+                locked: Some(reason),
+            } => Err(Refusal::locked(repo, key, &path, reason)),
+            BranchCheckout::Worktree(path) | BranchCheckout::Deleted { path, .. }
+                if !self.is_at(&path) =>
+            {
+                Err(self.in_checkout_of_others(repo, key, &path))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// The same for a Reviewer, who only looks at the work. An item that the board has not started
+    /// is reviewed where its human works on it, like its checks run there.
+    pub fn guard_review(&self, repo: &Path, key: &str) -> Result<(), Refusal> {
+        match self.guard(repo, key) {
+            Err(Refusal::InCheckoutOfOthers { .. }) if !self.is_known => Ok(()),
+            guarded => guarded,
+        }
+    }
+
+    /// The refusal to work in the checkout of somebody else at `path`, which has the branch. Its
+    /// directory may be gone.
+    pub fn in_checkout_of_others(&self, repo: &Path, key: &str, path: &Path) -> Refusal {
+        let free = match self.held_by_others(repo, None) {
+            Some((_, free)) => free,
+            None => self.restore_instead_of(repo, path),
+        };
+        Refusal::InCheckoutOfOthers {
+            key: key.to_string(),
+            branch: self.branch.clone(),
+            place: path.display().to_string(),
+            free,
         }
     }
 
@@ -207,8 +266,10 @@ impl OwnWorktree {
     /// if it is in that worktree as well.
     ///
     /// Whoever had it keeps all files, also changed ones: a linked worktree stays at its commit
-    /// without a branch, and the main checkout goes to `base` if it can.
-    pub fn held_by_others(&self, repo: &Path, base: &str) -> Option<(PathBuf, String)> {
+    /// without a branch, and the main checkout goes to `base` if it can. Nothing is brought back of
+    /// an item that the board has not started yet; its start creates the worktree, and a checkout
+    /// that is in the place of that moves away.
+    pub fn held_by_others(&self, repo: &Path, base: Option<&str>) -> Option<(PathBuf, String)> {
         let records = worktree_records(&worktree_listing(repo)?);
         let is_on =
             |record: &WorktreeRecord, branch: &str| record.branch.as_deref() == Some(branch);
@@ -220,20 +281,25 @@ impl OwnWorktree {
         if holders().any(|(_, record)| self.is_at(&record.path)) {
             return None;
         }
-        let can_be_on_base =
-            local_branch_exists(repo, base) && !records.iter().any(|record| is_on(record, base));
+        let free_base = base.filter(|base| {
+            local_branch_exists(repo, base) && !records.iter().any(|record| is_on(record, base))
+        });
         let mut steps: Vec<String> = holders()
             .map(|(index, record)| {
                 let path = shell_quote(&record.path.to_string_lossy());
-                let to = if index == 0 && can_be_on_base {
-                    shell_quote(base)
-                } else {
-                    "--detach".to_string()
+                let to = match free_base.filter(|_| index == 0) {
+                    Some(base) => shell_quote(base),
+                    None => "--detach".to_string(),
                 };
                 format!("git -C {path} switch {to}")
             })
             .collect();
-        steps.push(self.restore_from(repo, &records));
+        if self.is_known {
+            steps.push(self.restore_from(repo, &records));
+        } else if let Some((_, record)) = holders().find(|(_, it)| same_path(&it.path, &self.place))
+        {
+            steps.push(move_away_command(repo, &record.path));
+        }
         Some((first.path.clone(), steps.join(" && ")))
     }
 
@@ -245,11 +311,8 @@ impl OwnWorktree {
 
     fn restore_from(&self, repo: &Path, records: &[WorktreeRecord]) -> String {
         let back = self.switch_back_in(records);
-        back.unwrap_or_else(|| match &self.recorded {
-            // Herdr may have been told since to create them somewhere else.
-            Some(path) => recreate_command(repo, path, &self.branch),
-            None => reopen_command(repo, &self.branch),
-        })
+        // Herdr may have been told since to create them somewhere else.
+        back.unwrap_or_else(|| recreate_command(repo, &self.place, &self.branch))
     }
 
     /// The command that switches the worktree back to the branch. `None` if it is gone.
@@ -268,8 +331,30 @@ impl OwnWorktree {
     /// whose directory was deleted.
     pub fn restore_instead_of(&self, repo: &Path, gone: &Path) -> String {
         let [at, path] = [repo, gone].map(|path| shell_quote(&path.to_string_lossy()));
-        let restore = self.restore(repo);
-        format!("git -C {at} worktree remove --force {path} && {restore}")
+        let remove = format!("git -C {at} worktree remove --force {path}");
+        if !self.is_known {
+            return remove;
+        }
+        format!("{remove} && {}", self.restore(repo))
+    }
+
+    /// The command with which a human merges the branch into `base`, in whatever checkout has that.
+    pub fn merge_by_hand(&self, repo: &Path, base: &str) -> String {
+        let records = worktree_records(&worktree_listing(repo).unwrap_or_default());
+        let mut on_base = records
+            .iter()
+            .filter(|record| record.branch.as_deref() == Some(base) && record.path.is_dir());
+        let (path, switch) = match on_base.next() {
+            Some(record) => (record.path.as_path(), None),
+            None => (repo, Some(base)),
+        };
+        let git = format!("git -C {}", shell_quote(&path.to_string_lossy()));
+        let switch = switch.map(|base| format!("{git} switch {} && ", shell_quote(base)));
+        let switch = switch.unwrap_or_default();
+        format!(
+            "{switch}{git} merge --no-edit {}",
+            shell_quote(&self.branch)
+        )
     }
 }
 
@@ -323,9 +408,46 @@ fn worktree_records(listing: &str) -> Vec<WorktreeRecord> {
     records
 }
 
-/// How Herdr names the directory of a worktree: the branch with `/` replaced by `-`.
+/// Where Herdr creates the worktree of `branch` if nobody says where: in a directory for all
+/// worktrees of the repository.
+fn herdr_worktree(repo: &Path, branch: &str) -> PathBuf {
+    let directory = git(repo, &["rev-parse", "--git-common-dir"]).ok();
+    // Relative to the directory that Git ran in.
+    let directory = directory.map(|output| {
+        let path = output.strip_suffix(b"\n").unwrap_or(&output);
+        repo.join(OsStr::from_bytes(path))
+    });
+    let named = match &directory {
+        // That of a submodule is somewhere else, and has a name of its own.
+        Some(path) if path.file_name() != Some(OsStr::new(".git")) => path,
+        Some(path) => path.parent().unwrap_or(repo),
+        None => repo,
+    };
+    let name = named.file_name().unwrap_or(OsStr::new("repo"));
+    let all = herdr_worktrees().join(name);
+    // Git names a worktree without symbolic links, also one whose directory is gone.
+    let all = all.canonicalize().unwrap_or(all);
+    all.join(branch_worktree_name(branch))
+}
+
+/// How Herdr names the directory of a worktree: the branch in lower case, with a `-` for whatever
+/// is between its letters and digits.
 fn branch_worktree_name(branch: &str) -> String {
-    branch.replace('/', "-")
+    let words = branch.split(|c: char| !c.is_ascii_alphanumeric());
+    let words: Vec<&str> = words.filter(|word| !word.is_empty()).collect();
+    words.join("-").to_ascii_lowercase()
+}
+
+/// The command that gives the worktree at `path` another directory next to it, with all its files.
+fn move_away_command(repo: &Path, path: &Path) -> String {
+    let mut to = path.as_os_str().to_os_string();
+    to.push("-mine");
+    while Path::new(&to).exists() {
+        to.push("-mine");
+    }
+    let [repo, from, to] =
+        [repo.as_os_str(), path.as_os_str(), &to].map(|path| shell_quote(&path.to_string_lossy()));
+    format!("git -C {repo} worktree move {from} {to}")
 }
 
 /// The command that switches the worktree at `path` back to `branch`.
@@ -391,22 +513,14 @@ pub(super) fn recreate_deleted_worktree(
     Ok(super::warnings::worktree_recreated(key, path))
 }
 
-/// Refuse, without changing anything, when the worktree of `branch` is in a place that only
-/// a human may change: a directory on another branch or a detached HEAD, or a locked
-/// worktree whose directory is gone.
-pub(super) fn guard_worktree_place(repo: &Path, branch: &str, key: &str) -> anyhow::Result<()> {
-    match branch_checkout(repo, branch) {
-        BranchCheckout::Elsewhere { switch, .. } => Err(Refusal::WorktreeElsewhere {
-            key: key.to_string(),
-            switch,
-        }
-        .into()),
-        BranchCheckout::Deleted {
-            path,
-            locked: Some(reason),
-        } => Err(Refusal::locked(repo, key, &path, reason).into()),
-        _ => Ok(()),
-    }
+/// See [`OwnWorktree::guard`].
+pub(super) fn guard_worktree_place(
+    store: &Store,
+    repo: &Path,
+    item: &Item,
+    branch: &str,
+) -> anyhow::Result<()> {
+    Ok(OwnWorktree::of(store, repo, item, branch)?.guard(repo, &item.key)?)
 }
 
 /// Herdr creates the worktree of a branch in a directory that is named after it. Git refuses
@@ -428,27 +542,27 @@ pub(super) fn branch_tip(board: &Board, item: &Item) -> Option<String> {
 /// While that branch exists, a restart continues the work on it, so the base
 /// recorded by the first start still holds. Otherwise the branch is cut anew,
 /// from the `configured` base (see [`crate::config::Config::base_branch_for`]) or
-/// else from the one the main checkout is on.
+/// else from the one the main checkout is on. [`Refusal::OwnBaseBranch`] if that is `branch`.
 pub(super) fn base_branch_for_start(
     repo: &Path,
     item: &Item,
     branch: &str,
     configured: Option<&str>,
 ) -> anyhow::Result<String> {
-    if let Some(recorded) = &item.base_branch
+    if let Some(recorded) = recorded_base_branch(item, branch)
         && local_branch_exists(repo, branch)
     {
         if !local_branch_exists(repo, recorded) {
             return Err(Refusal::BaseBranchGone {
                 key: item.key.clone(),
-                base: recorded.clone(),
+                base: recorded.to_string(),
                 branch: branch.to_string(),
             }
             .into());
         }
-        return Ok(recorded.clone());
+        return Ok(recorded.to_string());
     }
-    let base = configured_or_current_branch(repo, configured)?;
+    let base = other_base_branch(repo, item, branch, configured, || current_branch(repo))?;
     if !local_branch_exists(repo, &base) {
         let repo = repo.display().to_string();
         return Err(Refusal::BaseBranchMissing { base, repo }.into());
@@ -483,29 +597,59 @@ pub(super) fn commit_for_start(
     Ok(commit)
 }
 
-/// The Base Branch of an item whose work already is on its worktree branch.
+/// The Base Branch of an item whose work already is on its worktree branch `branch`.
 ///
 /// Items started by a version that did not record it get what a start would
 /// use now.
 pub(super) fn started_base_branch(
     repo: &Path,
     item: &Item,
+    branch: &str,
     configured: Option<&str>,
 ) -> anyhow::Result<String> {
-    started_base_branch_or(repo, item, configured, || current_branch(repo))
+    started_base_branch_or(repo, item, branch, configured, || current_branch(repo))
 }
 
 /// [`started_base_branch`] for whoever knows the `current` branch of the main checkout already.
 pub(super) fn started_base_branch_or(
     repo: &Path,
     item: &Item,
+    branch: &str,
     configured: Option<&str>,
     current: impl FnOnce() -> Option<String>,
 ) -> anyhow::Result<String> {
-    match &item.base_branch {
-        Some(recorded) => Ok(recorded.clone()),
-        None => configured_branch_or(repo, configured, current),
+    match recorded_base_branch(item, branch) {
+        Some(recorded) => Ok(recorded.to_string()),
+        None => other_base_branch(repo, item, branch, configured, current),
     }
+}
+
+/// The Base Branch on record. Older versions took down the `branch` of the item itself if the
+/// main checkout was on it, which says nothing about where its work goes.
+fn recorded_base_branch<'a>(item: &'a Item, branch: &str) -> Option<&'a str> {
+    let recorded = item.base_branch.as_deref();
+    recorded.filter(|recorded| *recorded != branch)
+}
+
+/// The Base Branch of an item that has none on record. It cannot be the `branch` of the item: that
+/// has all commits of itself, and so the item would count as merged.
+fn other_base_branch(
+    repo: &Path,
+    item: &Item,
+    branch: &str,
+    configured: Option<&str>,
+    current: impl FnOnce() -> Option<String>,
+) -> anyhow::Result<String> {
+    let base = configured_branch_or(repo, configured, current)?;
+    if base == branch {
+        return Err(Refusal::OwnBaseBranch {
+            key: item.key.clone(),
+            branch: branch.to_string(),
+            repo: repo.display().to_string(),
+        }
+        .into());
+    }
+    Ok(base)
 }
 
 pub(super) fn configured_or_current_branch(
@@ -771,6 +915,7 @@ branch refs/heads/scrum/demo/s-12
 
     #[test]
     fn a_recorded_base_holds_for_as_long_as_the_items_branch_exists() {
+        const BRANCH: &str = "scrum/demo/s-1";
         let dir = tempfile::tempdir().expect("tempdir");
         let repo = dir.path();
         git(repo, &["init", "-q", "-b", "main"]);
@@ -804,15 +949,35 @@ branch refs/heads/scrum/demo/s-12
         };
         let mut item = store.create_item(board.id, &new, None).expect("item");
         let start = |item: &Item| {
-            base_branch_for_start(repo, item, "scrum/demo/s-1", Some("develop"))
+            base_branch_for_start(repo, item, BRANCH, Some("develop"))
                 .map_err(|error| error.to_string())
         };
 
         // Started by a version that recorded nothing.
         assert_eq!(start(&item).as_deref(), Ok("develop"));
-        let started = |configured| started_base_branch(repo, &item, configured).expect("base");
-        assert_eq!(started(Some("develop")), "develop");
-        assert_eq!(started(None), "main");
+        let started = |item: &Item, configured| {
+            started_base_branch(repo, item, BRANCH, configured).map_err(|error| error.to_string())
+        };
+        assert_eq!(started(&item, Some("develop")).as_deref(), Ok("develop"));
+        assert_eq!(started(&item, None).as_deref(), Ok("main"));
+
+        // The branch of the item itself is never the one that it is merged into.
+        git(repo, &["switch", "-q", BRANCH]);
+        let recorded = Item {
+            base_branch: Some(BRANCH.to_string()),
+            ..item.clone()
+        };
+        for item in [&item, &recorded] {
+            assert_eq!(started(item, Some("develop")).as_deref(), Ok("develop"));
+            for configured in [None, Some(BRANCH)] {
+                let error = started(item, configured).expect_err("its own branch");
+                assert!(error.contains("is its own branch"), "{error}");
+                let error = base_branch_for_start(repo, item, BRANCH, configured);
+                let error = error.expect_err("its own branch").to_string();
+                assert!(error.contains("is its own branch"), "{error}");
+            }
+        }
+        git(repo, &["switch", "-q", "main"]);
 
         item.base_branch = Some("old".to_string());
         let error = start(&item).expect_err("the base is gone");
@@ -877,7 +1042,7 @@ locked
         let BranchCheckout::Deleted {
             path: listed,
             locked,
-        } = branch_checkout(&repo, "scrum/demo/s-1")
+        } = branch_checkout(&repo, &own("scrum/demo/s-1", &mine))
         else {
             panic!("its worktree is on record");
         };
@@ -932,7 +1097,7 @@ locked
         let BranchCheckout::Deleted {
             path: listed,
             locked,
-        } = branch_checkout(&repo, "scrum/demo/s-1")
+        } = branch_checkout(&repo, &own("scrum/demo/s-1", &worktree))
         else {
             panic!("its worktree is on record");
         };
@@ -968,7 +1133,7 @@ locked
         let BranchCheckout::Deleted {
             path: listed,
             locked,
-        } = branch_checkout(&repo, "scrum/demo/s-1")
+        } = branch_checkout(&repo, &own("scrum/demo/s-1", &worktree))
         else {
             panic!("its worktree is on record");
         };
@@ -998,19 +1163,83 @@ locked
         );
     }
 
+    /// The worktree of the item whose branch is `branch`, created by the board at `place`.
+    fn own(branch: &str, place: &Path) -> OwnWorktree {
+        OwnWorktree {
+            branch: branch.to_string(),
+            place: place.to_path_buf(),
+            is_known: true,
+        }
+    }
+
+    #[test]
+    fn herdr_names_a_worktree_after_the_letters_and_digits_of_its_branch() {
+        for (branch, name) in [
+            ("scrum/demo/s-1", "scrum-demo-s-1"),
+            ("scrum/my_app/s-1", "scrum-my-app-s-1"),
+            ("Fix/it's--odd/", "fix-it-s-odd"),
+        ] {
+            assert_eq!(branch_worktree_name(branch), name);
+        }
+        let dir = tempfile::tempdir().expect("dir");
+        let root = dir.path().canonicalize().expect("its real path");
+        let [repo, linked] = ["demo", "linked"].map(|name| root.join(name));
+        repository(&repo);
+        git(
+            &repo,
+            &["worktree", "add", "-q", "-b", "mine", path(&linked)],
+        );
+        for checkout in [&repo, &linked] {
+            let place = herdr_worktree(checkout, "scrum/demo/s-1");
+            assert!(place.ends_with("demo/scrum-demo-s-1"), "{place:?}");
+        }
+    }
+
     /// An older version has not recorded which worktree it has created.
     #[test]
-    fn the_worktree_of_the_board_is_the_recorded_one_or_has_the_name_that_herdr_gives_it() {
-        let own = |recorded: Option<&str>| OwnWorktree {
-            branch: "scrum/demo/s-1".to_string(),
-            recorded: recorded.map(PathBuf::from),
+    fn the_worktree_of_an_old_item_is_where_herdr_creates_it_if_the_board_has_started_it() {
+        let dir = tempfile::tempdir().expect("dir");
+        let repo = dir.path().join("demo");
+        repository(&repo);
+        let mut store = Store::open_in_memory().expect("store");
+        let board = store.get_or_create_board("demo", "Demo", Some(&repo));
+        let board = board.expect("board");
+        let new = crate::service::moves::tests::new_item("work");
+        let item = store.create_item(board.id, &new, None).expect("item");
+        let branch = "scrum/demo/s-1";
+        let own = |store: &Store, item: &Item| OwnWorktree::of(store, &repo, item, branch);
+        let named = herdr_worktree(&repo, branch);
+        let mine = Path::new("/mine/demo/scrum-demo-s-1");
+
+        // A human has made the branch and the worktree.
+        let unknown = own(&store, &item).expect("own");
+        assert!(!unknown.is_known() && !unknown.is_at(&named));
+
+        let with_base = Item {
+            base_branch: Some("main".to_string()),
+            ..item.clone()
         };
-        let named = Path::new("/worktrees/demo/scrum-demo-s-1");
-        assert!(own(None).is_at(named));
-        assert!(!own(None).is_at(Path::new("/mine/s-1")));
-        // Somebody else can choose that name as well.
-        assert!(!own(Some("/worktrees/demo/s-1")).is_at(named));
-        assert!(own(Some("/worktrees/demo/s-1")).is_at(Path::new("/worktrees/demo/s-1")));
+        let received = Item {
+            branch: Some(branch.to_string()),
+            ..item.clone()
+        };
+        for item in [&with_base, &received] {
+            let own = own(&store, item).expect("own");
+            assert!(own.is_at(&named) && !own.is_at(mine));
+        }
+        store
+            .move_item(board.id, &item.key, Status::Ready)
+            .expect("ready");
+        store
+            .start_item_link(board.id, &item.key, "w1", "w1:p1", None, "scrum-s-1")
+            .expect("start");
+        let started = own(&store, &item).expect("own");
+        assert!(started.is_at(&named) && !started.is_at(mine));
+
+        // What is on record counts, whatever its name is.
+        store.record_worktree(item.id, mine).expect("record");
+        let recorded = own(&store, &item).expect("own");
+        assert!(recorded.is_at(mine) && !recorded.is_at(&named));
     }
 
     /// The commands are for a shell, and each of them has to work as it is.
@@ -1022,10 +1251,7 @@ locked
         repository(&repo);
         let branch = "scrum/demo/s-1";
         git(&repo, &["worktree", "add", "-q", "-b", branch, path(&mine)]);
-        let own = OwnWorktree {
-            branch: branch.to_string(),
-            recorded: Some(recorded.clone()),
-        };
+        let own = own(branch, &recorded);
         let run = |command: &str| {
             let output = process::output(Command::new("sh").args(["-c", command]));
             let output = output.expect("run sh");
@@ -1036,17 +1262,19 @@ locked
             find_worktree_path(&listing, branch).as_deref() == Some(place)
         };
 
-        let (place, command) = own.held_by_others(&repo, "main").expect("it is in `mine`");
+        let (place, command) = own
+            .held_by_others(&repo, Some("main"))
+            .expect("it is in `mine`");
         assert_eq!(place, mine);
         run(&command);
         assert!(has_it(&recorded) && mine.is_dir());
-        assert_eq!(own.held_by_others(&repo, "main"), None);
+        assert_eq!(own.held_by_others(&repo, Some("main")), None);
 
         // Git keeps the branch for a checkout whose directory was deleted.
         git(&recorded, &["switch", "-q", "--detach"]);
         git(&mine, &["switch", "-q", branch]);
         std::fs::remove_dir_all(&mine).expect("delete it");
-        assert_eq!(own.held_by_others(&repo, "main"), None);
+        assert_eq!(own.held_by_others(&repo, Some("main")), None);
         run(&own.restore_instead_of(&repo, &mine));
         assert!(has_it(&recorded));
 
@@ -1054,10 +1282,43 @@ locked
         git(&recorded, &["switch", "-q", "--detach"]);
         git(&repo, &["switch", "-q", branch]);
         git(&repo, &["worktree", "add", "-q", path(&mine), "main"]);
-        let (place, command) = own.held_by_others(&repo, "main").expect("it is in `demo`");
+        let (place, command) = own
+            .held_by_others(&repo, Some("main"))
+            .expect("it is in `demo`");
         assert_eq!(place, repo);
         run(&command);
         assert!(has_it(&recorded));
+    }
+
+    /// Nobody has started the item, and the human has the branch where its worktree will be.
+    #[test]
+    fn a_worktree_of_others_makes_place_for_the_one_of_the_board() {
+        let dir = tempfile::tempdir().expect("dir");
+        let root = dir.path().canonicalize().expect("its real path");
+        let [repo, place] = ["demo", "it's odd"].map(|name| root.join(name));
+        repository(&repo);
+        let branch = "scrum/demo/s-1";
+        git(
+            &repo,
+            &["worktree", "add", "-q", "-b", branch, path(&place)],
+        );
+        std::fs::write(place.join("draft"), "mine").expect("write");
+        let own = OwnWorktree {
+            is_known: false,
+            ..own(branch, &place)
+        };
+
+        let refusal = own.guard(&repo, "S-1").expect_err("it belongs to others");
+
+        let Refusal::InCheckoutOfOthers { free, .. } = refusal else {
+            panic!("{refusal}");
+        };
+        let output = process::output(Command::new("sh").args(["-c", &free]));
+        assert!(output.expect("run sh").status.success(), "{free}");
+        assert!(!place.exists());
+        let moved = root.join("it's odd-mine/draft");
+        assert_eq!(std::fs::read_to_string(moved).expect("read"), "mine");
+        assert_eq!(own.guard(&repo, "S-1"), Ok(()));
     }
 
     fn repository(repo: &Path) {

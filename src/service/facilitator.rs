@@ -13,16 +13,19 @@ use serde::Serialize;
 use crate::config::{Config, FacilitatorSettings};
 use crate::domain::facilitator::{
     CadenceInput, Escalation, EscalationKind, EscalationThresholds, OfflineStep, OfflineWork,
-    Reminder, STANDUP_MARK, aging_escalated, aging_note, aging_status, approval_escalation_due,
-    cadence_due, date_key, escalation_due, format_lasted, offline_work, standup_due,
+    REFINE_MARK, RefineInput, Reminder, STANDUP_MARK, aging_escalated, aging_note, aging_status,
+    approval_escalation_due, cadence_due, date_key, escalation_due, format_lasted, offline_work,
+    refine_due, standup_due,
 };
-use crate::domain::{AgentRole, Board, EventKind, Item, Sprint, Status};
+use crate::domain::{AgentRole, Board, EventKind, Item, Message, Sprint, Status};
 use crate::herdr::Agent;
 use crate::store::{ItemFilter, SprintFilter, Store};
 
 use super::away;
 use super::flow::{overdue_message, wip_aging};
+use super::moves::readiness_problems;
 use super::standup::{StandupReport, attach_sprint_goal, build_standup_report, machines_elsewhere};
+use super::start_queue::ready_to_start;
 use super::sync::agent_statuses;
 
 /// One message for the human.
@@ -139,7 +142,133 @@ pub fn facilitate(
             NoticeText::plain(reminder_text(&due.reminder)),
         ));
     }
+    let step = RefineStep {
+        today: local.date(),
+        tz,
+        active: active.as_ref(),
+        last_activity,
+        marks: &marks,
+    };
+    remind_refinement(store, board, settings, config, &step, &mut notices)?;
     Ok(notices)
+}
+
+/// What the refinement reminder reads from the Facilitator step.
+struct RefineStep<'a> {
+    today: jiff::civil::Date,
+    tz: &'a TimeZone,
+    active: Option<&'a Sprint>,
+    last_activity: Option<Timestamp>,
+    marks: &'a std::collections::HashMap<String, String>,
+}
+
+/// Remind the human once a day when fewer Ready items can start than `refine_below`
+/// while the Backlog has items to refine.
+///
+/// It only looks and notifies (ADR 0001): it changes no item and runs no command.
+fn remind_refinement(
+    store: &mut Store,
+    board: &Board,
+    settings: &FacilitatorSettings,
+    config: &Config,
+    step: &RefineStep<'_>,
+    notices: &mut Vec<Notice>,
+) -> anyhow::Result<()> {
+    if !settings.enabled || settings.refine_below == 0 || board.archived_at.is_some() {
+        return Ok(());
+    }
+    if step.active.is_none() {
+        return Ok(());
+    }
+    let startable = ready_to_start(store, board, config, None)?.len();
+    if startable >= settings.refine_below {
+        return Ok(());
+    }
+    let backlog = store.list_items(
+        board.id,
+        ItemFilter {
+            status: Some(Status::Backlog),
+            sprint: SprintFilter::All,
+            include_archived: false,
+        },
+    )?;
+    let input = RefineInput {
+        today: step.today,
+        tz: step.tz,
+        archived: board.archived_at.is_some(),
+        active_sprint: true,
+        last_activity: step.last_activity,
+        startable,
+        backlog: &backlog,
+        refine_below: settings.refine_below,
+    };
+    if !refine_due(&input, step.marks) {
+        return Ok(());
+    }
+    let dor_active = config.dor_for(&board.slug).is_active();
+    let problems: Vec<Vec<Message>> = if dor_active {
+        backlog
+            .iter()
+            .map(|item| readiness_problems(store, board, config, item))
+            .collect::<anyhow::Result<_>>()?
+    } else {
+        backlog.iter().map(|_| Vec::new()).collect()
+    };
+    let text = refinement_text(startable, &backlog, &problems, dor_active);
+    store.set_facilitator_mark(board.id, REFINE_MARK, &date_key(step.today))?;
+    notices.push(notice(board, NoticeKind::Reminder, NoticeText::plain(text)));
+    Ok(())
+}
+
+/// The text of a refinement reminder: how many Ready items can start, how many items the
+/// Backlog has and which of them miss the Definition of Ready, and the three most important
+/// ones, with what each is missing.
+fn refinement_text(
+    startable: usize,
+    backlog: &[Item],
+    problems: &[Vec<Message>],
+    dor_active: bool,
+) -> String {
+    let total = backlog.len();
+    let startable = match startable {
+        0 => "no Ready item can start".to_string(),
+        1 => "only 1 Ready item can start".to_string(),
+        n => format!("only {n} Ready items can start"),
+    };
+    let item = if total == 1 { "item" } else { "items" };
+    let mut text = format!("{startable}, and the Backlog has {total} {item}");
+    if dor_active {
+        let not_ready = problems
+            .iter()
+            .filter(|problems| !problems.is_empty())
+            .count();
+        match not_ready {
+            0 => text.push_str(", all meeting the Definition of Ready"),
+            1 if total == 1 => text.push_str(", not meeting the Definition of Ready"),
+            1 => text.push_str(", 1 of them not meeting the Definition of Ready"),
+            n => text.push_str(&format!(
+                ", {n} of them not meeting the Definition of Ready"
+            )),
+        }
+    }
+    text.push(':');
+    let top: Vec<String> = backlog
+        .iter()
+        .zip(problems)
+        .take(3)
+        .map(|(item, problems)| {
+            let missing = if dor_active && !problems.is_empty() {
+                format!(" ({})", Message::join(problems, ", "))
+            } else {
+                String::new()
+            };
+            format!("{} {}{missing}", item.key, item.title)
+        })
+        .collect();
+    text.push(' ');
+    text.push_str(&top.join("; "));
+    text.push_str("; refine one with `herdr-scrum item refine KEY`");
+    text
 }
 
 fn escalate(
@@ -598,6 +727,7 @@ mod tests {
             approval_after: SignedDuration::from_mins(10),
             impediment_after: SignedDuration::from_hours(4),
             aging_after: Some(SignedDuration::from_hours(48)),
+            refine_below: 3,
         }
     }
 
@@ -647,6 +777,13 @@ mod tests {
 
     fn kinds(notices: &[Notice]) -> Vec<NoticeKind> {
         notices.iter().map(|notice| notice.kind).collect()
+    }
+
+    fn refine_notices(notices: &[Notice]) -> Vec<&Notice> {
+        notices
+            .iter()
+            .filter(|notice| notice.body.contains("the Backlog has"))
+            .collect()
     }
 
     fn aging_notices(notices: &[Notice]) -> Vec<&Notice> {
@@ -1200,6 +1337,7 @@ mod tests {
             estimate_minutes: None,
             spent_minutes: None,
             machine: None,
+            parent: None,
         };
         store
             .update_item(board.id, &key, &edit, None)
@@ -1293,6 +1431,7 @@ mod tests {
         store
             .create_item(board.id, &new_item("work"), Some(sprint.id))
             .unwrap();
+        store.move_item(board.id, "S-1", Status::Ready).unwrap();
         let today: Timestamp = format!("{}T10:00:00Z", sprint.starts_on).parse().unwrap();
         let notices = run(&mut store, &board, today);
         let ending: Vec<&Notice> = notices
@@ -1626,5 +1765,231 @@ mod tests {
             exceeded[0].warning().to_string(),
             "air has 3 item(s) In Progress or on their way; the WIP limit there is 2"
         );
+    }
+
+    #[test]
+    fn backlog_refinement_is_reminded_once_a_day_with_counts_and_top_three() {
+        let (mut store, board) = fixture();
+        store.start_sprint(board.id, "S1", 7, None).unwrap();
+        let ready = store
+            .create_item(board.id, &new_item("startable"), None)
+            .unwrap();
+        store
+            .move_item(board.id, &ready.key, Status::Ready)
+            .unwrap();
+
+        let mut high = new_item("Fix login");
+        high.priority = 1;
+        high.points = None;
+        store.create_item(board.id, &high, None).unwrap();
+        let mut middle = new_item("Add search");
+        middle.acceptance = Some("- finds items".to_string());
+        middle.points = None;
+        store.create_item(board.id, &middle, None).unwrap();
+        let mut third = new_item("Clean up");
+        third.priority = 3;
+        third.acceptance = Some("- tidy".to_string());
+        store.create_item(board.id, &third, None).unwrap();
+        let mut low = new_item("Later");
+        low.priority = 4;
+        low.acceptance = Some("- later".to_string());
+        store.create_item(board.id, &low, None).unwrap();
+
+        let config: Config =
+            toml::from_str("[dor]\nrequire_acceptance = true\nrequire_points = true\n")
+                .expect("config");
+        let run = |store: &mut Store, now| {
+            facilitate(
+                store,
+                &board,
+                &settings(),
+                &config,
+                now,
+                &TimeZone::UTC,
+                &[],
+            )
+            .expect("facilitate")
+        };
+        let look = |store: &Store| {
+            let filter = ItemFilter {
+                status: None,
+                sprint: SprintFilter::All,
+                include_archived: false,
+            };
+            format!("{:?}", store.list_items(board.id, filter).unwrap())
+        };
+        let now = Timestamp::now();
+        let before = look(&store);
+        let events_before = store.last_event_id().unwrap();
+        let notices = run(&mut store, now);
+        let refine = refine_notices(&notices);
+        assert_eq!(refine.len(), 1, "{notices:?}");
+        assert_eq!(
+            refine[0].body,
+            "only 1 Ready item can start, and the Backlog has 4 items, 2 of them not meeting \
+             the Definition of Ready: S-2 Fix login (no acceptance criteria, not estimated); \
+             S-3 Add search (not estimated); S-4 Clean up; \
+             refine one with `herdr-scrum item refine KEY`"
+        );
+        assert_eq!(look(&store), before, "no item changes");
+        assert_eq!(
+            store.last_event_id().unwrap(),
+            events_before,
+            "no item event is recorded"
+        );
+        let today = date_key(now.to_zoned_datetime(TimeZone::UTC).date());
+        assert_eq!(
+            store
+                .facilitator_marks(board.id)
+                .unwrap()
+                .get(REFINE_MARK)
+                .map(String::as_str),
+            Some(today.as_str()),
+            "the reminder is marked like the other daily ones"
+        );
+
+        assert!(
+            refine_notices(&run(&mut store, now)).is_empty(),
+            "at most once a day"
+        );
+        let next_day = run(&mut store, now + SignedDuration::from_hours(24));
+        assert_eq!(refine_notices(&next_day).len(), 1, "again the next day");
+    }
+
+    #[test]
+    fn backlog_refinement_is_off_at_zero_or_when_the_facilitator_is_off() {
+        let (mut store, board) = fixture();
+        store.start_sprint(board.id, "S1", 7, None).unwrap();
+        store
+            .create_item(board.id, &new_item("later"), None)
+            .unwrap();
+        let now = Timestamp::now();
+        let config = Config::default();
+        let notices = |store: &mut Store, settings: FacilitatorSettings| {
+            facilitate(store, &board, &settings, &config, now, &TimeZone::UTC, &[]).unwrap()
+        };
+        let mut zero = settings();
+        zero.refine_below = 0;
+        assert!(refine_notices(&notices(&mut store, zero)).is_empty());
+        let mut off = settings();
+        off.enabled = false;
+        assert!(refine_notices(&notices(&mut store, off)).is_empty());
+    }
+
+    #[test]
+    fn backlog_refinement_needs_an_active_sprint() {
+        let (mut store, board) = fixture();
+        store
+            .create_item(board.id, &new_item("later"), None)
+            .unwrap();
+        let notices = run(&mut store, &board, Timestamp::now());
+        assert!(refine_notices(&notices).is_empty(), "{notices:?}");
+    }
+
+    #[test]
+    fn backlog_refinement_needs_backlog_items() {
+        let (mut store, board) = fixture();
+        store.start_sprint(board.id, "S1", 7, None).unwrap();
+        let item = store
+            .create_item(board.id, &new_item("ready"), None)
+            .unwrap();
+        store.move_item(board.id, &item.key, Status::Ready).unwrap();
+        let notices = run(&mut store, &board, Timestamp::now());
+        assert!(refine_notices(&notices).is_empty(), "{notices:?}");
+    }
+
+    #[test]
+    fn backlog_refinement_skips_an_archived_board() {
+        let (mut store, board) = fixture();
+        store.start_sprint(board.id, "S1", 7, None).unwrap();
+        store
+            .create_item(board.id, &new_item("later"), None)
+            .unwrap();
+        let archived = store.archive_board(board.id).unwrap();
+        let notices = run(&mut store, &archived, Timestamp::now());
+        assert!(refine_notices(&notices).is_empty(), "{notices:?}");
+        assert!(
+            !store
+                .facilitator_marks(board.id)
+                .unwrap()
+                .contains_key(REFINE_MARK)
+        );
+    }
+
+    #[test]
+    fn backlog_refinement_skips_a_board_without_recent_activity() {
+        let (mut store, board) = fixture();
+        store.start_sprint(board.id, "S1", 7, None).unwrap();
+        store
+            .create_item(board.id, &new_item("later"), None)
+            .unwrap();
+        let later = Timestamp::now() + SignedDuration::from_hours(8 * 24);
+        let notices = run(&mut store, &board, later);
+        assert!(refine_notices(&notices).is_empty(), "{notices:?}");
+        assert!(
+            !store
+                .facilitator_marks(board.id)
+                .unwrap()
+                .contains_key(REFINE_MARK)
+        );
+    }
+
+    #[test]
+    fn backlog_refinement_does_not_count_queued_ready_items() {
+        let (mut store, board) = fixture();
+        store.start_sprint(board.id, "S1", 7, None).unwrap();
+        store
+            .create_item(board.id, &new_item("later"), None)
+            .unwrap();
+        let ready: Vec<String> = ["one", "two", "three"]
+            .iter()
+            .map(|title| {
+                let item = store.create_item(board.id, &new_item(title), None).unwrap();
+                store.move_item(board.id, &item.key, Status::Ready).unwrap();
+                item.key
+            })
+            .collect();
+        let now = Timestamp::now();
+        assert!(
+            refine_notices(&run(&mut store, &board, now)).is_empty(),
+            "three can start"
+        );
+        let claude = NewQueuedStart {
+            agent: "claude",
+            agent_args: None,
+            limit: None,
+        };
+        store
+            .queue_starts(board.id, &ready[..1], claude)
+            .expect("queue");
+        let notices = run(&mut store, &board, now);
+        let refine = refine_notices(&notices);
+        assert_eq!(refine.len(), 1, "{notices:?}");
+        assert!(
+            refine[0].body.starts_with("only 2 Ready items can start"),
+            "{}",
+            refine[0].body
+        );
+    }
+
+    #[test]
+    fn backlog_refinement_without_dor_lists_only_the_counts_and_top_items() {
+        let (mut store, board) = fixture();
+        store.start_sprint(board.id, "S1", 7, None).unwrap();
+        store
+            .create_item(board.id, &new_item("First"), None)
+            .unwrap();
+        let mut important = new_item("Important");
+        important.priority = 1;
+        store.create_item(board.id, &important, None).unwrap();
+        let notices = run(&mut store, &board, Timestamp::now());
+        let refine = refine_notices(&notices);
+        assert_eq!(refine.len(), 1, "{notices:?}");
+        assert_eq!(
+            refine[0].body,
+            "no Ready item can start, and the Backlog has 2 items: S-2 Important; S-1 First; \
+             refine one with `herdr-scrum item refine KEY`"
+        );
+        assert!(!refine[0].body.contains("Definition of Ready"));
     }
 }

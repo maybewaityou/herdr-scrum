@@ -29,7 +29,7 @@ HERDR_PLUGIN_STATE_DIR="$T/state" HERDR_PLUGIN_CONFIG_DIR="$T/config" cargo run 
 ## 目录结构
 
 - `herdr-plugin.toml` — Herdr 插件清单
-- `scripts/` — 插件窗格入口(`open-standup.sh`、`show-standup.sh`、`show-diff.sh`),列出 `src/` 各模块的 `modules.sh`,以及打印发布说明的 `release-notes.sh`
+- `scripts/` — 插件窗格入口(`open-standup.sh`、`show-standup.sh`、`show-diff.sh`),列出 `src/` 各模块的 `modules.sh`,打印发布说明的 `release-notes.sh`,以及运行一份集成测试的 `integration-shard.sh`
 - `skills/herdr-scrum/` — 用于从 Agent 驱动看板的可移植 Agent Skill
 - `src/domain/` — 看板/工作项/冲刺类型以及状态机
 - `src/store/` — SQLite schema、迁移与仓储层
@@ -84,6 +84,56 @@ schema v71 为止的步骤在 `src/store/migrations.rs` 里,保持不动。之�
 `cargo test --test integration docs` 只检查文档:每个链接指向的文件和标题都存在,每一页的中英文结构相同,README 链接到了每一页。
 
 `scripts/slow-tests.sh` 运行测试并列出最慢的测试、各模块的用时和总和;`scripts/slow-tests.sh unit` 或 `scripts/slow-tests.sh integration` 只运行单元测试或只运行集成测试。
+
+## 持续集成
+
+`.github/workflows/ci.yml` 在每次推送到 `main` 和每个 pull request 时运行。各任务同时运行:
+
+- **格式与 Clippy** — `cargo fmt --all -- --check` 和
+  `cargo clippy --all-targets --locked -- -D warnings`。
+- **单元测试** — `cargo test --bins --locked`。
+- **集成测试** — `integration` 分成三份,用矩阵运行并设置 `fail-fast: false`,一份失败时其他
+  两份仍会跑完。
+- **发布构建** — `cargo build --release --locked`。
+- **MSRV 1.89** — `cargo +1.89 check --all-targets --locked`。
+
+每个会编译的任务都用 `actions/cache` 缓存 `target` 中依赖的编译结果。键里包含 Rust 版本、
+`Cargo.lock` 的哈希和任务名(`github.job`)。保存缓存前,`scripts/ci-drop-own-output.sh` 会删掉
+本仓库自己编译出来的文件,覆盖当前 Cargo 的布局和 Rust 1.89 使用的旧版布局,所以只缓存依赖。
+缓存没有命中或无法恢复时,任务照常编译。
+
+集成测试任务用 `scripts/integration-shard.sh N COUNT` 运行 `COUNT` 份中的第 `N` 份。脚本从
+`cargo test --test integration --locked -- --list` 取测试名,排序后轮流分给各份,所以新加的
+测试会自动归到某一份,不用在这里写名单。取不到列表、列表为空,或某一份会是空的时,脚本失败。
+在本机运行其中一份:
+
+```bash
+scripts/integration-shard.sh 1 3
+scripts/integration-shard.sh 1 3 --print   # 只列出这一份的测试
+```
+
+份数后面的参数会传给测试二进制,例如 `--test-threads=8`。
+
+### 跳过 CI
+
+把仓库变量 `SKIP_CI` 设为 `true`,所有任务都会跳过:
+
+```bash
+gh variable set SKIP_CI --body true
+```
+
+没有设置它,或设为其他值时,任务照常运行。通过 `workflow_dispatch`(Actions → CI → Run
+workflow)手动运行时,这一次不看这个变量。恢复任务用:
+
+```bash
+gh variable set SKIP_CI --body false
+```
+
+在提交说明里写 `[skip ci]` 只跳过那一次提交的运行。
+
+跳过有风险:有些问题只在 CI 的环境里才会出现。2027-01-01 就有两个问题因此进入 `main`:
+Rust 1.89 编译失败的代码,以及因为运行器的 `/bin/sh` 是 dash 而不是 bash 而失败的测试代码。
+跳过之前先在本地运行检查,或者之后手动运行一次工作流。
 
 ## 发布
 

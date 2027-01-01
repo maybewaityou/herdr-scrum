@@ -42,9 +42,9 @@
 | `[wip_limits]` `in_progress`、`review`、`machines` | 移动、启动或解除阻塞时在途工作超过多少会警告,以及排队的工作项何时[启动](working-with-agents.zh-CN.md#排队启动) | [容量与 WIP 上限](sprints.zh-CN.md#容量与-wip-上限) |
 | `[machines.<name>]` `priority`、`assign`、`max_difficulty` | 哪些机器接新的工作项,哪台优先,最难接受哪一档 | [哪些机器接新的工作项](machines.zh-CN.md#哪些机器接新的工作项) |
 | `[machines.<name>]` `hand_over_after_mins` | 一台机器离线多少分钟以后,由其他机器接着做它的工作项;不写就从不转交 | [机器离线太久时](machines.zh-CN.md#机器离线太久时) |
-| `[machines.<name>]` `alias` | 看板上显示这台机器用的别名,1 到 20 个显示列;只用于显示,在主机上设一次,每台电脑都生效 | [机器别名](machines.zh-CN.md#机器别名) |
-| `[machines.<name>]` `color` | 这台机器在看板上的颜色:`cyan`、`sky`、`blue`、`violet`、`lavender`、`pink` 或 `#rrggbb`(默认由看板分配);在主机上设一次,每台电脑都生效 | [机器颜色](machines.zh-CN.md#机器颜色) |
-| `[facilitator]` `enabled`、`standup_at`、`approval_after_mins`、`impediment_after_hours`、`aging_after_hours` | 提醒与障碍升级 | [Facilitator](facilitator-and-notifications.zh-CN.md#facilitator推动者) |
+| `[machines.<name>]` `alias` | 看板上显示这台机器用的别名,1 到 20 个显示列;只用于显示,在主机上设一次,每台电脑都生效 | [机器别名](machines.zh-CN.md#机器别名);看板和 `hub machine` 可以[替你设置](machines.zh-CN.md#设置别名或颜色) |
+| `[machines.<name>]` `color` | 这台机器在看板上的颜色:16 个名称之一(例如 `violet`、`orange`),或 `#rrggbb`(默认由看板分配);在主机上设一次,每台电脑都生效 | [机器颜色](machines.zh-CN.md#机器颜色);看板和 `hub machine` 可以[替你设置](machines.zh-CN.md#设置别名或颜色) |
+| `[facilitator]` `enabled`、`standup_at`、`approval_after_mins`、`impediment_after_hours`、`aging_after_hours`、`refine_below` | 提醒与障碍升级 | [Facilitator](facilitator-and-notifications.zh-CN.md#facilitator推动者) |
 | `[notifications]` `enabled`、`command` | 桌面通知 | [通知](facilitator-and-notifications.zh-CN.md#通知) |
 | `[backup]` `dir`、`interval_hours`、`keep` | 自动备份 | [备份与恢复](commands.zh-CN.md#备份与恢复) |
 | `[ui]` `diff_command` | 按 `D` 时运行什么 | [查看改动](review-and-merge.zh-CN.md#查看改动) |
@@ -111,7 +111,7 @@ diff_command = "git diff {base}...{branch}"   # 按 `D` 时运行的命令
 
 ## 按键
 
-`[keys]` 可覆盖单字符动作键。动作名:`new_item`、`edit`、`move`、`start`、`review`、`rework`、`diff`、`prompt`、`done`、`block`、`unblock`、`rename`、`link`、`unlink`、`focus`、`plan`、`archive`、`rank_up`、`rank_down`、`mark`、`filter`、`clear_filter`、`reload`、`help`、`quit`、`sprint_start`、`sprint_edit`、`sprint_close`、`sprint_history`、`sprint_review`、`retro`、`standup`、`planner`、`toggle_cancelled`、`toggle_archived`、`toggle_details`、`toggle_expand`、`burndown`、`cfd`、`swimlane`、`your_turn`、`depend`、`assign`、`follow_ups`、`boards`、`edit_config`。方向键、Enter、Esc、Ctrl-* 与详情滚动键保持固定。
+`[keys]` 可覆盖单字符动作键。动作名:`new_item`、`edit`、`move`、`start`、`review`、`rework`、`diff`、`prompt`、`done`、`block`、`unblock`、`rename`、`link`、`unlink`、`focus`、`plan`、`archive`、`rank_up`、`rank_down`、`mark`、`filter`、`clear_filter`、`reload`、`help`、`quit`、`sprint_start`、`sprint_edit`、`sprint_close`、`sprint_history`、`sprint_review`、`retro`、`standup`、`planner`、`toggle_cancelled`、`toggle_archived`、`toggle_details`、`toggle_expand`、`burndown`、`cfd`、`flow`、`swimlane`、`your_turn`、`depend`、`assign`、`follow_ups`、`boards`、`edit_config`。方向键、Enter、Esc、Ctrl-* 与详情滚动键保持固定。
 
 `quit`(`q`)在不输入文字的地方和 `Esc` 一样逐层后退:看板上依次清除标记、过滤、展开的列、离开已关闭的冲刺视图,最后才退出;没有文字输入的浮层里关闭,选择框里取消,确认框里回答「否」。需要输入文字时,它就是字母。见[按键](board.zh-CN.md#按键)。
 
@@ -121,7 +121,7 @@ diff_command = "git diff {base}...{branch}"   # 按 `D` 时运行的命令
 
 把一个动作移到别的键上以后,它原来的键就空出来了:设了 `edit = "x"`,`new_item` 就可以用 `e`。两个动作也可以互换按键,例如 `start = "e"` 加 `edit = "s"`。各项书写的先后没有影响。
 
-有些动作是 0.4.0 版加的:`diff`(`D`)、`rework`(`w`)、`retro`(`T`)、`toggle_details`(`i`)、`toggle_expand`(`z`)、`your_turn`(`y`)、`boards`(`o`)、`depend`(`a`)、`follow_ups`(`O`)、`assign`(`M`)和 `edit_config`(`,`)。你把别的动作设在这些键上时,键归你,升级后新加了这样的动作也一样。后来加的那个动作这时没有按键,直到你给它另设一个;帮助(`?`)里会标为`未绑定`,并写明要设的名称。
+有些动作是 0.4.0 版加的:`diff`(`D`)、`rework`(`w`)、`retro`(`T`)、`toggle_details`(`i`)、`toggle_expand`(`z`)、`your_turn`(`y`)、`boards`(`o`)、`depend`(`a`)、`follow_ups`(`O`)、`assign`(`M`)和 `edit_config`(`,`)。`flow`(`Q`)遵循同样的规则。你把别的动作设在这些键上时,键归你,升级后新加了这样的动作也一样。后来加的那个动作这时没有按键,直到你给它另设一个;帮助(`?`)里会标为`未绑定`,并写明要设的名称。
 
 ```toml
 [keys]

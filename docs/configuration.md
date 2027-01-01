@@ -58,9 +58,9 @@ of the computer that you are looking at.
 | `[wip_limits]` `in_progress`, `review`, `machines` | when a move, start or unblock warns about too much work, and when queued items [start](working-with-agents.md#items-that-start-by-themselves) | [Capacity and WIP limits](sprints.md#capacity-and-wip-limits) |
 | `[machines.<name>]` `priority`, `assign`, `max_difficulty` | which machines get new items, which of them first, and how hard their items may be | [Which machines get new items](machines.md#which-machines-get-new-items) |
 | `[machines.<name>]` `hand_over_after_mins` | after how many minutes offline other machines go on with the items of one; never without it | [When a machine is offline for too long](machines.md#when-a-machine-is-offline-for-too-long) |
-| `[machines.<name>]` `alias` | a name to show a machine by on the board, 1 to 20 display columns; only for display, and set on the main machine for all computers | [Machine aliases](machines.md#machine-aliases) |
-| `[machines.<name>]` `color` | the colour of a machine on the board: `cyan`, `sky`, `blue`, `violet`, `lavender`, `pink` or `#rrggbb` (default: one that the board gives it); set on the main machine for all computers | [Machine colours](machines.md#machine-colours) |
-| `[facilitator]` `enabled`, `standup_at`, `approval_after_mins`, `impediment_after_hours`, `aging_after_hours` | reminders and Escalations | [Facilitator](facilitator-and-notifications.md#facilitator) |
+| `[machines.<name>]` `alias` | a name to show a machine by on the board, 1 to 20 display columns; only for display, and set on the main machine for all computers | [Machine aliases](machines.md#machine-aliases); the board and `hub machine` can [set it for you](machines.md#set-an-alias-or-a-colour) |
+| `[machines.<name>]` `color` | the colour of a machine on the board: one of 16 names, such as `violet` or `orange`, or `#rrggbb` (default: one that the board gives it); set on the main machine for all computers | [Machine colours](machines.md#machine-colours); the board and `hub machine` can [set it for you](machines.md#set-an-alias-or-a-colour) |
+| `[facilitator]` `enabled`, `standup_at`, `approval_after_mins`, `impediment_after_hours`, `aging_after_hours`, `refine_below` | reminders and Escalations | [Facilitator](facilitator-and-notifications.md#facilitator) |
 | `[notifications]` `enabled`, `command` | desktop notifications | [Notifications](facilitator-and-notifications.md#notifications) |
 | `[backup]` `dir`, `interval_hours`, `keep` | automatic backups | [Backup and restore](commands.md#backup-and-restore) |
 | `[ui]` `diff_command` | what `D` runs | [Looking at the changes](review-and-merge.md#looking-at-the-changes) |
@@ -161,7 +161,7 @@ written to `docs/`. Unknown locales fall back to English.
 `link`, `unlink`, `focus`, `plan`, `archive`, `rank_up`, `rank_down`, `mark`, `filter`,
 `clear_filter`, `reload`, `help`, `quit`, `sprint_start`, `sprint_edit`, `sprint_close`,
 `sprint_history`, `sprint_review`, `retro`, `standup`, `planner`, `toggle_cancelled`,
-`toggle_archived`, `toggle_details`, `toggle_expand`, `burndown`, `cfd`, `swimlane`,
+`toggle_archived`, `toggle_details`, `toggle_expand`, `burndown`, `cfd`, `flow`, `swimlane`,
 `your_turn`, `depend`, `assign`, `follow_ups`, `boards`, `edit_config`. Arrows, Enter, Esc,
 Ctrl-* and the detail scroll keys stay fixed.
 
@@ -187,7 +187,7 @@ entries does not matter.
 
 Some actions came with version 0.4.0: `diff` (`D`), `rework` (`w`), `retro` (`T`),
 `toggle_details` (`i`), `toggle_expand` (`z`), `your_turn` (`y`), `boards` (`o`), `depend` (`a`),
-`follow_ups` (`O`), `assign` (`M`) and `edit_config` (`,`). If you bind another action to one of these keys, it is
+`follow_ups` (`O`), `assign` (`M`) and `edit_config` (`,`). `flow` (`Q`) follows the same rule. If you bind another action to one of these keys, it is
 yours, also after an update that brings such an action. The later action then has no key until
 you give it one; the help (`?`) shows it with `no key` and the name to set.
 

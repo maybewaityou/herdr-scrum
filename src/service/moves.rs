@@ -705,7 +705,8 @@ fn dod_gate(
     }
 
     if dod.items.iter().any(|entry| entry.check().is_some()) {
-        match super::dod::check_dir_ready(board, item, config.workspace_mode_of(board, item)) {
+        match super::dod::check_dir_ready(store, board, item, config.workspace_mode_of(board, item))
+        {
             Err(error) => {
                 let passed = PassedChecks::on_branch(store, &dod.items, board, item)?;
                 if let Some(PassedChecks { results, .. }) = passed {
@@ -725,6 +726,12 @@ fn dod_gate(
                         Some(Refusal::WorktreeElsewhere { key, switch }) => {
                             Refusal::worktree_elsewhere(key, switch)
                         }
+                        Some(Refusal::InCheckoutOfOthers {
+                            key,
+                            branch,
+                            place,
+                            free,
+                        }) => Refusal::in_checkout_of_others(key, branch, place, free),
                         Some(Refusal::WorktreeLocked {
                             key,
                             path,
@@ -1089,6 +1096,9 @@ pub(super) mod tests {
         let board = board.expect("board");
         let key = dispatched_to_mini(&mut store, &board).key;
         work_on(&repo, &key);
+        let id = store.get_item(board.id, &key).unwrap().unwrap().id;
+        let worktree = repo.with_file_name("worktree");
+        store.record_worktree(id, &worktree).expect("record it");
         let config = Config {
             review: ReviewConfig {
                 auto: Some(true),
@@ -1096,7 +1106,6 @@ pub(super) mod tests {
             },
             ..config(Enforce::Block, "true")
         };
-        let id = store.get_item(board.id, &key).unwrap().unwrap().id;
         for (target, is_open) in [(Status::Review, true), (Status::Done, false)] {
             move_one(&mut store, &board, &config, &key, target, OFFLINE).expect("move");
             assert_eq!(store.open_dispatch(id).unwrap().is_some(), is_open);

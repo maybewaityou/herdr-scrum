@@ -16,6 +16,8 @@ use crate::process::output_of_helper;
 use crate::service::skills::SkillWorkflow;
 use crate::store::ReusedItem;
 
+use super::whole_file::write_whole_file;
+
 /// Sent as the final user message when the board asks for a structured plan.
 pub const PLAN_REQUEST: &str =
     "Produce the final sprint plan JSON now, using everything above. Output only the JSON object.";
@@ -698,8 +700,9 @@ pub fn requirements_doc_path(repo_root: &Path, sprint_name: &str) -> PathBuf {
 /// Write an accepted requirements document under `<repo>/docs/requirements/`.
 ///
 /// The sprint name becomes the file stem. If a document with that name already
-/// exists, a numeric suffix keeps earlier sprints intact. Returns the written
-/// path.
+/// exists, a numeric suffix keeps earlier sprints intact. The document is there as
+/// a whole or not at all, so that a failed write leaves no partial file and a retry
+/// keeps the name that it would have had. Returns the written path.
 pub fn save_requirements_doc(
     repo_root: &Path,
     sprint_name: &str,
@@ -715,7 +718,7 @@ pub fn save_requirements_doc(
 
     let mut contents = document.trim().to_string();
     contents.push('\n');
-    std::fs::write(&path, contents).map_err(|source| PlannerError::SaveDoc {
+    write_whole_file(&path, &contents, None).map_err(|source| PlannerError::SaveDoc {
         path: path.display().to_string(),
         source,
     })?;
@@ -1221,6 +1224,8 @@ mod tests {
     use crate::domain::ItemKind;
     use crate::store::{ItemFilter, SprintFilter, Store};
     use crate::test_script::for_at_most;
+
+    use super::super::whole_file::ABANDONED_AFTER;
 
     fn item(title: &str) -> RawItem {
         RawItem {
@@ -1759,6 +1764,86 @@ mod tests {
             "{prompt}"
         );
         assert!(!prompt.contains("The app writes"), "{prompt}");
+    }
+
+    #[test]
+    fn a_document_that_cannot_be_written_leaves_nothing_and_keeps_its_name() {
+        let repo = tempfile::tempdir().unwrap();
+        let dir = requirements_dir(repo.path());
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("sprint-1.md");
+        // A directory where the document would go makes the rename fail after the
+        // text was written to the temporary file beside it.
+        std::fs::create_dir(&target).unwrap();
+        std::fs::write(target.join("kept"), "kept").unwrap();
+
+        let error =
+            write_whole_file(&target, "# Doc\n", None).expect_err("a directory is in the way");
+        assert_eq!(error.kind(), std::io::ErrorKind::IsADirectory);
+        assert_eq!(
+            std::fs::read_to_string(target.join("kept")).unwrap(),
+            "kept"
+        );
+        let mut left: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["sprint-1.md"], "no temporary or partial file stays");
+
+        // Without the directory the document gets the name that it would have had.
+        std::fs::remove_dir_all(&target).unwrap();
+        let path = save_requirements_doc(repo.path(), "sprint-1", "# Doc").unwrap();
+        assert_eq!(path, target);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "# Doc\n");
+    }
+
+    /// What a process killed while it wrote a requirements document leaves beside it is deleted
+    /// by the next save of that document, once nobody can be writing it any more. Other files
+    /// stay, also those whose names only look like a temporary file of `tempfile`.
+    #[test]
+    fn an_unfinished_document_is_deleted_by_the_next_save() {
+        let repo = tempfile::tempdir().unwrap();
+        let dir = requirements_dir(repo.path());
+        std::fs::create_dir_all(&dir).unwrap();
+        let abandoned = "sprint-1.md.aB3dE6.tmp";
+        let recent = "sprint-1.md.Zx9Yw8.tmp";
+        let kept = [
+            recent,
+            "sprint-1.md.tmp",
+            "sprint-1.md.aB3dE.tmp",
+            "sprint-1.md.aB3dE67.tmp",
+            "sprint-1.md.aB3d-6.tmp",
+            "other.md.aB3dE6.tmp",
+            "sprint-1.md.aB3dE6.tmp.bak",
+        ];
+        for name in std::iter::once(abandoned).chain(kept) {
+            std::fs::write(dir.join(name), "half").unwrap();
+        }
+        let long_ago = SystemTime::now() - ABANDONED_AFTER - Duration::from_secs(1);
+        for name in [
+            abandoned, kept[1], kept[2], kept[3], kept[4], kept[5], kept[6],
+        ] {
+            let path = dir.join(name);
+            let file = std::fs::File::options().append(true).open(path);
+            file.and_then(|file| file.set_modified(long_ago))
+                .expect("make it older");
+        }
+
+        let path = save_requirements_doc(repo.path(), "sprint-1", "# Doc").unwrap();
+
+        assert_eq!(path, dir.join("sprint-1.md"));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "# Doc\n");
+        let mut left: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        let mut expected: Vec<String> = std::iter::once("sprint-1.md".to_string())
+            .chain(kept.iter().map(|name| (*name).to_string()))
+            .collect();
+        expected.sort();
+        assert_eq!(left, expected);
     }
 
     #[test]

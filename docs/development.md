@@ -31,8 +31,9 @@ HERDR_PLUGIN_STATE_DIR="$T/state" HERDR_PLUGIN_CONFIG_DIR="$T/config" cargo run 
 
 - `herdr-plugin.toml` — Herdr plugin manifest
 - `scripts/` — plugin pane entrypoints (`open-standup.sh`, `show-standup.sh`,
-  `show-diff.sh`), `modules.sh`, which lists the modules of `src/`, and
-  `release-notes.sh`, which prints the notes of a release
+  `show-diff.sh`), `modules.sh`, which lists the modules of `src/`,
+  `release-notes.sh`, which prints the notes of a release, and
+  `integration-shard.sh`, which runs one shard of the integration tests
 - `skills/herdr-scrum/` — portable Agent Skill for driving the board from an agent
 - `src/domain/` — board/item/sprint types and the state machine
 - `src/store/` — SQLite schema, migrations and repository
@@ -108,6 +109,61 @@ and that the README links to every page.
 `scripts/slow-tests.sh` runs the tests and lists the slowest ones, the time of each module
 and the total; `scripts/slow-tests.sh unit` or `scripts/slow-tests.sh integration` runs only
 the unit tests or only the integration tests.
+
+## Continuous integration
+
+`.github/workflows/ci.yml` runs on every push to `main` and every pull request. Its jobs run at
+the same time:
+
+- **Format and Clippy** — `cargo fmt --all -- --check` and
+  `cargo clippy --all-targets --locked -- -D warnings`.
+- **Unit tests** — `cargo test --bins --locked`.
+- **Integration tests** — `integration` in three shards, as a matrix with `fail-fast: false`, so
+  that one failing shard still lets the other two finish.
+- **Release build** — `cargo build --release --locked`.
+- **MSRV 1.89** — `cargo +1.89 check --all-targets --locked`.
+
+Each job that compiles caches the compiled dependencies in `target` with `actions/cache`. The key
+holds the Rust version, the hash of `Cargo.lock` and the job name (`github.job`). Before the cache
+is saved, `scripts/ci-drop-own-output.sh` removes what this repository built itself, in both the
+current Cargo layout and the older one that Rust 1.89 uses, so only dependencies are cached. A
+cache that is missing or cannot be restored leaves the job to compile as usual.
+
+The integration job runs shard `N` of `COUNT` with `scripts/integration-shard.sh N COUNT`. The
+script takes the test names from `cargo test --test integration --locked -- --list`, sorts them
+and deals them round-robin to the shards, so a new test lands in a shard without a list here. It
+fails when it cannot take the list, when the list is empty, or when any shard would be empty. To
+run one shard on your own machine:
+
+```bash
+scripts/integration-shard.sh 1 3
+scripts/integration-shard.sh 1 3 --print   # only list its tests
+```
+
+Arguments after the count go to the test binary, such as `--test-threads=8`.
+
+### Skipping CI
+
+Set the repository variable `SKIP_CI` to `true` to skip every job:
+
+```bash
+gh variable set SKIP_CI --body true
+```
+
+When it is not set or has any other value, the jobs run as usual. A manual run through
+`workflow_dispatch` (Actions → CI → Run workflow) ignores the variable for that run. Turn the jobs
+back on with:
+
+```bash
+gh variable set SKIP_CI --body false
+```
+
+Putting `[skip ci]` in a commit message skips only the runs of that commit.
+
+Skipping has a risk: some problems show up only in the environment of CI. On 2027-01-01 two of
+them reached `main`: code that Rust 1.89 refuses to compile, and test code that failed because
+`/bin/sh` on the runner is dash rather than bash. Run the checks locally before you skip, or run
+the workflow once by hand after.
 
 ## Publishing
 

@@ -19,6 +19,7 @@ standup_at = "09:00"         # local time; "off" disables the digest
 approval_after_mins = 10     # Waiting for Approval -> Escalation
 impediment_after_hours = 4   # Impediment -> Escalation
 aging_after_hours = 48       # In Progress / Review -> one reminder; 0 turns it off
+refine_below = 3             # fewer Ready items that can start -> refine the Backlog; 0 turns it off
 
 # Any setting can be overridden per board; unset fields are inherited.
 [boards.my-repo.facilitator]
@@ -52,6 +53,19 @@ enabled` is set.
   the item, its status, how long it has lasted and the machine it is on, with
   the alias in a notification where there is one, and is recorded as an
   `escalated` item event. It never moves the item or messages an agent.
+- **Backlog refinement**: with an active sprint, when fewer Ready items can
+  start than `refine_below` (default 3; `0` turns it off) while the Backlog has
+  items, the human is reminded once a day. What can start is what
+  `item list --ready` shows: every dependency is Done or Cancelled, and the item
+  is not in the start queue, on its way to another machine, or assigned to one.
+  The reminder says how many Ready items can start and how many items are in
+  the Backlog and, when a Definition of Ready is configured, how many of them
+  do not meet it and what the three highest-priority Backlog items miss. It
+  names those three by key and title and points to `herdr-scrum item refine`.
+  It goes only to boards with item activity in the last 7 days, never to an
+  archived board, and is kept as a daily mark like the Sprint reminders. It
+  only reminds: no item is moved, changed or started, and `item refine` is not
+  run.
 - **Offline machines**: once a [machine](machines.md#while-a-machine-is-offline) has been
   offline for 30 minutes while items of the board are In Progress or Blocked on it, or [wait to
   start there](machines.md#queue-items-for-other-machines), one notification names all of them. It is not repeated until the machine was back and has gone
@@ -111,6 +125,7 @@ for you](board.md#your-turn) in any case. Two settings decide what you are told:
 | An agent, Reviewer or Finalizer has been Waiting for Approval for too long | `[facilitator] enabled` |
 | An Impediment lasts, a Scrum event or the daily standup is due, or the sprint is overdue | `[facilitator] enabled` |
 | An item has stayed In Progress or in Review for longer than `aging_after_hours` | `[facilitator] enabled` |
+| Fewer Ready items can start than `refine_below` while the Backlog has items | `[facilitator] enabled` |
 | A machine that works on items, or is to start some, has been offline for 30 minutes | `[facilitator] enabled` |
 
 - Both are off by default. `[facilitator]` can differ per board; it needs
@@ -198,7 +213,8 @@ when it does not run.
   Between two attempts it waits for a second at first, and for up to a minute later on.
 - If the hub refuses only the event stream for good, while the rest still answers, the live
   connection goes on with the other requests. It tries the stream again after a minute, then with
-  pauses that double up to an hour, and connects by itself once the stream answers again.
+  pauses that double up to an hour, and connects by itself once the stream answers again. When
+  `hub status` finds the hub answering, it tries the stream again at once.
 - When the hub refuses another request for good, such as another 4xx than a temporary one, or
   what answers is not a hub for herdr-scrum, it stops asking and says why and what to do in
   `hub status`. It goes on after `hub connect` or `hub status`; an update of herdr-scrum tries

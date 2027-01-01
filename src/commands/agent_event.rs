@@ -1,18 +1,20 @@
 //! `agent-event`, which Herdr runs when the state of an agent changes: a sync of only the boards
 //! that have to do with this agent.
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use anyhow::Context;
-use jiff::SignedDuration;
+use jiff::{SignedDuration, Timestamp};
 
 use super::sync::{print_changes, print_notices, review_warnings};
 use crate::config::Config;
+use crate::domain::SettlesIn;
 use crate::herdr::{Herdr, PluginEvent};
 use crate::service::auto_review;
 use crate::service::{
     Undelivered, announce, boards_of_agent, queue, refresh_changed_badges,
-    refresh_workspace_summary, sync_agents,
+    refresh_workspace_summary, sync_after, sync_agents,
 };
 use crate::store::Store;
 
@@ -39,6 +41,9 @@ pub fn run(config: &Config) -> anyhow::Result<()> {
     }
 
     let mut store = Store::open_default().context("open scrum database")?;
+    // The boards whose sync after checks was asked for, and when it is due. The same wait
+    // is worked out again after a sleep, and must not ask for a second sync.
+    let mut wakes: HashMap<i64, Timestamp> = HashMap::new();
     look_until_settled(
         || {
             let sync = sync_agents(&mut store, &herdr, config, &boards)?;
@@ -68,17 +73,42 @@ pub fn run(config: &Config) -> anyhow::Result<()> {
                 for warning in progress.warnings.iter().chain(&undelivered) {
                     eprintln!("warning: [{}] {warning}", board.slug);
                 }
-                settles_in = settles_in
-                    .max(store.agent_settles_in(board.id, &pane_id, &sync.updates, at)?)
-                    .max(store.finalizer_settles_in(board.id, &pane_id, &sync.updates, at)?)
-                    .max(auto_review::reviewer_settles_in(
+                let mut waits = SettlesIn::default();
+                for one in [
+                    store.agent_settles_in(board.id, &pane_id, &sync.updates, at)?,
+                    store.finalizer_settles_in(board.id, &pane_id, &sync.updates, at)?,
+                    auto_review::reviewer_settles_in(
                         &store,
                         config,
                         board,
                         &pane_id,
                         &sync.updates,
                         at,
-                    )?);
+                    )?,
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    waits = waits.joined(one);
+                }
+                if let Some(wait) = waits.checks_ended {
+                    if wait.is_positive() {
+                        // No event comes when the grace after checks has ended. A sync of its
+                        // own looks again then, so that this hook does not hold up Herdr's slots.
+                        let due = at.checked_add(wait).ok().unwrap_or(at);
+                        if wakes.insert(board.id, due) != Some(due) {
+                            sync_after(&store, board, wait)?;
+                        }
+                    } else {
+                        // The grace is over already: look again at once.
+                        settles_in = settles_in.max(Some(wait));
+                    }
+                }
+                // Checks that still run hold their agents back; the process that ends them asks
+                // for the sync. Only the settle grace is left for this hook to wait out.
+                if let Some(wait) = waits.settle {
+                    settles_in = settles_in.max(Some(wait));
+                }
             }
             Ok(settles_in)
         },
@@ -98,8 +128,7 @@ fn look_until_settled(
 ) -> anyhow::Result<()> {
     let mut looked_again = false;
     loop {
-        // No event will follow for an agent that has stopped already, nor when the checks that it
-        // waits for are through.
+        // No event will follow for an agent that has stopped already.
         let Some(wait) = look()? else {
             return Ok(());
         };

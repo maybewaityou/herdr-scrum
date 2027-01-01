@@ -378,7 +378,9 @@ pub fn invite(store: &mut Store, name: &str) -> anyhow::Result<Invitation> {
     if known.iter().any(|machine| machine.name == name) {
         return Err(taken());
     }
-    let invited = hub.invite(name).map_err(|error| {
+    // Recording the Machines here may have taken longer than one request to the Hub may. The
+    // invitation gets its own time, because it is made only once.
+    let invited = hub.within(limit()).invite(name).map_err(|error| {
         if error == HubError::MachineNameTaken {
             return taken();
         }
@@ -395,7 +397,7 @@ pub fn invite(store: &mut Store, name: &str) -> anyhow::Result<Invitation> {
         }
     })?;
     // It can be chosen for items from now on. If this fails, that takes a minute longer.
-    let _ = refresh(store, &link, &hub);
+    let _ = refresh(store, &link, &hub.within(limit()));
     let is_local = credentials.url.is_loopback();
     let code = ConnectionCode {
         url: credentials.url,
@@ -433,8 +435,10 @@ pub fn revoke(store: &mut Store, name: &str) -> anyhow::Result<()> {
     guard_nothing_elsewhere(store, &refused, |there| {
         there.dispatch.machine_id == machine.id
     })?;
-    hub.revoke(&machine.id)?;
-    let _ = refresh(store, &link, &hub);
+    // Looking for items at other machines may have taken longer than one request to the Hub
+    // may. The revocation gets its own time.
+    hub.within(limit()).revoke(&machine.id)?;
+    let _ = refresh(store, &link, &hub.within(limit()));
     Ok(())
 }
 
@@ -494,6 +498,9 @@ fn may_try_again(stop: &HubStop, stopped_version: Option<&str>) -> bool {
 ///
 /// Without a connection this does nothing. After an error that only the human can deal with
 /// it stops asking and tells them once; `herdr-scrum hub status` tries again.
+///
+/// If `config` came from [`Config::load`] after `config.toml` could not be read, the step keeps
+/// the aliases, colours and queue that the copies have, as [`check_in_without_settings`] does.
 pub fn check_in(store: &mut Store, config: &Config) -> anyhow::Result<Option<Duration>> {
     check_in_with(store, config, &Handlers)
 }
@@ -511,7 +518,7 @@ pub(super) fn check_in_with(
     config: &Config,
     handler: &dyn Handler,
 ) -> anyhow::Result<Option<Duration>> {
-    check_in_going(store, config, handler, true)
+    check_in_going(store, config, handler, !config.settings_unreadable)
 }
 
 fn check_in_going(
@@ -665,6 +672,9 @@ pub fn status(store: &mut Store) -> anyhow::Result<Option<HubStatus>> {
             // Not only an update: `connect` may have failed after it had written the file.
             store.connect_hub(&me.machine_id, &me.name, me.can_invite, &machines)?;
             store.record_clock(me.clock_ahead)?;
+            // The Hub answers again: an event stream that was refused may work now, and the
+            // Live Connection tries it at once.
+            live_connection::wake(store);
             (None, Some(me.clock_ahead))
         }
         Err(error) => {

@@ -273,6 +273,7 @@ pub(super) fn event_label(event: &ItemEvent) -> &str {
         EventKind::FinalizeAborted => "收尾中止",
         EventKind::FinalizeFailed => "收尾失败",
         EventKind::Finalized => "收尾完成",
+        EventKind::Pushed => "推送",
         EventKind::DodChecked => "完成定义校验",
         EventKind::DodCheckInterrupted => "校验被中断",
         EventKind::AutoReviewStopped => "自动审核停下",
@@ -549,7 +550,9 @@ translations! {
             "加入冲刺/移回 Backlog(或已标记项)"
         }
         "Dependencies of {}" => "{} 的依赖",
-        "assign item (or marked items) to a machine" => "把工作项(或已标记项)分配给机器",
+        "assign item(s) to a machine; Ctrl-E: alias, colour" => {
+            "把工作项分配给机器；Ctrl-E：别名和颜色"
+        }
         // Assigning to a machine
         "Assign {} to a machine" => "把 {} 分配给机器",
         "Assign {} marked item(s) to a machine" => "把已标记的 {} 项分配给机器",
@@ -927,7 +930,7 @@ translations! {
         }
         "up / down within the priority group" => "在同一优先级组内上移 / 下移",
         "start or plan / edit / close a sprint" => "开始或计划 / 编辑 / 关闭冲刺",
-        "burndown / cumulative flow / swimlanes" => "燃尽图 / 累积流图 / 泳道图",
+        "burndown / cumulative flow / flow / swimlanes" => "燃尽图 / 累积流图 / 流动 / 泳道图",
         "show / hide this help" => "显示 / 隐藏帮助",
         "scroll or choose" => "滚动或选择",
         "top" => "顶部",
@@ -1124,6 +1127,8 @@ translations! {
         "agent exited without a Completion Report" => "Agent 没有报告完工就退出了",
         "changed: {}" => "修改了：{}",
         "changed by an agent: {}" => "由 Agent 修改：{}",
+        "{} pushed it to {} at {}" => "由 {} 推送到 {}，提交 {}",
+        "an agent of {} pushed it to {} at {}" => "由 {} 的 Agent 推送到 {}，提交 {}",
         ", " => "、",
         "reviewer {}" => "审核者 {}",
         "reviewer {}: {}" => "审核者 {}：{}",
@@ -1289,6 +1294,24 @@ translations! {
         // Burndown
         "Burndown" => "燃尽图",
         "Cumulative flow" => "累积流图",
+        "Flow" => "流动",
+        "Stage" => "阶段",
+        "Median" => "中位数",
+        "Average" => "平均",
+        "Longest" => "最长",
+        "Development" => "开发",
+        "Dev" => "开发",
+        "Review & rework" => "审查与返工",
+        "Merge & queue" => "合并与排队",
+        "Merge" => "合并",
+        "Total" => "总计",
+        "By machine" => "按机器",
+        "No completed items." => "没有完成的工作项。",
+        "Merge capacity" => "合并能力",
+        "Machine: {} · Done: {}" => "机器：{} · 完成：{}",
+        "Average gap ({} gap(s)): {}" => "平均间隔（{} 段）：{}",
+        "Merges per hour: {}" => "每小时可合并：{}",
+        "Average items in progress: {}" => "同时在进行的平均项数：{}",
         "Swimlanes" => "泳道图",
         "by kind" => "按类型",
         "by label" => "按标签",
@@ -1526,6 +1549,42 @@ translations! {
          with it" => "{} 已回到“就绪”，排在启动队列最前面：{} 已离开，由另一台机器接着做",
         // Machines that are sent away
         "Take a machine out" => "机器离开",
+        // The alias and the colour of a machine
+        "Machines" => "机器",
+        "[ Alias and colour ]" => "[ 别名和颜色 ]",
+        "[ Close ]" => "[ 关闭 ]",
+        "[ Save ]" => "[ 保存 ]",
+        "[ Cancel ]" => "[ 取消 ]",
+        "Alias and colour of {}" => "{} 的别名和颜色",
+        "Alias" => "别名",
+        "Colour" => "颜色",
+        "automatic" => "自动",
+        "from the list, or # and six digits, such as #208090" => {
+            "从列表里选，或输入 # 和六位数字，例如 #208090"
+        }
+        "without an alias, the board shows {}" => "不填别名时，看板显示 {}",
+        "all boards show it like this" => "所有看板都这样显示",
+        "this terminal cannot show it, so the board gives the machine another colour" => {
+            "这个终端显示不了这种颜色，看板会给这台机器换一种"
+        }
+        "choose a machine from the list first" => "请先在列表里选一台机器",
+        "{} looks as before" => "{} 的别名和颜色没有改",
+        "saved the alias and the colour of {}" => "已保存 {} 的别名和颜色",
+        "items are assigned to machines, and aliases and colours are set, on the main machine {}" => {
+            "给工作项分配机器、设置机器的别名和颜色，都要在主机 {} 上进行"
+        }
+        "there is no machine {}; there are: {}" => "没有名为 {} 的机器；已有：{}",
+        "the alias is empty" => "别名是空的",
+        "the alias has characters that cannot be shown" => "别名里有无法显示的字符",
+        "the alias is {} columns wide; there is room for {}" => "别名宽 {} 列，最多 {} 列",
+        "{} is already the alias of {}" => "{} 已经是 {} 的别名",
+        "{} is the name of another machine" => "{} 是另一台机器的名称",
+        "{} is no colour; a number needs six digits, such as #208090" => {
+            "{} 不是颜色；要写满六位数字，例如 #208090"
+        }
+        "nothing was written, because config.toml has a mistake already, in line {}: {}" => {
+            "没有写入，因为 config.toml 第 {} 行已经有错误：{}"
+        }
         "Take it out" => "让它离开",
         "It is back" => "它回来了",
         "Send away" => "离开",
@@ -1596,6 +1655,7 @@ translations! {
         "no active or closed sprint" => "没有活跃或已关闭的冲刺",
         "burndown closed" => "已关闭燃尽图",
         "cfd closed" => "已关闭累积流图",
+        "flow closed" => "已关闭流动窗口",
         "swimlane closed" => "已关闭泳道图",
         "sprint history closed" => "已关闭冲刺历史",
         "cancelled column shown" => "已显示已取消列",
@@ -1853,6 +1913,7 @@ translations! {
         "sprint history: {}" => "冲刺历史：{}",
         "burndown: {}" => "燃尽图：{}",
         "cfd: {}" => "累积流图：{}",
+        "flow: {}" => "流动：{}",
         "standup: {}" => "站会：{}",
         "standup refreshed" => "已刷新站会",
         "sprint review: {}" => "冲刺评审：{}",
@@ -2542,6 +2603,22 @@ translations! {
          item with `{}`, then accept the item again" => {
             "{} 还没有合并：{} 有 {} 没有的提交，但它检出在 {}，那里不是看板建的 worktree，\
              看板不会动它；用这条命令把分支换回工作项的 worktree，再重新接受该工作项：`{}`"
+        }
+        "{} is not merged: {} has commits that {} lacks, but the board has no record of starting \
+         the item, so it does not know whose work that is and neither merges nor removes it; merge \
+         it yourself with `{}`, then accept the item again" => {
+            "{} 还没有合并：{} 有 {} 没有的提交，但看板没有启动过该工作项的记录，不知道这是谁的内容，\
+             不会合并也不会删除；请用这条命令自行合并，再重新接受该工作项：`{}`"
+        }
+        "{}: its branch {} is checked out in {}, which the board has not created and does not work \
+         in; take the branch out of there with `{}`, then try again" => {
+            "{}：它的分支 {} 检出在 {}，那里不是看板建的 worktree，看板不会在里面工作；\
+             用这条命令把分支移出来，再试一次：`{}`"
+        }
+        "the base branch of {} is not known: {} is its own branch, and the main checkout is on \
+         that; switch the main checkout to the base branch, or set `[worktree] base_branch`: {}" => {
+            "不知道 {} 的基础分支：{} 是它自己的分支，而主检出正在这个分支上；\
+             请把主检出切到基础分支，或在 `[worktree]` 里设置 `base_branch`：{}"
         }
         "{} stays in Review: its repository {} is not there, so nobody can tell whether its work \
          is merged; bring that directory back, for example by mounting its disk, then accept the \

@@ -56,6 +56,7 @@ mod joined;
 mod joined_tests;
 mod keymap;
 mod keys;
+mod machine_form;
 mod machines;
 mod motion;
 #[cfg(test)]
@@ -96,6 +97,7 @@ pub use self::away::AwayDialog;
 #[cfg(test)]
 pub use self::forms::{PlannedOutcome, PlannedStart, SprintChoice};
 pub use self::keymap::{KeyAction, Keymap};
+pub use self::machine_form::{MachineField, MachineForm};
 #[cfg(test)]
 pub use self::machines::MachineBranch;
 pub use self::machines::{MachineChoice, MachinePicker};
@@ -105,10 +107,10 @@ pub use self::targets::{FormField, Target};
 #[cfg(test)]
 pub use self::view::BoardList;
 pub use self::view::{
-    BoardColumn, BoardView, BurndownView, CfdView, ChatRole, ColumnScroll, ItemDetailView,
-    JoinedView, Lasted, ListedBoard, Modal, NoCards, PlannerPreview, PromptPreview, RetroView,
-    SprintEventPrompt, SprintHistory, SprintReviewView, SprintView, StandupView, SwimlaneGroup,
-    SwimlaneView,
+    BoardColumn, BoardView, BurndownView, CfdView, ChatRole, ColumnScroll, FlowView,
+    ItemDetailView, JoinedView, Lasted, ListedBoard, Modal, NoCards, PlannerPreview, PromptPreview,
+    RetroView, SprintEventPrompt, SprintHistory, SprintReviewView, SprintView, StandupView,
+    SwimlaneGroup, SwimlaneView,
 };
 
 use self::agents::StartReport;
@@ -452,6 +454,7 @@ impl App {
         // The view may lack items that the board has.
         self.view.no_items = items.is_empty() && !self.store.has_items(self.board.id)?;
         self.view.refresh_items(items);
+        self.keep_marks_in_view();
         self.view.machines = self.store.assigned_machines(self.board.id)?;
         self.view.hub = self.store.hub()?;
         self.view.work_by_machine = self.store.work_by_machine(self.board.id)?;
@@ -466,6 +469,13 @@ impl App {
         self.view.progress = progress.transpose()?;
         self.count_changes();
         Ok(())
+    }
+
+    /// Drop marks of items that the view that is loaded now does not have.
+    pub(super) fn keep_marks_in_view(&mut self) {
+        self.view
+            .marked
+            .retain(|key| self.view.items.iter().any(|item| &item.key == key));
     }
 
     /// Re-read the plugin config so every action until the next reload sees
@@ -986,9 +996,7 @@ impl App {
                 }
             }
         }
-        self.view
-            .marked
-            .retain(|key| self.view.items.iter().any(|item| &item.key == key));
+        self.keep_marks_in_view();
         match self.store.dependencies_for_board(self.board.id) {
             Ok(dependencies) => self.view.dependencies = dependencies,
             Err(error) => problems.push(status_text!("dependencies: {}", error)),

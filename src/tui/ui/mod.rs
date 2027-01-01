@@ -29,6 +29,7 @@ mod guide;
 mod help;
 mod i18n;
 mod joined;
+mod machine_form;
 mod machines;
 mod marks;
 mod modal_hints;
@@ -89,7 +90,7 @@ pub(super) fn translate_in_full(view: &BoardView, message: &Message) -> String {
 
 use self::board::{board_layout, draw_columns, draw_header, first_to_fit};
 use self::boards::{draw_boards, draw_deleted};
-use self::charts::{draw_burndown, draw_cfd, draw_swimlane};
+use self::charts::{draw_burndown, draw_cfd, draw_flow, draw_swimlane};
 use self::details::{draw_details, draw_item_detail};
 use self::dialogs::{
     DoneEvidence, draw_archive_modal, draw_batch_move_picker, draw_close_sprint_modal,
@@ -104,6 +105,7 @@ use self::forms::{
 use self::glide::draw_gliding;
 use self::guide::draw_guide;
 use self::help::{draw_footer, draw_help, draw_modal_footer};
+use self::machine_form::draw_machine_form;
 use self::machines::{draw_away, draw_machines, draw_take_back};
 use self::planner::{draw_planner, draw_planner_preview};
 use self::reports::{draw_retro, draw_sprint_review, draw_standup};
@@ -208,6 +210,11 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal, area: Rect) -> 
                 draw_machines(frame, view, picker, asks, area);
             }
         }
+        Modal::MachineForm => {
+            if let Some(form) = &view.machine_form {
+                draw_machine_form(frame, view, form, asks, area);
+            }
+        }
         Modal::BatchMove => {
             if let Some(picker) = &view.batch_move {
                 draw_batch_move_picker(frame, view, picker, area);
@@ -308,6 +315,11 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal, area: Rect) -> 
         Modal::Cfd => {
             if let Some(cfd) = &view.cfd {
                 draw_cfd(frame, cfd, area);
+            }
+        }
+        Modal::Flow => {
+            if let Some(flow) = &view.flow {
+                return draw_flow(frame, flow, area);
             }
         }
         Modal::Swimlane => {

@@ -8,8 +8,9 @@ use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use unicode_width::UnicodeWidthStr;
 
 use super::base_branches;
-use super::context::as_of;
+use super::context::{Ctx, as_of};
 use super::leaving;
+use super::machine_look;
 use super::watch::{self, ago};
 use crate::cli::{
     HubArgs, HubAwayArgs, HubBackArgs, HubCommand, HubConnectArgs, HubDisconnectArgs, HubNameArgs,
@@ -35,8 +36,9 @@ use crate::store::Store;
 
 const NOT_CONNECTED: &str = "not connected (`herdr-scrum hub connect CODE`)";
 
-pub fn run(args: HubArgs) -> anyhow::Result<()> {
+pub fn run(args: HubArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     match args.command {
+        HubCommand::Machine(args) => machine_look::run(args, ctx.board),
         HubCommand::Connect(args) => connect(args),
         HubCommand::Status(args) => status(args),
         HubCommand::Invite(args) => invite(args),

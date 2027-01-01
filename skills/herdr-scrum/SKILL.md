@@ -150,7 +150,9 @@ as `watch install`.
 | `sprint review` without `--print` | `sprint review --print --json` only reads the Increment |
 | `retro write` | `retro write --draft --json` only prints a draft, which you may do. They edit it and choose which actions enter the Product Backlog |
 | `follow-up file`, `follow-up dismiss` | `follow-up list --json` shows what agents left for later. Do not create an item for one yourself either |
+| `push`, also with `--yes` | sends what is merged to the remote, where others get it. `push --dry-run --json` shows what that would be, which you may always do. Once they have asked for this push, run `push --yes`: you have no terminal to confirm it in. Their confirmation is for one push, not for later ones. If it is refused, report why: do not merge, force or run `git push` instead |
 | `hub away`, `hub back` | only when they say that the machine leaves or is back, see [Send a machine away](#send-a-machine-away) |
+| `hub machine NAME` with `--alias`, `--color`, `--clear-alias` or `--clear-color` | changes what the user sees on every board: only when they ask for this alias or colour, never to tidy up. Use it instead of editing `config.toml`. Without these flags it only reads |
 | `hub connect` | a connection code is a key: never write it into an item, a report or a file |
 | `hub invite` | prints such a code: have them run it themselves, because your output is recorded |
 | `hub revoke`, `hub disconnect`, `boards unshare`, `boards leave` | refused while items are at another machine: report which, and take none back |
@@ -190,8 +192,9 @@ Without a task brief, look up where to work: `workspace_mode` in `config.toml`, 
 `herdr-scrum doctor` prints. `[boards.<slug>]` can have its own, and without any it is `shared`.
 
 - `shared` and `per-item`: work in the main checkout.
-- `worktree`: work in a worktree on the branch `scrum/<slug>/<key>`, in lower case. The checks,
-  the review and the merge look for the work there. Cut it from the Base Branch, which is
+- `worktree`: work in a worktree on the branch `scrum/<slug>/<key>`, in lower case. The checks
+  and the review look for the work there. The board only merges and removes worktrees that it has
+  created itself, so the user merges this branch. Cut it from the Base Branch, which is
   `[worktree] base_branch` or else the branch of the main checkout, here `main`:
 
   ```bash
@@ -550,7 +553,7 @@ herdr-scrum item start S-20 S-21 S-22 S-23 --queue --json
 These stay with the user, also after they have confirmed the table:
 
 - **Pushing.** The work gets as far as the Base Branch on the main machine. Push nothing
-  until the user asks for it.
+  until the user asks for it, and then with [`push`](#only-when-the-user-asks).
 - **More items.** If something is missing, propose it in a new table. What becomes of the
   follow-ups is up to them as well.
 - **What waits for them**: an item to accept, an agent with a question, a block, a start that
@@ -735,6 +738,8 @@ What the sections above do not mention:
 | Goal | Command |
 |---|---|
 | Standup: what reached Review or Done, what is in progress, what is blocked | `standup --since 24h --json` |
+| Flow report: development, review, merge times by machine, rework counts and merge capacity | `report flow --json` |
+| What is merged, but not on the remote yet | `push --dry-run --json` |
 | Snapshot of the whole board | `export --format md --out board.md` (or `json`, `csv`, `html`) |
 | Which commit is this build from? | `--version` |
 

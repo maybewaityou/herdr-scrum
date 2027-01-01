@@ -1,5 +1,6 @@
 //! The key hint footer, and the help overlay with the key bindings and the marks of the cards.
 
+use crossterm::event::{KeyCode, KeyModifiers};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
@@ -14,7 +15,7 @@ use super::wrap::{blanks, hanging, hanging_lines, wrapped};
 use super::{centered_rect_fixed, clear_popup, keep_in_range, padded};
 use crate::domain::{FollowUp, Item, Sprint, Status};
 use crate::service::ScopeChange;
-use crate::tui::app::{BoardView, KeyAction, Keymap, Modal};
+use crate::tui::app::{BoardView, KeyAction, Keymap, Modal, Target};
 
 /// A key as the footer shows it, and what it does.
 pub(super) type Hint = (String, &'static str);
@@ -199,9 +200,22 @@ fn footer_line(view: &BoardView, width: u16) -> Line<'static> {
         let end = ("⏎/Esc".to_string(), "End input");
         return fitted_line(clear.into_iter().collect(), &[end], width);
     }
+    let machines = machines_hint(view);
     let help = hint(view, KeyAction::Help, "Help");
-    let last: Vec<Hint> = help.into_iter().chain(leave_hint(view)).collect();
-    fitted_line(hints(view), &last, width)
+    let last = machines.into_iter().chain(help).chain(leave_hint(view));
+    fitted_line(hints(view), &last.collect::<Vec<_>>(), width)
+}
+
+/// The hint for the list of the Machines, where there are any. A click on it is the key: without a
+/// keyboard, nothing else leads there.
+fn machines_hint(view: &BoardView) -> Option<Hint> {
+    let has_machines = view.hub.is_some() || !view.machines.is_empty();
+    let has_items = !view.marked.is_empty()
+        || view
+            .selected_item()
+            .is_some_and(|item| item.archived_at.is_none());
+    let is_useful = has_machines && has_items && !view.read_only() && !view.filter_mode;
+    is_useful.then(|| hint(view, KeyAction::Assign, "Machines"))?
 }
 
 /// As many of the `hints` as fit into `width`, which depends on the language. The
@@ -215,11 +229,39 @@ fn fitted_line(mut hints: Vec<Hint>, last: &[Hint], width: u16) -> Line<'static>
     }
 }
 
+/// Where `hint` is in `area`, which shows the `line` of the footer. `None` if the line lacks it.
+fn place_of(hint: &Hint, line: &Line<'_>, area: Rect) -> Option<Rect> {
+    let description = format!(" {}", tr(hint.1));
+    // Each hint is two spans, and there is one between them.
+    let spans = &line.spans;
+    let index = (0..spans.len().saturating_sub(1))
+        .step_by(3)
+        .find(|index| spans[*index].content == hint.0 && spans[index + 1].content == description)?;
+    let width = |spans: &[Span<'_>]| -> u16 {
+        let width = spans.iter().map(Span::width).sum::<usize>();
+        u16::try_from(width).unwrap_or(u16::MAX)
+    };
+    let place = Rect {
+        x: area.x.saturating_add(width(&spans[..index])),
+        width: width(&spans[index..index + 2]),
+        ..area
+    };
+    Some(place.intersection(area))
+}
+
 pub(super) fn draw_footer(frame: &mut Frame, view: &BoardView, area: Rect) {
     // Only the most-used keys fit in the footer; the complete, grouped list
     // lives behind `?`. Hints stay packed to the left: stretching them across
     // a wide terminal would leave huge, uneven-looking gaps.
-    frame.render_widget(Paragraph::new(footer_line(view, area.width)), area);
+    let line = footer_line(view, area.width);
+    if let Some(hint) = machines_hint(view)
+        && let Some(place) = place_of(&hint, &line, area)
+    {
+        let key = KeyCode::Char(view.keymap.get(KeyAction::Assign));
+        let target = Target::Key(key, KeyModifiers::NONE);
+        view.targets.borrow_mut().add(place, target);
+    }
+    frame.render_widget(Paragraph::new(line), area);
 }
 
 /// The keys of the overlay on top, in place of those of the board: they do nothing
@@ -297,7 +339,7 @@ const BOARD_HELP: &[(&str, &[HelpEntry])] = {
                 (
                     "{}",
                     &[Assign],
-                    "assign item (or marked items) to a machine",
+                    "assign item(s) to a machine; Ctrl-E: alias, colour",
                 ),
                 (
                     "{}",
@@ -360,9 +402,9 @@ const BOARD_HELP: &[(&str, &[HelpEntry])] = {
                     "requirements → sprint planner / daily standup",
                 ),
                 (
-                    "{} / {} / {}",
-                    &[Burndown, Cfd, Swimlane],
-                    "burndown / cumulative flow / swimlanes",
+                    "{} / {} / {} / {}",
+                    &[Burndown, Cfd, Flow, Swimlane],
+                    "burndown / cumulative flow / flow / swimlanes",
                 ),
                 (
                     "{} / {}",
@@ -1559,6 +1601,45 @@ mod tests {
             for text in help_texts() {
                 let is_mouse = texts.contains(&text.as_str());
                 assert_eq!(without.contains(&text), !is_mouse, "{text}: {without}");
+            }
+        }
+    }
+
+    /// Without a keyboard, this is the only way to the Machines.
+    #[test]
+    fn the_hint_for_the_machines_is_there_at_any_width_and_a_click_on_it_is_the_key() {
+        let with_machines = |status| BoardView {
+            machines: ["air".to_string()].into(),
+            ..view_of(status)
+        };
+        for (locale, machines) in [(Locale::En, "M Machines"), (Locale::Zh, "M 机器")] {
+            TEST_LOCALE.set(Some(locale));
+            for width in [40, 80, 200] {
+                let view = with_machines(Status::Ready);
+                let cells = screen_cells(width, 24, |frame| draw(frame, &view));
+                let footer = &cells[23];
+                let targets = view.targets.borrow();
+                let hit = |x: usize| matches!(targets.at(x as u16, 23), Some(Target::Key(..)));
+                let clicked: Vec<usize> = (0..footer.len()).filter(|x| hit(*x)).collect();
+                let text: String = clicked.iter().map(|x| footer[*x].as_str()).collect();
+                assert_eq!(text.replace("  ", " "), machines, "{width}: {footer:?}");
+                let key = Target::Key(KeyCode::Char('M'), KeyModifiers::NONE);
+                assert_eq!(targets.at(clicked[0] as u16, 23), Some(key));
+            }
+
+            // Where it would do nothing, it is not there.
+            let mut archived = with_machines(Status::Ready);
+            archived.items[0].archived_at = Some("2026-12-28T12:00:00Z".parse().expect("a time"));
+            let mut joined = with_machines(Status::Ready);
+            show_joined(&mut joined, "mac");
+            let mut filter = with_machines(Status::Ready);
+            filter.filter_mode = true;
+            for view in [view_of(Status::Ready), archived, joined, filter] {
+                let _ = screen_cells(200, 24, |frame| draw(frame, &view));
+                assert!(!footer(&view, 200).contains(machines));
+                let targets = view.targets.borrow();
+                let hit = |x| matches!(targets.at(x, 23), Some(Target::Key(..)));
+                assert!(!(0..200).any(hit));
             }
         }
     }

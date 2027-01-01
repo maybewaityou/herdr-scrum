@@ -204,8 +204,9 @@ pub enum Signal {
 #[derive(Debug)]
 pub struct Listener {
     signals: Receiver<Signal>,
-    /// Nothing is ever sent. The thread notices when it is dropped.
-    _wanted: Sender<()>,
+    /// A message asks the thread to try the stream again at once; the thread notices when it
+    /// is dropped.
+    wanted: Sender<()>,
 }
 
 /// The thread has ended although it was still wanted.
@@ -216,10 +217,16 @@ pub struct ListenerEnded;
 impl Listener {
     pub fn start(url: &HubUrl, token: &Secret, pace: Pace) -> Self {
         let (tell, signals) = channel();
-        let (_wanted, wanted) = channel();
+        let (wanted, asked) = channel();
         let (url, token) = (url.clone(), token.clone());
-        thread::spawn(move || listen(&url, &token, pace, &tell, &wanted));
-        Self { signals, _wanted }
+        thread::spawn(move || listen(&url, &token, pace, &tell, &asked));
+        Self { signals, wanted }
+    }
+
+    /// Try the event stream again at once, instead of waiting for the next pause. Does
+    /// nothing while it is connected or trying to connect already.
+    pub fn retry_now(&self) {
+        let _ = self.wanted.send(());
     }
 
     /// The next signal, or `None` if there is none within `limit`.
@@ -257,8 +264,13 @@ fn listen(url: &HubUrl, token: &Secret, pace: Pace, tell: &Sender<Signal>, wante
             // and drops this listener.
             permanent.next()
         };
+        // A message through `wanted` asks for the next attempt at once; only the end of the
+        // sender ends this thread.
         if tell.send(Signal::Lost(error)).is_err()
-            || wanted.recv_timeout(pause) != Err(RecvTimeoutError::Timeout)
+            || matches!(
+                wanted.recv_timeout(pause),
+                Err(RecvTimeoutError::Disconnected)
+            )
         {
             return;
         }
@@ -425,6 +437,28 @@ mod tests {
         // The stream works again, and the listener connects by itself.
         hub.fail(None);
         assert_eq!(next(&listener), Signal::Connected);
+    }
+
+    #[test]
+    fn it_tries_the_stream_again_at_once_when_asked() {
+        let hub = TestHub::start();
+        let token = hub.first_token("mac");
+        let slow = Pace {
+            permanent_first_pause: LONG,
+            permanent_longest_pause: LONG,
+            ..PACE
+        };
+        hub.fail_streams(Some(Fault::Text(404, "")));
+        let listener = start(&hub, &token, slow);
+        assert!(matches!(lost(&listener), HubError::NotAHub(_)));
+        let asked = hub.times(STREAM).len();
+        listener.retry_now();
+        // The pause would be a minute without the request; this fails within seconds.
+        let signal = listener
+            .wait(Duration::from_secs(5))
+            .expect("the thread runs");
+        assert!(matches!(signal, Some(Signal::Lost(HubError::NotAHub(_)))));
+        assert!(hub.times(STREAM).len() > asked);
     }
 
     #[test]
