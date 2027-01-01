@@ -19,10 +19,10 @@ use super::{
 };
 use crate::service::Recipient;
 use crate::tui::app::{
-    BoardView, Dropdown, DropdownTarget, FormField, LinkField, LinkForm, Modal, NewItemField,
-    NewItemForm, NoteAction, NoteForm, PromptForm, RenameForm, ReworkField, ReworkForm,
-    SprintEditField, SprintEditForm, SprintField, SprintForm, SprintMode, StartField, StartForm,
-    StartMode, Target,
+    BoardView, Dropdown, DropdownTarget, FormField, FormView, LinkField, LinkForm, Modal,
+    NewItemField, NewItemForm, NoteAction, NoteForm, PromptForm, RenameForm, ReworkField,
+    ReworkForm, SprintEditField, SprintEditForm, SprintField, SprintForm, SprintMode, StartField,
+    StartForm, StartMode, Target,
 };
 
 pub(super) fn draw_new_item_modal(
@@ -33,7 +33,7 @@ pub(super) fn draw_new_item_modal(
     area: Rect,
 ) {
     let width = area.width.saturating_sub(8).min(100);
-    let height = area.height.saturating_sub(4).min(14);
+    let height = area.height.min(14);
     let popup = centered_rect_fixed(width, height, area);
     let block = Block::default()
         .borders(Borders::ALL)
@@ -46,7 +46,7 @@ pub(super) fn draw_new_item_modal(
 
     let chunks = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Length(10), Constraint::Length(2)])
+        .constraints([Constraint::Min(0), Constraint::Length(2)])
         .split(inner);
 
     let priority_style = if form.field == NewItemField::Priority {
@@ -118,7 +118,8 @@ pub(super) fn draw_new_item_modal(
         NewItemField::Acceptance,
     ]
     .map(FormField::NewItem);
-    draw_fields(frame, view, &fields, rows, 13, chunks[0]);
+    let focused = (form.field != NewItemField::Create).then_some(FormField::NewItem(form.field));
+    draw_fields(frame, view, &fields, focused, rows, 13, chunks[0]);
 
     let create_style = if form.field == NewItemField::Create {
         active_style()
@@ -299,7 +300,7 @@ pub(super) fn draw_start_form(frame: &mut Frame, view: &BoardView, form: &StartF
         .constraints([
             Constraint::Length(plan_height),
             Constraint::Length(gap),
-            Constraint::Length(FIELDS),
+            Constraint::Min(0),
             Constraint::Length(1),
         ])
         .split(inner);
@@ -328,7 +329,8 @@ pub(super) fn draw_start_form(frame: &mut Frame, view: &BoardView, form: &StartF
         ),
     ];
     let fields = [StartField::Agent, StartField::DryRun].map(FormField::Start);
-    draw_fields(frame, view, &fields, rows, 10, chunks[2]);
+    let focused = (form.field != StartField::Start).then_some(FormField::Start(form.field));
+    draw_fields(frame, view, &fields, focused, rows, 10, chunks[2]);
 
     let button_style = if form.field == StartField::Start {
         active_style()
@@ -356,6 +358,9 @@ fn start_plan_lines(
     width: usize,
     room: usize,
 ) -> Vec<Line<'static>> {
+    if room == 0 {
+        return Vec::new();
+    }
     if let [only] = &form.plan[..]
         && only.starts_now()
         && !only.has_machine()
@@ -400,7 +405,7 @@ pub(super) fn draw_link_form(
         .saturating_sub(30)
         .min(76)
         .max(area.width.min(44));
-    let popup = centered_rect_fixed(width, 9, area);
+    let popup = centered_rect_fixed(width, 9.min(area.height), area);
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
@@ -412,7 +417,7 @@ pub(super) fn draw_link_form(
 
     let chunks = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Length(6), Constraint::Length(1)])
+        .constraints([Constraint::Min(0), Constraint::Length(1)])
         .split(inner);
 
     let rows = vec![
@@ -444,7 +449,8 @@ pub(super) fn draw_link_form(
         LinkField::Agent,
     ]
     .map(FormField::Link);
-    draw_fields(frame, view, &fields, rows, 12, chunks[0]);
+    let focused = (form.field != LinkField::Link).then_some(FormField::Link(form.field));
+    draw_fields(frame, view, &fields, focused, rows, 12, chunks[0]);
 
     let button_style = if form.field == LinkField::Link {
         active_style()
@@ -490,11 +496,13 @@ fn draw_text_form(
     /// Borders and the label.
     const AROUND_THE_TEXT: u16 = 3;
 
-    let text = long_text(true, text, width.min(area.width).saturating_sub(2));
+    let width = width.min(area.width);
+    let text = long_text(true, text, width.saturating_sub(2));
     let height = line_count(&text)
         .max(2)
         .saturating_add(AROUND_THE_TEXT)
-        .min(area.height.saturating_sub(4).max(5));
+        .min(area.height.saturating_sub(4).max(5))
+        .min(area.height);
     let popup = centered_rect_fixed(width, height, area);
     let block = Block::default()
         .borders(Borders::ALL)
@@ -515,22 +523,63 @@ fn draw_text_form(
 }
 
 /// The rows of a form below its header, each of which a click selects. The labels take
-/// `label_width` columns.
+/// `label_width` columns. When the window is too low for all of them, the rows scroll:
+/// the field in `focused` is always on the screen, and the wheel scrolls the rest.
 pub(super) fn draw_fields(
     frame: &mut Frame,
     view: &BoardView,
     fields: &[FormField],
+    focused: Option<FormField>,
     rows: Vec<Row<'static>>,
     label_width: u16,
     area: Rect,
 ) {
-    let mut targets = view.targets.borrow_mut();
-    for (field, row) in fields.iter().zip(area.rows().skip(1)) {
-        targets.add(row, Target::Field(*field));
+    let Some(modal) = fields.first().map(|field| field.modal()) else {
+        return;
+    };
+    let total = u16::try_from(fields.len()).unwrap_or(u16::MAX);
+    let visible = area.height.saturating_sub(1).min(total);
+    let max_top = total.saturating_sub(visible);
+    let stored = view.form_scroll.borrow().get(&modal).copied().unwrap_or(0);
+    let mut top = if visible == 0 { 0 } else { stored.min(max_top) };
+    if visible > 0
+        && let Some(focused) = focused
+        && let Some(index) = fields.iter().position(|field| *field == focused)
+    {
+        let index = u16::try_from(index).unwrap_or(u16::MAX);
+        if index < top {
+            top = index;
+        } else if index >= top + visible {
+            top = index + 1 - visible;
+        }
     }
-    let table = Table::new(rows, [Constraint::Length(label_width), Constraint::Min(0)])
-        .header(form_header())
-        .column_spacing(2);
+    top = top.min(max_top);
+    view.form_scroll.borrow_mut().insert(modal, top);
+    *view.form_view.borrow_mut() = Some(FormView {
+        fields: fields.to_vec(),
+        top,
+        visible,
+    });
+
+    let end = usize::from((top + visible).min(total));
+    let start = usize::from(top).min(end);
+    let shown_fields = &fields[start..end];
+    {
+        let mut targets = view.targets.borrow_mut();
+        for (field, row) in shown_fields.iter().zip(area.rows().skip(1)) {
+            targets.add(row, Target::Field(*field));
+        }
+    }
+    if area.height == 0 {
+        return;
+    }
+    let shown_rows = rows.into_iter().skip(start).take(end - start);
+    let table = Table::new(
+        shown_rows,
+        [Constraint::Length(label_width), Constraint::Min(0)],
+    )
+    .header(form_header())
+    .column_spacing(2);
     frame.render_widget(table, area);
 }
 
@@ -606,7 +655,8 @@ pub(super) fn draw_rework_form(
     let height = line_count(&reason)
         .max(5)
         .saturating_add(AROUND_THE_REASON)
-        .min(area.height.saturating_sub(4));
+        .min(area.height.saturating_sub(4).max(7))
+        .min(area.height);
     let popup = centered_rect_fixed(width, height, area);
     let block = Block::default()
         .borders(Borders::ALL)
@@ -666,7 +716,7 @@ pub(super) fn draw_prompt_form(frame: &mut Frame, form: &PromptForm, asks: bool,
 }
 
 pub(super) fn draw_rename_form(frame: &mut Frame, form: &RenameForm, asks: bool, area: Rect) {
-    let popup = centered_rect_fixed(60, 4, area);
+    let popup = centered_rect_fixed(60.min(area.width), 4.min(area.height), area);
     clear_popup(frame, popup);
 
     let text = Paragraph::new(vec![
@@ -694,7 +744,7 @@ pub(super) fn draw_sprint_form(
         SprintMode::StartNow => (tr("Start sprint"), tr("[ Start sprint ]")),
         SprintMode::PlanOnly => (tr("Plan sprint"), tr("[ Schedule sprint ]")),
     };
-    let popup = centered_rect_fixed(70, 8, area);
+    let popup = centered_rect_fixed(70.min(area.width), 8.min(area.height), area);
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
@@ -706,7 +756,7 @@ pub(super) fn draw_sprint_form(
 
     let chunks = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Length(5), Constraint::Length(1)])
+        .constraints([Constraint::Min(0), Constraint::Length(1)])
         .split(inner);
 
     let mode = match form.mode {
@@ -727,7 +777,8 @@ pub(super) fn draw_sprint_form(
         form_row("Mode", mode.to_string(), form.field == SprintField::Mode),
     ];
     let fields = [SprintField::Days, SprintField::Goal, SprintField::Mode].map(FormField::Sprint);
-    draw_fields(frame, view, &fields, rows, 10, chunks[0]);
+    let focused = (form.field != SprintField::Start).then_some(FormField::Sprint(form.field));
+    draw_fields(frame, view, &fields, focused, rows, 10, chunks[0]);
 
     let button_style = if form.field == SprintField::Start {
         active_style()
@@ -749,7 +800,7 @@ pub(super) fn draw_sprint_edit_form(
     asks: bool,
     area: Rect,
 ) {
-    let popup = centered_rect_fixed(76, 8, area);
+    let popup = centered_rect_fixed(76.min(area.width), 8.min(area.height), area);
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
@@ -761,7 +812,7 @@ pub(super) fn draw_sprint_edit_form(
 
     let chunks = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Length(5), Constraint::Length(1)])
+        .constraints([Constraint::Min(0), Constraint::Length(1)])
         .split(inner);
 
     let rows = vec![
@@ -787,7 +838,9 @@ pub(super) fn draw_sprint_edit_form(
         SprintEditField::Goal,
     ]
     .map(FormField::SprintEdit);
-    draw_fields(frame, view, &fields, rows, 10, chunks[0]);
+    let focused =
+        (form.field != SprintEditField::Save).then_some(FormField::SprintEdit(form.field));
+    draw_fields(frame, view, &fields, focused, rows, 10, chunks[0]);
 
     let button_style = if form.field == SprintEditField::Save {
         active_style()
@@ -804,15 +857,21 @@ pub(super) fn draw_sprint_edit_form(
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
+    use crossterm::event::{KeyCode, KeyModifiers, MouseEventKind};
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+    use ratatui::layout::Rect;
+
     use crate::domain::machine_choice::Lack;
     use crate::domain::{Difficulty, ItemKind};
     use crate::service::Recipient;
-    use ratatui::Terminal;
-    use ratatui::backend::TestBackend;
 
+    use crate::tui::app::test_support::{click_on, test_app, turn_wheel};
     use crate::tui::app::{
-        BoardView, Dropdown, DropdownTarget, LinkForm, NewItemField, NewItemForm, NoteAction,
-        NoteForm, PlannedStart, PromptForm, RenameForm, ReworkForm, SprintEditField,
+        App, BoardView, Dropdown, DropdownTarget, LinkForm, Modal, NewItemField, NewItemForm,
+        NoteAction, NoteForm, PlannedStart, PromptForm, RenameForm, ReworkForm, SprintEditField,
         SprintEditForm, SprintField, SprintForm, SprintMode, StartField, StartForm, StartMode,
     };
     use crate::tui::ui::draw;
@@ -1425,6 +1484,394 @@ mod tests {
 
         let multi = format!("{long}\nsecond");
         assert!(super::long_preview(&multi).ends_with("(2 lines)"));
+        TEST_LOCALE.set(None);
+    }
+
+    fn new_item_label(field: NewItemField) -> &'static str {
+        match field {
+            NewItemField::Title => "Title",
+            NewItemField::Kind => "Kind",
+            NewItemField::Priority => "Priority",
+            NewItemField::Sprint => "Sprint",
+            NewItemField::Points => "Points",
+            NewItemField::Difficulty => "Difficulty",
+            NewItemField::Labels => "Labels",
+            NewItemField::Description => "Description",
+            NewItemField::Acceptance => "Acceptance",
+            NewItemField::Create => "[ Create item ]",
+        }
+    }
+
+    /// Where `needle` starts on a screen, as a cell.
+    fn place(cells: &[Vec<String>], needle: &str) -> Option<(u16, u16)> {
+        cells.iter().enumerate().find_map(|(y, row)| {
+            let x = (0..row.len()).find(|&x| row[x..].concat().starts_with(needle))?;
+            Some((x as u16, y as u16))
+        })
+    }
+
+    fn at(cells: &[Vec<String>], needle: &str) -> (u16, u16) {
+        place(cells, needle)
+            .unwrap_or_else(|| panic!("no {needle} on screen:\n{}", screen_text(cells)))
+    }
+
+    fn screen_text(cells: &[Vec<String>]) -> String {
+        let rows: Vec<String> = cells.iter().map(|row| row.concat()).collect();
+        rows.join("\n")
+    }
+
+    fn show(app: &App, width: u16, height: u16) -> Vec<Vec<String>> {
+        screen_cells(width, height, |frame| draw(frame, &app.view))
+    }
+
+    fn screen(width: u16, height: u16) -> Rect {
+        Rect::new(0, 0, width, height)
+    }
+
+    /// One tap, a second after the last one.
+    fn tap(app: &mut App, screen: Rect, at: (u16, u16), now: &mut Instant) {
+        *now += Duration::from_secs(1);
+        click_on(app, screen, at, *now);
+    }
+
+    /// Two taps close enough in time and place to be a double tap.
+    fn double_tap(app: &mut App, screen: Rect, at: (u16, u16), now: &mut Instant) {
+        *now += Duration::from_secs(1);
+        click_on(app, screen, at, *now);
+        *now += Duration::from_millis(100);
+        click_on(app, screen, at, *now);
+    }
+
+    fn type_text(app: &mut App, text: &str) {
+        for character in text.chars() {
+            app.handle_key(KeyCode::Char(character), KeyModifiers::NONE);
+        }
+    }
+
+    /// Scroll down with the wheel until `needle` is on the screen.
+    fn scroll_to(app: &mut App, width: u16, height: u16, needle: &str, now: &mut Instant) {
+        for _ in 0..20 {
+            let cells = show(app, width, height);
+            if place(&cells, needle).is_some() {
+                return;
+            }
+            *now += Duration::from_secs(1);
+            assert!(
+                turn_wheel(app, MouseEventKind::ScrollDown, (2, 2), *now),
+                "{needle} never came into sight:\n{}",
+                screen_text(&cells)
+            );
+        }
+        panic!("{needle} never came into sight");
+    }
+
+    /// Open the list of a field with a double tap, and choose its entry at `index`
+    /// with another one.
+    fn choose(
+        app: &mut App,
+        width: u16,
+        height: u16,
+        field: NewItemField,
+        title: &str,
+        index: u16,
+        now: &mut Instant,
+    ) {
+        let area = screen(width, height);
+        let cells = show(app, width, height);
+        double_tap(app, area, at(&cells, new_item_label(field)), now);
+        let cells = show(app, width, height);
+        let needle = format!("╭ {title} ");
+        let (top, left) = cells
+            .iter()
+            .enumerate()
+            .find_map(|(y, row)| {
+                let x = row.iter().position(|cell| cell == "╭")?;
+                row.concat()
+                    .contains(&needle)
+                    .then_some((y as u16, x as u16))
+            })
+            .unwrap_or_else(|| panic!("no list {title}:\n{}", screen_text(&cells)));
+        double_tap(app, area, (left + 2, top + 1 + index), now);
+    }
+
+    #[test]
+    fn forms_show_the_focused_field_and_the_buttons_in_short_windows() {
+        TEST_LOCALE.set(Some(Locale::En));
+        let labels = [
+            NewItemField::Title,
+            NewItemField::Kind,
+            NewItemField::Priority,
+            NewItemField::Sprint,
+            NewItemField::Points,
+            NewItemField::Difficulty,
+            NewItemField::Labels,
+            NewItemField::Description,
+            NewItemField::Acceptance,
+        ];
+        for (width, height) in [(40, 8), (40, 12), (80, 9), (120, 12)] {
+            let mut app = test_app();
+            app.handle_key(KeyCode::Char('n'), KeyModifiers::NONE);
+            for field in labels {
+                assert_eq!(
+                    app.view.new_item.as_ref().expect("the form").field,
+                    field,
+                    "{width}x{height}"
+                );
+                let cells = show(&app, width, height);
+                let shown = screen_text(&cells);
+                let label = new_item_label(field);
+                assert!(
+                    place(&cells, label).is_some(),
+                    "{width}x{height}: the focused field {label} is not in sight:\n{shown}"
+                );
+                assert!(
+                    place(&cells, "[ Create item ]").is_some(),
+                    "{width}x{height}: the button is not in sight:\n{shown}"
+                );
+                app.handle_key(KeyCode::Tab, KeyModifiers::NONE);
+            }
+            // The button is a field of its own, and it is always there.
+            assert_eq!(
+                app.view.new_item.as_ref().expect("the form").field,
+                NewItemField::Create
+            );
+            let cells = show(&app, width, height);
+            assert!(
+                place(&cells, "[ Create item ]").is_some(),
+                "{width}x{height}"
+            );
+            app.handle_key(KeyCode::Tab, KeyModifiers::NONE);
+            assert_eq!(
+                app.view.new_item.as_ref().expect("the form").field,
+                NewItemField::Title
+            );
+        }
+        TEST_LOCALE.set(None);
+    }
+
+    #[test]
+    fn the_other_forms_keep_their_fields_and_buttons_in_sight_in_short_windows() {
+        TEST_LOCALE.set(Some(Locale::En));
+        let cases: [(Modal, &[&str], &[&str]); 5] = [
+            (Modal::StartForm, &["Agent", "Dry run"], &["[ Start ]"]),
+            (
+                Modal::LinkForm,
+                &["Workspace", "Tab", "Pane", "Agent"],
+                &["[ Link ]"],
+            ),
+            (
+                Modal::SprintForm,
+                &["Days", "Goal", "Mode"],
+                &["[ Start sprint ]"],
+            ),
+            (
+                Modal::SprintEditForm,
+                &["Name", "Days", "Goal"],
+                &["[ Save sprint ]"],
+            ),
+            (
+                Modal::MachineForm,
+                &["Alias", "Colour"],
+                &["[ Save ]", "[ Cancel ]"],
+            ),
+        ];
+        for (width, height) in [(40, 8), (80, 9)] {
+            for (modal, labels, buttons) in cases {
+                let mut app = test_app();
+                app.view = super::super::modal_hints::tests::opened(modal);
+                for label in labels {
+                    let cells = show(&app, width, height);
+                    let shown = screen_text(&cells);
+                    assert!(
+                        place(&cells, label).is_some(),
+                        "{modal:?} {width}x{height}: {label} not in sight:\n{shown}"
+                    );
+                    for button in buttons {
+                        assert!(
+                            place(&cells, button).is_some(),
+                            "{modal:?} {width}x{height}: {button} not in sight:\n{shown}"
+                        );
+                    }
+                    app.handle_key(KeyCode::Tab, KeyModifiers::NONE);
+                }
+            }
+        }
+        TEST_LOCALE.set(None);
+    }
+
+    #[test]
+    fn the_wheel_scrolls_a_short_form_and_keeps_the_focused_field_in_sight() {
+        TEST_LOCALE.set(Some(Locale::En));
+        for (width, height) in [(40, 8), (40, 12), (80, 9), (120, 12)] {
+            let mut app = test_app();
+            app.handle_key(KeyCode::Char('n'), KeyModifiers::NONE);
+            let now = Instant::now();
+            let wheel = |app: &mut App, kind, seconds: u64| {
+                show(app, width, height);
+                turn_wheel(app, kind, (2, 2), now + Duration::from_secs(seconds))
+            };
+            let mut visible_end = false;
+            for step in 0..20 {
+                let changed = wheel(&mut app, MouseEventKind::ScrollDown, step + 1);
+                let cells = show(&app, width, height);
+                let shown = screen_text(&cells);
+                let focused = app.view.new_item.as_ref().expect("the form").field;
+                let label = new_item_label(focused);
+                assert!(
+                    place(&cells, label).is_some(),
+                    "{width}x{height}, step {step}: focused {label} not in sight:\n{shown}"
+                );
+                if place(&cells, "Acceptance").is_some() {
+                    visible_end = true;
+                    break;
+                }
+                assert!(
+                    changed,
+                    "{width}x{height}, step {step}: the wheel did not scroll:\n{shown}"
+                );
+            }
+            assert!(
+                visible_end,
+                "{width}x{height}: Acceptance stayed out of sight"
+            );
+
+            // At the end it goes no further, and up again it returns to the start.
+            let focused = app.view.new_item.as_ref().expect("the form").field;
+            assert!(!wheel(&mut app, MouseEventKind::ScrollDown, 30));
+            assert_eq!(app.view.new_item.as_ref().expect("the form").field, focused);
+            let mut back = false;
+            for step in 0..20 {
+                let cells = show(&app, width, height);
+                if place(&cells, "Title").is_some() {
+                    back = true;
+                    break;
+                }
+                assert!(
+                    wheel(&mut app, MouseEventKind::ScrollUp, 40 + step),
+                    "{width}x{height}, step {step}: the wheel did not go up"
+                );
+                let cells = show(&app, width, height);
+                let focused = app.view.new_item.as_ref().expect("the form").field;
+                let label = new_item_label(focused);
+                assert!(
+                    place(&cells, label).is_some(),
+                    "{width}x{height}, step {step}: focused {label} not in sight"
+                );
+            }
+            assert!(back, "{width}x{height}: Title did not come back");
+        }
+
+        // In a window high enough for all fields, the wheel does nothing.
+        let mut app = test_app();
+        app.handle_key(KeyCode::Char('n'), KeyModifiers::NONE);
+        let before = show(&app, 120, 40);
+        assert!(place(&before, "Acceptance").is_some());
+        let now = Instant::now();
+        assert!(!turn_wheel(
+            &mut app,
+            MouseEventKind::ScrollDown,
+            (2, 2),
+            now
+        ));
+        assert_eq!(
+            app.view.new_item.as_ref().expect("the form").field,
+            NewItemField::Title
+        );
+        TEST_LOCALE.set(None);
+    }
+
+    #[test]
+    fn a_new_item_form_can_be_filled_and_submitted_with_taps_and_touches_alone() {
+        use ItemKind::Bug;
+        TEST_LOCALE.set(Some(Locale::En));
+        for (width, height) in [(40, 12), (80, 9)] {
+            let mut app = test_app();
+            let area = screen(width, height);
+            let now = &mut Instant::now();
+            app.view.new_item = Some(NewItemForm::default());
+
+            // Type into the fields of the form with the soft keyboard of the tablet.
+            let cells = show(&app, width, height);
+            tap(&mut app, area, at(&cells, "Title"), now);
+            type_text(&mut app, "Touch item");
+
+            for (field, title, index) in [
+                (NewItemField::Kind, "Kind", 2),
+                (NewItemField::Priority, "Priority", 0),
+                (NewItemField::Sprint, "Sprint", 2),
+            ] {
+                scroll_to(&mut app, width, height, new_item_label(field), now);
+                let cells = show(&app, width, height);
+                tap(&mut app, area, at(&cells, new_item_label(field)), now);
+                choose(&mut app, width, height, field, title, index, now);
+            }
+
+            scroll_to(&mut app, width, height, "Points", now);
+            let cells = show(&app, width, height);
+            tap(&mut app, area, at(&cells, "Points"), now);
+            type_text(&mut app, "5");
+
+            scroll_to(&mut app, width, height, "Difficulty", now);
+            let cells = show(&app, width, height);
+            tap(&mut app, area, at(&cells, "Difficulty"), now);
+            choose(
+                &mut app,
+                width,
+                height,
+                NewItemField::Difficulty,
+                "Difficulty",
+                3,
+                now,
+            );
+
+            scroll_to(&mut app, width, height, "Labels", now);
+            let cells = show(&app, width, height);
+            tap(&mut app, area, at(&cells, "Labels"), now);
+            type_text(&mut app, "tui");
+
+            scroll_to(&mut app, width, height, "Description", now);
+            let cells = show(&app, width, height);
+            tap(&mut app, area, at(&cells, "Description"), now);
+            type_text(&mut app, "a description");
+
+            scroll_to(&mut app, width, height, "Acceptance", now);
+            let cells = show(&app, width, height);
+            tap(&mut app, area, at(&cells, "Acceptance"), now);
+            type_text(&mut app, "accept");
+
+            let form = app.view.new_item.as_ref().expect("the form");
+            assert_eq!(form.title, "Touch item", "{width}x{height}");
+            assert_eq!(form.kind, Bug, "{width}x{height}");
+            assert_eq!(form.priority, 1, "{width}x{height}");
+            assert_eq!(form.sprint.label(), "backlog", "{width}x{height}");
+            assert_eq!(form.points, "5", "{width}x{height}");
+            assert_eq!(form.difficulty, Some(Difficulty::Hard), "{width}x{height}");
+            assert_eq!(form.labels, "tui", "{width}x{height}");
+            assert_eq!(form.description, "a description", "{width}x{height}");
+            assert_eq!(form.acceptance, "accept", "{width}x{height}");
+
+            // The button stayed in sight the whole way and submits the form.
+            let cells = show(&app, width, height);
+            double_tap(&mut app, area, at(&cells, "[ Create item ]"), now);
+            assert!(
+                app.view.new_item.is_none(),
+                "{width}x{height}: the form is still open"
+            );
+            let item = app
+                .store
+                .get_item(app.board.id, "S-1")
+                .expect("read")
+                .expect("the new item");
+            assert_eq!(item.title, "Touch item");
+            assert_eq!(item.kind, Bug);
+            assert_eq!(item.priority, 1);
+            assert_eq!(item.sprint_id, None);
+            assert_eq!(item.points, Some(5));
+            assert_eq!(item.difficulty, Some(Difficulty::Hard));
+            assert_eq!(item.labels, ["tui"]);
+            assert_eq!(item.description.as_deref(), Some("a description"));
+            assert_eq!(item.acceptance.as_deref(), Some("accept"));
+        }
         TEST_LOCALE.set(None);
     }
 }

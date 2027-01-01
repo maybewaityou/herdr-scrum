@@ -18,7 +18,7 @@ use anyhow::{Context, bail, ensure};
 
 use super::bundle::{Destination, git, line_of, without_hooks};
 use super::dod::is_clean;
-use super::finalize::{branch_is_merged, rev_parse};
+use super::finalize::{branch_is_merged, rev_parse, shell_word};
 use super::incoming::move_branch;
 use super::prepare::{is_free, split_paths};
 use super::snapshot::{git_path, in_repository};
@@ -319,6 +319,7 @@ impl EarlierWork {
     /// What the brief says about it. `base` is what the agent calls the Base Branch.
     pub(super) fn brief_section(&self, base: &str, language: &AgentLanguage) -> String {
         let zh = language.is_chinese();
+        let base = shell_word(base);
         let has_changes = self.uncommitted != Uncommitted::None;
         let place = match (&self.from, zh) {
             (Some(machine), true) => format!("机器 `{machine}` "),
@@ -355,16 +356,17 @@ impl EarlierWork {
             )
         };
         if let Some(other) = &self.other {
+            let other_word = shell_word(other);
             section.push_str(&if zh {
                 format!(
                     "这个工作项还有另一份内容，不在这个 worktree 里，保存在 `{other}`。\
-                     用 `git log {base}..{other}` 和 `git diff HEAD {other}` 查看，\
+                     用 `git log {base}..{other_word}` 和 `git diff HEAD {other_word}` 查看，\
                      还需要的就拿过来，没有拿过来的写进完工总结。\n\n"
                 )
             } else {
                 format!(
                     "There is other work on this item, which is not in this worktree. It is kept \
-                     at `{other}`: see `git log {base}..{other}` and `git diff HEAD {other}`, \
+                     at `{other}`: see `git log {base}..{other_word}` and `git diff HEAD {other_word}`, \
                      take over what is still needed, and say in your summary what you left \
                      out.\n\n"
                 )
@@ -536,7 +538,7 @@ mod tests {
 
     use std::time::{Duration, SystemTime};
 
-    use crate::service::bundle::tests::{commit, git, identify, path};
+    use crate::service::bundle::tests::{branches, commit, git, identify, path, shell};
     use crate::service::moves::tests::new_item;
 
     const BRANCH: &str = "scrum/demo/s-1";
@@ -1058,5 +1060,42 @@ mod tests {
         assert!(english.contains("still uncommitted"), "{english}");
         assert!(chinese.contains("在机器 `mini` 上"), "{chinese}");
         assert!(chinese.contains("仍然没有提交"), "{chinese}");
+    }
+
+    /// A branch or reference with shell characters still reaches Git as one word.
+    #[test]
+    fn the_brief_quotes_branches_and_references_with_shell_characters() {
+        for (base, other) in [("fix\"x", "a$b"), ("a$b", "a;b"), ("a;b", "fix\"x")] {
+            let (_dir, repo) = branches(&[base, other]);
+            for language in [AgentLanguage::English, AgentLanguage::Chinese] {
+                let mut work = EarlierWork::for_brief(None);
+                work.other = Some(other.to_string());
+                let text = work.brief_section(base, &language);
+                let commands: Vec<&str> = text
+                    .split('`')
+                    .skip(1)
+                    .step_by(2)
+                    .filter(|part| {
+                        part.starts_with("git log ") || part.starts_with("git diff HEAD ")
+                    })
+                    .collect();
+                assert_eq!(commands.len(), 3, "{text}");
+                for command in commands {
+                    shell(&repo, command);
+                }
+            }
+        }
+        let mut ordinary = EarlierWork::for_brief(None);
+        ordinary.other = Some("refs/scrum/saved/s-1".to_string());
+        for language in [AgentLanguage::English, AgentLanguage::Chinese] {
+            let text = ordinary.brief_section("main", &language);
+            for command in [
+                "`git log main..HEAD`",
+                "`git log main..refs/scrum/saved/s-1`",
+                "`git diff HEAD refs/scrum/saved/s-1`",
+            ] {
+                assert!(text.contains(command), "{command}: {text}");
+            }
+        }
     }
 }
