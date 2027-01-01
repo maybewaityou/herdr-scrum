@@ -25,33 +25,34 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - `herdr-scrum push` pushes what is merged into the Base Branch. It asks the remote where its branch
   is, lists the commits, the items and where they go, asks once, and pushes exactly the commit that
   it has shown; what is merged meanwhile stays for the next time. Where Git sets a `pushurl`, it asks
-  that address instead of the one it fetches from; with several push addresses the first is the one
-  compared with, and the output says so. `--dry-run` only shows it, `--yes` does not ask, and
-  `--json` is for scripts. It never forces a push and merges nothing: if the remote has other
-  commits, or Git has no remote for the branch, it says what to do. Git asks for no password, each
-  step has a limit, and a user name or password in the address is never shown. The advice about a
-  missing password follows only when Git could not log in: when your `pre-push` hook or the remote
-  refuses the push, or when that cannot be told, only what Git says is shown. To tell the two apart,
-  Git is asked again in English (`LC_ALL=C`) with `--dry-run --no-verify`, so no hook runs then and
-  the hook of the push keeps the environment that you gave it. The history of each item says who
-  pushed it, when and up to which commit. Neither the board nor an agent pushes by itself, and
-  [ADR 0007](docs/adr/0007-a-human-confirms-every-push.md) says why.
-  it has shown; what is merged meanwhile stays for the next time. `--dry-run` only shows it, `--yes`
-  does not ask, and `--json` is for scripts. It never forces a push and merges nothing: if the remote
-  has other commits, or Git has no remote for the branch, it says what to do. Git asks for no
-  password, each step has a limit, and a password or a user name in an address such as `https` is
-  never shown; only a command that merges commits of an `ssh` address keeps the user name it needs.
-  The history of each item says who pushed it, when and up to which commit. Neither the board nor
-  an agent pushes by itself, and [ADR 0007](docs/adr/0007-a-human-confirms-every-push.md) says why.
+  the first push address instead of the address it fetches from, so the commits listed and pushed
+  are those that the push target lacks; with several push addresses the first is the one compared
+  with, and the output says so. `--dry-run` only shows it, `--yes` does not ask, and `--json` is for
+  scripts. It never forces a push and merges nothing: if the remote has other commits, or Git has no
+  remote for the branch, it says what to do; the merge command it gives keeps the user name of an
+  `ssh` push address (`git@host:path`, `ssh://git@host/path`), so it runs as shown. Git asks for no
+  password, each step has a limit, and a password or the user name of an address such as `https` is
+  never shown. The advice about a missing password follows only when Git could not log in: when your
+  `pre-push` hook or the remote refuses the push, or when that cannot be told, only what Git says is
+  shown. To tell the two apart, Git is asked again in English (`LC_ALL=C`) with `--dry-run
+  --no-verify`, so no hook runs then and the hook of the push keeps the environment that you gave
+  it. The history of each item says who pushed it, when and up to which commit. Neither the board
+  nor an agent pushes by itself, and [ADR 0007](docs/adr/0007-a-human-confirms-every-push.md) says
+  why.
 - The board says in the border of the header how much is merged and not pushed yet, such as
-  `3 items not pushed (>)`, without asking the remote. `>`, or one click or tap there, shows where it
-  goes, how many commits and which items, and asks; **Cancel** is chosen, and nothing is pushed
-  before you have confirmed it. The push runs in the background and is done to its end even if you
-  close the board. The line above the columns says what has come of it, and after a failure `>` shows
-  the whole reason, with all that Git and your `pre-push` hook have written, however long that is.
-  All of it works with taps alone and in a narrow window: what does not fit has buttons that turn its
-  pages, and a long reason also has a scroll bar. The board of another machine does not show it. The
-  key is `push` under `[keys]`; if you have bound another action to `>`, that one keeps it.
+  `3 items not pushed (>)`, without asking the remote. The number counts against the same address
+  that `herdr-scrum push` asks: the first push address when the remote has a `pushurl` of its own.
+  When pushes go to another address than fetches, what a question or a push learns of that address
+  is kept below `refs/scrum/pushed/`, and a `git fetch` from the fetch address does not change it;
+  until then the number is hidden instead of being counted from the fetch address. `>`, or one
+  click or tap there, shows where it goes, how many commits and which items, and asks; **Cancel** is
+  chosen, and nothing is pushed before you have confirmed it. The push runs in the background and is
+  done to its end even if you close the board. The line above the columns says what has come of it,
+  and after a failure `>` shows the whole reason, with all that Git and your `pre-push` hook have
+  written, however long that is. All of it works with taps alone and in a narrow window: what does
+  not fit has buttons that turn its pages, and a long reason also has a scroll bar. The board of
+  another machine does not show it. The key is `push` under `[keys]`; if you have bound another
+  action to `>`, that one keeps it.
 - Facilitator: `[facilitator] aging_after_hours` (default 48, `0` turns it off, and a board can
   override it) reminds the human once per visit when an item has stayed In Progress or in Review
   for too long, with the same time in status as `report aging`. It stays quiet while a review,
@@ -146,22 +147,6 @@ intends to follow [Semantic Versioning](https://semver.org/).
   as the main machine does. Copies of a board left out which machines were away and which
   had been handed over, so joined machines showed these items as ready to start once another
   machine had room.
-
-- `herdr-scrum push`, and the question before a push on the board, ask a remote's `pushurl` where
-  the branch is instead of the address it fetches from, so the commits listed and pushed are those
-  that the push target lacks. With several push addresses the first is the one compared with, and
-  the output says so; passwords and the user names of addresses such as `https` stay hidden, except
-  the user name an SSH address needs in a merge command.
-- The merge command that `herdr-scrum push` gives when the remote has commits that the Base Branch
-  lacks keeps the user name of an `ssh` push address (`git@host:path`, `ssh://git@host/path`), so it
-  runs as shown; user names and passwords of other addresses, such as `https`, are still never
-  shown. The board's "not pushed" count now counts against the first push address when `pushurl`
-  points elsewhere than the fetch address, and is hidden until a question or a push has learned
-  where the branch is there instead of counting from the fetch address.
-- The advice about a missing password after a push failure appears only when Git could not log in.
-  When a `pre-push` hook or the remote refuses the push, or when that cannot be told, only what Git
-  says is shown. Git is asked again in English (`LC_ALL=C`) with `--dry-run --no-verify` to tell,
-  so no hook runs then and the hook of the push keeps the environment that you gave it.
 - Confirming the return of marked items to the backlog now looks at the items again: items
   that became Done or Cancelled, were archived, or left the sprint while the question was open
   are skipped and named in the message, and the rest return to the backlog; the direction never
