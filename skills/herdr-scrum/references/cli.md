@@ -1810,9 +1810,13 @@ and returns:
   a machine is up to a minute late, and items that are started there begin later. It is not an
   error; tell the user that `herdr-scrum watch install` on that machine helps.
 - `problem`: `null`, or `kind` and `message`. The kinds are `unreachable`, `timed_out`,
-  `unavailable` and `too_many_requests`, which may be over soon; `revoked` and
-  `protocol_unsupported`, after which this computer stops asking by itself; and `certificate`,
-  `not_a_hub` and `refused`. The command succeeds all the same.
+  `unavailable` and `too_many_requests`, which may be over soon; `revoked`, after which this
+  computer stops asking by itself until a new connection code is set with `hub connect`;
+  `protocol_unsupported`, after which it stops asking by itself, and another build of
+  herdr-scrum with another protocol version tries again; and `certificate`, `not_a_hub` and
+  `refused`, after which it stops asking by itself as well, until `hub connect` or `hub status`
+  makes it try again, or an updated herdr-scrum tries once more; if the hub still refuses, it
+  stays stopped until the next update. The command succeeds all the same.
 - `listed_at`: when the list of the machines was received.
 - `live_connection`: `state` (`connected`, `disconnected`, or `off` if the process does not
   run), `since`, and `last_problem` (`null`, or `at` and `message`), which may be over.

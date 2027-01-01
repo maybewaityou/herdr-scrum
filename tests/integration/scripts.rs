@@ -3,7 +3,7 @@
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
-use std::process::{Output, Stdio};
+use std::process::{Command, Output, Stdio};
 
 use crate::common::{start, with_git};
 
@@ -210,4 +210,174 @@ fn the_diff_pane_stays_when_the_tool_ends_at_once() {
 fn the_diff_pane_stays_when_the_tool_fails() {
     let output = show_diff("sleep 2.1; exit 4");
     assert!(output.contains("Exit code 4. Press Enter"), "{output}");
+}
+
+/// `scripts/integration-shard.sh` with a fake `cargo` from `bin` on `PATH`. The fake takes its
+/// `--list` output from `list`.
+fn shard_command(bin: &Path, list: &Path) -> Command {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/integration-shard.sh");
+    let mut command = start(script);
+    let path = std::env::var("PATH").unwrap_or_default();
+    command
+        .env("PATH", format!("{}:{path}", bin.display()))
+        .env("FAKE_CARGO_LIST", list)
+        .env_remove("FAKE_CARGO_FAIL");
+    command
+}
+
+/// A `cargo` in `bin` that answers `--list` with the file named by `FAKE_CARGO_LIST` and
+/// otherwise prints each argument on a line. With `FAKE_CARGO_FAIL=1` it fails as a build does.
+fn fake_cargo(bin: &Path) {
+    fs::create_dir_all(bin).expect("bin dir");
+    let path = bin.join("cargo");
+    fs::write(
+        &path,
+        r#"#!/bin/sh
+if [ "${FAKE_CARGO_FAIL:-}" = 1 ]; then
+  echo "fake cargo: failed" >&2
+  exit 101
+fi
+for arg in "$@"; do
+  if [ "$arg" = "--list" ]; then
+    cat "$FAKE_CARGO_LIST"
+    exit 0
+  fi
+done
+printf '%s\n' "$@"
+"#,
+    )
+    .expect("fake cargo");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("executable");
+}
+
+/// What `cargo test --test integration -- --list` prints for these tests.
+fn write_list(path: &Path, names: &[&str]) {
+    let mut text = String::new();
+    for name in names {
+        text.push_str(name);
+        text.push_str(": test\n");
+    }
+    text.push('\n');
+    text.push_str(&names.len().to_string());
+    text.push_str(" tests, 0 benchmarks\n");
+    fs::write(path, text).expect("write list");
+}
+
+#[test]
+fn the_shards_hold_every_listed_test_once() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let bin = temp.path().join("bin");
+    fake_cargo(&bin);
+    let list = temp.path().join("list");
+    let names = [
+        "agent::a",
+        "agent::a_more",
+        "agent::b",
+        "docs::pages",
+        "items::create",
+        "items::create_long",
+        "start::queue",
+        "start::run",
+    ];
+    write_list(&list, &names);
+
+    let mut dealt = Vec::new();
+    for shard in 1..=3 {
+        let output = shard_command(&bin, &list)
+            .arg(shard.to_string())
+            .args(["3", "--print"])
+            .output()
+            .expect("run the script");
+        assert!(output.status.success(), "{output:?}");
+        assert!(output.stderr.is_empty(), "{output:?}");
+        let text = String::from_utf8(output.stdout).expect("utf-8");
+        let tests: Vec<String> = text.lines().map(str::to_string).collect();
+        assert!(!tests.is_empty(), "shard {shard} is empty");
+        dealt.extend(tests);
+    }
+
+    let mut expected: Vec<String> = names.iter().map(|name| name.to_string()).collect();
+    expected.sort();
+    assert_eq!(
+        dealt.len(),
+        expected.len(),
+        "duplicates or missing: {dealt:?}"
+    );
+    dealt.sort();
+    assert_eq!(dealt, expected);
+}
+
+#[test]
+fn a_shard_fails_without_a_list_or_when_a_shard_is_empty() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let bin = temp.path().join("bin");
+    fake_cargo(&bin);
+    let list = temp.path().join("list");
+
+    let failed = shard_command(&bin, &list)
+        .args(["1", "3", "--print"])
+        .env("FAKE_CARGO_FAIL", "1")
+        .output()
+        .expect("run the script");
+    assert!(!failed.status.success(), "{failed:?}");
+    let stderr = String::from_utf8_lossy(&failed.stderr);
+    assert!(
+        stderr.contains("cannot list the integration tests"),
+        "{stderr}"
+    );
+
+    write_list(&list, &[]);
+    let empty = shard_command(&bin, &list)
+        .args(["1", "3", "--print"])
+        .output()
+        .expect("run the script");
+    assert!(!empty.status.success(), "{empty:?}");
+    let stderr = String::from_utf8_lossy(&empty.stderr);
+    assert!(
+        stderr.contains("the list of integration tests is empty"),
+        "{stderr}"
+    );
+
+    write_list(&list, &["a::one", "a::two"]);
+    let incomplete = shard_command(&bin, &list)
+        .args(["1", "3", "--print"])
+        .output()
+        .expect("run the script");
+    assert!(!incomplete.status.success(), "{incomplete:?}");
+    assert!(incomplete.stdout.is_empty(), "{incomplete:?}");
+    let stderr = String::from_utf8_lossy(&incomplete.stderr);
+    assert!(stderr.contains("shard 3 of 3 is empty"), "{stderr}");
+}
+
+#[test]
+fn a_shard_passes_its_tests_and_arguments_to_cargo() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let bin = temp.path().join("bin");
+    fake_cargo(&bin);
+    let list = temp.path().join("list");
+    write_list(&list, &["a::one", "a::two", "b::one", "b::two", "c::one"]);
+
+    let printed = shard_command(&bin, &list)
+        .args(["2", "3", "--print"])
+        .output()
+        .expect("print shard");
+    assert!(printed.status.success(), "{printed:?}");
+    let chosen = String::from_utf8(printed.stdout).expect("utf-8");
+    let chosen: Vec<String> = chosen.lines().map(str::to_string).collect();
+    assert!(!chosen.is_empty());
+
+    let output = shard_command(&bin, &list)
+        .args(["2", "3", "--test-threads=2"])
+        .output()
+        .expect("run the shard");
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    let text = String::from_utf8(output.stdout).expect("utf-8");
+    let arguments: Vec<String> = text.lines().map(str::to_string).collect();
+
+    let mut expected = vec!["test", "--test", "integration", "--locked", "--", "--exact"];
+    expected.extend(chosen.iter().map(String::as_str));
+    expected.push("--test-threads=2");
+    let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    assert_eq!(arguments, expected);
 }
