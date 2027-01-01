@@ -488,7 +488,9 @@ it](sprints.md#timebox-scope-and-flow), and the Product Goals; `--out` writes a 
 that does not exist yet or is a regular file is there as a whole or not at all: the backup goes
 into a temporary file beside it, which is renamed over it, so a full disk or a killed process
 leaves an earlier file of that name as it was. A symbolic link, pipe or device is written
-through directly.
+through directly. If a process was killed while it wrote to `--out`, the temporary file it left
+is deleted by the next write to the same target once it is ten minutes old; other files and
+newer temporary files stay.
 `restore` inserts a backup into a fresh board named by `--as-slug`; the slug must not
 already exist, and must be one that herdr-scrum makes: lowercase letters, digits and single
 hyphens in between, such as `herdr-scrum`. Every item key in the backup must be `S-` followed by
@@ -515,7 +517,9 @@ A restored board does without the following:
 
 Backups from older versions can still be restored. If one has no burndowns yet, its sprints
 have none afterwards, and when its active sprint closes, what joined or left it before the
-backup does not count as a change of its scope.
+backup does not count as a change of its scope. A Rework keeps the commit that was returned,
+also after a restore, so Automatic Review does not judge the same commit twice; older backups
+without it restore as usual.
 
 Automatic backups are written by `sync` (including `--watch`) and when the TUI
 starts, when `[backup] dir` is set and the interval has elapsed. Files are

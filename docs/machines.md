@@ -887,8 +887,9 @@ name](#items-without-a-machine) with that.
 
 - The agent uses the same commands as always. `item show`, `item check`, `item block`, `item
   unblock`, `item steps` and `item move KEY review` work on the item as that computer has it, as
-  long as they come from the pane of the agent or its worktree. Everybody else there sees the copy,
-  and can only change the item on the main machine.
+  long as they come from the pane of the agent or its worktree. A pane counts only in the Herdr
+  session in which the item's agent was started: every session numbers its panes from `w1:p1`.
+  Everybody else there sees the copy, and can only change the item on the main machine.
 
 ### Earlier work on another machine
 
@@ -931,8 +932,11 @@ once](facilitator-and-notifications.md#notifications) why, if
   starts hours later;
 - `mini` cannot start the agent: the Herdr session is not open, the setup has failed, with the end
   of its output, or the start was interrupted, for example because the computer was switched off.
-  An agent that was only half started is closed there. Nothing starts either while an earlier agent
-  of the item is in another Herdr session there that does not answer: close its pane yourself then;
+  An agent that was only half started is closed there. Nothing starts while an earlier agent of the
+  item is in another Herdr session there that does not answer; if the start was interrupted, the
+  steps keep trying to close it for ten minutes after the first failure, so that a busy computer
+  can answer, and then tell the main machine why the item did not start. An agent that is not
+  certain to have stopped is left as it is: close its pane yourself then;
 - the herdr-scrum at `mini` is too old for what it was sent. Update it there;
 - the hub refuses it, or the commits cannot be sent;
 - the hub has lost the commits before `mini` got them, which it only keeps for a limited time.
@@ -1135,7 +1139,8 @@ Once the item is Done or cancelled on the main machine, the other one cleans up 
 soon as it hears of that: it ends the agent, removes the worktree and deletes the branch.
 
 What the main machine does not have stays there: a worktree with changes that are not committed,
-and a branch with commits that were not reported. The history of the item on that computer says
+and a branch with commits that were not reported. A checkout of the branch that [the board has not
+created](review-and-merge.md#own-worktree) stays as well. The history of the item on that computer says
 what has stayed and why, and you are told there if
 [notifications](facilitator-and-notifications.md#notifications) are on.
 

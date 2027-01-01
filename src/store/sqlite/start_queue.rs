@@ -657,6 +657,28 @@ impl Store {
         Ok(failed)
     }
 
+    /// Take down that stopping the earlier agents of the interrupted start `id` failed just now,
+    /// and return since when it has been failing: the time of the first failure is kept.
+    pub fn stop_failed_since(&mut self, id: i64) -> Result<Option<String>, StoreError> {
+        let tx = self.write_tx()?;
+        let now = now_rfc3339();
+        tx.execute(
+            "UPDATE queued_start SET stop_failed_at = ?2
+             WHERE id = ?1 AND stop_failed_at IS NULL",
+            params![id, now],
+        )?;
+        let since: Option<String> = tx
+            .query_row(
+                "SELECT stop_failed_at FROM queued_start WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten();
+        tx.commit()?;
+        Ok(since)
+    }
+
     /// Take an item out of the Start Queue for a human, also while its agent is being
     /// started: that ends before the agent gets to work. `false` if the item has left the
     /// queue already.

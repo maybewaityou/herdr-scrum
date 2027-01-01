@@ -158,13 +158,14 @@ mod tests {
     use std::path::Path;
 
     use crate::domain::{
-        AgentStatus, Automation, Board, ItemKind, NewItem, Status, replaced_since_start,
+        AgentStatus, Automation, Board, ItemKind, NewItem, ReworkBy, ReworkKind, Status,
+        replaced_since_start,
     };
     use crate::service::flow;
     use crate::service::{build_backup, file_follow_up};
     use crate::store::{
-        AgentStateUpdate, ItemEdit, NewReport, NewReview, StoredColumn, board_with_every_column,
-        columns_of_board,
+        AgentStateUpdate, ItemEdit, NewReport, NewReview, NewRework, StoredColumn,
+        board_with_every_column, columns_of_board,
     };
 
     /// What a restored board does not have, although it belongs to a board: whole tables, and
@@ -178,6 +179,8 @@ mod tests {
         "board.workspace_id",
         "board_workspace",
         "facilitator_mark",
+        // Its branch is another one, so its worktree is as well.
+        "item.worktree_path",
         // Where agents work in Herdr, how they are and how far they have come. None of them
         // works on the restored items.
         "item.workspace_id",
@@ -212,12 +215,10 @@ mod tests {
         "progress_message",
         // Nobody is notified of what is long past: it counts as announced when it happened.
         "item_event.announced_at",
-        // The rest of what `item_event.payload_json` keeps, besides the scope of a sprint, the
-        // kind of a Rework and the text an edit has replaced: the results of checks, the links
+        // The rest of what `item_event.payload_json` keeps, besides the scope of a sprint, what
+        // a Rework keeps and the text an edit has replaced: the results of checks, the links
         // to Herdr and the agent kinds, and what came from or went to other Machines. The
         // history still has the events themselves.
-        "item_event.payload_json.rework_requested.commit",
-        "item_event.payload_json.auto_rework_requested.commit",
         "item_event.payload_json.dod_checked.[].text",
         "item_event.payload_json.dod_checked.[].command",
         "item_event.payload_json.dod_checked.[].passed",
@@ -770,6 +771,64 @@ mod tests {
         }
         let restored = restore(&mut store, &old.to_string(), "old");
         check(&store, &restored);
+    }
+
+    #[test]
+    fn a_rework_keeps_the_commit_it_returned_after_a_restore() {
+        let mut store = Store::open_in_memory().expect("store");
+        let board = store
+            .get_or_create_board("demo", "Demo", None)
+            .expect("board");
+        let key = in_progress(&mut store, &board);
+        store
+            .move_item(board.id, &key, Status::Review)
+            .expect("review");
+        let rework = NewRework {
+            by: ReworkBy::AutomaticReview,
+            kind: Some(ReworkKind::Review),
+            agent_kind: Some("claude"),
+            reason: "no tests",
+            commit: Some("abc123"),
+            unmerged_base: None,
+        };
+        store
+            .rework_item(board.id, &key, rework, None)
+            .expect("rework");
+        let returned = store.get_item(board.id, &key).unwrap().unwrap();
+        let commit_of = |store: &Store, board: &Board| {
+            let item = store.get_item(board.id, &key).unwrap().unwrap();
+            let commit = store.last_rework_commit(item.id).unwrap();
+            (commit, store.events_for_item(item.id).unwrap())
+        };
+        assert_eq!(commit_of(&store, &board).0.as_deref(), Some("abc123"));
+
+        let backup = build_backup(&store, &board).expect("backup");
+        assert!(backup.contains("\"commit\": \"abc123\""), "{backup}");
+        let restored = restore(&mut store, &backup, "restored");
+        let (commit, events) = commit_of(&store, &restored);
+        assert_eq!(commit.as_deref(), Some("abc123"), "{returned:?}");
+        let last = events.last().expect("an event");
+        assert_eq!(
+            last.rework.as_ref().and_then(|it| it.commit.as_deref()),
+            Some("abc123")
+        );
+
+        // A backup from before a Rework kept its commit restores as usual.
+        let mut old: serde_json::Value = serde_json::from_str(&backup).expect("json");
+        for events in old["events"].as_object_mut().expect("events").values_mut() {
+            for event in events.as_array_mut().expect("events of an item") {
+                if let Some(rework) = event.get_mut("rework").and_then(|it| it.as_object_mut()) {
+                    assert!(rework.remove("commit").is_some(), "{event}");
+                }
+            }
+        }
+        let restored = restore(&mut store, &old.to_string(), "old");
+        let (commit, events) = commit_of(&store, &restored);
+        assert_eq!(commit, None);
+        let last = events.last().expect("an event");
+        let detail = last.rework.as_ref().expect("kind and who are kept");
+        assert_eq!(detail.kind, Some(ReworkKind::Review));
+        assert_eq!(detail.agent_kind.as_deref(), Some("claude"));
     }
 
     #[test]

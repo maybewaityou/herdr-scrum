@@ -1607,10 +1607,16 @@ command warns on stderr and records a plain failure for the human.
 
 An item is not Done without its merge: `item move <key> done` and `item finalize start` fail
 with `<key> is not merged: ...`, and a queued merge fails with the same `note`, if the item's
-branch has commits that the Base Branch lacks and is not checked out anywhere. An interrupted
-`finish` can leave it like that. The message has the command that brings the worktree back. Run
-it only when the user agrees, because it may end a merge that was left in there; then the item can
-be accepted again.
+branch has commits that the Base Branch lacks and is not checked out in the worktree that the
+board has created. An interrupted `finish` can leave it like that, and so can a user who has the
+branch in a directory of their own or in the main checkout: nothing is merged or removed there.
+The message has the command that brings the worktree back. Run it only when the user agrees,
+because it may end a merge that was left in there, or take the branch out of the user's checkout;
+then the item can be accepted again.
+
+They fail with `<key> stays in Review: its repository <path> is not there, ...` if the board's
+repository is missing and the item was started on a branch. Accept it again once the directory is
+back.
 
 A failure leaves the item in Review with a `finalize failed` event that says why,
 and its workspace open. `item move <key> done --force` skips the gate and keeps the

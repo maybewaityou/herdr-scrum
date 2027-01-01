@@ -30,9 +30,10 @@ pub struct AcceptedPlan {
 /// and the document are given, then write the sprint, its new items, its reused items,
 /// its Sprint Goal items and the link to the document in one transaction.
 ///
-/// If writing the board fails, no sprint, item, goal mark or document link stays, and
-/// the document that was just written is removed again, together with the directories
-/// that had to be made for it.
+/// If writing the document fails, the directories that had to be made for it are removed
+/// again, as long as they are empty. If writing the board fails, no sprint, item, goal
+/// mark or document link stays, and the document that was just written is removed again,
+/// together with the directories that had to be made for it.
 pub fn accept_plan(
     store: &mut Store,
     board: &Board,
@@ -46,8 +47,13 @@ pub fn accept_plan(
         match (document_root, plan.requirements.as_deref()) {
             (Some(root), Some(document)) => {
                 let created = missing_dirs(&requirements_dir(root));
-                let path = save_requirements_doc(root, name, document)?;
-                Some((root.to_path_buf(), path, created))
+                match save_requirements_doc(root, name, document) {
+                    Ok(path) => Some((root.to_path_buf(), path, created)),
+                    Err(error) => {
+                        remove_created_dirs(created);
+                        return Err(error.into());
+                    }
+                }
             }
             _ => None,
         };
@@ -87,12 +93,18 @@ pub fn accept_plan(
         Err(error) => {
             if let Some((_, path, created)) = written {
                 let _ = std::fs::remove_file(path);
-                for dir in created {
-                    let _ = std::fs::remove_dir(dir);
-                }
+                remove_created_dirs(created);
             }
             Err(error.into())
         }
+    }
+}
+
+/// Remove the directories that had to be made for a requirements document, deepest first.
+/// Ones that are not empty any more stay, and so do those that were there before.
+fn remove_created_dirs(created: Vec<PathBuf>) {
+    for dir in created {
+        let _ = std::fs::remove_dir(dir);
     }
 }
 
@@ -251,5 +263,46 @@ mod tests {
             .expect("items");
         assert!(items.is_empty());
         assert!(!repo.path().join("docs").exists());
+    }
+
+    #[test]
+    fn a_document_that_cannot_be_written_leaves_no_directory_it_made() {
+        let plan = crate::service::parse_plan(
+            r##"{"goal":"ship","days":7,"requirements":"# Spec","items":[{"title":"fresh"}]}"##,
+            14,
+        )
+        .expect("plan");
+        // A name whose file name does not fit in the file system: the directories are made
+        // before the file is written.
+        let name = "s".repeat(300);
+        for preexisting in [&[][..], &["docs"][..], &["docs", "docs/requirements"][..]] {
+            let repo = tempfile::tempdir().expect("repo");
+            let mut store = Store::open_in_memory().expect("store");
+            let board = store
+                .get_or_create_board("demo", "Demo", Some(repo.path()))
+                .expect("board");
+            for dir in preexisting {
+                std::fs::create_dir_all(repo.path().join(dir)).expect("existing directory");
+            }
+
+            let error = accept_plan(
+                &mut store,
+                &board,
+                &plan,
+                PlanTarget::New,
+                &name,
+                Some(repo.path()),
+            )
+            .expect_err("the document cannot be written");
+
+            assert!(error.to_string().contains("requirements"), "{error:#}");
+            for dir in ["docs", "docs/requirements"] {
+                assert_eq!(
+                    repo.path().join(dir).exists(),
+                    preexisting.contains(&dir),
+                    "{dir} with {preexisting:?}"
+                );
+            }
+        }
     }
 }

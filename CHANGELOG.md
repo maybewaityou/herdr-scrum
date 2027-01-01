@@ -6,6 +6,27 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Accepting an item no longer deletes a checkout of your own. If the item's worktree was gone or on a
+  detached HEAD and you had its branch checked out in another directory, that directory was merged
+  from and then removed, with the files in it that Git ignores. Now the item stays in Review, and the
+  refusal has the command that gets the branch back into the item's worktree and leaves your files
+  alone. The same goes for the main checkout, in which the Finalizer used to work if it was on the
+  item's branch, and for the clean-up of an item on another machine. The database records for this
+  which worktree the board has created (schema v77).
+- An item that was started on a branch is no longer Done without a check while the directory of its
+  repository is not there, for example because a disk is not mounted. It stays in Review, and the
+  refusal names the directory. `item move ... done --force` still skips both.
+- A temporary file that a killed `backup --out` left beside its target is deleted by the next
+  write to the same target once it is ten minutes old; other files and newer temporary files
+  stay.
+- Accepting a plan whose requirements document cannot be saved removes the empty
+  `docs/requirements` and `docs` directories that it had just made; directories that were there
+  before stay.
+- A backup keeps the commit that a Rework returned, so a restored board still knows that
+  Automatic Review does not judge that commit a second time. Older backups without it restore as
+  usual.
 ### Added
 
 - A sprint plan can write what its items depend on. An item may have a short `id` that only
@@ -30,6 +51,16 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A pane of another Herdr session with the id of the agent of a dispatched item counted as that
+  agent there: `item check`, `item block`, `item unblock`, `item steps` and `item move KEY review`
+  changed the item, although every session numbers its panes from `w1:p1`. The pane now counts only
+  if the link of the item is in the same Herdr session; the worktree still counts in every session.
+- If an interrupted start could not close an earlier agent because its Herdr session never
+  answered, the steps retried forever and the main machine went on showing the item as starting.
+  They retry for ten minutes, so that a slow computer can answer, and then tell the main machine
+  why the item did not start, with `not_started`. The earlier agent is left as it is if it is not
+  certain to have stopped, and its pane has to be closed there. The database moves to schema v76;
+  an older version cannot open the new copies and says so.
 - After the hub refuses this computer for good, an update of herdr-scrum makes the background
   timer and the live connection try once more. If it works, they go on; if the hub still refuses,
   they stay stopped until the next update. A revoked connection still needs a new connection code.

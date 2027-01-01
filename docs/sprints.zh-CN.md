@@ -29,7 +29,7 @@
 
 规划器在一轮开始时,会检查是否安装了 [`mattpocock/skills`][matt-skills] 或 [`superpowers`][superpowers];若已安装,就把该技能集的需求工作流嵌入系统提示词中(`grilling` 中的访谈者、`to-spec` 中的规格模板,或 `brainstorming` 的设计对话)。两者都安装时,**Matt Pocock 的技能优先**。检测会查看 `~/.claude/skills`、`~/.agents/skills`,以及 `~/.claude/plugins/installed_plugins.json` 中列出的每个插件(遵循 `CLAUDE_CONFIG_DIR`)。
 
-启用工作流后,最终 JSON 还会包含一个 `requirements` 字段:完整的需求文档(Markdown)。接受计划时,它会写入看板仓库中的 `docs/requirements/<sprint-name>.md`(若文件已存在,则追加 `-2`、`-3`、… 后缀)。文档在冲刺事务之前写入;若保存失败,预览会保持打开,以便修复问题后重试;若随后写入看板失败,刚写入的文档会被删除,若 `docs/requirements` 或 `docs` 目录是这次创建的也会一并清理。每个后端都以禁用写入能力的方式运行(`pi`/`omp` 使用 `--no-tools`,Claude Code 使用 `--tools ""`,Codex 使用 `--sandbox read-only`);文档由本应用写入。
+启用工作流后,最终 JSON 还会包含一个 `requirements` 字段:完整的需求文档(Markdown)。接受计划时,它会写入看板仓库中的 `docs/requirements/<sprint-name>.md`(若文件已存在,则追加 `-2`、`-3`、… 后缀)。文档在冲刺事务之前写入;若保存失败,为它新建且仍为空的目录会被删除,原来就有的目录不动,预览会保持打开,以便修复问题后重试;若随后写入看板失败,刚写入的文档会被删除,若 `docs/requirements` 或 `docs` 目录是这次创建的也会一并清理。每个后端都以禁用写入能力的方式运行(`pi`/`omp` 使用 `--no-tools`,Claude Code 使用 `--tools ""`,Codex 使用 `--sandbox read-only`);文档由本应用写入。
 
 将 `skills` 设为 `"auto"`(默认)、`"mattpocock"`、`"superpowers"` 或 `"off"` 可覆盖检测:
 
@@ -95,7 +95,7 @@ Claude Code 和 Codex 需要在插件状态目录下保存少量状态,以记住
 - `"difficulty"` 是 `easy`、`medium` 或 `hard`,见[难度](commands.zh-CN.md#难度)。复用的工作项不写时保持原来的难度,写 `"none"` 则清除。如果计划改动了复用工作项的难度,使它超过了它那台机器的[上限](machines.zh-CN.md#哪些机器接新的工作项),修改照样保存;预览、实际执行和 `--json` 的 `warnings` 都会提醒。
 - `--dry-run` 只校验并打印预览,包括哪些项会被复用以及每项等待什么。
 - 试运行的文字和 `--json`、看板上的计划预览都会显示每项的 `"id"` 和依赖。应用后的 `--json` 会在等待其他工作项的工作项上加上解析为编号的 `depends_on`。
-- 不带 `--dry-run` 时,先写需求文档,再在同一个 SQLite 事务中写入冲刺、其全部工作项、这些工作项的依赖、冲刺目标项和文档关联;其中任何一项失败时什么都不留下,刚写入的文档也会被删除,若是这次创建的 `docs/requirements` 和 `docs` 目录也一并清理。new 模式会拒绝已有活跃冲刺;append 模式要求存在活跃冲刺。
+- 不带 `--dry-run` 时,先写需求文档,再在同一个 SQLite 事务中写入冲刺、其全部工作项、这些工作项的依赖、冲刺目标项和文档关联。若需求文档保存失败,不会向看板写入任何内容,为它新建且仍为空的目录会被删除,原来就有的目录不动;若写入看板失败,什么都不留下,刚写入的文档也会被删除,若是这次创建的 `docs/requirements` 和 `docs` 目录也一并清理。new 模式会拒绝已有活跃冲刺;append 模式要求存在活跃冲刺。
 - `--name` 默认 `sprint-YYYY-MM-DD`;`--days` 覆盖计划中的 `days`(append 模式不接受 `--name`/`--days`)。
 
 ## 产品目标(Product Goal)
