@@ -1067,6 +1067,35 @@ intends to follow [Semantic Versioning](https://semver.org/).
   branch of the item by then, with the files in it that Git ignores and without a warning. It also
   removed one of another branch in the directory where the worktree of the item had been. Both stay
   now, and a warning names them.
+- Backups have the burndowns of all sprints and remember which sprint an item has joined or left.
+  Until now, `report burndown`, the burndown on the board and the data for a Retrospective were
+  empty for every sprint of a restored board, also if it came from the last backup that
+  `boards delete` writes, and closing a sprint that was active in the backup recorded no change of
+  its scope. Older backups can still be restored, without what they lack. [Backup and
+  restore](docs/commands.md#backup-and-restore) lists what a restored board does without.
+- A backup shows the board at one moment. If another process added an item and a dependency while
+  it was being written, it could have the dependency without the item, and `restore` refused the
+  whole file.
+- An automatic backup only gets its name once it is complete and on the disk. Until now, a full
+  disk or a killed process could leave half a file, which counted as the newest backup: the next
+  one was only written after `interval_hours`, and it took the place of a good one among the
+  `keep` newest.
+- The sprints of a restored board are in their old order again. They were the other way round, so
+  that lists began with the oldest sprint, and the forecast went by the oldest ones instead of the
+  latest.
+- Archiving several marked items on the board no longer stops at the first item that is refused,
+  for example because it has been dispatched to another machine. The other items are archived,
+  the board refreshes, the marks of the archived items are cleared, and the status line names
+  each item that stayed and why, such as `S-2 dispatched to mini`, before the count and any hint
+  that a tab stays open in another Herdr session, so both fit an 80-column window. Pressing `A`
+  again does not restore the items that were just archived. The board and `item archive` /
+  `item unarchive` now share one path for releasing tabs, clearing links and refreshing badges.
+- Accepting a sprint plan, in the board's planner and in `plan`, writes the sprint and its items,
+  its Sprint Goal items and the link to the requirements document in one transaction. If a
+  Sprint Goal item or the document cannot be recorded, nothing stays behind: no sprint, no new
+  item, no goal mark, and a requirements document just written is removed again. The board and
+  `plan` share this path, and the JSON output of `plan` is unchanged. An error that the board
+  used to overwrite with `started ...` is now shown in the planner.
 - Saving an item in your editor no longer undoes what others have changed in the meantime. Only
   the fields that you have changed are saved, so the points that an agent sets while you write a
   title stay. Until now all fields went back to what they were when the editor opened, and the

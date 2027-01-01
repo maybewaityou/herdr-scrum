@@ -5,7 +5,7 @@ use std::str::FromStr;
 
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ZonedDateTime, civil::Date};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::Serialize;
 
 use super::error::StoreError;
@@ -171,7 +171,7 @@ impl Store {
                 done = last.done_points;
                 total = last.done_points + last.remaining_points;
             } else {
-                // Backups do not carry the snapshots.
+                // It was restored from a backup that is too old to have snapshots.
                 done = sprint.velocity_points.unwrap_or(done);
                 total = sprint.committed_points.unwrap_or(total).max(done);
             }
@@ -398,16 +398,31 @@ impl Store {
             "SELECT sprint_id, day, remaining_points, done_points
              FROM sprint_snapshot WHERE sprint_id = ?1 ORDER BY day ASC",
         )?;
-        let rows = stmt.query_map([sprint_id], |row| {
-            Ok(SprintSnapshot {
-                sprint_id: row.get(0)?,
-                day: row.get(1)?,
-                remaining_points: row.get::<_, i64>(2)?.max(0) as u32,
-                done_points: row.get::<_, i64>(3)?.max(0) as u32,
-            })
-        })?;
+        let rows = stmt.query_map([sprint_id], map_snapshot)?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
+
+    /// Those of every sprint of a board, for a backup.
+    pub fn snapshots_of_board(&self, board_id: i64) -> Result<Vec<SprintSnapshot>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT p.sprint_id, p.day, p.remaining_points, p.done_points
+             FROM sprint_snapshot p JOIN sprint s ON s.id = p.sprint_id
+             WHERE s.board_id = ?1
+             ORDER BY p.sprint_id, p.day",
+        )?;
+        let rows = stmt.query_map([board_id], map_snapshot)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+}
+
+/// From a row of `sprint_id`, `day`, `remaining_points` and `done_points`.
+fn map_snapshot(row: &Row<'_>) -> rusqlite::Result<SprintSnapshot> {
+    Ok(SprintSnapshot {
+        sprint_id: row.get(0)?,
+        day: row.get(1)?,
+        remaining_points: row.get::<_, i64>(2)?.max(0) as u32,
+        done_points: row.get::<_, i64>(3)?.max(0) as u32,
+    })
 }
 
 #[cfg(test)]
@@ -626,7 +641,7 @@ mod tests {
     }
 
     #[test]
-    fn the_progress_of_a_restored_sprint_needs_no_snapshots() {
+    fn the_progress_of_a_sprint_from_an_old_backup_needs_no_snapshots() {
         for cancel in [false, true] {
             let mut store = store();
             let (board, _) = mixed_sprint(&mut store, [3, 5, 8, 1, 0, 21].map(Some));

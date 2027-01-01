@@ -47,12 +47,12 @@ use crate::service::refine;
 use crate::service::saved_progress;
 use crate::service::take_back::{self, TakeBack};
 use crate::service::{
-    CopyHere, EditedItem, LeftOpen, MoveOptions, PassedOn, Prompted, StartOptions, StartOutcome,
-    TakenIn, Undelivered, announce, arrived_reports, block_item, chosen_queue, copy_item,
-    edit_item_interactive, focus_item, guard_new_item, move_many, move_one, planner_cwd,
-    refresh_item_badges, refresh_workspace_summary, release_items, report_completion, report_steps,
-    review_progress, rework_item, send_prompt, take_in_arrived, take_in_by_hand, too_hard_by_now,
-    unblock_item, update_item,
+    ArchiveAction, ArchiveResult, CopyHere, EditedItem, LeftOpen, MoveOptions, PassedOn, Prompted,
+    StartOptions, StartOutcome, TakenIn, Undelivered, announce, archive_items, arrived_reports,
+    block_item, chosen_queue, copy_item, edit_item_interactive, focus_item, guard_new_item,
+    move_many, move_one, planner_cwd, refresh_item_badges, refresh_workspace_summary,
+    release_items, report_completion, report_steps, review_progress, rework_item, send_prompt,
+    take_in_arrived, take_in_by_hand, too_hard_by_now, unblock_item, update_item,
 };
 use crate::store::{ItemEdit, ItemFilter, NewReport, NewRework, ReorderTarget, Store};
 
@@ -1828,38 +1828,51 @@ fn rank(args: ItemRankArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 fn archive(args: ItemArchiveArgs, ctx: Ctx<'_>, archive: bool) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
     let board = resolve_board(&mut store, ctx)?.board;
-    let mut item = if archive {
-        let before = store.get_item(board.id, &args.key)?;
-        let item = store.archive_item(board.id, &args.key)?;
-        if let Some(before) = before.filter(|item| item.archived_at.is_none())
-            && before.status.is_in_flight()
-        {
-            eprintln!(
-                "warning: {} was {}; archiving removes it from sprint stats",
-                before.key,
-                before.column().as_str()
-            );
-        }
-        item
+    let before = archive
+        .then(|| store.get_item(board.id, &args.key))
+        .transpose()?
+        .flatten();
+    let herdr = Herdr::new();
+    let mode = ctx.config.workspace_mode_for(&board.slug);
+    let action = if archive {
+        ArchiveAction::Archive
     } else {
-        store.unarchive_item(board.id, &args.key)?
+        ArchiveAction::Restore
+    };
+    let outcome = archive_items(
+        &herdr,
+        &mut store,
+        &board,
+        slice::from_ref(&args.key),
+        action,
+        mode,
+    );
+    let result = outcome
+        .results
+        .into_iter()
+        .next()
+        .expect("one result for one key");
+    let item = match result {
+        ArchiveResult::Archived { item } => {
+            if let Some(before) = before.filter(|item| item.archived_at.is_none())
+                && before.status.is_in_flight()
+            {
+                eprintln!(
+                    "warning: {} was {}; archiving removes it from sprint stats",
+                    before.key,
+                    before.column().as_str()
+                );
+            }
+            item
+        }
+        ArchiveResult::Restored { item, .. } => item,
+        ArchiveResult::Failed { error, .. } => return Err(error.into()),
     };
 
     if archive {
         // Archive behaves like returning work to the backlog: release the
         // managed tab/badges so an agent does not keep running unnoticed.
-        let herdr = Herdr::new();
-        let mode = ctx.config.workspace_mode_for(&board.slug);
-        let left_open = release_items(&herdr, &store, slice::from_ref(&item), mode);
-        warn_left_open(&left_open);
-        if item.workspace_id.is_some()
-            || item.tab_id.is_some()
-            || item.pane_id.is_some()
-            || item.agent_name.is_some()
-        {
-            item = store.unlink_item(board.id, &item.key)?;
-        }
-        refresh_workspace_summary(&herdr, &store, &board, mode);
+        warn_left_open(&outcome.left_open);
         start_queue::go_on(&mut store, &board, ctx.config, args.json);
     }
 

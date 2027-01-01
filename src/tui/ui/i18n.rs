@@ -1732,6 +1732,7 @@ translations! {
         "archived {} item(s)" => "已归档 {} 个工作项",
         "restored {} item(s)" => "已恢复 {} 个工作项",
         "{} from closed sprint(s) returned to the backlog" => "其中 {} 个来自已关闭的冲刺，已返回 Backlog",
+        "{} dispatched to {}" => "{} 已派发给机器 {}",
         "archive {}: {}" => "归档 {}：{}",
         "restore {}: {}" => "恢复 {}：{}",
         "undid {} -> {}" => "已撤销移动：{} 回到“{}”",
@@ -1847,8 +1848,6 @@ translations! {
         "started {} with {} new item(s)" => "已开始 {}，新建了 {} 个工作项",
         "started {} with {} new item(s) and {} reused" => "已开始 {}，新建了 {} 个工作项，并移入 {} 个 Backlog 项",
         "requirements: {}" => "需求文档：{}",
-        "mark {} as a goal item: {}" => "把 {} 标记为目标项：{}",
-        "{} created, but linking the requirements document failed: {}" => "已创建 {}，但无法关联需求文档：{}",
         // What a reload has to say
         "{} items" => "{} 项",
         "{} items · {} archived" => "{} 项 · {} 项已归档",

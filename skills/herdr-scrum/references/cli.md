@@ -1094,8 +1094,8 @@ in one SQLite transaction.
 | `export --format md\|json\|csv\|html [--out FILE] [--include-events]` | Whole-board snapshot (read-only; events are JSON-only) |
 | `import markdown --from FILE\|- [--sprint S] [--dry-run] [--json]` | Import unchecked checklist bullets |
 | `import github --repo OWNER/REPO [--label L] [--state open\|all] [--limit N] [--sprint S] [--dry-run] [--json]` | Import issues via `gh` |
-| `backup [--out FILE] [--json]` | Versioned full-board backup, including sprint/event history and follow-ups (read-only) |
-| `restore --from FILE\|- --as-slug SLUG [--repo-root PATH] [--dry-run] [--json]` | Restore a backup into a new board; the slug and item keys must be in the usual shape; Herdr links are not restored |
+| `backup [--out FILE] [--json]` | Versioned full-board backup, including sprint/event history, burndowns and follow-ups (read-only) |
+| `restore --from FILE\|- --as-slug SLUG [--repo-root PATH] [--dry-run] [--json]` | Restore a backup into a new board; the slug and item keys must be in the usual shape; Herdr links, queues, results of checks and reviews, and what other machines have are not restored |
 | `sync [--watch] [--interval D] [--notify] [--capture] [--json]` | Map Herdr agent states onto linked items |
 | `watch install\|uninstall` | Set up or remove the background timer, with the live connection if there is a hub; a human decides that |
 | `watch status [--json]` | Whether the background timer and the live connection work, and when the timer last ran (read-only) |
@@ -1684,7 +1684,7 @@ was said last. A change that `sync --watch` reports of it has the name of the ma
 
 When `[backup] dir` is configured, `sync` (and the TUI on startup) writes a
 timestamped full-board backup once the interval elapses, keeping the newest
-`keep` files.
+`keep` files. A file that ends in `.tmp` there is not finished: do not restore from it.
 
 The last step of every `sync` is the Facilitator, on boards that have it on: it may
 notify the human and record `escalated` events, also about a Reviewer or Finalizer that

@@ -104,13 +104,14 @@ pub use self::said_away::{ItemHere, Told};
 pub use self::saved_progress::{ArrivedProgress, ProgressElsewhere};
 pub use self::sent_progress::{DueProgress, KnownProgress};
 pub use self::sprint_close::SprintCloseSummary;
-pub use self::sprint_plan::ReusedItem;
+pub use self::sprint_plan::{ReusedItem, SprintPlanWrite};
 pub use self::sprints::{SprintEdit, SprintFilter};
 pub use self::start_queue::{NewQueuedStart, NewStarts, StartAt};
 pub use self::take_back::ItemElsewhere;
 #[cfg(test)]
 pub use self::test_support::{
-    connect_to_sample_hub, dispatched_to_mini, link_in_session, rate_hard, received_from_mac,
+    StoredColumn, board_with_every_column, columns_of_board, connect_to_sample_hub,
+    dispatched_to_mini, link_in_session, rate_hard, received_from_mac,
 };
 
 /// How long to wait for another process that holds the database.
@@ -282,6 +283,17 @@ impl Store {
             .transaction_with_behavior(TransactionBehavior::Immediate)
     }
 
+    /// Have all that `read` reads from this store be from one moment, whatever other processes
+    /// write in the meantime. They do not have to wait for it. It must not write anything.
+    pub fn at_one_moment<T>(
+        &self,
+        read: impl FnOnce(&Self) -> Result<T, StoreError>,
+    ) -> Result<T, StoreError> {
+        // Its first query takes the snapshot, and dropping it ends that.
+        let _snapshot = self.conn.unchecked_transaction()?;
+        read(self)
+    }
+
     /// A number that changes once another connection has committed a write. The
     /// writes of this store leave it as it is. Only values from the same store can
     /// be compared.
@@ -307,6 +319,34 @@ mod tests {
     use crate::store::migrations;
     use crate::store::sqlite::delete_board::tests::{board_with_everything, contents};
     use crate::store::sqlite::test_support::*;
+
+    #[test]
+    fn what_others_write_meanwhile_is_not_read_at_one_moment() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let path = temp.path().join("scrum.db");
+        let mut store = Store::open(&path).expect("open");
+        let board = board(&mut store);
+        let mut other = Store::open(&path).expect("open again");
+        let mut add = |title: &str| {
+            let item = other.create_item(board.id, &new_item(title, None), None);
+            item.expect("they do not have to wait").id
+        };
+        let first = add("first");
+
+        let (items, later) = store
+            .at_one_moment(|store| {
+                let items = store.events_for_board(board.id)?;
+                add("second");
+                Ok((items, store.events_for_board(board.id)?))
+            })
+            .expect("read");
+
+        for read in [items, later] {
+            assert_eq!(read.into_keys().collect::<Vec<_>>(), [first]);
+        }
+        let now = store.events_for_board(board.id).expect("read again");
+        assert_eq!(now.len(), 2);
+    }
 
     #[test]
     fn every_event_kind_literal_in_store_sql_is_known() {
