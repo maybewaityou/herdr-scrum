@@ -43,9 +43,14 @@ fn shown(app: &App, width: u16, height: u16) -> String {
 
 /// What is inside the rounded popup of the form on top, without the board behind it.
 fn shown_popup(app: &App, width: u16, height: u16) -> String {
+    popup_rows(app, width, height).join("\n")
+}
+
+/// The same, row by row.
+pub(super) fn popup_rows(app: &App, width: u16, height: u16) -> Vec<String> {
     let cells = screen_cells(width, height, |frame| draw(frame, &app.view));
     let Some(top) = cells.iter().position(|row| row.contains(&"╭".to_string())) else {
-        return String::new();
+        return Vec::new();
     };
     let left = cells[top]
         .iter()
@@ -58,7 +63,7 @@ fn shown_popup(app: &App, width: u16, height: u16) -> String {
     let bottom = (top + 1..cells.len())
         .find(|&row| cells[row].get(left).is_some_and(|cell| cell == "╰"))
         .unwrap_or(cells.len().saturating_sub(1));
-    let rows: Vec<String> = cells[top + 1..bottom]
+    cells[top + 1..bottom]
         .iter()
         .map(|row| {
             row.iter()
@@ -67,13 +72,12 @@ fn shown_popup(app: &App, width: u16, height: u16) -> String {
                 .cloned()
                 .collect::<String>()
         })
-        .collect();
-    rows.join("\n")
+        .collect()
 }
 
 /// `text` without blanks and frames, so that a reason wrapped over several rows is
 /// still found as one piece.
-fn packed(text: &str) -> String {
+pub(super) fn packed(text: &str) -> String {
     text.chars()
         .filter(|character| !character.is_whitespace() && !"│─╭╮╰╯┌┐└┘".contains(*character))
         .collect()

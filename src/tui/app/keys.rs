@@ -622,6 +622,9 @@ impl App {
                         input.push(character);
                     }
                 }
+                // Why the feedback was not saved may be longer than the window.
+                KeyCode::PageUp => scroll_by(&view.scroll, -3),
+                KeyCode::PageDown => scroll_by(&view.scroll, 3),
                 _ => {}
             }
             return;

@@ -103,6 +103,23 @@ pub(super) struct RunningAgent {
     pub same: Option<Agent>,
     /// Another agent that has its name or pane, when it is not the same one.
     pub other: Option<Agent>,
+    /// The session on record for the agent of the item, if there is one.
+    pub session: Option<String>,
+}
+
+/// The session on record for the agent of `item`: from its link, or from what was seen of its
+/// pane in the run of Herdr before it was recognized again.
+pub(super) fn session_on_record(
+    store: &Store,
+    herdr: &Herdr,
+    item: &Item,
+) -> Result<Option<String>, StoreError> {
+    let socket = herdr.socket().to_string_lossy().into_owned();
+    let before = store.herdr_run(&socket)?;
+    Ok(match store.linked_agent_session(item.id)? {
+        Some(session) => Some(session),
+        None => seen_session(before.as_ref(), item),
+    })
 }
 
 /// Find the agent linked to `item` among those that Herdr lists now.
@@ -116,12 +133,7 @@ pub(super) fn running_agent(
     herdr: &Herdr,
     item: &Item,
 ) -> anyhow::Result<RunningAgent> {
-    let socket = herdr.socket().to_string_lossy().into_owned();
-    let before = store.herdr_run(&socket)?;
-    let session = match store.linked_agent_session(item.id)? {
-        Some(session) => Some(session),
-        None => seen_session(before.as_ref(), item),
-    };
+    let session = session_on_record(store, herdr, item)?;
     let item = recognize_link(store, herdr, item)?;
     let agents = herdr.agents()?.agents;
     let pane = item
@@ -154,7 +166,11 @@ pub(super) fn running_agent(
                 .cloned()
         }
     };
-    Ok(RunningAgent { same, other })
+    Ok(RunningAgent {
+        same,
+        other,
+        session,
+    })
 }
 
 /// The session on record for the pane of `item`, before Herdr was recognized again.
