@@ -5,8 +5,8 @@
 //! else's tab. The human is told which session it is in, unless that has ended: then
 //! nothing of the item is open any more.
 
-use crate::config::{WorkspaceMode, session_name};
-use crate::domain::{Item, Message, event_note};
+use crate::config::{Config, WorkspaceMode, session_name};
+use crate::domain::{Board, Item, Message, event_note};
 use crate::herdr::Herdr;
 use crate::store::{Store, StoreError};
 
@@ -14,6 +14,7 @@ use super::badges::{clear_item_badges, item_workspace_mode};
 use super::board_pane::close_tab;
 use super::leftovers::Leftovers;
 use super::sessions::has_ended;
+use super::worktree::mode_of_the_work_in;
 
 /// The items whose tabs stay open because they are in another Herdr session.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -87,34 +88,36 @@ impl LeftOpen {
 }
 
 /// Remove the badges of `items` that are no longer worked on, and close the tabs
-/// that they have in the board's shared workspace. `configured` is the mode of the board.
+/// that they have in the board's shared workspace. `config` is that of this computer;
+/// each item is released in the mode of its work, as its checks see it.
 ///
 /// Best effort: what caused it must succeed even when Herdr is down.
 pub fn release_items(
     herdr: &Herdr,
     store: &Store,
+    board: &Board,
     items: &[Item],
-    configured: WorkspaceMode,
+    config: &Config,
 ) -> LeftOpen {
     let mut left_open = LeftOpen::default();
     for item in items {
-        let configured = configured.for_item(item);
-        release_item(herdr, store, item, configured, &mut left_open);
+        let mode = mode_of_the_work_in(store, board, config, item);
+        release_item(herdr, store, item, mode, &mut left_open);
     }
     left_open
 }
 
-/// [`release_items`] for one of several items that come one after the other. `configured`
-/// is the mode of this item, and `left_open` has what those before it left open.
+/// [`release_items`] for one of several items that come one after the other. `mode` is the
+/// mode of this item's work, and `left_open` has what those before it left open.
 pub fn release_item(
     herdr: &Herdr,
     store: &Store,
     item: &Item,
-    configured: WorkspaceMode,
+    mode: WorkspaceMode,
     left_open: &mut LeftOpen,
 ) {
-    clear_item_badges(herdr, store, item, configured);
-    release_managed_tab(herdr, store, item, configured, left_open);
+    clear_item_badges(herdr, store, item, mode);
+    release_managed_tab(herdr, store, item, mode, left_open);
 }
 
 /// Close the tab scrum created for an item when the shared workspace owns it, and have the programs

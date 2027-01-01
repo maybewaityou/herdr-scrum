@@ -111,8 +111,8 @@ impl App {
                 match self.store.unlink_item(self.board.id, &item_key) {
                     Ok(item) => {
                         let released = existing.as_slice();
-                        let mode = self.workspace_mode();
-                        let left_open = release_items(&herdr, &self.store, released, mode);
+                        let left_open =
+                            release_items(&herdr, &self.store, &self.board, released, &self.config);
                         refresh_workspace_summary(
                             &herdr,
                             &self.store,

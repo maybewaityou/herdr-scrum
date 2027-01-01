@@ -234,7 +234,11 @@ stay with the item's work as long as its branch has commits that the Base Branch
 worktree has been removed, they create it again first, at the place that the board recorded for the
 item, also if Herdr has been told since to create worktrees in another directory. The board's
 changes, progress and badges use that same branch as well, so they agree with the checks. Once
-the branch has no commits or its commits are merged, they follow the new mode.
+the branch has no commits or its commits are merged, they follow the new mode. Releasing an
+item — on unlink, on archive, and for the items that a closing sprint or a timebox returns to
+the backlog — uses the same mode: while the branch has unmerged commits, its managed tab stays
+open, its workspace badges are cleared as in worktree mode, and its worktree, commit and
+checkout stay where they are.
 
 <a id="checkout-of-your-own"></a>No agent works in a checkout of your own. If you have the item's
 branch checked out in another directory than [the worktree that the board has
@@ -312,6 +316,10 @@ own branch is never its Base Branch: if none is recorded or configured and the
 main checkout is on the item's branch, starting and accepting the item are
 refused until you switch the main checkout or set `base_branch`. In
 `shared` and `per-item` mode there is no Base Branch, because nothing is merged.
+
+When Git checks whether an item's branch is merged, it resolves the Base Branch by whatever
+name it has: a local branch, a remote-tracking branch such as `origin/main`, or a tag. If Git
+cannot resolve it, the branch counts as not merged, and nothing is deleted.
 
 Other computers that show the board of this one [get the new commits of this
 branch](machines.md#the-base-branch-on-every-machine) by themselves.

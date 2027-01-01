@@ -272,8 +272,13 @@ impl App {
         match close_sprint(&mut self.store, &self.board, goal_met, None) {
             Ok(EndedSprint { summary, saved }) => {
                 let herdr = Herdr::new();
-                let mode = self.workspace_mode();
-                let left_open = release_items(&herdr, &self.store, &summary.carryover, mode);
+                let left_open = release_items(
+                    &herdr,
+                    &self.store,
+                    &self.board,
+                    &summary.carryover,
+                    &self.config,
+                );
                 refresh_workspace_summary(&herdr, &self.store, &self.board, self.workspace_mode());
 
                 self.view.pending_close_sprint = None;

@@ -252,6 +252,16 @@ intends to follow [Semantic Versioning](https://semver.org/).
   progress and badges that the board showed for an item followed the new mode while its branch
   still had commits that the Base Branch lacks, unlike its checks. They now use the same branch
   as the checks, and a refresh asks Git for no more processes per item than before.
+- When the Base Branch was a remote-tracking branch or a tag such as `origin/main`, the check
+  whether an item's branch had unmerged commits looked for `refs/heads/<base>` and took the
+  failure for not merged. The branch stayed treated as worktree even after it was merged. Git
+  now resolves the Base Branch by whatever name it has; if Git cannot resolve it, the branch
+  counts as not merged and nothing is deleted.
+- After `workspace_mode` was changed from `worktree` to `shared` or `per-item` while the item's
+  branch still had commits that the Base Branch lacks, unlinking the item, archiving it and
+  carrying it over when a sprint closes or a timebox ends released it by the new mode: the
+  managed tab was closed and the workspace badges were not cleared. They now release the item
+  in the mode of its work, as the checks do, and leave its commit and worktree where they are.
 - When Herdr had been told to create worktrees in another directory, a Reviewer or the new agent
   of a Rework that reopened a removed worktree created it where Herdr creates worktrees now
   instead of where the board recorded it. They now create it again at the recorded path, as the
