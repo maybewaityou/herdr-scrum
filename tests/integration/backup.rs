@@ -1,12 +1,15 @@
 //! Backups and restore.
 
 use std::fs;
+use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use serde_json::Value;
 
 use crate::common::{
-    fake_herdr, git_init, item_in_review_with_fake, scrum, scrum_json, write_config,
+    command_with_fake, fake_herdr, git_init, item_in_review_with_fake, scrum, scrum_json,
+    write_config,
 };
 
 #[test]
@@ -618,6 +621,126 @@ fn backup_round_trips_every_kind() {
     for item in restored {
         assert_eq!(item["kind"], item["title"]);
     }
+}
+
+#[test]
+fn a_restored_board_has_every_burndown_and_closes_its_sprint_as_before() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let [state, elsewhere, config] =
+        ["state", "elsewhere", "config"].map(|it| temp.path().join(it));
+    let project = temp.path().join("demo");
+    fs::create_dir(&project).expect("project");
+    let run = |args: &[&str]| scrum_json(&state, &config, &project, &[args, &["--json"]].concat());
+    let change = |sql: &str| {
+        let database = rusqlite::Connection::open(state.join("scrum.db")).expect("database");
+        database.execute_batch(sql).expect("change");
+    };
+    run(&["sprint", "start", "--name", "s1", "--days", "7"]);
+    run(&["item", "new", "first", "--points", "3"]);
+    for status in ["ready", "in-progress", "review", "done"] {
+        run(&["item", "move", "S-1", status]);
+    }
+    run(&["item", "new", "second", "--points", "5"]);
+    run(&["report", "snapshot"]);
+    run(&["sprint", "close"]);
+    run(&["sprint", "start", "--name", "s2", "--days", "7"]);
+    // What joins it now joins it after its first day.
+    change(
+        "UPDATE sprint SET starts_on = '2026-12-01', ends_on = '2026-12-14';
+         INSERT INTO sprint_snapshot
+           SELECT id, '2026-12-02', 8 + id, 0 FROM sprint UNION ALL
+           SELECT id, '2026-12-03', 6, 2 + id FROM sprint;",
+    );
+    run(&["item", "new", "urgent", "--points", "2"]);
+    run(&["report", "snapshot"]);
+
+    let file = temp.path().join("backup.json");
+    let file = file.to_str().expect("path");
+    run(&["backup", "--out", file]);
+    let restore = ["restore", "--from", file, "--as-slug", "demo", "--json"];
+    scrum_json(&elsewhere, &config, &project, &restore);
+
+    for sprint in [&["--sprint", "s1"][..], &["--sprint", "s2"], &[]] {
+        let [before, after] = [&state, &elsewhere].map(|state| {
+            let report = [&["report", "burndown"], sprint].concat();
+            let output = scrum(state, &config, &project, &report);
+            assert!(output.status.success(), "{output:?}");
+            String::from_utf8(output.stdout).expect("UTF-8")
+        });
+        assert!(before.contains("| 2026-12-03 | 6 |"), "{before}");
+        assert_eq!(after, before);
+    }
+    let scope = [&state, &elsewhere].map(|state| {
+        let closed = scrum_json(state, &config, &project, &["sprint", "close", "--json"]);
+        closed["scope_added_points"].clone()
+    });
+    assert_eq!(scope, [2, 2]);
+}
+
+/// The system stops the process at the first write beyond a size: with an error, as on a full
+/// disk, or by killing it.
+#[test]
+fn a_backup_that_is_only_written_in_part_does_not_count_as_one() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let (state, config) = (temp.path().join("state"), temp.path().join("config"));
+    let project = temp.path().join("demo");
+    fs::create_dir(&project).expect("project");
+    write_config(&config, "[backup]\ndir = \"backups\"\n");
+    let (herdr, log) = fake_herdr(temp.path());
+    let new = ["item", "new", "long", "--json"];
+    scrum_json(&state, &config, &project, &new);
+    // Each of these characters takes six in JSON: the backup does not fit, but the database does.
+    rusqlite::Connection::open(state.join("scrum.db"))
+        .and_then(|database| {
+            let text = "\u{1}".repeat(1_000_000);
+            database.execute("UPDATE item SET description = ?1", [text])
+        })
+        .expect("a long description");
+    let sync = || command_with_fake(&state, &config, &project, &herdr, &log, None, &["sync"]);
+    let backups = project.join("backups");
+    let names = || -> Vec<String> {
+        let entries = fs::read_dir(&backups).expect("directory for backups");
+        let name = |entry: std::io::Result<fs::DirEntry>| entry.expect("entry").file_name();
+        let names = entries.map(|entry| name(entry).into_string().expect("UTF-8"));
+        names.collect()
+    };
+    // Blocks of 512 or of 1024 bytes, depending on the shell.
+    let limited = |signal: &str| {
+        let sync = sync();
+        let mut command = Command::new("sh");
+        let limit = format!("ulimit -c 0; ulimit -f 5000; {signal} exec \"$@\"");
+        command.args(["-c", &limit, "sh"]).arg(sync.get_program());
+        command.args(sync.get_args()).current_dir(&project);
+        for (name, value) in sync.get_envs() {
+            match value {
+                Some(value) => command.env(name, value),
+                None => command.env_remove(name),
+            };
+        }
+        command.output().expect("run sync")
+    };
+
+    let output = limited("trap '' XFSZ;");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("backup"), "{output:?}");
+    assert_eq!(names(), [""; 0]);
+
+    let output = limited("");
+    assert!(output.status.signal().is_some(), "{output:?}");
+    let left = names();
+    assert!(left.iter().all(|name| !name.ends_with(".json")), "{left:?}");
+    assert_eq!(left.len(), 1, "what nobody could delete any more: {left:?}");
+
+    let output = sync().output().expect("run sync");
+    assert!(output.status.success(), "{output:?}");
+    let written: Vec<_> = names()
+        .into_iter()
+        .filter(|it| !left.contains(it))
+        .collect();
+    assert_eq!(written.len(), 1, "{written:?}");
+    let backup = fs::read(backups.join(&written[0])).expect("read");
+    let backup: Value = serde_json::from_slice(&backup).expect("a whole backup");
+    assert_eq!(backup["items"][0]["key"], "S-1");
 }
 
 /// Put a database of the first version into the state directory.

@@ -177,6 +177,8 @@ fn refused_by_store(error: &StoreError, keymap: &Keymap) -> Option<StatusText> {
         StoreError::UnsupportedBackupVersion(_)
         | StoreError::DuplicateItemKey(_)
         | StoreError::UnknownSprintReference { .. }
+        | StoreError::UnknownSnapshotSprint(_)
+        | StoreError::DuplicateSnapshot { .. }
         | StoreError::UnknownEventItem(_)
         | StoreError::MultipleActiveSprints
         | StoreError::DuplicateSprintId(_)
