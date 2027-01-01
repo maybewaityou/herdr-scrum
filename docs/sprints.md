@@ -223,7 +223,8 @@ is on the board, also what has changed while the planner was at work. If the acc
 criteria, the points or the difficulty have changed in that time and the proposal would replace
 them, it is refused and the message names them; run `item refine` again to refine the item as
 it is now. A proposal is written as a whole or not at all. `--from FILE`
-applies a hand-written refinement JSON without calling the planner.
+applies a hand-written refinement JSON without calling the planner; the file that `item refine
+--json` prints works as it is, and a refinement that proposes nothing is refused.
 
 `item estimate KEY [--runs 3]` asks several independent planner sessions for
 a Fibonacci estimate and shows each answer, the range and the median, and

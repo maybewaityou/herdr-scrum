@@ -99,7 +99,7 @@ Consequences for agents:
 | `item depend <key> --on BLOCKER [--json]` | Make `key` wait for `BLOCKER` |
 | `item undepend <key> --on BLOCKER [--json]` | Remove that dependency |
 | `item transfer <key> --to-board BOARD [--copy] [--json]` | Copy or move an item to another board |
-| `item refine <key> [--from FILE] [--apply] [--json]` | **Human-confirmed**: planner suggests acceptance, points, difficulty and a split; `--apply` writes it. Without it, the human is asked on stderr, or nothing is written if stdin or stderr is no terminal. All of it is written or nothing. It fails with `changed on the board in the meantime: acceptance` if somebody has changed what it would replace (`acceptance`, `points`, `difficulty`, `description`) while the planner was at work: run it again |
+| `item refine <key> [--from FILE] [--apply] [--json]` | **Human-confirmed**: planner suggests acceptance, points, difficulty and a split; `--apply` writes it. Without it, the human is asked on stderr, or nothing is written if stdin or stderr is no terminal. All of it is written or nothing. `--from FILE` takes a hand-written refinement or the saved output of `--json` as it is; a refinement that proposes nothing fails. It fails with `changed on the board in the meantime: acceptance` if somebody has changed what it would replace (`acceptance`, `points`, `difficulty`, `description`) while the planner was at work: run it again |
 | `item estimate <key> [--runs N] [--json]` | Independent planner estimates with range/median; never writes points |
 | `item archive <key> [--json]` | Soft-archive: hide but keep history and events |
 | `item unarchive <key> [--json]` | Make an archived item visible again |
@@ -142,7 +142,9 @@ the item out of the sprint.
 
 Pass at least one flag. Without flags the command opens `$VISUAL` / `$EDITOR`, or
 else `nvim`, `vim` or `vi`; agents must never do that. What the human wrote there and could not save is kept in
-`unsaved/` in the state directory, and their next edit goes on from it: leave it alone.
+`unsaved/` in the state directory, and their next edit goes on from it: leave it alone. In the
+template, a description or acceptance line `# Description` or `# Acceptance` is shown with a
+leading `\`, and a line starting with `\` gets another one; saving restores the text as it was.
 
 Only the fields that the flags name are written, and the editor only saves those that the human has
 changed there. So you can edit an item while the human has it open. If both of you have changed the
@@ -927,7 +929,7 @@ has an answer, has stopped or has exited:
 - `item archive` warns that the item was `blocked`. `item refine --apply --json` has the item in
   `item` as `item show --json` does, with `status` `blocked` and `waiting`, and so do the
   `reused` items of `plan --json`. Without `--apply`, `item refine --json` only prints `key`,
-  `applied` (`false`) and `refinement`.
+  `applied` (`false`) and `refinement`, which `--from FILE` accepts as it is.
 
 ## Sprint commands
 
@@ -1094,7 +1096,7 @@ in one SQLite transaction.
 | `export --format md\|json\|csv\|html [--out FILE] [--include-events]` | Whole-board snapshot (read-only; events are JSON-only) |
 | `import markdown --from FILE\|- [--sprint S] [--dry-run] [--json]` | Import unchecked checklist bullets |
 | `import github --repo OWNER/REPO [--label L] [--state open\|all] [--limit N] [--sprint S] [--dry-run] [--json]` | Import issues via `gh` |
-| `backup [--out FILE] [--json]` | Versioned full-board backup, including sprint/event history, burndowns and follow-ups (read-only) |
+| `backup [--out FILE] [--json]` | Versioned full-board backup, including sprint/event history, burndowns and follow-ups; `--out` replaces a regular file as a whole or not at all and writes a symbolic link, pipe or device through (read-only) |
 | `restore --from FILE\|- --as-slug SLUG [--repo-root PATH] [--dry-run] [--json]` | Restore a backup into a new board; the slug and item keys must be in the usual shape; Herdr links, queues, results of checks and reviews, and what other machines have are not restored |
 | `sync [--watch] [--interval D] [--notify] [--capture] [--json]` | Map Herdr agent states onto linked items |
 | `watch install\|uninstall` | Set up or remove the background timer, with the live connection if there is a hub; a human decides that |

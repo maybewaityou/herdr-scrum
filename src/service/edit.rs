@@ -133,9 +133,42 @@ pub fn render_template(item: &Item) -> String {
             .map(|minutes| minutes.to_string())
             .unwrap_or_default(),
         machine = machine.unwrap_or_default(),
-        description = description,
-        acceptance = acceptance,
+        description = escape_text(description),
+        acceptance = escape_text(acceptance),
     )
+}
+
+/// Whether a line is one of the headings that divide the template, which a description or
+/// acceptance criteria can have as well. Then it gets a backslash in front in the template.
+fn is_heading(line: &str) -> bool {
+    let trimmed = line.trim();
+    trimmed.eq_ignore_ascii_case("# description") || trimmed.eq_ignore_ascii_case("# acceptance")
+}
+
+/// Write the text of a section into the template so that [`parse_template`] reads it back as it
+/// was. A heading gets a backslash in front, and a line that already starts with one gets
+/// another, as in Markdown.
+fn escape_text(text: &str) -> String {
+    text.lines()
+        .map(|line| match line.starts_with('\\') || is_heading(line) {
+            true => format!("\\{line}"),
+            false => line.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Read a line of a section that [`escape_text`] has written.
+fn unescape_line(line: &str) -> &str {
+    if line.starts_with("\\\\") {
+        &line[1..]
+    } else if let Some(rest) = line.strip_prefix('\\')
+        && is_heading(rest)
+    {
+        rest
+    } else {
+        line
+    }
 }
 
 /// Read an edited template. It sets every field, except for the Machine if that has no line. The
@@ -235,8 +268,8 @@ pub fn parse_template(text: &str) -> anyhow::Result<ItemEdit> {
                     }
                 }
             }
-            Section::Description => description.push(line),
-            Section::Acceptance => acceptance.push(line),
+            Section::Description => description.push(unescape_line(line)),
+            Section::Acceptance => acceptance.push(unescape_line(line)),
         }
     }
 
@@ -339,6 +372,46 @@ mod tests {
         assert_eq!(edit.description, Some(item.description));
         assert_eq!(edit.acceptance, Some(item.acceptance));
         assert_eq!(edit.labels, Some(item.labels));
+    }
+
+    /// A description or acceptance criteria from an imported issue can have a line that the
+    /// template would take for its own heading.
+    #[test]
+    fn headings_in_the_text_round_trip() {
+        let mut item = item();
+        item.description = Some(
+            "Before the change:\n# Acceptance\n- stays in the description\n  # DESCRIPTION\n\
+             \\ leading backslash\n\\\\ two of them"
+                .to_string(),
+        );
+        item.acceptance = Some("# description\nnot the description\n# acceptance".to_string());
+        let rendered = render_template(&item);
+        let edit = parse_template(&rendered).expect("parse");
+        assert_eq!(edit.description, Some(item.description));
+        assert_eq!(edit.acceptance, Some(item.acceptance));
+        assert_eq!(changed_fields(&rendered, &rendered), [""; 0]);
+    }
+
+    #[test]
+    fn saving_another_field_keeps_a_heading_in_the_text() {
+        let (root, mut store, board) = desk();
+        let config = Config::default();
+        let unsaved = root.path().join("unsaved");
+        let description = "Steps:\n# Acceptance\n- keep this line\n# Description\nand this";
+        let acceptance = "When:\n# Description\nstill acceptance";
+        let change = ItemEdit {
+            description: Some(Some(description.to_string())),
+            acceptance: Some(Some(acceptance.to_string())),
+            ..ItemEdit::default()
+        };
+        store.update_item(board.id, "S-1", &change, None).unwrap();
+
+        let editor = replacing("priority: 2", "priority: 1");
+        let edited =
+            edit_item(&mut store, &board, &config, "S-1", None, &unsaved, &editor).unwrap();
+        assert_eq!(edited.item.priority, 1);
+        assert_eq!(edited.item.description.as_deref(), Some(description));
+        assert_eq!(edited.item.acceptance.as_deref(), Some(acceptance));
     }
 
     #[test]

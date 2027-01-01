@@ -7,10 +7,12 @@ use jiff::civil::Date;
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 
 use super::agents::{clear_link, is_any_agent, link_payload};
+use super::checks::end_checks;
 use super::dispatches::{NOT_RECEIVED, guard_may_leave_board};
 use super::error::StoreError;
 use super::machines::{assign_in_tx, guard_new_items, record_assignment};
 use super::merge_queue::archive_queued;
+use super::reviews::end_review_visit;
 use super::sprint_close::record_scope_event;
 use super::sprint_plan::insert_plan_items;
 use super::sprints::SprintFilter;
@@ -1055,6 +1057,11 @@ impl Store {
                 params![item.id],
             )?;
             clear_link(&tx, item.id)?;
+            if item.status == Status::Review {
+                end_review_visit(&tx, item.id, &now, "closed by sprint close")?;
+            } else {
+                end_checks(&tx, item.id, "closed by sprint close")?;
+            }
             end_round(&tx, item.id)?;
             tx.execute(
                 "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)

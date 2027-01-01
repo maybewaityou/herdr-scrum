@@ -7,6 +7,7 @@ use std::sync::{LazyLock, Mutex, PoisonError};
 
 use rusqlite::backup::Backup;
 use rusqlite::{Connection, params};
+use serde_json::Value;
 
 use super::Store;
 use super::agents::this_server;
@@ -15,7 +16,8 @@ use super::delete_board::tests::board_with_everything;
 use super::finalize::NewFinalize;
 use super::reviews::NewReview;
 use crate::domain::{
-    Board, HubLink, Item, ItemFinalize, ItemKind, ItemReview, Machine, NewItem, Status,
+    AgentRole, Board, DodCheckResult, EditDetail, EditedField, HubLink, Item, ItemFinalize,
+    ItemKind, ItemReview, Machine, NewItem, ReworkDetail, ReworkKind, Status,
 };
 use crate::store::migrations;
 use crate::test_dispatch::{self, TestDispatch};
@@ -114,11 +116,6 @@ pub fn board_with_every_column(store: &mut Store, slug: &str) -> Board {
              UPDATE item_event SET from_status = 'ready', to_status = 'in_progress', note = 'go',
                                    by_human = 1, announced_at = '2026-12-28'
                WHERE item_id = {parent};
-             INSERT INTO item_event (item_id, at, kind, payload_json)
-               VALUES ({parent}, '', 'added_to_sprint', json_object('sprint_id', {sprint})),
-                      ({child}, '', 'removed_from_sprint', json_object('sprint_id', {sprint})),
-                      ({child}, '', 'rework_requested',
-                       '{{\"kind\":\"review\",\"agent_kind\":\"claude\"}}');
              UPDATE item_dependency SET unmerged_branch = 'scrum/there/s-1', unmerged_base = 'main'
                WHERE blocked_id = {child};
              UPDATE follow_up SET agent = 'agent', settled_at = '2026-12-28'
@@ -127,6 +124,147 @@ pub fn board_with_every_column(store: &mut Store, slug: &str) -> Board {
                WHERE board_id = {id};"
         ))
         .expect("a value in every column");
+    let parent: i64 = store
+        .conn
+        .query_row(
+            "SELECT id FROM item WHERE board_id = ?1 AND key = 'S-1'",
+            [id],
+            |row| row.get(0),
+        )
+        .expect("the parent item");
+    let child: i64 = store
+        .conn
+        .query_row(
+            "SELECT id FROM item WHERE board_id = ?1 AND key = 'S-2'",
+            [id],
+            |row| row.get(0),
+        )
+        .expect("the child item");
+    let sprint: i64 = store
+        .conn
+        .query_row(
+            "SELECT id FROM sprint WHERE board_id = ?1 ORDER BY id LIMIT 1",
+            [id],
+            |row| row.get(0),
+        )
+        .expect("a sprint of the board");
+    let add_event = |item_id: i64, kind: &str, note: Option<&str>, payload: &str| {
+        store
+            .conn
+            .execute(
+                "INSERT INTO item_event (item_id, at, kind, note, payload_json)
+                 VALUES (?1, '', ?2, ?3, ?4)",
+                params![item_id, kind, note, payload],
+            )
+            .expect("an event with a payload");
+    };
+
+    let scope = super::sprint_close::scope_payload(sprint);
+    let link = super::agents::link_payload(Some("claude"));
+    let rework = {
+        let mut detail = serde_json::to_value(ReworkDetail {
+            kind: Some(ReworkKind::Review),
+            agent_kind: Some("claude".to_string()),
+        })
+        .expect("a Rework detail");
+        detail["commit"] = "abc123".into();
+        detail.to_string()
+    };
+    let edit = EditDetail {
+        before: [
+            (EditedField::Description, Some("older".to_string())),
+            (EditedField::Acceptance, Some("older".to_string())),
+        ]
+        .into_iter()
+        .collect(),
+        by_human: false,
+    }
+    .payload();
+    let checks = serde_json::to_string(&[DodCheckResult {
+        text: "tests".to_string(),
+        command: "cargo test".to_string(),
+        passed: true,
+        exit_code: Some(0),
+        output: "all good".to_string(),
+        commit: Some("abc123".to_string()),
+        machine: Some("mini".to_string()),
+    }])
+    .expect("check results");
+    let role = AgentRole::Developer;
+    let waiting = role.waiting().replace("{}", "scrum-demo-s-1");
+    let wait_over = role.wait_over().replace("{}", "scrum-demo-s-1");
+    let wait_payload = serde_json::json!({
+        "agent_status": "blocked",
+        "role": role.as_str(),
+        "from": "review",
+        "to": "blocked",
+        "machine": "mini",
+    })
+    .to_string();
+
+    // All events of an item come together, in the order in which restore writes them.
+    add_event(parent, "added_to_sprint", None, &scope);
+    add_event(parent, "edited", Some("changed: description"), &edit);
+    add_event(
+        parent,
+        "dod_checked",
+        Some("0/1 DoD checks passed"),
+        &checks,
+    );
+    add_event(
+        parent,
+        "created",
+        Some("parent"),
+        &super::agents::link_payload(None),
+    );
+    add_event(parent, "started", Some("agent"), &link);
+    add_event(
+        parent,
+        "linked",
+        Some("workspace/pane/agent link updated"),
+        &link,
+    );
+    add_event(
+        parent,
+        "review_requested",
+        Some("reviewer reviewer"),
+        &serde_json::json!({ "agent_kind": "claude" }).to_string(),
+    );
+    add_event(
+        parent,
+        "agent_sync",
+        Some("blocked"),
+        &serde_json::json!({ "agent_status": "blocked", "machine": "mini" }).to_string(),
+    );
+    add_event(parent, "agent_waiting", Some(&waiting), &wait_payload);
+    add_event(parent, "agent_wait_over", Some(&wait_over), &wait_payload);
+    add_event(
+        parent,
+        "completion_reported",
+        Some("done"),
+        &serde_json::json!({ "message": "m_1", "settled": 1 }).to_string(),
+    );
+    add_event(
+        parent,
+        "prompted",
+        Some("go on"),
+        &serde_json::json!({ "message": "m_2", "machine": "mini", "text": "go on" }).to_string(),
+    );
+    add_event(
+        parent,
+        "prompt_not_delivered",
+        Some("not delivered"),
+        &serde_json::json!({ "message": "m_3" }).to_string(),
+    );
+    add_event(
+        parent,
+        "blocked",
+        Some("waiting for the API key"),
+        &serde_json::json!({ "machine": "mini" }).to_string(),
+    );
+    add_event(child, "removed_from_sprint", None, &scope);
+    add_event(child, "rework_requested", Some("no tests"), &rework);
+
     store.board_by_id(id).expect("look up").expect("the board")
 }
 
@@ -137,6 +275,11 @@ pub struct StoredColumn {
     pub default: String,
     pub values: Vec<String>,
 }
+
+/// The name prefix of the fields inside `item_event.payload_json`, one "column" for each
+/// leaf field of each kind of event that has one, such as
+/// `item_event.payload_json.dod_checked.[].passed`.
+const PAYLOAD_PREFIX: &str = "item_event.payload_json.";
 
 /// The columns of all tables with rows of a board, by their table and name, such as
 /// `item.title`. The id of a row is given as its place among those of the board, such as `item#2`:
@@ -167,13 +310,12 @@ pub fn columns_of_board(store: &Store, board: &Board) -> BTreeMap<String, Stored
             let [name, default, refers_to] = &column[..] else {
                 unreachable!("three columns");
             };
+            if table == &"item_event" && name == "payload_json" {
+                // What is inside is compared field by field below.
+                continue;
+            }
             let own = format!("row_.{name}");
             let value = match (name.as_str(), refers_to.as_str()) {
-                ("payload_json", _) => {
-                    let sprint = format!("json_extract({own}, '$.sprint_id')");
-                    let place = place("sprint", &sprint);
-                    format!("iif({sprint} IS NULL, quote({own}), {place})")
-                }
                 ("id", "") => place(table, &own),
                 (_, "") => format!("quote({own})"),
                 (_, other) => format!("iif({own} IS NULL, 'NULL', {})", place(other, &own)),
@@ -189,7 +331,113 @@ pub fn columns_of_board(store: &Store, board: &Board) -> BTreeMap<String, Stored
             found.insert(format!("{table}.{name}"), column);
         }
     }
+    found.extend(payload_columns(&store.conn, board.id));
     found
+}
+
+/// The fields of every `item_event.payload_json` of a board, each as a column of its own with
+/// the event kind and path in its name. The rows are those of `item_event`, in their order, and
+/// `NULL` where the field is not there. A sprint id is given as its place, as everywhere else.
+fn payload_columns(conn: &Connection, board_id: i64) -> BTreeMap<String, StoredColumn> {
+    let sprint_places: BTreeMap<i64, usize> = conn
+        .prepare("SELECT id FROM sprint WHERE board_id = ?1 ORDER BY id")
+        .expect("sprints")
+        .query_map([board_id], |row| row.get::<_, i64>(0))
+        .expect("sprints")
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .expect("sprints")
+        .into_iter()
+        .enumerate()
+        .map(|(at, id)| (id, at + 1))
+        .collect();
+    let sql = "SELECT e.kind, e.payload_json FROM item_event e
+               WHERE e.item_id IN (SELECT id FROM item WHERE board_id = ?1)
+               ORDER BY e.rowid";
+    let rows: Vec<(String, Option<String>)> = conn
+        .prepare(sql)
+        .expect(sql)
+        .query_map([board_id], |row| Ok((row.get(0)?, row.get(1)?)))
+        .expect(sql)
+        .collect::<rusqlite::Result<_>>()
+        .expect(sql);
+    let mut columns: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (at, (kind, payload)) in rows.iter().enumerate() {
+        let Some(payload) = payload else {
+            continue;
+        };
+        let mut leaves = BTreeMap::new();
+        match serde_json::from_str::<Value>(payload) {
+            Ok(value) => flatten_payload(&value, "", &mut leaves),
+            Err(_) => {
+                leaves.insert("<raw>".to_string(), vec![payload.clone()]);
+            }
+        }
+        for (path, mut values) in leaves {
+            if path == "sprint_id" || path.ends_with(".sprint_id") {
+                for value in &mut values {
+                    if let Ok(sprint) = value.parse::<i64>()
+                        && let Some(place) = sprint_places.get(&sprint)
+                    {
+                        *value = format!("sprint#{place}");
+                    }
+                }
+            }
+            let value = match values.len() {
+                1 => values.remove(0),
+                _ => format!("[{}]", values.join(",")),
+            };
+            let name = format!("{PAYLOAD_PREFIX}{kind}.{path}");
+            let column = columns
+                .entry(name)
+                .or_insert_with(|| vec!["NULL".to_string(); rows.len()]);
+            column[at] = value;
+        }
+    }
+    columns
+        .into_iter()
+        .map(|(name, values)| {
+            (
+                name,
+                StoredColumn {
+                    default: "NULL".to_string(),
+                    values,
+                },
+            )
+        })
+        .collect()
+}
+
+/// The leaf fields of a JSON payload, by their path, such as `[].passed`.
+fn flatten_payload(value: &Value, path: &str, out: &mut BTreeMap<String, Vec<String>>) {
+    match value {
+        Value::Object(map) => {
+            if map.is_empty() && !path.is_empty() {
+                out.entry(path.to_string())
+                    .or_default()
+                    .push("{}".to_string());
+            }
+            for (key, child) in map {
+                let path = match path.is_empty() {
+                    true => key.clone(),
+                    false => format!("{path}.{key}"),
+                };
+                flatten_payload(child, &path, out);
+            }
+        }
+        Value::Array(items) => {
+            let path = format!("{path}[]");
+            if items.is_empty() {
+                out.entry(path.clone()).or_default().push("[]".to_string());
+            }
+            for item in items {
+                flatten_payload(item, &path, out);
+            }
+        }
+        scalar => {
+            let text = serde_json::to_string(scalar).expect("a JSON scalar");
+            out.entry(path.to_string()).or_default().push(text);
+        }
+    }
 }
 
 /// Connect to the Hub as in [`HubLink::sample`].
