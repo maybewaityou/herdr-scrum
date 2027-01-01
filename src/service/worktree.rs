@@ -11,11 +11,12 @@ use std::time::Duration;
 
 use anyhow::{Context, anyhow};
 
+use super::badges::item_workspace_mode;
 use super::dod::is_clean;
 use super::file_lock::FileLock;
 use super::finalize::{branch_is_merged, git, rev_parse, same_path, shell_quote};
 use super::refusal::Refusal;
-use crate::config::{WorkspaceMode, herdr_worktrees};
+use crate::config::{Config, WorkspaceMode, herdr_worktrees};
 use crate::domain::{Board, Item, Message, Status};
 use crate::process;
 use crate::store::{Store, StoreError};
@@ -139,6 +140,40 @@ pub(super) fn branch_has_unmerged_commits(
         Ok(merged) => !merged,
         Err(_) => true,
     }
+}
+
+/// The workspace mode that leads to the work already done on `item`, which is
+/// not always the `configured` one of the board: that may have changed since.
+pub(super) fn mode_of_the_work(
+    store: &Store,
+    board: &Board,
+    item: &Item,
+    configured: WorkspaceMode,
+    configured_base: Option<&str>,
+) -> WorkspaceMode {
+    if item_worktree_path(board, item).is_some()
+        || branch_has_unmerged_commits(board, item, configured_base)
+    {
+        return WorkspaceMode::Worktree;
+    }
+    item_workspace_mode(store, item, configured.for_item(item))
+}
+
+/// [`mode_of_the_work`] with the workspace mode and Base Branch of `board` that `config` names.
+pub(super) fn mode_of_the_work_in(
+    store: &Store,
+    board: &Board,
+    config: &Config,
+    item: &Item,
+) -> WorkspaceMode {
+    let base = config.base_branch_for(&board.slug);
+    mode_of_the_work(
+        store,
+        board,
+        item,
+        config.workspace_mode_for(&board.slug),
+        base.as_deref(),
+    )
 }
 
 /// Where the branch of an item is checked out, or what stands in the way.

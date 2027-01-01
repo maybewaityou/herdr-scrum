@@ -39,8 +39,7 @@ use super::refusal::{NotStartable, Refusal};
 use super::release::LeftOpen;
 use super::replaced_texts;
 use super::rework::{
-    brief_section as rework_brief_section, failed_check, guard_rework, mode_of_the_work,
-    review_brief_section,
+    brief_section as rework_brief_section, failed_check, guard_rework, review_brief_section,
 };
 use super::steps::{Round, steps_instructions};
 use super::unmerged;
@@ -52,7 +51,8 @@ use super::workspaces::{
 use super::worktree::{
     BranchCheckout, CREATION_LIMIT, OwnWorktree, base_branch_for_start, branch_checkout,
     commit_for_start, configured_or_current_branch, guard_worktree_place, hold_worktrees,
-    item_worktree_path, local_branch_exists, recreate_deleted_worktree, started_base_branch,
+    item_worktree_path, local_branch_exists, mode_of_the_work, recreate_deleted_worktree,
+    started_base_branch,
 };
 
 /// The native arguments of a Developer Agent. They can depend on the difficulty of its item, and
