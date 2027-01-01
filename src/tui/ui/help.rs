@@ -229,7 +229,7 @@ fn fitted_line(mut hints: Vec<Hint>, last: &[Hint], width: u16) -> Line<'static>
     }
 }
 
-/// Where the last hints of the footer `line` in `area` begin with this one, if it is there.
+/// Where `hint` is in `area`, which shows the `line` of the footer. `None` if the line lacks it.
 fn place_of(hint: &Hint, line: &Line<'_>, area: Rect) -> Option<Rect> {
     let description = format!(" {}", tr(hint.1));
     // Each hint is two spans, and there is one between them.
