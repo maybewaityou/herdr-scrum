@@ -623,3 +623,438 @@ fn a_plan_that_cannot_mark_a_goal_item_or_link_its_document_leaves_nothing_behin
         "a directory that was there before stays"
     );
 }
+
+#[test]
+fn plan_writes_and_shows_dependencies() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("deps-project");
+    fs::create_dir_all(&project).expect("project dir");
+    let existing = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "Existing blocker", "--json"],
+    );
+    assert_eq!(existing["key"], "S-1");
+
+    let plan = r##"{
+      "goal": "ship dependencies",
+      "days": 7,
+      "requirements": "# Spec",
+      "items": [
+        {"title":"Write CSV","id":"csv","kind":"story","priority":1,"points":2},
+        {"title":"Download","id":"button","priority":1,"points":1,"depends_on":["csv","S-1"]},
+        {"title":"Send mail","priority":2,"points":3,"depends_on":["button"]}
+      ]
+    }"##;
+    let plan_path = project.join("plan.json");
+    fs::write(&plan_path, plan).expect("write plan");
+    let plan_arg = plan_path.to_str().expect("path");
+
+    let output = scrum(
+        &state,
+        &config,
+        &project,
+        &["plan", "--from", plan_arg, "--name", "deps", "--dry-run"],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let said = String::from_utf8(output.stdout).expect("utf-8");
+    assert!(said.contains("id csv"), "{said}");
+    assert!(said.contains("depends on csv, S-1"), "{said}");
+    assert!(said.contains("depends on button"), "{said}");
+    assert!(!project.join("docs").exists(), "the dry run writes nothing");
+
+    let preview = scrum_json(
+        &state,
+        &config,
+        &project,
+        &[
+            "plan",
+            "--from",
+            plan_arg,
+            "--name",
+            "deps",
+            "--dry-run",
+            "--json",
+        ],
+    );
+    assert_eq!(preview["items"][0]["id"], "csv");
+    assert_eq!(
+        preview["items"][1]["depends_on"],
+        serde_json::json!(["csv", "S-1"])
+    );
+    assert_eq!(
+        preview["items"][2]["depends_on"],
+        serde_json::json!(["button"])
+    );
+    assert!(preview["items"][0].get("depends_on").is_none());
+    let current = scrum_json(&state, &config, &project, &["sprint", "current", "--json"]);
+    assert!(current["sprint"].is_null());
+
+    let applied = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["plan", "--from", plan_arg, "--name", "deps", "--json"],
+    );
+    let items = applied["items"].as_array().expect("items");
+    assert_eq!(items.len(), 3);
+    assert_eq!(items[0]["key"], "S-2");
+    assert_eq!(items[1]["depends_on"], serde_json::json!(["S-2", "S-1"]));
+    assert_eq!(items[2]["depends_on"], serde_json::json!(["S-3"]));
+    assert!(items[0].get("depends_on").is_none());
+
+    let shown = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "show", "S-3", "--json"],
+    );
+    assert_eq!(
+        shown["dependencies"]["blocked_by"],
+        serde_json::json!(["S-2", "S-1"])
+    );
+    let events = shown["events"].as_array().expect("events");
+    for note in ["blocked by S-2", "blocked by S-1"] {
+        assert!(
+            events
+                .iter()
+                .any(|event| event["kind"] == "dependency_added" && event["note"] == note),
+            "{events:?}"
+        );
+    }
+    let shown = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "show", "S-4", "--json"],
+    );
+    assert_eq!(
+        shown["dependencies"]["blocked_by"],
+        serde_json::json!(["S-3"])
+    );
+}
+
+#[test]
+fn a_plan_with_bad_dependencies_writes_nothing_and_names_the_item() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("bad-deps-project");
+    fs::create_dir_all(&project).expect("project dir");
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "first", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "second", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "depend", "S-2", "--on", "S-1", "--json"],
+    );
+    let before = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "show", "S-1", "--json"],
+    );
+    let plan_path = project.join("plan.json");
+
+    let cases = [
+        (
+            r#"{"items":[{"title":"a","id":"csv"},{"title":"b","id":"csv"}]}"#,
+            vec!["item 2", "already uses"],
+        ),
+        (
+            r##"{"requirements":"# Spec","items":[{"title":"a","id":"a","depends_on":["ghost"]}]}"##,
+            vec!["item 1", "ghost"],
+        ),
+        (
+            r#"{"items":[{"title":"a","id":"a","depends_on":["a"]}]}"#,
+            vec!["item 1", "itself"],
+        ),
+        (
+            r#"{"items":[{"title":"a","id":"a","depends_on":["b"]},{"title":"b","id":"b","depends_on":["a"]}]}"#,
+            vec!["item 2", "cycle"],
+        ),
+        (
+            r#"{"items":[{"title":"again","existing_key":"S-1","depends_on":["S-2"]}]}"#,
+            vec!["item 1", "cycle"],
+        ),
+    ];
+    for (index, (plan, needles)) in cases.into_iter().enumerate() {
+        fs::write(&plan_path, plan).expect("write plan");
+        let name = format!("blocked-{index}");
+        let output = scrum(
+            &state,
+            &config,
+            &project,
+            &[
+                "plan",
+                "--from",
+                plan_path.to_str().expect("path"),
+                "--name",
+                &name,
+            ],
+        );
+        assert!(
+            !output.status.success(),
+            "case {index} must fail: {output:?}"
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        for needle in needles {
+            assert!(
+                stderr.contains(needle),
+                "case {index}: `{needle}` missing from {stderr}"
+            );
+        }
+        let current = scrum_json(&state, &config, &project, &["sprint", "current", "--json"]);
+        assert!(current["sprint"].is_null(), "case {index}: {current}");
+        let items = scrum_json(&state, &config, &project, &["item", "list", "--json"]);
+        assert_eq!(
+            items.as_array().expect("items").len(),
+            2,
+            "case {index}: {items}"
+        );
+        assert!(!project.join("docs").exists(), "case {index}");
+        let after = scrum_json(
+            &state,
+            &config,
+            &project,
+            &["item", "show", "S-1", "--json"],
+        );
+        assert_eq!(
+            after["dependencies"], before["dependencies"],
+            "case {index}: the dependencies stay as they were"
+        );
+    }
+}
+
+#[test]
+fn a_plan_reusing_items_keeps_their_dependencies_and_adds_to_them() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("reuse-deps-project");
+    fs::create_dir_all(&project).expect("project dir");
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "old blocker", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "reused", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "depend", "S-2", "--on", "S-1", "--json"],
+    );
+    let plan_path = project.join("plan.json");
+    fs::write(
+        &plan_path,
+        r#"{"items":[
+            {"title":"Fresh source","id":"fresh","points":1},
+            {"title":"Reuse me","existing_key":"S-2","depends_on":["fresh","S-1"]},
+            {"title":"After reuse","depends_on":["S-2"]}
+        ]}"#,
+    )
+    .expect("plan");
+
+    let applied = scrum_json(
+        &state,
+        &config,
+        &project,
+        &[
+            "plan",
+            "--from",
+            plan_path.to_str().expect("path"),
+            "--json",
+        ],
+    );
+    assert_eq!(applied["items"][0]["key"], "S-3");
+    assert_eq!(applied["items"][1]["key"], "S-4");
+    assert_eq!(
+        applied["reused"][0]["key"], "S-2",
+        "the reused item is still S-2"
+    );
+    assert_eq!(
+        applied["reused"][0]["depends_on"],
+        serde_json::json!(["S-1", "S-3"])
+    );
+
+    let reused = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "show", "S-2", "--json"],
+    );
+    assert_eq!(
+        reused["dependencies"]["blocked_by"],
+        serde_json::json!(["S-1", "S-3"]),
+        "the old dependency stays and the new one is added"
+    );
+    assert_eq!(reused["dependencies"]["blocks"], serde_json::json!(["S-4"]));
+    let after = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "show", "S-4", "--json"],
+    );
+    assert_eq!(
+        after["dependencies"]["blocked_by"],
+        serde_json::json!(["S-2"])
+    );
+}
+
+#[test]
+fn a_plan_without_the_new_fields_keeps_its_output() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("plain-plan-project");
+    fs::create_dir_all(&project).expect("project dir");
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "blocker", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "reused", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "depend", "S-2", "--on", "S-1", "--json"],
+    );
+    let plan_path = project.join("plan.json");
+    fs::write(
+        &plan_path,
+        r#"{"items":[{"title":"fresh","points":1},{"title":"reuse","existing_key":"S-2"}]}"#,
+    )
+    .expect("plan");
+    let plan_arg = plan_path.to_str().expect("path");
+
+    let text = scrum(
+        &state,
+        &config,
+        &project,
+        &["plan", "--from", plan_arg, "--dry-run"],
+    );
+    assert!(text.status.success(), "{text:?}");
+    let said = String::from_utf8(text.stdout).expect("utf-8");
+    assert!(!said.contains("depends on"), "{said}");
+    assert!(!said.contains("  id "), "{said}");
+
+    let preview = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["plan", "--from", plan_arg, "--dry-run", "--json"],
+    );
+    for item in preview["items"].as_array().expect("items") {
+        assert!(item.get("id").is_none(), "{item}");
+        assert!(item.get("depends_on").is_none(), "{item}");
+    }
+
+    let applied = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["plan", "--from", plan_arg, "--json"],
+    );
+    for item in applied["items"].as_array().expect("items") {
+        assert!(item.get("depends_on").is_none(), "{item}");
+    }
+    for item in applied["reused"].as_array().expect("reused") {
+        assert!(
+            item.get("depends_on").is_none(),
+            "a reused item with an existing dependency gains no new field: {item}"
+        );
+    }
+    let reused = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "show", "S-2", "--json"],
+    );
+    assert_eq!(
+        reused["dependencies"]["blocked_by"],
+        serde_json::json!(["S-1"])
+    );
+}
+
+#[test]
+fn a_plan_with_dependencies_matches_item_depend() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let run = |name: &str, plan: &str, extra: &[&[&str]]| {
+        let state = temp.path().join(format!("{name}-state"));
+        let config = temp.path().join(format!("{name}-config"));
+        let project = temp.path().join(name);
+        fs::create_dir_all(&project).expect("project dir");
+        fs::write(project.join("plan.json"), plan).expect("plan");
+        let applied = scrum_json(
+            &state,
+            &config,
+            &project,
+            &["plan", "--from", "plan.json", "--json"],
+        );
+        for args in extra {
+            scrum_json(&state, &config, &project, args);
+        }
+        let shown = scrum_json(
+            &state,
+            &config,
+            &project,
+            &["item", "show", "S-2", "--json"],
+        );
+        let events: Vec<_> = shown["events"]
+            .as_array()
+            .expect("events")
+            .iter()
+            .filter(|event| {
+                event["kind"]
+                    .as_str()
+                    .is_some_and(|kind| kind.starts_with("dependency"))
+            })
+            .map(|event| serde_json::json!({"kind": event["kind"], "note": event["note"]}))
+            .collect();
+        (
+            applied["items"].as_array().expect("items").len(),
+            shown["dependencies"].clone(),
+            events,
+        )
+    };
+    let planned = run(
+        "planned",
+        r#"{"items":[{"title":"first","id":"first"},{"title":"second","depends_on":["first"]}]}"#,
+        &[],
+    );
+    let manual = run(
+        "manual",
+        r#"{"items":[{"title":"first"},{"title":"second"}]}"#,
+        &[&["item", "depend", "S-2", "--on", "S-1", "--json"]],
+    );
+    assert_eq!(planned, manual);
+    assert_eq!(planned.1["blocked_by"], serde_json::json!(["S-1"]));
+}

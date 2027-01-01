@@ -39,6 +39,9 @@ pub use super::messages::stop::NotStopped;
 pub use crate::hub::PROTOCOL;
 use crate::store::Store;
 
+/// The build of this program. Another build tries an `Unusable` stop once more.
+const VERSION: &str = env!("HERDR_SCRUM_VERSION");
+
 /// How long one command or one step of the Background Timer deals with the Hub at most.
 /// A Hub that does not answer must not hold up anything else. Messages and copies of boards
 /// have more time after that.
@@ -98,11 +101,17 @@ impl Standing {
         let Some(credentials) = credentials(store)? else {
             return Ok(Self::NotConnected);
         };
-        let stop = store.hub()?.and_then(|link| link.stopped);
-        Ok(match stop.filter(|stop| !may_try_again(stop)) {
-            Some(stop) => Self::Stopped(stop),
-            None => Self::Connected(credentials),
-        })
+        let link = store.hub()?;
+        let stop = link.as_ref().and_then(|link| link.stopped.as_ref());
+        let stopped_version = link
+            .as_ref()
+            .and_then(|link| link.stopped_version.as_deref());
+        Ok(
+            match stop.filter(|stop| !may_try_again(stop, stopped_version)) {
+                Some(stop) => Self::Stopped(stop.clone()),
+                None => Self::Connected(credentials),
+            },
+        )
     }
 }
 
@@ -453,7 +462,7 @@ pub(super) fn refresh(
 pub(super) fn record_stop(store: &mut Store, link: Option<&HubLink>, error: &HubError) {
     if let (Some(link), Some(stop)) = (link, error.stop()) {
         // Without it, the Background Timer finds out for itself.
-        let _ = store.stop_hub(&link.machine_id, &stop);
+        let _ = store.stop_hub(&link.machine_id, &stop, VERSION);
     }
 }
 
@@ -464,12 +473,14 @@ pub(super) fn is_revoked(link: Option<&HubLink>) -> bool {
 }
 
 /// Whether the Hub is to be asked again although there was a reason to stop.
-fn may_try_again(stop: &HubStop) -> bool {
+fn may_try_again(stop: &HubStop, stopped_version: Option<&str>) -> bool {
     match stop {
         HubStop::Revoked => false,
         // This build may speak a version that the Hub knows.
         HubStop::Protocol(version) => *version != PROTOCOL,
-        HubStop::Unusable { .. } => false,
+        // Another build of herdr-scrum may be what the Hub can use. A stop from before the
+        // version was recorded is tried once as well.
+        HubStop::Unusable { .. } => stopped_version != Some(VERSION),
     }
 }
 
@@ -487,11 +498,27 @@ pub fn check_in(store: &mut Store, config: &Config) -> anyhow::Result<Option<Dur
     check_in_with(store, config, &Handlers)
 }
 
+/// The step when `config.toml` cannot be read just now. It goes on with the defaults that are
+/// built in, but the copies keep the aliases, colours and queue that the last readable settings
+/// said, so that a mistake in the file reaches no other Machine and causes no copy.
+pub fn check_in_without_settings(store: &mut Store) -> anyhow::Result<Option<Duration>> {
+    check_in_going(store, &Config::default(), &Handlers, false)
+}
+
 /// The step, with what the messages do that arrive.
 pub(super) fn check_in_with(
     store: &mut Store,
     config: &Config,
     handler: &dyn Handler,
+) -> anyhow::Result<Option<Duration>> {
+    check_in_going(store, config, handler, true)
+}
+
+fn check_in_going(
+    store: &mut Store,
+    config: &Config,
+    handler: &dyn Handler,
+    settings_known: bool,
 ) -> anyhow::Result<Option<Duration>> {
     match Standing::of(store)? {
         Standing::Connected(_) => {}
@@ -525,6 +552,7 @@ pub(super) fn check_in_with(
             }
             store.record_clock(me.clock_ahead)?;
             let mut exchange = Exchange::new(store, &hub, &credentials, id, config, handler)?;
+            exchange.settings_known = settings_known;
             // Messages do not wait for copies. What is wrong with one of these does not keep
             // the others from being done.
             let overdue = starting::end_overdue(store, &hub);
@@ -548,9 +576,12 @@ pub(super) fn check_in_with(
                 let _ = give_up_all(store);
             }
             if error.stop().is_some() && config.notifications.enabled {
-                let text = super::notify::with_aliases(&error.to_string(), config);
                 // The log has it as well.
-                let _ = notify(&config.notifications, &notification_title(None), &text);
+                let _ = notify(
+                    &config.notifications,
+                    &notification_title(None),
+                    &error.to_string(),
+                );
             }
             Err(error.into())
         }
@@ -972,10 +1003,84 @@ pub(crate) mod tests {
         let mut mac = Computer::first(&hub, "mac");
         let link = mac.store.hub().expect("hub").expect("a link");
         let older = HubStop::Protocol(PROTOCOL - 1);
-        mac.store.stop_hub(&link.machine_id, &older).expect("stop");
+        mac.store
+            .stop_hub(&link.machine_id, &older, VERSION)
+            .expect("stop");
         mac.check_in().expect("check in");
         let link = mac.store.hub().expect("hub").expect("a link");
         assert_eq!(link.stopped, None);
+    }
+
+    /// After an update, a stop because the Hub refused for good is tried once more.
+    #[test]
+    fn a_new_build_tries_an_unusable_stop_once_more() {
+        let hub = TestHub::start();
+        let mut mac = Computer::first(&hub, "mac");
+        let link = mac.store.hub().expect("hub").expect("a link");
+        let refused = HubStop::Unusable {
+            reason: "the hub refused: no (UNAUTHORIZED)".to_string(),
+        };
+        mac.store
+            .stop_hub(&link.machine_id, &refused, "0.3.0")
+            .expect("stop");
+        let before = hub.requests().len();
+        mac.check_in().expect("check in");
+        assert!(hub.requests().len() > before, "it tried");
+        let link = mac.store.hub().expect("hub").expect("a link");
+        assert_eq!((link.stopped, link.stopped_version), (None, None));
+    }
+
+    /// A stop that still fails waits for the next build, and a revoked connection waits for a
+    /// new code.
+    #[test]
+    fn an_unusable_stop_waits_for_another_build_and_revoked_for_a_new_code() {
+        let hub = TestHub::start();
+        let mut mac = Computer::first(&hub, "mac");
+        hub.fail(Some(Fault::Text(200, "<html>")));
+        assert!(error(mac.check_in()).contains("not a hub"));
+        let link = mac.store.hub().expect("hub").expect("a link");
+        assert!(matches!(link.stopped, Some(HubStop::Unusable { .. })));
+        assert_eq!(link.stopped_version.as_deref(), Some(VERSION));
+        let before = hub.requests().len();
+        mac.check_in().expect("the same build waits");
+        assert_eq!(hub.requests().len(), before);
+
+        // As after an update, and as a stop from before versions were recorded.
+        for older in [Some("0.3.0"), None] {
+            match older {
+                Some(older) => {
+                    let stop = HubStop::Unusable {
+                        reason: "no".to_string(),
+                    };
+                    mac.store
+                        .stop_hub(&link.machine_id, &stop, older)
+                        .expect("stop");
+                }
+                None => {
+                    let database =
+                        rusqlite::Connection::open(mac.dir.path().join("scrum.db")).expect("open");
+                    database
+                        .execute("UPDATE hub SET stopped_version = NULL", [])
+                        .expect("clear the version");
+                }
+            }
+            let before = hub.requests().len();
+            assert!(mac.check_in().is_err(), "it tries once");
+            let asked = hub.requests().len();
+            assert!(asked > before);
+            let link = mac.store.hub().expect("hub").expect("a link");
+            assert_eq!(link.stopped_version.as_deref(), Some(VERSION));
+            mac.check_in().expect("it stays stopped");
+            assert_eq!(hub.requests().len(), asked);
+        }
+
+        let link = mac.store.hub().expect("hub").expect("a link");
+        mac.store
+            .stop_hub(&link.machine_id, &HubStop::Revoked, "0.3.0")
+            .expect("stop");
+        let before = hub.requests().len();
+        mac.check_in().expect("stopped");
+        assert_eq!(hub.requests().len(), before);
     }
 
     #[test]

@@ -129,7 +129,9 @@ fn explained(error: &anyhow::Error) -> Option<String> {
         Refusal::ChecksRunning { .. } => "; wait for them or stop them there, \
              or pass --force to accept without them (recorded)"
             .to_string(),
-        Refusal::NothingToMergeFrom { key, .. } => {
+        Refusal::NothingToMergeFrom { key, .. }
+        | Refusal::CheckedOutByOthers { key, .. }
+        | Refusal::RepositoryAway { key, .. } => {
             format!(", or leave its work unmerged with `item move {key} done --force`")
         }
         Refusal::ChecksQueued { .. } => "; wait for them, \

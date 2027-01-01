@@ -351,7 +351,7 @@ fn an_item_that_is_taken_back_leaves_nothing_running_on_the_other_machine() {
     let three = Three::new();
     let mini = three.mini();
     let programs = Programs::new(mini.path("herdr.sock"), herdr_log(mini));
-    let place = mini.path("worktree");
+    let place = mini.path(take_back::WORKTREE);
     let left = leave_three(&programs, &mini.path("state"), PANE, &place);
     let (shell, in_terminal) = programs.open(IN_TERMINAL, OWN_PANE, &place);
     let own = programs.server(OWN_PANE, &place);

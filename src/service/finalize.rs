@@ -33,8 +33,8 @@ use crate::service::start::{
 };
 use crate::service::workspaces::{OwnWorkspace, is_opened_for, own_workspace};
 use crate::service::worktree::{
-    BranchCheckout, branch_checkout, hold_worktrees, local_branch_exists, recreate_command,
-    started_base_branch, switch_command,
+    BranchCheckout, OwnWorktree, branch_checkout, hold_worktrees, local_branch_exists,
+    recreate_command, started_base_branch,
 };
 use crate::store::{BuiltOn, NewFinalize, NewMerge, Store, StoreError, Tester};
 
@@ -170,8 +170,9 @@ impl FinalizeFinish {
 ///
 /// `None` means there is nothing for a finalizer to do: no worktree, no branch and no Herdr
 /// surfaces. Boards without a repository also resolve to `None`. A branch with commits that are
-/// not merged is an error if there is no worktree to merge them from: that only looks as if
-/// there were nothing to merge.
+/// not merged is an error if the worktree that the board has created is not there to merge them
+/// from: that only looks as if there were nothing to merge. So is a branch whose repository is
+/// not there.
 fn finalize_target(
     store: &Store,
     herdr: &Herdr,
@@ -187,32 +188,35 @@ fn finalize_target(
     let Some(repo_root) = board.repo_root.as_deref().map(PathBuf::from) else {
         return Ok(None);
     };
+    let configured = settings.base_branch.as_deref();
     if !repo_root.is_dir() {
-        return Ok(None);
+        return match why_unmergeable(store, board, item, configured)? {
+            Some(refusal) => Err(refusal.into()),
+            None => Ok(None),
+        };
     }
 
     let branch = worktree_branch(board, item);
     let listed = herdr.worktree_list(&repo_root);
-    let configured = settings.base_branch.as_deref();
     let merged_into = || merged_into(&repo_root, item, &branch, configured);
-    let mut on_branch = listed
+    let own = OwnWorktree::of(store, item, &branch)?;
+    let worktree = listed
         .iter()
         .flat_map(|listed| &listed.worktrees)
-        .filter(|entry| entry.branch.as_ref() == Some(&branch));
+        .filter(|entry| entry.branch.as_ref() == Some(&branch))
+        .find(|entry| own.is_at(Path::new(&entry.path)));
+    // Once a round has merged the branch and removed its worktree, whatever is there by now is
+    // somebody else's.
     let round = store.current_finalize(item.id)?;
-    let worktree = match round.filter(|round| round.head_ref.as_ref() == Some(&branch)) {
-        None => on_branch.next(),
-        // Once a round has merged the branch and removed its worktree, whatever else is on the
-        // branch is somebody else's.
+    let round = round.filter(|round| round.head_ref.as_ref() == Some(&branch));
+    let worktree = worktree.filter(|entry| match &round {
+        None => true,
         Some(round) => {
             let path = round.worktree_path.as_deref().map(Path::new);
-            let is_its_own = |entry: &&WorktreeEntry| {
-                path.is_some_and(|path| same_path(path, Path::new(&entry.path)))
-            };
-            let own = on_branch.clone().find(is_its_own);
-            own.or_else(|| on_branch.next().filter(|_| merged_into().is_none()))
+            path.is_some_and(|path| same_path(path, Path::new(&entry.path)))
+                || merged_into().is_none()
         }
-    };
+    });
     let worktree = worktree.cloned();
 
     let source = listed
@@ -235,7 +239,7 @@ fn finalize_target(
         None => merged_into(),
     };
     if base_ref.is_none() && local_branch_exists(&repo_root, &branch) {
-        // Git has it checked out somewhere, but Herdr has not named that.
+        // Git has it in the worktree of the board, but Herdr has not named that.
         return Err(match listed {
             Err(error) => worktree_list_failure(&repo_root, error),
             Ok(_) => anyhow!(
@@ -260,11 +264,15 @@ fn finalize_target(
 }
 
 /// Why an item cannot be merged, if so: its branch has commits that its Base Branch lacks, and is
-/// not checked out anywhere. An interrupted `finish` leaves the worktree like that, on a detached
-/// HEAD (see [`merge_in_checkout`]), and somebody may have removed it.
+/// not checked out in the worktree that the board has created. An interrupted `finish` leaves that
+/// on a detached HEAD (see [`merge_in_checkout`]), and somebody may have removed it. The branch may
+/// be checked out in a directory of the human instead, or in the main checkout.
 ///
-/// Nothing is changed: a human may have their own work in that directory. The refusal has the
+/// Nothing is changed: a human may have their own work in these directories. The refusal has the
 /// command that brings the worktree back.
+///
+/// While the repository is not there, nobody can tell what is merged. An item that has a branch
+/// has to wait for it.
 pub fn why_unmergeable(
     store: &Store,
     board: &Board,
@@ -274,47 +282,67 @@ pub fn why_unmergeable(
     let Some(repo) = board.repo_root.as_deref().map(Path::new) else {
         return Ok(None);
     };
+    if !repo.is_dir() {
+        return repository_away(store, board, item);
+    }
     let (key, branch) = (item.key.clone(), worktree_branch(board, item));
-    let restore = match branch_checkout(repo, &branch) {
-        BranchCheckout::Worktree(_) | BranchCheckout::Main | BranchCheckout::NoBranch => {
-            return Ok(None);
-        }
-        BranchCheckout::Elsewhere { switch } => Ok(switch),
-        BranchCheckout::Deleted { path, locked } => match locked {
-            Some(reason) => Err(Refusal::locked(repo, &key, &path, reason)),
-            None => Ok(recreate_command(repo, &path, &branch)),
-        },
-        BranchCheckout::Missing { reopen } => {
-            // It may be in a directory that is not named after its branch.
-            let round = store.current_finalize(item.id)?;
-            let left = round.and_then(|round| switch_back(repo, &round, &branch));
-            Ok(left.unwrap_or(reopen))
-        }
-    };
+    let own = OwnWorktree::of(store, item, &branch)?;
+    let checkout = branch_checkout(repo, &branch);
+    if let BranchCheckout::NoBranch = checkout {
+        return Ok(None);
+    }
     let base = started_base_branch(repo, item, configured)?;
     let [head, into] = [&branch, &base].map(|name| format!("refs/heads/{name}"));
     if branch_is_merged(repo, &head, &into)? {
         return Ok(None);
     }
-    Ok(Some(match restore {
-        Ok(restore) => Refusal::NothingToMergeFrom {
+    if let Some((place, restore)) = own.held_by_others(repo, &base) {
+        return Ok(Some(Refusal::CheckedOutByOthers {
             key,
             branch,
             base,
+            place: place.display().to_string(),
             restore,
-        },
-        Err(locked) => locked,
+        }));
+    }
+    let restore = match checkout {
+        BranchCheckout::Worktree(_) | BranchCheckout::Main | BranchCheckout::NoBranch => {
+            return Ok(None);
+        }
+        BranchCheckout::Deleted {
+            path,
+            locked: Some(reason),
+        } => return Ok(Some(Refusal::locked(repo, &key, &path, reason))),
+        BranchCheckout::Deleted { path, locked: None } if own.is_at(&path) => {
+            recreate_command(repo, &path, &branch)
+        }
+        BranchCheckout::Deleted { path, locked: None } => own.restore_instead_of(repo, &path),
+        BranchCheckout::Elsewhere { .. } => own.restore(repo),
+        // It may be in a directory that is not named after its branch.
+        BranchCheckout::Missing { reopen } => own.switch_back(repo).unwrap_or(reopen),
+    };
+    Ok(Some(Refusal::NothingToMergeFrom {
+        key,
+        branch,
+        base,
+        restore,
     }))
 }
 
-/// The command that switches the worktree of a `round` back to its `branch`. `None` if it has none
-/// any more.
-fn switch_back(repo: &Path, round: &ItemFinalize, branch: &str) -> Option<String> {
-    let path = round.worktree_path.as_deref()?;
-    let on = registered_at(repo, path).ok()??;
-    let path = Path::new(path);
-    path.is_dir()
-        .then(|| switch_command(path, branch, on.is_none()))
+/// Why an item has to wait for its repository, which is not there. `None` if it never had a branch.
+fn repository_away(store: &Store, board: &Board, item: &Item) -> anyhow::Result<Option<Refusal>> {
+    let Some(repo) = &board.repo_root else {
+        return Ok(None);
+    };
+    let has_branch = item.branch.is_some()
+        || item.base_branch.is_some()
+        || store
+            .current_finalize(item.id)?
+            .is_some_and(|round| round.head_ref.is_some());
+    Ok(has_branch.then(|| Refusal::RepositoryAway {
+        key: item.key.clone(),
+        repo: repo.clone(),
+    }))
 }
 
 /// Accept a Review item and start its finalizer agent, or put it into the Merge Queue
@@ -638,10 +666,21 @@ fn checked_commit(
 }
 
 /// Refuse to finish a `round` that has no branch to merge while the item has one: it has come back
-/// since, or an older version has not seen it. The item would be Done without its work.
-fn guard_branch_is_known(board: &Board, item: &Item, round: &ItemFinalize) -> anyhow::Result<()> {
+/// since, or an older version has not seen it. The item would be Done without its work. Nobody can
+/// tell while the repository is not there.
+fn guard_branch_is_known(
+    store: &Store,
+    board: &Board,
+    item: &Item,
+    round: &ItemFinalize,
+) -> anyhow::Result<()> {
     let branch = worktree_branch(board, item);
     let repo = board.repo_root.as_deref().map(Path::new);
+    if repo.is_some_and(|repo| !repo.is_dir())
+        && let Some(refusal) = repository_away(store, board, item)?
+    {
+        return Err(refusal.into());
+    }
     if round.head_ref.is_some() || !repo.is_some_and(|repo| local_branch_exists(repo, &branch)) {
         return Ok(());
     }
@@ -681,7 +720,7 @@ pub fn finish_finalize(
 
     let ahead = store.used_ahead(finalize.id)?;
     let reviewed = finalize.reviewed_commit.as_deref();
-    let merged = guard_branch_is_known(board, item, &finalize)
+    let merged = guard_branch_is_known(store, board, item, &finalize)
         .map_err(MergeError::Refused)
         .and_then(|()| {
             let ahead = ahead.as_ref();
@@ -757,7 +796,7 @@ pub(super) fn complete(
     let worktree = path.map(Path::new);
     let leftovers = Leftovers::of_item(store, &herdr, board, item, &[], worktree);
     let worktree_workspace =
-        match remove_worktree(store, &herdr, board, path, branch, &mut warnings) {
+        match remove_worktree(store, &herdr, board, item, path, branch, &mut warnings) {
             Ok(workspace) => workspace,
             Err(error) => {
                 let _ = store.fail_finalize(board.id, &item.key, token, Some(&error.to_string()));
@@ -1218,7 +1257,8 @@ pub(super) fn rev_parse(repo: &std::path::Path, reference: &str) -> Option<Strin
 /// has open for it, unless others are at work in there.
 ///
 /// An earlier attempt may have removed it. Then another checkout on the branch is somebody else's,
-/// and so is one of another branch that is at `path` by now: both stay.
+/// and so is one of another branch that is at `path` by now: both stay. So does one that the board
+/// has not created, whoever names its path here.
 ///
 /// This is only the first half of `herdr worktree remove`, which also closes the
 /// workspace and so would kill a finalizer in there before Done is recorded.
@@ -1226,6 +1266,7 @@ pub(super) fn remove_worktree(
     store: &Store,
     herdr: &Herdr,
     board: &Board,
+    item: &Item,
     path: Option<&str>,
     branch: Option<&str>,
     warnings: &mut Vec<String>,
@@ -1242,6 +1283,13 @@ pub(super) fn remove_worktree(
     {
         let on = on.as_deref().unwrap_or("no branch");
         warnings.push(format!("worktree {path} stays: it is on {on} by now"));
+        return Ok(None);
+    }
+    let own = OwnWorktree::of(store, item, &worktree_branch(board, item))?;
+    if registered.is_some() && !own.is_at(Path::new(path)) {
+        warnings.push(format!(
+            "worktree {path} stays: the board has not created it"
+        ));
         return Ok(None);
     }
     let listed = match herdr.worktree_list(&repo) {
@@ -1827,7 +1875,7 @@ fn registered_at(repo: &Path, path: &str) -> anyhow::Result<Option<Option<String
 
 /// Git canonicalises worktree paths (`/var/...` may be reported as
 /// `/private/var/...` on macOS), so compare resolved paths when possible.
-fn same_path(left: &Path, right: &Path) -> bool {
+pub(super) fn same_path(left: &Path, right: &Path) -> bool {
     if left == right {
         return true;
     }

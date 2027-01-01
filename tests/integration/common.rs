@@ -70,6 +70,20 @@ put_line() { # FILE LINE; without one, the file is empty
   if [ -n "$2" ]; then echo "$2" > "$1"; else : > "$1"; fi
 }
 
+# A session named in $state/silent_sessions does not answer `agent list`: it is busy.
+# One named in $state/slow_sessions answers it a moment later.
+if [ "$1 $2" = "agent list" ] && [ -n "${HERDR_SOCKET_PATH:-}" ]; then
+  dir="${HERDR_SOCKET_PATH%/*}"
+  herdr_session="${dir##*/}"
+  if [ -f "$state/silent_sessions" ] && has_line "$state/silent_sessions" "$herdr_session"; then
+    echo '{"error":{"code":"busy","message":"try again"}}' >&2
+    exit 1
+  fi
+  if [ -f "$state/slow_sessions" ] && has_line "$state/slow_sessions" "$herdr_session"; then
+    sleep 0.2
+  fi
+fi
+
 # The panes that `add_pane` or the plugin opened. $state/panes holds a file with
 # the tokens of each, perhaps after a comma, and $state/tabs a directory for each tab: "focused" names
 # its pane with the focus, "zoomed" exists while that pane fills it. $state/focus

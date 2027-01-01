@@ -143,6 +143,9 @@ pub struct HubLink {
     pub listed_at: Option<Timestamp>,
     /// Why this computer does not try to reach the Hub any more.
     pub stopped: Option<HubStop>,
+    /// The build of herdr-scrum that recorded an [`HubStop::Unusable`] stop. Another build tries
+    /// once more, and records itself if the Hub refuses again.
+    pub stopped_version: Option<String>,
     /// In the order of their names. This computer is one of them.
     pub machines: Vec<Machine>,
 }
@@ -313,6 +316,7 @@ impl HubLink {
             can_invite: true,
             listed_at: Some(now),
             stopped: None,
+            stopped_version: None,
             machines: vec![
                 machine("air", Some(0)),
                 machine("mini", Some(0)),

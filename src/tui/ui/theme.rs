@@ -2,7 +2,7 @@
 
 use ratatui::style::{Color, Modifier, Style};
 
-use crate::domain::Status;
+use crate::domain::{MachineColor, Status};
 use crate::tui::input::Rgb;
 
 /// The colours of a progress bar in a terminal that shows no shades between two of them. The light
@@ -57,6 +57,9 @@ struct Theme {
     /// Those of the Machines. None looks like red, yellow or green, which stand for the
     /// state of an item.
     machines: [Color; 6],
+    /// Set if the theme only has the colours of the terminal: the nearest ones to the names that
+    /// the human can choose for a Machine. In the other themes, `machines` is in the order of these.
+    nearest_to_names: Option<[Color; 6]>,
     /// Those of the priorities, from P1 to P5: the more urgent, the warmer.
     priorities: [Color; 5],
 }
@@ -93,6 +96,7 @@ impl Theme {
                 Color::Rgb(0xdf, 0xb0, 0xff),
                 Color::Rgb(0xfb, 0x68, 0xea),
             ],
+            nearest_to_names: None,
             priorities: [
                 Color::Rgb(0xff, 0x75, 0x7f),
                 Color::Rgb(0xff, 0xa6, 0x57),
@@ -147,6 +151,7 @@ impl Theme {
                 Color::Rgb(0x5b, 0x3a, 0x6e),
                 Color::Rgb(0x8a, 0x0a, 0x86),
             ],
+            nearest_to_names: None,
             priorities: [
                 Color::Rgb(0xaa, 0x00, 0x28),
                 Color::Rgb(0x8a, 0x3d, 0x00),
@@ -203,6 +208,16 @@ impl Theme {
                 Color::LightBlue,
                 Color::LightMagenta,
             ],
+            // Without `Blue`, which is hard to read on a dark background. So the last two are the
+            // same.
+            nearest_to_names: Some([
+                Color::LightCyan,
+                Color::Cyan,
+                Color::LightBlue,
+                Color::Magenta,
+                Color::LightMagenta,
+                Color::LightMagenta,
+            ]),
             priorities,
         }
     }
@@ -481,6 +496,22 @@ pub(super) fn machine_colors() -> [Color; 6] {
     theme().machines
 }
 
+/// What a theme shows for a colour that the human has chosen for a Machine. `None` if it only has
+/// the colours of the terminal and cannot show this one.
+pub(super) fn chosen_machine_color(chosen: MachineColor) -> Option<Color> {
+    let theme = theme();
+    match chosen {
+        MachineColor::Named(name) => {
+            let colors = theme.nearest_to_names.unwrap_or(theme.machines);
+            Some(colors[name as usize])
+        }
+        MachineColor::Rgb(red, green, blue) => {
+            let shows_any = theme.nearest_to_names.is_none();
+            shows_any.then_some(Color::Rgb(red, green, blue))
+        }
+    }
+}
+
 /// For the priority of an item, from 1 to 5. A Machine Priority has no colour.
 pub(super) fn priority_color(priority: u8) -> Color {
     theme().priorities[priority_index(priority)]
@@ -509,18 +540,22 @@ mod tests {
     use ratatui::style::{Color, Modifier};
 
     use super::{
-        TEST_THEME, Theme, Variables, accent, bar_color, bar_rest, green, hint_text, in_16_colors,
-        in_every_theme, is_light, landed_bg, muted_border, muted_text, on_accent, priority_color,
-        red, selection_bg, shows_all_colors, status_color, variable, without_shades, yellow,
+        TEST_THEME, Theme, Variables, accent, bar_color, bar_rest, chosen_machine_color, green,
+        hint_text, in_16_colors, in_every_theme, is_light, landed_bg, machine_colors, muted_border,
+        muted_text, on_accent, priority_color, red, selection_bg, shows_all_colors, status_color,
+        variable, without_shades, yellow,
     };
+    use crate::domain::machine_color::ColorName;
     use crate::domain::{
-        Completion, CurrentRework, ItemEvent, Rework, ReworkBy, ReworkKind, Status, Steps,
+        Completion, CurrentRework, ItemEvent, MachineColor, Rework, ReworkBy, ReworkKind, Status,
+        Steps, valid_machine_colors,
     };
     use crate::tui::app::{
         BoardColumn, BoardView, ItemDetailView, Modal, NewItemField, NewItemForm, PlannerPreview,
         SprintForm, SprintMode,
     };
     use crate::tui::ui::board::tests::busy_card;
+    use crate::tui::ui::machines::machine_color;
     use crate::tui::ui::modal_hints::tests::{MODALS, opened};
     use crate::tui::ui::selection_tests::selection_lists;
     use crate::tui::ui::test_support::*;
@@ -624,8 +659,10 @@ mod tests {
             blue,
             gray,
             machines,
+            nearest_to_names,
             priorities,
         } = Theme::light();
+        assert_eq!(nearest_to_names, None, "the names are those of `machines`");
         let dimmed = dimmed.fg.expect("a colour for finished items");
         for (name, color) in [
             ("text", text),
@@ -685,6 +722,110 @@ mod tests {
                 "{color}"
             );
         }
+    }
+
+    /// Each of them can be read on a dark and on a light background: in the two themes of their own
+    /// colours they are those of `machines`, which are measured there.
+    #[test]
+    fn every_name_of_a_colour_has_one_in_every_theme() {
+        let named = || {
+            ColorName::ALL
+                .map(|name| chosen_machine_color(MachineColor::Named(name)).expect("a colour"))
+        };
+        in_every_theme(|theme| {
+            if theme != "mono" {
+                assert_eq!(named(), machine_colors(), "{theme}");
+                return;
+            }
+            let states = [red(), yellow(), green()];
+            for (name, color) in ColorName::ALL.into_iter().zip(named()) {
+                assert!(!states.contains(&color), "{name:?}: {color}");
+                assert_ne!(color, Color::Blue, "{name:?} on a dark background");
+            }
+        });
+        TEST_THEME.set(Some(Theme::dark()));
+        assert_eq!(
+            ColorName::ALL.map(ColorName::as_str),
+            ["cyan", "sky", "blue", "violet", "lavender", "pink"]
+        );
+        let [cyan, .., violet, _, pink] = named();
+        assert_eq!(cyan, Color::Rgb(0x2e, 0xe2, 0xfa));
+        assert_eq!(violet, Color::Rgb(0xa9, 0x8b, 0xfb));
+        assert_eq!(pink, Color::Rgb(0xfb, 0x68, 0xea));
+        TEST_THEME.set(None);
+    }
+
+    /// A colour for each of the seven Machines, in the order of their names.
+    type OfSeven = [Color; 7];
+
+    const SEVEN: [&str; 7] = ["air", "builder", "m4-pro", "mini", "studio", "vps", "work"];
+
+    /// What the version before the colours could be chosen has shown, in each theme.
+    fn before(theme: &str) -> OfSeven {
+        let rgb = |it: u32| {
+            let [_, red, green, blue] = it.to_be_bytes();
+            Color::Rgb(red, green, blue)
+        };
+        match theme {
+            "dark" => [
+                0x4daccb, 0x6c9cff, 0xdfb0ff, 0xa98bfb, 0xfb68ea, 0x2ee2fa, 0x6c9cff,
+            ]
+            .map(rgb),
+            "light" => [
+                0x0050b8, 0x1c1c8f, 0x5b3a6e, 0x6a10d8, 0x8a0a86, 0x1f566b, 0x1c1c8f,
+            ]
+            .map(rgb),
+            _ => [
+                Color::Blue,
+                Color::Magenta,
+                Color::LightBlue,
+                Color::LightCyan,
+                Color::LightMagenta,
+                Color::Cyan,
+                Color::Magenta,
+            ],
+        }
+    }
+
+    /// What the seven have on a board whose settings say this.
+    fn shown_with(settings: &str) -> OfSeven {
+        let config: crate::config::Config = toml::from_str(settings).expect("config");
+        let view = BoardView {
+            machines: SEVEN.map(str::to_string).into(),
+            machine_colors: valid_machine_colors(&config.machine_colors()),
+            ..sample_view()
+        };
+        SEVEN.map(|name| machine_color(&view, name))
+    }
+
+    #[test]
+    fn a_machine_without_a_chosen_colour_keeps_the_one_it_had() {
+        in_every_theme(|theme| {
+            let before = before(theme);
+            assert_eq!(shown_with(""), before, "{theme}");
+            assert_eq!(shown_with("[machines.mini]\nalias = \"M4\"\n"), before);
+            // `mini` and `vps` leave theirs, and nobody takes them.
+            let chosen = "[machines.mini]\ncolor = \"pink\"\n[machines.vps]\ncolor = \"Pink\"\n\
+                          [machines.elsewhere]\ncolor = \"sky\"\n";
+            let mut expected = before;
+            let pink = chosen_machine_color(MachineColor::Named(ColorName::Pink));
+            expected[3] = pink.expect("a colour");
+            // Two may have the same.
+            expected[5] = expected[3];
+            assert_eq!(shown_with(chosen), expected, "{theme}");
+        });
+    }
+
+    #[test]
+    fn a_number_is_shown_as_it_is_unless_all_colours_are_those_of_the_terminal() {
+        in_every_theme(|theme| {
+            let mut expected = before(theme);
+            if theme != "mono" {
+                expected[3] = Color::Rgb(0x12, 0xab, 0xef);
+            }
+            let shown = shown_with("[machines.mini]\ncolor = \"#12ABef\"\n");
+            assert_eq!(shown, expected, "{theme}");
+        });
     }
 
     #[test]
@@ -1143,6 +1284,7 @@ mod tests {
             blue,
             gray,
             machines,
+            nearest_to_names,
             priorities,
         } = Theme::mono();
         assert_eq!(dimmed.fg, None);
@@ -1167,6 +1309,7 @@ mod tests {
         ]
         .into_iter()
         .chain(machines)
+        .chain(nearest_to_names.expect("a colour for each name"))
         .chain(priorities)
         {
             assert!(

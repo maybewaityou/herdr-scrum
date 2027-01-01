@@ -27,6 +27,11 @@ pub(super) const NEWS_FOR: SignedDuration = SignedDuration::from_hours(24);
 /// the Merge Queue is merged by itself once it is its turn, and one in the Start Queue is
 /// started.
 fn nobody_at_work() -> String {
+    nobody_at_work_with("?3")
+}
+
+/// The same condition with the parameter that says whether Automatic Review is on.
+fn nobody_at_work_with(review: &str) -> String {
     format!(
         "NOT EXISTS (SELECT 1 FROM queued_start q
                      WHERE q.item_id = i.id AND q.state = 'queued')
@@ -41,8 +46,8 @@ fn nobody_at_work() -> String {
          AND NOT EXISTS (SELECT 1 FROM auto_review a
                          WHERE a.item_id = i.id AND a.superseded_at IS NULL
                            AND (a.step = 'accepting'
-                                OR (?3 AND a.step IN ('checking', 'asking', 'reviewing',
-                                                      'checking_quota', 'returning'))))"
+                                OR ({review} AND a.step IN ('checking', 'asking', 'reviewing',
+                                                            'checking_quota', 'returning'))))"
     )
 }
 
@@ -173,6 +178,27 @@ impl Store {
             .map(|event| event.key)
             .chain(waiting.into_iter().map(|agent| agent.key))
             .collect())
+    }
+
+    /// The items of `board_id` on which nobody else is at work, or about to be: no queued
+    /// start, no review, checks or merge underway or queued, and no Automatic Review step
+    /// that goes on without the human. `review` is whether Automatic Review is on for the
+    /// board.
+    pub fn items_with_nobody_at_work(
+        &self,
+        board_id: i64,
+        review: bool,
+    ) -> Result<HashSet<i64>, StoreError> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT i.id FROM item i
+             WHERE i.board_id = ?1 AND {}
+               AND NOT EXISTS (SELECT 1 FROM item_check c
+                               WHERE c.item_id = i.id
+                                 AND c.state IN ('pending', 'running'))",
+            nobody_at_work_with("?2")
+        ))?;
+        let rows = stmt.query_map(params![board_id, review], |row| row.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// The ids of the events of a board that are what the human did, for a backup.

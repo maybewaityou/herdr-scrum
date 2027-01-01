@@ -20,6 +20,10 @@ use crate::store::{ItemDependency, ItemFilter, SprintFilter, Store, StoreError};
 /// will have and this tells two processes apart that write at the same time.
 const PARTIAL: &str = ".tmp";
 
+/// How many random alphanumeric characters `tempfile` puts between the name of a backup and
+/// `.tmp`.
+const RANDOM_CHARS: usize = 6;
+
 /// How old one is that nobody writes any more. Writing takes seconds at most.
 const ABANDONED_AFTER: Duration = Duration::from_secs(10 * 60);
 
@@ -117,11 +121,17 @@ pub fn write_backup_to(path: &Path, text: &str) -> anyhow::Result<()> {
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| "backup".to_string());
+    remove_abandoned_files(
+        dir,
+        |candidate| is_partial_of(candidate, &name),
+        ABANDONED_AFTER,
+    );
     let write = || -> std::io::Result<()> {
         // It is deleted again if anything fails from here on.
         let mut file = tempfile::Builder::new()
             .prefix(&format!("{name}."))
             .suffix(PARTIAL)
+            .rand_bytes(RANDOM_CHARS)
             // Like any other file, and not only for the user.
             .permissions(Permissions::from_mode(0o666))
             .tempfile_in(dir)?;
@@ -242,6 +252,18 @@ fn is_partial(name: &str, prefix: &str) -> bool {
     backup.is_some_and(|(backup, _)| is_backup(backup, prefix))
 }
 
+/// Whether `name` is that of a temporary file that [`write_backup_to`] writes for the backup
+/// named `target`: its name, a dot, [`RANDOM_CHARS`] alphanumeric characters and [`PARTIAL`].
+fn is_partial_of(name: &str, target: &str) -> bool {
+    let Some(rest) = name.strip_prefix(&format!("{target}.")) else {
+        return false;
+    };
+    let Some(random) = rest.strip_suffix(PARTIAL) else {
+        return false;
+    };
+    random.len() == RANDOM_CHARS && random.chars().all(|c| c.is_ascii_alphanumeric())
+}
+
 /// Delete what processes have left behind that were killed while they wrote a backup of the board,
 /// if nobody has written to it for `age`. They are no backups, so failing to is no reason to go
 /// without one.
@@ -250,7 +272,12 @@ pub(super) fn remove_abandoned(board: &Board, config: &BackupConfig, age: Durati
         return;
     };
     let prefix = prefix(board);
-    let partial = matching_files(dir, |name| is_partial(name, &prefix));
+    remove_abandoned_files(dir, |name| is_partial(name, &prefix), age);
+}
+
+/// Delete the files in `dir` whose names match that nobody has written to for `age`.
+fn remove_abandoned_files(dir: &Path, matches: impl Fn(&str) -> bool, age: Duration) {
+    let partial = matching_files(dir, matches);
     for (path, modified) in partial.unwrap_or_default() {
         if modified.elapsed().is_ok_and(|elapsed| elapsed >= age) {
             let _ = std::fs::remove_file(path);
@@ -476,6 +503,47 @@ mod tests {
         let error = write_backup_to(dir.path(), "nope").expect_err("a directory");
         assert!(format!("{error:#}").contains("write"), "{error:#}");
         assert!(dir.path().is_dir());
+    }
+
+    /// What a process killed while it wrote a backup to `--out` leaves beside the target is
+    /// deleted by the next write to it, once nobody can be writing it any more. Other files
+    /// stay, also those whose names only look like a temporary file of `tempfile`.
+    #[test]
+    fn an_unfinished_backup_out_is_deleted_by_the_next_write() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let target = dir.path().join("my.backup.json");
+        let abandoned = "my.backup.json.aB3dE6.tmp";
+        let recent = "my.backup.json.Zx9Yw8.tmp";
+        let kept = [
+            recent,
+            "my.backup.json.tmp",
+            "my.backup.json.aB3dE.tmp",
+            "my.backup.json.aB3dE67.tmp",
+            "my.backup.json.aB3d-6.tmp",
+            "other.json.aB3dE6.tmp",
+            "my.backup.json.aB3dE6.tmp.bak",
+        ];
+        for name in std::iter::once(abandoned).chain(kept) {
+            std::fs::write(dir.path().join(name), "half").expect("write");
+        }
+        let long_ago = SystemTime::now() - ABANDONED_AFTER - Duration::from_secs(1);
+        for name in [
+            abandoned, kept[1], kept[2], kept[3], kept[4], kept[5], kept[6],
+        ] {
+            let path = dir.path().join(name);
+            let file = std::fs::File::options().append(true).open(path);
+            file.and_then(|file| file.set_modified(long_ago))
+                .expect("make it older");
+        }
+
+        write_backup_to(&target, "whole").expect("write");
+
+        assert_eq!(std::fs::read_to_string(&target).expect("read"), "whole");
+        let left: HashSet<String> = names(dir.path()).into_iter().collect();
+        let expected: HashSet<String> = std::iter::once("my.backup.json".to_string())
+            .chain(kept.iter().map(|name| (*name).to_string()))
+            .collect();
+        assert_eq!(left, expected);
     }
 
     /// What is left behind by a process that was killed does not count as a backup, and the

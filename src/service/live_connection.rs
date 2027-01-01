@@ -226,14 +226,19 @@ fn wake_path(database: &Path) -> PathBuf {
 }
 
 /// The step as the Background Timer does it: not if the Live Connection has just done it.
-pub fn check_in_unless_done(store: &mut Store, config: &Config) -> anyhow::Result<()> {
+/// `None` for settings that cannot be read just now, see [`hub::check_in_without_settings`].
+pub fn check_in_unless_done(store: &mut Store, config: Option<&Config>) -> anyhow::Result<()> {
     let is_done = store
         .path()
         .is_some_and(|database| runs(database) && Record::load(database).has_just_stepped());
     if is_done {
         return Ok(());
     }
-    hub::check_in(store, config).map(|_| ())
+    match config {
+        Some(config) => hub::check_in(store, config),
+        None => hub::check_in_without_settings(store),
+    }
+    .map(|_| ())
 }
 
 /// Stay connected to the Hub, and do the step whenever there may be something new.
@@ -245,7 +250,7 @@ pub fn check_in_unless_done(store: &mut Store, config: &Config) -> anyhow::Resul
 /// `say` gets what is worth a line in the log.
 pub fn run(
     store: &mut Store,
-    config: impl Fn() -> Config,
+    config: impl Fn() -> Option<Config>,
     is_replaced: impl Fn() -> bool,
     say: impl FnMut(&str),
 ) -> anyhow::Result<End> {
@@ -254,14 +259,20 @@ pub fn run(
 
 fn run_at(
     store: &mut Store,
-    config: impl Fn() -> Config,
+    config: impl Fn() -> Option<Config>,
     is_replaced: impl Fn() -> bool,
     say: impl FnMut(&str),
     pace: Pace,
 ) -> anyhow::Result<End> {
-    let step = |store: &mut Store| hub::check_in(store, &config());
+    let step = |store: &mut Store| match config() {
+        Some(config) => hub::check_in(store, &config),
+        None => hub::check_in_without_settings(store),
+    };
     let mut bases = BaseWatch::default();
-    let has_news = |store: &Store| bases.has_news(store, &config);
+    let has_news = |store: &Store| {
+        let current = || config().unwrap_or_default();
+        bases.has_news(store, &current)
+    };
     keep_connected(store, pace, step, has_news, is_replaced, say)
 }
 
@@ -279,7 +290,7 @@ pub(super) fn run_in_a_hurry(
         wake: Duration::from_millis(50),
         ..Pace::REAL
     };
-    run_at(store, Config::default, is_replaced, |_| {}, pace)
+    run_at(store, || Some(Config::default()), is_replaced, |_| {}, pace)
 }
 
 /// The pace of the real process. Integration tests make the minute long with
@@ -544,7 +555,7 @@ mod tests {
 
     use serde_json::json;
 
-    use crate::domain::HubLink;
+    use crate::domain::{HubLink, HubStop};
     use crate::process;
     use crate::test_hub::{Fault, STREAM, TestHub};
 
@@ -565,6 +576,8 @@ mod tests {
             silence: LONG,
             first_pause: Duration::from_millis(5),
             longest_pause: Duration::from_millis(20),
+            permanent_first_pause: Duration::from_secs(30),
+            permanent_longest_pause: Duration::from_secs(60),
         },
     };
 
@@ -956,10 +969,73 @@ mod tests {
         assert_eq!(ended.expect("run"), End::NotConnected);
     }
 
+    /// A refusal that concerns only the event stream does not stop the connection, and the
+    /// stream comes back by itself once it works again.
+    #[test]
+    fn the_event_stream_comes_back_by_itself_when_only_it_is_refused() {
+        let mac = Computer::new();
+        thread::scope(|scope| {
+            let mut pace = PACE;
+            pace.stream.permanent_first_pause = Duration::from_millis(20);
+            pace.stream.permanent_longest_pause = Duration::from_millis(80);
+            let running = mac.run(scope, pace);
+            running.wait_for_a_step();
+            assert_eq!(mac.live().state, LiveState::Connected);
+
+            mac.hub.fail_streams(Some(Fault::Text(404, "")));
+            mac.hub.close_streams();
+            mac.wait_until("refused", || mac.problem().contains("HTTP 404"));
+            assert_eq!(mac.live().state, LiveState::Disconnected);
+            assert_eq!(mac.link().stopped, None, "the rest of the hub works");
+
+            mac.wait_until("tried again", || mac.hub.times(STREAM).len() >= 2);
+            mac.hub.fail_streams(None);
+            mac.wait_until("connected again", || {
+                mac.live().state == LiveState::Connected && mac.hub.streams() == 1
+            });
+            mac.stop();
+            assert_eq!(running.end(), End::Replaced);
+        });
+    }
+
+    #[test]
+    fn a_new_build_tries_again_after_an_unusable_stop() {
+        let mac = Computer::new();
+        thread::scope(|scope| {
+            let running = mac.run(scope, PACE);
+            running.wait_for_a_step();
+            mac.hub.fail(Some(Fault::Text(200, "<html>")));
+            mac.hub.close_streams();
+            mac.wait_until("stopped", || {
+                mac.link().stopped.is_some() && mac.problem().contains("not a hub")
+            });
+            assert_eq!(mac.live().state, LiveState::Disconnected);
+            let asked = mac.hub.requests().len();
+            mac.hub.fail(None);
+            thread::sleep(PACE.look * 15);
+            assert_eq!(mac.hub.requests().len(), asked, "the same build waits");
+
+            // Another build compares its version with the one that stopped.
+            let mut store = mac.store();
+            let link = store.hub().expect("hub").expect("a link");
+            let stop = HubStop::Unusable {
+                reason: "the hub refused".to_string(),
+            };
+            store
+                .stop_hub(&link.machine_id, &stop, "0.3.0")
+                .expect("stop");
+            mac.wait_until("connected again", || {
+                mac.link().stopped.is_none() && mac.live().state == LiveState::Connected
+            });
+            assert!(mac.hub.requests().len() > asked, "it tried once more");
+            mac.stop();
+        });
+    }
+
     #[test]
     fn there_is_only_one_and_the_timer_leaves_the_step_to_it() {
         let mac = Computer::new();
-        let timer = || check_in_unless_done(&mut mac.store(), &Config::default());
+        let timer = || check_in_unless_done(&mut mac.store(), Some(&Config::default()));
         let steps = || mac.hub.times("machines.checkIn").len();
         let before = steps();
         timer().expect("a step");

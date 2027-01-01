@@ -806,7 +806,7 @@ fn stay_connected() -> anyhow::Result<()> {
         );
     };
     let mut store = Store::open_default_for_reading().context("open scrum database")?;
-    let config = || Config::try_load().unwrap_or_default();
+    let config = || Config::try_load().ok();
     match live_connection::run(&mut store, config, is_replaced, say)? {
         End::Disconnected => say("this computer is not connected to the hub any more"),
         End::NotConnected => bail!("this computer is {NOT_CONNECTED}"),

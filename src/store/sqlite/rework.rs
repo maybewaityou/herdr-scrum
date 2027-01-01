@@ -343,6 +343,7 @@ mod tests {
             Some(ReworkDetail {
                 kind: Some(ReworkKind::Review),
                 agent_kind: Some("claude".to_string()),
+                commit: Some("abc123".to_string()),
             })
         );
         let payload: String = store

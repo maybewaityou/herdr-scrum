@@ -145,6 +145,17 @@ impl ItemFinalize {
                                              no worktree is on that branch to merge them from; \
                                              bring it back with `{}`, then accept the item again";
 
+    /// The same if its branch is checked out by somebody else: the item, its branch, its Base
+    /// Branch, where that is and the command that gets the branch into the item's own worktree.
+    pub const CHECKED_OUT_BY_OTHERS: &str = "{} is not merged: {} has commits that {} lacks, and is checked out in {}, which the \
+         board has not created and leaves as it is; get the branch back into the worktree of the \
+         item with `{}`, then accept the item again";
+
+    /// Why an item stays in Review whose repository is not there: the item and the directory.
+    pub const REPOSITORY_AWAY: &str = "{} stays in Review: its repository {} is not there, so nobody can tell whether its work \
+         is merged; bring that directory back, for example by mounting its disk, then accept the \
+         item again";
+
     pub fn is_pending(&self) -> bool {
         self.state == FinalizeState::Pending
     }
