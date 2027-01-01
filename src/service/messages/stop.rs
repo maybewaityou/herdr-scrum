@@ -226,8 +226,8 @@ mod tests {
     use crate::service::take_back::take_back;
     use crate::store::{NewJoin, link_in_session};
     use crate::test_dispatch::{PANE, TestDispatch, dispatched, received};
+    use crate::test_fake::write_fake;
     use crate::test_hub::TestHub;
-    use crate::test_script::write_script;
 
     const HERDR: &str = r#"#!/bin/sh
 here="${0%/*}"
@@ -283,7 +283,7 @@ esac
             let dispatch = dispatched(&database(&mac), "S-1", "mini");
             received(&database(&mini), &dispatch);
 
-            write_script(mini.dir.path().join("herdr"), HERDR);
+            write_fake(mini.dir.path().join("herdr"), HERDR);
             let pair = Self {
                 hub,
                 mac,

@@ -83,8 +83,8 @@ pub enum EventKind {
     ParentChanged,
     DependencyAdded,
     DependencyRemoved,
-    /// The item was assigned to a Machine, to another one or to none any more; the note
-    /// says which.
+    /// The item was assigned to a Machine, to another one or to none any more, or work has begun
+    /// on one without a Machine; the note says which.
     MachineChanged,
     /// The item does not stay at the Machine that it was dispatched to, and is not assigned
     /// any more. The note says which Machine that was.

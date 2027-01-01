@@ -1677,6 +1677,7 @@ pub(super) fn git(repo: &Path, args: &[&str]) -> anyhow::Result<Vec<u8>> {
 mod tests {
     use super::*;
     use crate::domain::AheadState;
+    use crate::service::bundle::tests::identify;
 
     /// A repository on `main`, and a worktree with one commit for each branch.
     fn repository(branches: &[&str]) -> (tempfile::TempDir, PathBuf) {
@@ -1684,8 +1685,7 @@ mod tests {
         let repo = dir.path().join("repo");
         std::fs::create_dir(&repo).expect("mkdir");
         run(&repo, &["init", "-q", "-b", "main"]);
-        run(&repo, &["config", "user.email", "test@example.com"]);
-        run(&repo, &["config", "user.name", "Test"]);
+        identify(&repo);
         run(&repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
         for branch in branches {
             let checkout = dir.path().join(branch);

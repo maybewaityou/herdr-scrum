@@ -28,8 +28,8 @@ use crate::domain::dispatch::SavedProgress;
 use crate::domain::{Board, EventKind, Incoming, Item, Outcome, Status, short_commit};
 use crate::store::{Handling, NewJoin, StoreError};
 use crate::test_dispatch::{AGENT, PANE, TestDispatch, dispatched, received};
+use crate::test_fake::write_fake;
 use crate::test_hub::{Message, TestHub};
-use crate::test_script::write_script;
 
 const BRANCH: &str = "scrum/demo/s-1";
 const SAVED: &str = "refs/scrum/saved/s-1";
@@ -54,6 +54,15 @@ fn repo(computer: &Computer) -> PathBuf {
 
 pub(super) fn worktree(computer: &Computer) -> PathBuf {
     computer.dir.path().join("s-1")
+}
+
+/// A Herdr in which the agent of S-1 runs, and that does all it is told.
+pub(super) fn herdr_with_the_agent() -> String {
+    format!(
+        "#!/bin/sh\ncase \"$1 $2\" in\n  \"agent list\") echo '{{\"result\":{{\"agents\":[\
+         {{\"name\":\"{AGENT}\",\"pane_id\":\"{PANE}\"}}]}}}}' ;;\n  \
+         *) echo '{{\"result\":{{}}}}' ;;\nesac\n"
+    )
 }
 
 impl Pair {
@@ -92,15 +101,8 @@ impl Pair {
         add_item(&mut mac.store, &demo, "work");
         add_item(&mut mini.store, &own.expect("a board"), "work");
 
-        write_script(
-            mini.dir.path().join("herdr"),
-            format!(
-                "#!/bin/sh\ncase \"$1 $2\" in\n  \"agent list\") echo '{{\"result\":{{\"agents\":[\
-                 {{\"name\":\"{AGENT}\",\"pane_id\":\"{PANE}\"}}]}}}}' ;;\n  \
-                 *) echo '{{\"result\":{{}}}}' ;;\nesac\n"
-            ),
-        );
         let herdr = mini.dir.path().join("herdr");
+        write_fake(&herdr, herdr_with_the_agent());
         TEST_HERDR_BIN.set(herdr.to_string_lossy().into_owned());
         let place = worktree(&mini);
         let add = ["worktree", "add", "-q", "-b", BRANCH, path(&place)];

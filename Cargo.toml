@@ -31,7 +31,8 @@ ureq = { version = "3.6.1", default-features = false, features = ["rustls-no-pro
 [dev-dependencies]
 rustix = { version = "1.1.6", features = ["pty"] }
 
-# The tests draw thousands of screens, which takes most of their time without this. Only
+# The tests draw thousands of screens, which takes most of their time without this. Every
+# request to a Hub clears buffers of 256 KB in `ureq`, with code that is in `rustls`. Only
 # the crates that do the work are optimized: a build from scratch stays about as fast.
 [profile.dev.package]
 compact_str.opt-level = 1
@@ -39,3 +40,7 @@ hashbrown.opt-level = 1
 kasuari.opt-level = 1
 ratatui-core.opt-level = 1
 ratatui-widgets.opt-level = 1
+rustls.opt-level = 1
+unicode-segmentation.opt-level = 1
+unicode-width.opt-level = 1
+ureq.opt-level = 1

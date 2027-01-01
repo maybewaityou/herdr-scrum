@@ -773,12 +773,13 @@ impl HerdrError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_script::{for_at_most, write_script};
+    use crate::test_fake::write_fake;
+    use crate::test_script::for_at_most;
     use std::path::Path;
 
     fn script(dir: &Path, body: &str) -> String {
         let path = dir.join("herdr");
-        write_script(&path, body);
+        write_fake(&path, body);
         path.to_string_lossy().into_owned()
     }
 

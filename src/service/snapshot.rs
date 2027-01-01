@@ -276,7 +276,7 @@ mod tests {
 
     use crate::service::bundle::tests::{commit, everything_in, identify};
     use crate::service::bundle::{Bundle, Keep, take_out};
-    use crate::test_script::write_script;
+    use crate::test_fake::write_fake;
     use tempfile::TempDir;
 
     const TIP: &str = "scrum/demo/s-1";
@@ -404,7 +404,7 @@ mod tests {
             "reference-transaction",
         ] {
             let note = format!("#!/bin/sh\necho {hook} >> '{}'\n", ran.display());
-            write_script(places.repo.join(".git/hooks").join(hook), &note);
+            write_fake(places.repo.join(".git/hooks").join(hook), &note);
         }
         let before = [&places.repo, &places.worktree].map(|dir| everything_in(dir));
 
