@@ -56,6 +56,7 @@ mod joined;
 mod joined_tests;
 mod keymap;
 mod keys;
+mod machine_form;
 mod machines;
 mod motion;
 #[cfg(test)]
@@ -97,6 +98,7 @@ pub use self::away::AwayDialog;
 #[cfg(test)]
 pub use self::forms::{PlannedOutcome, PlannedStart, SprintChoice};
 pub use self::keymap::{KeyAction, Keymap};
+pub use self::machine_form::{MachineField, MachineForm};
 #[cfg(test)]
 pub use self::machines::MachineBranch;
 pub use self::machines::{MachineChoice, MachinePicker};

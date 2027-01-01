@@ -503,7 +503,7 @@ machine](#start-on-another-machine).
   `sky`, `blue`, `violet`, `lavender`, `pink`, `teal`, `mint`, `indigo`, `purple`, `magenta`, `rose`,
   `coral`, `orange`, `brown`, `silver` or `"#rrggbb"`, in any case; anything else makes the whole
   `config.toml` invalid. Without it the board gives the machine one of the first six. Like `alias`,
-  set it on the main machine only. No command shows it.
+  set it on the main machine only. [`hub machine`](#hub-machine) shows and sets both.
 - `machine` is the name or `null`, in `item show --json`, `item list --json` and
   `sprint current --json`. The table of `item list` has the column `MACHINE` only if one of
   the listed items has a machine.
@@ -1146,6 +1146,7 @@ in one SQLite transaction.
 | `hub invite NAME` | Register another machine and print its connection code, once; leave it to the user |
 | `hub away [NAME] [--keep] [--yes] [--json]` | [Take another machine out](#machines) for a while, or this one without a name, and hand its unfinished items over; only when the user asks |
 | `hub back [NAME] [--json]` | Say that it is back; only when the user asks |
+| `hub machine NAME [--alias TEXT\|--clear-alias] [--color COLOR\|--clear-color] [--json]` | [How the board shows a machine](#hub-machine): without the flags for it only reads; change it only when the user asks |
 | `hub revoke NAME` | Remove another machine; only when the user asks |
 | `hub disconnect [--force]` | Delete the token and the key of this computer, and remove the live connection; `--force` gives up the items from other machines; only when the user asks |
 | `hub run` | The live connection, which launchd or systemd runs; agents must not run it |
@@ -1529,9 +1530,13 @@ herdr-scrum --board <slug> item review finish <key> --verdict rejected --note ".
   Codex, the configured `agent`, has used 90% or more of its 5-hour or weekly quota or cannot
   work any more. The quota is looked up for each review that starts, so `item review start`
   without `--agent` and `--agent-arg` can take some seconds longer; with either of them, the
-  chosen agent reviews. An unknown quota changes nothing. If the quota runs out during an
-  automatic review (`auto_review.step` is `checking_quota` for a moment), the round is
-  cancelled and the fallback reviews the same commit, once and without the human.
+  chosen agent reviews. If the quota cannot be looked up, the last shortage that a review on any
+  board recorded (`instead_of`) decides: while its `resets_at` is still ahead, the fallback
+  reviews; once it has passed, or if no shortage was ever recorded, Codex reviews. If the quota
+  runs out during an automatic review (`auto_review.step` is `checking_quota` for a moment), the
+  round is cancelled and the fallback reviews the same commit, once and without the human. The
+  same happens when the Reviewer stops without a verdict, the quota cannot be looked up, and the
+  recorded renewal is still ahead.
 - A review in `item show --json` and `item review show --json` has `agent_kind`, `null` in some
   old rounds, and `instead_of`: `null`, or for the fallback why the configured agent does not
   review, with `agent_kind`, `used_up`, `used_percent`, `window_minutes` (300 or 10080) and
@@ -1937,6 +1942,23 @@ of the board to the main machine.
 No output has the token or the key. They are in `hub.json` in the state directory: do not
 read or copy that file.
 
+#### `hub machine`
+
+`hub machine NAME` prints the alias and the colour of a machine, and with `--alias TEXT`,
+`--clear-alias`, `--color COLOR` or `--clear-color` changes them first. Change them only when the user
+asks for it. `NAME` is the real name, not an alias; for any other the error lists the names there are.
+
+- It writes only these two settings of `[machines.NAME]` in `config.toml`, and everything else in the
+  file stays as it is, so use this and do not edit the file for it. An open board shows the change at
+  its next refresh.
+- A wrong or taken alias, a wrong colour, and a `config.toml` that has a mistake already are refused
+  with the reason, and nothing is written. Tell the user about such a mistake; do not correct it
+  yourself.
+- `--json` has `name`, `alias` and `color` (each `null` if it is not set), `changed` (whether this
+  command has changed anything) and `main_machine`. That is `null` where these settings are decided,
+  and otherwise the name of the main machine of the joined board that you look at: its values are
+  shown, and a change is refused. Ask the user to run the command there; do not try another way.
+
 #### `hub follow`
 
 New commits on the Base Branch of the main machine go to every machine that has joined the
@@ -2097,6 +2119,6 @@ TUI.
 | `doctor` warns that nothing runs the Facilitator | Tell the user, who can run `herdr-scrum watch install`; do not start a `sync --watch` for it. |
 | `doctor` warns that the directory of a board no longer exists | If the repository was moved, run `item list --sprint current` in its new place; otherwise tell the user, who may want to archive or delete the board. |
 | `doctor` warns that something in `[keys]` has no effect | The board ignores that entry, and everything else in the file counts. Tell the user; change their keys only when they ask. |
-| `doctor` warns that `fallback_agent` has no effect, or that the quota is not known | Tell the user. Reviews go on with the configured `agent`. |
+| `doctor` warns that `fallback_agent` has no effect, or that the quota is not known | Tell the user. Unless a recorded shortage has not been renewed yet, reviews go on with the configured `agent`. |
 | `doctor` warns that Git is too old | Tell the user to update Git. Until then, the [Base Branch](#hub-follow) of a board from another machine may not follow. |
 | `doctor` reports a Herdr problem | Report it to the user; do not try to repair the database. |

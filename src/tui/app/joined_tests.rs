@@ -270,6 +270,32 @@ fn the_config_of_this_computer_can_be_edited_on_the_board_of_another_machine() {
     assert_eq!(app.view.active_modal(), Some(Modal::Help));
 }
 
+/// They are those of the Main Machine, and the settings here count for none of them.
+#[test]
+fn how_machines_are_shown_is_set_on_the_main_machine() {
+    let busy = Busy::new();
+    let mut app = open_here(&busy.both, Config::default());
+    let path = busy.both.mini.dir.path().join("config.toml");
+    let before = "# mine\n[ui]\nmouse = true\n";
+    fs::write(&path, before).expect("write config");
+    app.config_path = Some(path.clone());
+    press(&mut app, KeyCode::Char('M'));
+    assert_eq!(app.view.active_modal(), None);
+    let refused = "items are assigned to machines, and aliases and colours are set, \
+                   on the main machine mac";
+    assert_eq!(app.view.status, refused);
+
+    // Even if the form is open, because the board has been joined since.
+    app.open_machine_form("mini");
+    press(&mut app, KeyCode::Char('x'));
+    for key in [KeyCode::Tab, KeyCode::Tab, KeyCode::Enter] {
+        press(&mut app, key);
+    }
+    let form = app.view.machine_form.as_ref().expect("the form");
+    assert_eq!(form.problem, refused);
+    assert_eq!(fs::read_to_string(&path).expect("read"), before);
+}
+
 const REFUSED: [&str; 2] = ["main machine mac", "主机 mac 上"];
 
 /// A new action does not compile until somebody has decided in [`KeyAction::only_shows`]

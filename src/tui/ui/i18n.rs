@@ -550,7 +550,9 @@ translations! {
             "加入冲刺/移回 Backlog(或已标记项)"
         }
         "Dependencies of {}" => "{} 的依赖",
-        "assign item (or marked items) to a machine" => "把工作项(或已标记项)分配给机器",
+        "assign item(s) to a machine; Ctrl-E: alias, colour" => {
+            "把工作项分配给机器；Ctrl-E：别名和颜色"
+        }
         // Assigning to a machine
         "Assign {} to a machine" => "把 {} 分配给机器",
         "Assign {} marked item(s) to a machine" => "把已标记的 {} 项分配给机器",
@@ -1529,6 +1531,42 @@ translations! {
          with it" => "{} 已回到“就绪”，排在启动队列最前面：{} 已离开，由另一台机器接着做",
         // Machines that are sent away
         "Take a machine out" => "机器离开",
+        // The alias and the colour of a machine
+        "Machines" => "机器",
+        "[ Alias and colour ]" => "[ 别名和颜色 ]",
+        "[ Close ]" => "[ 关闭 ]",
+        "[ Save ]" => "[ 保存 ]",
+        "[ Cancel ]" => "[ 取消 ]",
+        "Alias and colour of {}" => "{} 的别名和颜色",
+        "Alias" => "别名",
+        "Colour" => "颜色",
+        "automatic" => "自动",
+        "from the list, or # and six digits, such as #208090" => {
+            "从列表里选，或输入 # 和六位数字，例如 #208090"
+        }
+        "without an alias, the board shows {}" => "不填别名时，看板显示 {}",
+        "all boards show it like this" => "所有看板都这样显示",
+        "this terminal cannot show it, so the board gives the machine another colour" => {
+            "这个终端显示不了这种颜色，看板会给这台机器换一种"
+        }
+        "choose a machine from the list first" => "请先在列表里选一台机器",
+        "{} looks as before" => "{} 的别名和颜色没有改",
+        "saved the alias and the colour of {}" => "已保存 {} 的别名和颜色",
+        "items are assigned to machines, and aliases and colours are set, on the main machine {}" => {
+            "给工作项分配机器、设置机器的别名和颜色，都要在主机 {} 上进行"
+        }
+        "there is no machine {}; there are: {}" => "没有名为 {} 的机器；已有：{}",
+        "the alias is empty" => "别名是空的",
+        "the alias has characters that cannot be shown" => "别名里有无法显示的字符",
+        "the alias is {} columns wide; there is room for {}" => "别名宽 {} 列，最多 {} 列",
+        "{} is already the alias of {}" => "{} 已经是 {} 的别名",
+        "{} is the name of another machine" => "{} 是另一台机器的名称",
+        "{} is no colour; a number needs six digits, such as #208090" => {
+            "{} 不是颜色；要写满六位数字，例如 #208090"
+        }
+        "nothing was written, because config.toml has a mistake already, in line {}: {}" => {
+            "没有写入，因为 config.toml 第 {} 行已经有错误：{}"
+        }
         "Take it out" => "让它离开",
         "It is back" => "它回来了",
         "Send away" => "离开",
@@ -1886,8 +1924,6 @@ translations! {
         "Push" => "推送",
         "Try again" => "重试",
         "Other button" => "换按钮",
-        "[ Cancel ]" => "[ 取消 ]",
-        "[ Close ]" => "[ 关闭 ]",
         "[ Push ]" => "[ 推送 ]",
         "[ Try again ]" => "[ 重试 ]",
         "Asking the remote what it lacks…" => "正在询问远程还缺什么……",

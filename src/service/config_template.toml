@@ -43,7 +43,8 @@
 #edit_config = ","
 
 # How the board shows a machine: write its name instead of mini. With several computers, set this
-# only on the main machine: all of them show what is set there.
+# only on the main machine: all of them show what is set there. The board writes it for you: press M,
+# select the machine, and press Ctrl-E.
 #[machines.mini]
 #alias = "Mac mini"    # only what you see; commands still use the name
 #color = "violet"      # a name from this list, or any other colour like "#a98bfb"

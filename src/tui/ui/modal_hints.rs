@@ -6,8 +6,9 @@ use crate::domain::ScrumEvent;
 use crate::service::Round;
 use crate::service::away::SendAway;
 use crate::tui::app::{
-    BoardView, KeyAction, LinkField, MachinePicker, Modal, NewItemField, NoteAction, PushField,
-    PushShows, ReworkField, SprintEditField, SprintField, SprintMode, StartField, TakeBackDialog,
+    BoardView, KeyAction, LinkField, MachineField, MachinePicker, Modal, NewItemField, NoteAction,
+    PushField, PushShows, ReworkField, SprintEditField, SprintField, SprintMode, StartField,
+    TakeBackDialog,
 };
 
 type Key<'a> = (&'a str, &'static str);
@@ -17,6 +18,8 @@ const CHOOSE: Key<'static> = ("↑/↓", "Choose");
 /// Where the keyboard types, `q` is a letter, so only Esc closes.
 const CLOSE: Key<'static> = ("Esc", "Close");
 const CANCEL: Key<'static> = ("Esc", "Cancel");
+/// How the selected Machine is shown.
+const LOOK: Key<'static> = ("Ctrl-E", "Edit");
 /// Something was entered in the form, so the first Esc only asks.
 const DISCARD: Key<'static> = ("Esc Esc", "Discard");
 /// It has asked.
@@ -109,15 +112,18 @@ pub(super) fn modal_hints(view: &BoardView, modal: Modal, scrolls: bool) -> (Vec
             let has_choices = choices.is_some_and(|choices| !choices.is_empty());
             let assign = has_choices.then_some([CHOOSE, ("⏎", "Assign")]);
             let selected = view.machine_picker.as_ref().and_then(MachinePicker::known);
+            let look = selected.map(|_| LOOK);
             let away = selected.and_then(|name| away_key(view, name));
-            (assign.into_iter().flatten().chain(away).collect(), CANCEL)
+            let keys = assign.into_iter().flatten().chain(look).chain(away);
+            (keys.collect(), CANCEL)
         }
         Modal::TakeBack => match &view.take_back {
             Some(TakeBackDialog {
                 there: Some(there), ..
             }) => {
                 let away = away_key(view, &there.machine);
-                ([("y", "Take back")].into_iter().chain(away).collect(), no_q)
+                let keys = [("y", "Take back"), LOOK].into_iter().chain(away);
+                (keys.collect(), no_q)
             }
             _ => (Vec::new(), close_q),
         },
@@ -131,6 +137,16 @@ pub(super) fn modal_hints(view: &BoardView, modal: Modal, scrolls: bool) -> (Vec
             (keys, no_q)
         }
         Modal::Dropdown => (vec![CHOOSE, ("⏎", "Select")], cancel_q),
+        Modal::MachineForm => {
+            let form = view.machine_form.as_ref();
+            let enter = form.and_then(|form| match form.field {
+                MachineField::Alias => None,
+                MachineField::Color => Some("Open list"),
+                MachineField::Save => Some("Save"),
+                MachineField::Cancel => Some("Cancel"),
+            });
+            (form_keys(enter), CANCEL)
+        }
         Modal::StartForm => {
             let form = view.start_form.as_ref();
             let enter = form.map(|form| match form.field {
@@ -381,18 +397,18 @@ pub(super) mod tests {
     use crate::tui::app::{
         App, AwayDialog, BatchMovePicker, BoardList, BurndownView, CfdView, ChatRole,
         CloseSprintPreview, DependencyPicker, FollowUpsView, ItemDetailView, Keymap, LinkField,
-        LinkForm, MachinePicker, MovePicker, NewItemField, NewItemForm, NoteForm, PendingArchive,
-        PendingUnplan, PlannerPreview, PromptForm, PromptPreview, PushDialog, RenameForm,
-        ReworkField, ReworkForm, RoundDialog, SprintEditField, SprintEditForm, SprintEventPrompt,
-        SprintField, SprintForm, SprintHistory, SprintMode, SprintReviewView, SprintView,
-        StandupView, StartField, StartForm, StartMode, SwimlaneGroup, SwimlaneView,
+        LinkForm, MachineForm, MachinePicker, MovePicker, NewItemField, NewItemForm, NoteForm,
+        PendingArchive, PendingUnplan, PlannerPreview, PromptForm, PromptPreview, PushDialog,
+        RenameForm, ReworkField, ReworkForm, RoundDialog, SprintEditField, SprintEditForm,
+        SprintEventPrompt, SprintField, SprintForm, SprintHistory, SprintMode, SprintReviewView,
+        SprintView, StandupView, StartField, StartForm, StartMode, SwimlaneGroup, SwimlaneView,
     };
     use crate::tui::ui::i18n::{Locale, TEST_LOCALE, tr};
     use crate::tui::ui::test_support::*;
     use crate::tui::ui::{StatusText, draw};
 
     /// All of them, in the order of the enum.
-    pub(in crate::tui::ui) const MODALS: [Modal; 39] = [
+    pub(in crate::tui::ui) const MODALS: [Modal; 40] = [
         Modal::PlannerPreview,
         Modal::Planner,
         Modal::Help,
@@ -413,10 +429,11 @@ pub(super) mod tests {
         Modal::BatchMove,
         Modal::MovePicker,
         Modal::Dependencies,
+        Modal::Dropdown,
+        Modal::MachineForm,
         Modal::Away,
         Modal::Machines,
         Modal::TakeBack,
-        Modal::Dropdown,
         Modal::StartForm,
         Modal::LinkForm,
         Modal::ReworkForm,
@@ -627,7 +644,11 @@ pub(super) mod tests {
                 let known = ["主机", "笔记本"].map(str::to_string).into();
                 let current = ["主机".to_string()].into();
                 view.machine_picker = Some(MachinePicker::new(vec![key()], known, current));
-                "↑/↓ Choose  • ⏎ Assign  • Esc Cancel"
+                "↑/↓ Choose  • ⏎ Assign  • Ctrl-E Edit  • Esc Cancel"
+            }
+            Modal::MachineForm => {
+                view.machine_form = Some(MachineForm::new("主机", None, None));
+                "Tab/⏎ Next field  • Shift-Tab Previous field  • Esc Cancel"
             }
             Modal::TakeBack => {
                 view.take_back = Some(TakeBackDialog {
@@ -638,7 +659,7 @@ pub(super) mod tests {
                         ..TakeBack::sample(view.items[0].clone(), Presence::Online, false)
                     }),
                 });
-                "y Take back  • n/q/Esc No"
+                "y Take back  • Ctrl-E Edit  • n/q/Esc No"
             }
             Modal::Away => {
                 let item = view.items[0].clone();
@@ -930,6 +951,14 @@ pub(super) mod tests {
             &|view| view.rework_form.as_mut().unwrap().field = ReworkField::Send,
             &format!("⏎ Return for rework  • {fields}"),
         );
+        for (field, enter) in [
+            (MachineField::Color, "⏎ Open list  • "),
+            (MachineField::Save, "⏎ Save  • "),
+            (MachineField::Cancel, "⏎ Cancel  • "),
+        ] {
+            let change = |view: &mut BoardView| view.machine_form.as_mut().unwrap().field = field;
+            check(Modal::MachineForm, &change, &format!("{enter}{fields}"));
+        }
         check(
             Modal::NoteForm,
             &|view| view.note_form.as_mut().unwrap().action = NoteAction::Unblock,
@@ -1012,12 +1041,12 @@ pub(super) mod tests {
             since: Timestamp::now(),
             keep: false,
         };
-        let take_out = "↑/↓ Choose  • ⏎ Assign  • Ctrl-O Take it out  • Esc Cancel";
+        let take_out = "↑/↓ Choose  • ⏎ Assign  • Ctrl-E Edit  • Ctrl-O Take it out  • Esc Cancel";
         check(Modal::Machines, &selected("air", None), take_out);
-        let is_back = "↑/↓ Choose  • ⏎ Assign  • Ctrl-O It is back  • Esc Cancel";
+        let is_back = "↑/↓ Choose  • ⏎ Assign  • Ctrl-E Edit  • Ctrl-O It is back  • Esc Cancel";
         check(Modal::Machines, &selected("air", Some(away)), is_back);
         // This computer gives the items to the others.
-        let here = "↑/↓ Choose  • ⏎ Assign  • Esc Cancel";
+        let here = "↑/↓ Choose  • ⏎ Assign  • Ctrl-E Edit  • Esc Cancel";
         check(Modal::Machines, &selected("mini", None), here);
         check(
             Modal::TakeBack,
@@ -1026,7 +1055,7 @@ pub(super) mod tests {
                 let there = view.take_back.as_mut().unwrap().there.as_mut().unwrap();
                 there.machine = "air".to_string();
             },
-            "y Take back  • Ctrl-O Take it out  • n/q/Esc No",
+            "y Take back  • Ctrl-E Edit  • Ctrl-O Take it out  • n/q/Esc No",
         );
         check(
             Modal::Away,
@@ -1244,6 +1273,7 @@ pub(super) mod tests {
             | Modal::NoteForm
             | Modal::RenameForm
             | Modal::NewItem
+            | Modal::MachineForm
             | Modal::SprintEditForm => Types,
             Modal::StartForm | Modal::SprintForm => StaysInForm,
             Modal::PlannerPreview
@@ -1306,6 +1336,10 @@ pub(super) mod tests {
                 .as_ref()
                 .is_some_and(|form| form.text.ends_with('q')),
             Modal::NewItem => view.new_item.as_ref().is_some_and(|form| form.title == "q"),
+            Modal::MachineForm => view
+                .machine_form
+                .as_ref()
+                .is_some_and(|form| form.alias == "q"),
             Modal::SprintEditForm => view
                 .sprint_edit_form
                 .as_ref()
@@ -1639,7 +1673,10 @@ pub(super) mod tests {
                 Modal::Dependencies,
                 "Space Add / remove  • ↑/↓ Choose  • ⏎/Esc Close",
             ),
-            (Modal::Machines, "↑/↓ Choose  • ⏎ Assign  • Esc Cancel"),
+            (
+                Modal::Machines,
+                "↑/↓ Choose  • ⏎ Assign  • Ctrl-E Edit  • Esc Cancel",
+            ),
         ] {
             let mut view = opened(modal);
             let keys = [("quit".to_string(), "x".to_string())];

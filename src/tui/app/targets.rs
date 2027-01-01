@@ -4,11 +4,13 @@
 //! So it notes the places here, and the mouse looks them up: a click always hits what the
 //! human sees.
 
+use crossterm::event::{KeyCode, KeyModifiers};
 use ratatui::layout::{Position, Rect};
 
 use super::forms::{
     LinkField, NewItemField, ReworkField, SprintEditField, SprintField, StartField,
 };
+use super::machine_form::MachineField;
 use super::push::PushField;
 
 /// A field or button of a form.
@@ -21,6 +23,7 @@ pub enum FormField {
     Sprint(SprintField),
     SprintEdit(SprintEditField),
     Push(PushField),
+    Machine(MachineField),
 }
 
 impl FormField {
@@ -39,6 +42,8 @@ impl FormField {
             Self::Sprint(field) => matches!(field, SprintField::Days | SprintField::Goal),
             Self::SprintEdit(field) => field != SprintEditField::Save,
             Self::Push(_) => false,
+            // Enter opens the list of the colours.
+            Self::Machine(field) => field == MachineField::Alias,
         }
     }
 }
@@ -54,6 +59,9 @@ pub enum Target {
     Field(FormField),
     /// What the header says about the work that is not pushed.
     Push,
+    /// A button that belongs to no form, or a hint in the footer: one click is this key. There
+    /// is nothing to select first.
+    Key(KeyCode, KeyModifiers),
 }
 
 impl Target {
@@ -61,7 +69,7 @@ impl Target {
     pub(super) fn column(self) -> Option<usize> {
         match self {
             Self::Card(column, _) | Self::Column(column) => Some(column),
-            Self::Entry(_) | Self::Field(_) | Self::Push => None,
+            Self::Entry(_) | Self::Field(_) | Self::Push | Self::Key(..) => None,
         }
     }
 }

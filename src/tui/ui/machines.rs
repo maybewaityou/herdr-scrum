@@ -1,5 +1,6 @@
 //! The colours of the Machines, and choosing one for items.
 
+use crossterm::event::{KeyCode, KeyModifiers};
 use jiff::Timestamp;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -8,6 +9,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, ListItem, Paragraph};
 
 use super::dialogs::{scroll_position, selected_text};
+use super::forms::{Button, draw_buttons};
 use super::i18n::{fill, lasted_label, tr, translate};
 use super::joined::clock;
 use super::marks::MACHINE;
@@ -18,19 +20,23 @@ use super::{
     translate_in,
 };
 use crate::domain::facilitator::{OfflineWork, offline_work};
-use crate::domain::{HubLink, Item, Presence, QueuedStart};
+use crate::domain::{HubLink, Item, MachineColor, Presence, QueuedStart};
 use crate::service;
 use crate::service::base_branches::not_followed_report;
 use crate::tui::app::{
-    AwayDialog, BoardView, Lasted, MachineChoice, MachinePicker, Modal, TakeBackDialog,
+    AwayDialog, BoardView, Lasted, MachineChoice, MachinePicker, Modal, TakeBackDialog, Target,
 };
 
 /// The colour of the Machine `name` on this board: the one that the human has chosen, or one by the
 /// names of the Machines. That one does not depend on what is chosen for others, so that nobody has
 /// to get used to a new one because of them.
 pub(super) fn machine_color(view: &BoardView, name: &str) -> Color {
-    let chosen = view.machine_colors.get(name);
-    if let Some(color) = chosen.and_then(|chosen| chosen_machine_color(*chosen)) {
+    color_with(view, name, view.machine_colors.get(name).copied())
+}
+
+/// The colour that the Machine `name` has on this board if the human chooses this one for it.
+pub(super) fn color_with(view: &BoardView, name: &str, chosen: Option<MachineColor>) -> Color {
+    if let Some(color) = chosen.and_then(chosen_machine_color) {
         return color;
     }
     let colors = machine_colors();
@@ -249,8 +255,8 @@ pub(super) fn draw_machines(
     }
     let rule = wrapped(rules, width);
     // All names count, so that the popup keeps its size while one is typed. One row is for
-    // a new name, or for none.
-    let height = u16::try_from(picker.known.len() + 1 + rule.len() + 3).unwrap_or(u16::MAX);
+    // a new name, or for none, and one for the buttons.
+    let height = u16::try_from(picker.known.len() + 2 + rule.len() + 3).unwrap_or(u16::MAX);
     let popup = centered_rect_fixed(WIDTH, height.min(area.height), area);
     clear_popup(frame, popup);
 
@@ -269,10 +275,11 @@ pub(super) fn draw_machines(
     let inner = block.inner(popup);
     frame.render_widget(block, popup);
     let rule_rows = u16::try_from(rule.len()).unwrap_or(u16::MAX);
-    let [input, list, below] = Layout::vertical([
+    let [input, list, below, buttons] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(1),
         Constraint::Length(rule_rows),
+        Constraint::Length(1),
     ])
     .areas(inner);
     let text = fill("name: {}_", &[&picker.input]);
@@ -352,6 +359,22 @@ pub(super) fn draw_machines(
         selected,
         list,
     );
+    draw_machine_buttons(frame, view, true, buttons);
+}
+
+/// What a finger needs below a list or a question, where there is no keyboard: the form for how
+/// the Machine is shown, if it `has_one`, and the way out.
+fn draw_machine_buttons(frame: &mut Frame, view: &BoardView, has_one: bool, area: Rect) {
+    let button = |label, code, modifiers| Button {
+        target: Target::Key(code, modifiers),
+        label: tr(label),
+        style: Style::default(),
+    };
+    let control = KeyModifiers::CONTROL;
+    let look = has_one.then(|| button("[ Alias and colour ]", KeyCode::Char('e'), control));
+    let close = button("[ Close ]", KeyCode::Esc, KeyModifiers::NONE);
+    let buttons: Vec<Button> = look.into_iter().chain([close]).collect();
+    draw_buttons(frame, view, &buttons, area);
 }
 
 /// Ask whether an item is to be taken back, and say what that comes to.
@@ -386,14 +409,19 @@ pub(super) fn draw_take_back(
         ))),
     }
     let lines = wrapped(lines, inner_width);
-    let height = u16::try_from(lines.len() + 2).unwrap_or(u16::MAX);
+    // With a blank line and the buttons.
+    let height = u16::try_from(lines.len() + 4).unwrap_or(u16::MAX);
     let popup = centered_rect_fixed(width, height.min(area.height), area);
     clear_popup(frame, popup);
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .title(format!(" {} ", tr("Take back")));
-    frame.render_widget(Paragraph::new(lines).block(block), popup);
+    let text_and_buttons = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]);
+    let [text, buttons] = text_and_buttons.areas(block.inner(popup));
+    frame.render_widget(block, popup);
+    frame.render_widget(Paragraph::new(lines), text);
+    draw_machine_buttons(frame, view, dialog.there.is_some(), buttons);
 }
 
 /// Ask whether a Machine is to be sent away, and list the items that this is about. Returns
@@ -473,15 +501,18 @@ mod tests {
         view
     }
 
-    /// What is inside the frame of the list, without the input.
+    /// What is inside the frame of the list, without the input and the buttons below.
     fn list(view: &BoardView) -> Vec<String> {
         let cells = screen_cells(120, 30, |frame| draw(frame, view));
         // The popup is 60 columns wide and in the middle.
         let rows = cells.iter().map(|row| row[30..90].concat());
         let rows = rows.skip_while(|row| !row.starts_with("╭ Assign"));
         let rows = rows.skip(2).take_while(|row| !row.starts_with('╰'));
-        rows.map(|row| row.trim_matches(['│', ' ']).to_string())
-            .collect()
+        let rows = rows.map(|row| row.trim_matches(['│', ' ']).to_string());
+        let mut rows: Vec<String> = rows.collect();
+        let buttons = rows.pop();
+        assert_eq!(buttons.as_deref(), Some("[ Alias and colour ]  [ Close ]"));
+        rows
     }
 
     #[test]
@@ -863,7 +894,8 @@ mod tests {
             }
         }
         let over = question(None, Locale::En);
-        assert_eq!(over, "S-1 is not at another machine any more.");
+        // There is no Machine left whose alias could be set.
+        assert_eq!(over, "S-1 is not at another machine any more. [ Close ]");
     }
 
     #[test]

@@ -50,9 +50,25 @@ intends to follow [Semantic Versioning](https://semver.org/).
   them, and a joined board goes by these and not by its own `config.toml`. The database moves to
   schema v74, so update the plugin on all machines: an older version cannot open the new copies.
   Set a `color` only after the update, because an older version cannot read a configuration with it.
+- You can set the alias and the colour of a machine without editing `config.toml`. On the board, press
+  `M`, select the machine and press `Ctrl-E`: the form shows each colour in its look, and the board
+  the result as soon as you save. `herdr-scrum hub machine NAME` does the same with `--alias`,
+  `--color`, `--clear-alias` and `--clear-color`, shows what is set without them, and has `--json`.
+  Only these two settings change: comments, order and everything else in the file stay as they are,
+  and a link to a file elsewhere stays one. What is wrong, or already was, is refused with the
+  reason. On a joined board both point to its main machine.
+- The list of `M` can be used without a keyboard: with a hub, or once an item is assigned to a
+  machine, the last line of the board has `M Machines`, which opens it with one tap, and there are
+  buttons below the list.
 
 ### Fixed
 
+- When Codex's quota cannot be looked up, the last shortage that a review recorded on any board
+  decides who reviews: while the renewal it names has not passed, the fallback reviews instead of
+  Codex, also when a Reviewer of an automatic review stops without a verdict and the quota cannot
+  be looked up again. The recorded reason and renewal time appear as before, and `doctor` names
+  the same next Reviewer. Once that time has passed, or if no shortage was ever recorded, Codex
+  reviews as before; when the quota can be looked up, nothing changes.
 - The event hook for agent status changes no longer waits while the checks or tests of an item
   run. It ends at once and holds none of Herdr's 32 plugin command slots, so other events are not
   dropped because the limit is reached. The process that ends the checks or test has the board
@@ -109,6 +125,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - `boards leave` no longer says that the hub did not answer in time when stopping the agents took
   longer than one request to the hub. After that the hub gets its own time again, and the board
   is left once it answers.
+- `boards join` no longer says that the hub did not answer in time when recording the board here
+  took longer than one request to the hub. After that the hub gets its own time again, and the
+  board is joined once it answers. `hub invite`, `hub revoke` and the other places that ask the
+  hub after local work do the same.
 - A pane of another Herdr session with the id of the agent of a dispatched item counted as that
   agent there: `item check`, `item block`, `item unblock`, `item steps` and `item move KEY review`
   changed the item, although every session numbers its panes from `w1:p1`. The pane now counts only

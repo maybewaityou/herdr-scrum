@@ -15,6 +15,7 @@ use super::forms::{
     RoundDialog, SprintEditForm, SprintForm, StartForm,
 };
 use super::keymap::Keymap;
+use super::machine_form::MachineForm;
 use super::machines::MachinePicker;
 use super::motion::Motion;
 use super::take_back::TakeBackDialog;
@@ -742,6 +743,7 @@ pub struct BoardView {
     pub batch_move: Option<BatchMovePicker>,
     pub dependency_picker: Option<DependencyPicker>,
     pub machine_picker: Option<MachinePicker>,
+    pub machine_form: Option<MachineForm>,
     pub away: Option<AwayDialog>,
     pub take_back: Option<TakeBackDialog>,
     /// What is merged and not pushed yet, as far as this computer knows it.
@@ -834,10 +836,11 @@ pub enum Modal {
     BatchMove,
     MovePicker,
     Dependencies,
+    Dropdown,
+    MachineForm,
     Away,
     Machines,
     TakeBack,
-    Dropdown,
     StartForm,
     LinkForm,
     ReworkForm,
@@ -916,13 +919,14 @@ impl BoardView {
             (self.batch_move.is_some(), Modal::BatchMove),
             (self.move_picker.is_some(), Modal::MovePicker),
             (self.dependency_picker.is_some(), Modal::Dependencies),
-            // Asked from the next two.
+            // The dropdown sits above every form so its keys are captured
+            // while a form (new item, start or machine) is open behind it.
+            (self.dropdown.is_some(), Modal::Dropdown),
+            // Both are opened from the next two.
+            (self.machine_form.is_some(), Modal::MachineForm),
             (self.away.is_some(), Modal::Away),
             (self.machine_picker.is_some(), Modal::Machines),
             (self.take_back.is_some(), Modal::TakeBack),
-            // The dropdown sits above every form so its keys are captured
-            // while a form (new item or start) is open behind it.
-            (self.dropdown.is_some(), Modal::Dropdown),
             (self.start_form.is_some(), Modal::StartForm),
             (self.link_form.is_some(), Modal::LinkForm),
             (self.rework_form.is_some(), Modal::ReworkForm),
@@ -978,6 +982,10 @@ impl BoardView {
                 let picker = self.machine_picker.as_ref();
                 picker.is_some_and(|picker| !picker.input.is_empty())
             }
+            Some(Modal::MachineForm) => self
+                .machine_form
+                .as_ref()
+                .is_some_and(MachineForm::is_changed),
             Some(Modal::RenameForm) => self
                 .rename_form
                 .as_ref()

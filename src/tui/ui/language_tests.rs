@@ -38,9 +38,9 @@ use crate::service::{
 use crate::store::{ProgressElsewhere, Store};
 use crate::tui::app::{
     BoardColumn, BoardView, ChatRole, Dropdown, DropdownTarget, ItemDetailView, JoinedView, Keymap,
-    LinkField, ListedBoard, Modal, NewItemField, NewItemForm, NoteAction, PendingOperation,
-    PushDialog, PushShows, RetroView, ReworkField, SpawnKind, SprintChoice, SprintEditField,
-    SprintField, SprintMode, SprintView, StartField, StartMode, SwimlaneGroup,
+    LinkField, ListedBoard, MachineField, Modal, NewItemField, NewItemForm, NoteAction,
+    PendingOperation, PushDialog, PushShows, RetroView, ReworkField, SpawnKind, SprintChoice,
+    SprintEditField, SprintField, SprintMode, SprintView, StartField, StartMode, SwimlaneGroup,
 };
 
 /// Wide enough for the whole header.
@@ -1336,6 +1336,14 @@ fn forms(screens: &mut Screens) {
     }
     screens.overlay(Modal::SprintEditForm, "Save", |view| {
         view.sprint_edit_form.as_mut().unwrap().field = SprintEditField::Save;
+    });
+    for field in [MachineField::Color, MachineField::Save] {
+        screens.overlay(Modal::MachineForm, &format!("{field:?}"), |view| {
+            view.machine_form.as_mut().unwrap().field = field;
+        });
+    }
+    screens.overlay(Modal::MachineForm, "with an alias", |view| {
+        view.machine_form.as_mut().unwrap().alias = "书房".to_string();
     });
     screens.overlay(Modal::ReworkForm, "to a running agent", |view| {
         let form = view.rework_form.as_mut().unwrap();

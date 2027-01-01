@@ -70,7 +70,7 @@ fn run(cli: cli::Cli) -> anyhow::Result<()> {
         cli::Command::Push(args) => commands::push::run(args, ctx),
         cli::Command::Sync(args) => commands::sync::run(args, ctx),
         cli::Command::Watch(args) => commands::watch::run(args),
-        cli::Command::Hub(args) => commands::hub::run(args),
+        cli::Command::Hub(args) => commands::hub::run(args, ctx),
         cli::Command::Badges => commands::badges::run(ctx),
         cli::Command::Export(args) => commands::export::run(args, ctx),
         cli::Command::Import(args) => commands::import::run(args, ctx),
