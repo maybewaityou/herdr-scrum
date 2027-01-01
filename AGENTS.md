@@ -2,6 +2,10 @@
 
 herdr-scrum is a personal Scrum board for agent work: a Rust CLI and TUI, shipped as a Herdr plugin.
 
+## Find the code to change
+
+Before you open files, run `scripts/modules.sh service`: it prints what each module of that layer is for, one per line. Without a layer it covers all of `src`. Each line is the first sentence of the module's `//!` comment, so begin every new file with one.
+
 ## Protect the live board
 
 The default database is the user's real board. A debug build (`cargo run`) refuses to open it, so give it a throwaway one:
