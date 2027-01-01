@@ -5,7 +5,12 @@ use std::collections::BTreeMap;
 use super::i18n::{lasted_label, status_label, tr, translate};
 use super::status_text::{StatusText, status_text};
 use super::translate_in;
-use crate::domain::{Difficulty, Message, Status, TransitionError, Waiting};
+use crate::config::ConfigError;
+use crate::domain::machine_color::NoMachineColor;
+use crate::domain::{
+    AliasProblem, Difficulty, MAX_ALIAS_WIDTH, Message, Status, TransitionError, Waiting,
+};
+use crate::service::machine_look::LookRefusal;
 use crate::service::{GivenUp, NotStartable, Refusal};
 use crate::store::StoreError;
 use crate::tui::app::{BoardView, KeyAction, Keymap, Lasted};
@@ -52,10 +57,65 @@ pub fn explain_in(view: &BoardView, error: &anyhow::Error, keymap: &Keymap) -> S
     if let Some(GivenUp(why)) = error.downcast_ref() {
         return translate_in(view, why);
     }
+    if let Some(refusal) = error.downcast_ref::<LookRefusal>() {
+        return look_refused(refusal).to_string();
+    }
+    if let Some(ConfigError::Parse {
+        line: Some(line),
+        unknown,
+        source,
+        ..
+    }) = error.downcast_ref()
+    {
+        let mistake = unknown
+            .as_ref()
+            .map_or_else(|| StatusText::verbatim(source.message()), StatusText::from);
+        return status_text!(
+            "nothing was written, because config.toml has a mistake already, in line {}: {}",
+            line,
+            mistake
+        )
+        .to_string();
+    }
     let by_store = error.downcast_ref::<StoreError>();
     match by_store.and_then(|error| refused_by_store(view, error, keymap)) {
         Some(text) => text.to_string(),
         None => format!("{error:#}"),
+    }
+}
+
+/// Why the alias or the colour of a Machine was not set. The Machines have their real names here:
+/// this is about what they are called.
+fn look_refused(refusal: &LookRefusal) -> StatusText {
+    match refusal {
+        LookRefusal::OnMainMachine { machine, .. } => status_text!(
+            "items are assigned to machines, and aliases and colours are set, on the main machine {}",
+            machine
+        ),
+        LookRefusal::Unknown { name, known } => status_text!(
+            "there is no machine {}; there are: {}",
+            name,
+            known.join(", ")
+        ),
+        LookRefusal::Alias(AliasProblem::Empty) => status_text!("the alias is empty"),
+        LookRefusal::Alias(AliasProblem::ControlCharacters) => {
+            status_text!("the alias has characters that cannot be shown")
+        }
+        LookRefusal::Alias(AliasProblem::TooWide(width)) => status_text!(
+            "the alias is {} columns wide; there is room for {}",
+            width,
+            MAX_ALIAS_WIDTH
+        ),
+        LookRefusal::Alias(AliasProblem::Taken { alias, other }) => {
+            status_text!("{} is already the alias of {}", alias, other)
+        }
+        LookRefusal::Alias(AliasProblem::NameOfAnother(alias)) => {
+            status_text!("{} is the name of another machine", alias)
+        }
+        LookRefusal::Color(NoMachineColor(text)) => status_text!(
+            "{} is no colour; a number needs six digits, such as #208090",
+            text
+        ),
     }
 }
 

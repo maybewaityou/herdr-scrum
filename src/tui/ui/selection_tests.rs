@@ -378,6 +378,7 @@ fn the_fields_and_buttons_of_forms_are_not_highlighted_as_entries() {
         Modal::LinkForm,
         Modal::ReworkForm,
         Modal::NewItem,
+        Modal::MachineForm,
         Modal::SprintForm,
         Modal::SprintEditForm,
     ];
