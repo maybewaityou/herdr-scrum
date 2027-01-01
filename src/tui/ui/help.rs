@@ -75,7 +75,9 @@ fn hints(view: &BoardView) -> Vec<Hint> {
         hints.extend(hint(view, KeyAction::Boards, "Boards"));
     }
     hints.extend(hint(view, KeyAction::Reload, "Reload"));
-    hints.extend(hint(view, KeyAction::ToggleExpand, "Expand"));
+    if view.columns().len() > 1 {
+        hints.extend(hint(view, KeyAction::ToggleExpand, "Expand"));
+    }
     hints
 }
 
@@ -913,6 +915,23 @@ mod tests {
     }
 
     #[test]
+    fn a_board_with_one_column_has_no_expand_hint() {
+        for (locale, expand) in [(Locale::En, "Expand"), (Locale::Zh, "展开")] {
+            TEST_LOCALE.set(Some(locale));
+            let mut view = view_of(Status::Review);
+            view.columns = vec![Status::Review];
+            view.selected_col = 0;
+            let line = footer(&view, 200);
+            assert!(!line.contains(expand), "{line}");
+            // With two columns there is something to expand again.
+            view.columns = vec![Status::Ready, Status::Review];
+            view.selected_col = 1;
+            let line = footer(&view, 200);
+            assert!(line.contains(expand), "{line}");
+        }
+    }
+
+    #[test]
     fn without_a_selected_item_the_footer_has_no_keys_for_one() {
         let mut view = view_of(Status::Review);
         view.selected_col = 0;
@@ -1016,7 +1035,7 @@ mod tests {
     fn a_filter_brings_the_key_that_clears_it() {
         for (locale, clear_filter, clear_marks) in [
             (Locale::En, "q Clear filter", "q Clear marks"),
-            (Locale::Zh, "q 清除筛选", "q 清除标记"),
+            (Locale::Zh, "q 清除过滤", "q 清除标记"),
         ] {
             TEST_LOCALE.set(Some(locale));
             for status in Status::BOARD {
@@ -1049,7 +1068,7 @@ mod tests {
                 "q Clear filter",
                 "q Clear marks",
             ),
-            (Locale::Zh, "q 恢复列宽", "q 清除筛选", "q 清除标记"),
+            (Locale::Zh, "q 恢复全部列", "q 清除过滤", "q 清除标记"),
         ] {
             TEST_LOCALE.set(Some(locale));
             let mut view = view_of(Status::Review);
@@ -1112,8 +1131,8 @@ mod tests {
             (
                 Locale::Zh,
                 "q 清除标记",
-                "q 清除筛选",
-                "q 恢复列宽",
+                "q 清除过滤",
+                "q 恢复全部列",
                 "q 回到当前工作",
                 "q 退出",
                 "x 回到当前工作",
@@ -1344,6 +1363,29 @@ mod tests {
         ] {
             assert!(shown.contains(text), "{text}: {shown}");
         }
+    }
+
+    #[test]
+    fn the_help_says_what_the_quit_key_clears() {
+        for (locale, text) in [
+            (
+                Locale::En,
+                "clearmarks,filter,columns,closedsprint;thenquit",
+            ),
+            (
+                Locale::Zh,
+                "清除标记、过滤，再恢复全部列，离开已关闭冲刺，最后退出",
+            ),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            let shown = help(&mouse_view(), 160, 45).0.concat();
+            assert!(shown.contains(&squeezed(text)), "{shown}");
+        }
+        // The old abbreviation named clearing a column, which is not what the key does.
+        TEST_LOCALE.set(Some(Locale::Zh));
+        let shown = help(&mouse_view(), 160, 45).0.concat();
+        assert!(!shown.contains("清除列"), "{shown}");
+        assert!(!shown.contains("清除标记、过滤、列"), "{shown}");
     }
 
     #[test]
@@ -1648,7 +1690,7 @@ mod tests {
     fn while_a_filter_is_typed_the_footer_has_the_keys_for_that() {
         for (locale, clear, end) in [
             (Locale::En, "Ctrl-U Clear filter", "⏎/Esc End input"),
-            (Locale::Zh, "Ctrl-U 清除筛选", "⏎/Esc 结束输入"),
+            (Locale::Zh, "Ctrl-U 清除过滤", "⏎/Esc 结束输入"),
         ] {
             TEST_LOCALE.set(Some(locale));
             for status in Status::BOARD {

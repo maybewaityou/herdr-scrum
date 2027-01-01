@@ -454,7 +454,8 @@ confirmation it answers no and never yes. `[keys] quit` moves all of this to ano
 
 The footer shows the keys that help with the selected item, as `[keys]` binds
 them: `D`, `w`, `v` and `d` in Review, `D`, `f` and `p` once an agent works on it,
-`s` in Ready, and `y` while [items wait for you](#your-turn). In a narrow window the
+`s` in Ready, and `y` while [items wait for you](#your-turn). Where the board has only one
+column, the hint to expand it is left out, because it cannot be expanded. In a narrow window the
 most useful ones stay, and `?` and the quit key (`q` by default) are always there. `?` explains the [marks on the
 cards](#cards) and lists all keys as `[keys]` binds them, in two columns from 116 columns on;
 `no key` stands for an action that has [left its key to another one](configuration.md#keys), or
