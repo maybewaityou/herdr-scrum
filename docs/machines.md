@@ -779,7 +779,9 @@ The reason is on one line here too, also in `--json`, even when Git returns an e
 lines or a file name has a line break.
 
 - Which branch it is depends on the settings of the main machine. Without a `base_branch`, it
-  is the one that the main checkout is on, so set one if you switch branches there.
+  is the one that the main checkout is on, so set one if you switch branches there. It must be a
+  local branch: if the setting names a remote-tracking branch or a tag, `hub status` says what
+  to set instead, in the words of dispatch.
 - The branch only goes from the main machine to the others. Commits that you make on it
   elsewhere stay there.
 - A machine gets at most 64 MB at once. If it lacks more, `hub status` on the main machine says so
@@ -953,8 +955,9 @@ name](#items-without-a-machine) with that.
   before it starts the agent, which takes up to three seconds. If the main machine does not
   answer in that time, the last copy counts, and an item that is not in there is medium.
 - If the setup has to be another one there, put it into the
-  [configuration](configuration.md) of that computer, under the name of the board. It then
-  replaces that of the main machine. A setup for all boards there does not:
+  [configuration](configuration.md) of that computer, under either name of the board (see
+  [Settings for one board](configuration.md#settings-for-one-board)). It then replaces that of the
+  main machine. A setup for all boards there does not:
 
   ```toml
   [boards.demo.worktree]

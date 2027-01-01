@@ -332,19 +332,28 @@ fn an_item_whose_machine_is_gone_for_good_leaves_the_queue() {
 }
 
 /// Another Machine follows the Base Branch as its own local branch. An item whose Base Branch
-/// is a remote-tracking branch or a tag leaves the queue once, the human hears why, and
-/// nobody tries again.
+/// is a remote-tracking branch, a tag or a revision such as `main~1` leaves the queue once, the
+/// human hears why, and nobody tries again.
 #[test]
 fn an_item_whose_base_branch_is_not_local_leaves_the_start_queue() {
     for (base, reference) in [
-        ("origin/main", "refs/remotes/origin/main"),
-        ("v1", "refs/tags/v1"),
+        ("origin/main", Some("refs/remotes/origin/main")),
+        ("v1", Some("refs/tags/v1")),
+        ("main~1", None),
+        ("main^{commit}", None),
     ] {
         let machines = with_limits("in_progress = 1");
         let Machines { hub, mac, .. } = &machines;
         let repo = mac.path("demo");
+        // A parent for `main~1`, and a commit for it and `main^{commit}` to resolve to.
+        git(
+            &repo,
+            &["commit", "--quiet", "--allow-empty", "-m", "second"],
+        );
         let main = git(&repo, &["rev-parse", "main"]);
-        git(&repo, &["update-ref", reference, &main]);
+        if let Some(reference) = reference {
+            git(&repo, &["update-ref", reference, &main]);
+        }
         let config = format!(
             "enabled = true\n[wip_limits]\nin_progress = 1\n\
              [boards.demo.worktree]\nbase_branch = \"{base}\"\n"

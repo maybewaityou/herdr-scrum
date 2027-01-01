@@ -18,12 +18,13 @@ use jiff::{SignedDuration, Timestamp};
 
 use super::bundle::{self, Bundle, BundleError, Destination, is_commit_id};
 use super::file_lock::FileLock;
-use super::finalize::{branch_is_merged, rev_parse, shell_word};
+use super::finalize::{branch_is_merged, local_branch, rev_parse, shell_word};
 use super::follow::{self, FastForward, FilesLeft, WriteFailed, count, fast_forward};
 use super::git_version::{self, GitTooOld};
 use super::held_branch::NoAnswer;
 use super::messages::Files;
 use super::messages::commits::{commits_of, tell_with};
+use super::refusal::Refusal;
 use super::worktree::{CREATION_LIMIT, configured_or_current_branch, hold_worktrees};
 use crate::config::Config;
 use crate::domain::{
@@ -70,11 +71,26 @@ pub(super) fn base_branch(
     let repo = repo_of(store, board.board_id)?;
     let branch =
         configured_or_current_branch(&repo, config.base_branch_for(&board.slug).as_deref())?;
-    let commit = rev_parse(&repo, &format!("refs/heads/{branch}"))
-        .with_context(|| format!("there is no branch {branch} here"))?;
+    let Some(local) = local_branch(&repo, &branch) else {
+        let repo_text = repo.display().to_string();
+        if rev_parse(&repo, &branch).is_none() {
+            return Err(Refusal::BaseBranchMissing {
+                base: branch,
+                repo: repo_text,
+            }
+            .into());
+        }
+        return Err(Refusal::BaseBranchNotLocalToFollow {
+            base: branch,
+            repo: repo_text,
+        }
+        .into());
+    };
+    let commit = rev_parse(&repo, &format!("refs/heads/{local}"))
+        .with_context(|| format!("look up the branch {local}"))?;
     Ok(BaseBranch {
         repo,
-        branch,
+        branch: local,
         commit,
     })
 }

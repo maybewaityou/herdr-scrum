@@ -149,8 +149,10 @@ impl Git<'_> {
             .args(["--allow-unrelated-histories", ours, theirs])
             .env("GIT_ATTR_SOURCE", first);
         let output = self.run(&mut merge)?;
-        // 1 says that there are conflicts.
-        if !matches!(output.status.code(), Some(0 | 1)) {
+        // 1 says that there are conflicts. Git 2.39 also ends with 1 when it cannot read an
+        // object, and says why on the standard error.
+        let conflicts_only = output.status.code() == Some(1) && output.stderr.is_empty();
+        if !matches!(output.status.code(), Some(0)) && !conflicts_only {
             return Err(failed(&merge, &output));
         }
         let (tree, files) = read_merge(&output.stdout);
@@ -510,11 +512,13 @@ mod tests {
             "{problem}"
         );
 
-        // Without the objects of main, Git cannot make the second merge again.
+        // Without a readable tree of main, Git cannot make the second merge again. Git 2.39
+        // treats a missing tree as conflicts and still prints a tree, so the object stays as an
+        // empty, corrupt file, which every version refuses to read.
         let tree = "git rev-parse old^{tree} | sed 's,^\\(..\\),.git/objects/\\1/,'";
         let (found, problem) = made.after(&format!(
             "git switch -q main; echo 2 > second; git add .; git commit -qm 2; git tag -f old
-             git switch -q item; {MERGE}; rm -f $({tree})"
+             git switch -q item; {MERGE}; t=$({tree}); rm -f \"$t\"; : > \"$t\""
         ));
         assert_eq!(found.len(), 1, "{found:?}");
         let problem = problem.expect("a broken repository");

@@ -489,6 +489,58 @@ fn an_old_machine_that_does_not_say_why_keeps_the_old_hint() {
     assert_eq!(base["machines"][1]["behind"], 1);
 }
 
+/// A Base Branch that is a remote-tracking branch or a tag cannot be followed by the other
+/// Machines. `hub status` says what to set instead, in the words of dispatch.
+#[test]
+fn hub_status_says_how_to_set_a_base_branch_that_is_not_local() {
+    for (base, reference) in [
+        ("origin/main", "refs/remotes/origin/main"),
+        ("v1", "refs/tags/v1"),
+    ] {
+        let machines = Machines::new();
+        let live = machines.live();
+        machines.join();
+        machines.wait_for_all();
+        drop(live);
+        let mac = &machines.mac;
+        let repo = mac.path("demo");
+        let main = git(&repo, &["rev-parse", "main"]);
+        git(&repo, &["update-ref", reference, &main]);
+        mac.configure(&format!(
+            "enabled = true\n[worktree]\nbase_branch = \"{base}\"\n"
+        ));
+
+        let shown = mac.ok(&["hub", "status"]);
+        let line = shown
+            .lines()
+            .find(|line| line.contains("WARNING no base branch to send:"))
+            .unwrap_or_else(|| panic!("{base}: {shown}"));
+        let expected =
+            format!("WARNING no base branch to send: base branch {base} is not a local branch in ");
+        assert!(line.contains(&expected), "{base}: {line}");
+        assert!(
+            line.ends_with(
+                "so another machine cannot follow it; set [worktree] base_branch to the local \
+                 branch to follow"
+            ),
+            "{base}: {line}"
+        );
+        let problem = base_elsewhere(mac)["problem"]
+            .as_str()
+            .expect("a problem")
+            .to_string();
+        let problem_starts = format!("base branch {base} is not a local branch in ");
+        assert!(problem.contains(&problem_starts), "{base}: {problem}");
+        assert!(
+            problem.ends_with(
+                "so another machine cannot follow it; set [worktree] base_branch to the local \
+                 branch to follow"
+            ),
+            "{base}: {problem}"
+        );
+    }
+}
+
 /// A reason with several lines is shown on one line in `hub status` and `--json`.
 #[test]
 fn a_reason_of_several_lines_is_shown_on_one_line() {

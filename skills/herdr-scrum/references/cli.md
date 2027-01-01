@@ -135,7 +135,8 @@ the item out of the sprint.
 `--title`, `--kind`, `--points`, `--clear-points`, `--difficulty`,
 `--clear-difficulty`, `--priority`, `--desc`, `--clear-desc`, `--accept`, `--clear-accept`, `--label` (repeatable),
 `--clear-labels`, `--external-ref`, `--clear-external-ref`, `--parent KEY`,
-`--clear-parent`, `--machine NAME`, `--clear-machine`, `--due`, `--clear-due`,
+`--clear-parent`, `--machine NAME`, `--clear-machine`, `--base-branch BRANCH`,
+`--clear-base-branch`, `--due`, `--clear-due`,
 `--estimate`, `--clear-estimate`, `--spent`, `--clear-spent`, `--goal-item`,
 `--no-goal-item`, `--json`.
 `--desc` and `--accept` take values that start with `-`, as in `item new`.
@@ -1660,8 +1661,10 @@ both are set. A board can have its own values, see
 `base_branch` counts when an item starts in `worktree` mode: its branch
 (`scrum/<board>/<key>`) is cut from there and the Base Branch is recorded on the
 item (`item show --json` → `.item.base_branch`). Later changes to the setting do
-not affect it, and a restart keeps it while the item's branch exists. The start
-fails if that branch does not exist locally. The item's own branch never counts: starting and
+not affect it, and a restart keeps it while the item's branch exists. `item edit KEY
+--base-branch BRANCH` changes the recorded branch and `--clear-base-branch` forgets it, without
+touching the item's branch or its work. The start fails if that branch does not exist locally.
+The item's own branch never counts: starting and
 accepting fail with `the base branch of <key> is not known` if the main checkout is on it and no
 other branch is recorded or configured.
 
@@ -2140,11 +2143,13 @@ board but nothing runs it.
 
 It only reads, creates neither a file nor a database, and opens the database only for `--board`.
 Without `--board`, the values are those for all boards. They are the settings of this computer, also
-for a board of another machine: what an item brings along from there is in its task brief. The text is in the language of the user's
+for a board of another machine: what an item brings along from there is in its task brief. A joined
+board's section may be under its slug on this computer or the one it has on its main machine, the
+one here first; `source` names the section that it read. The text is in the language of the user's
 board, so use `--json`, whose fields are the same in every language:
 
-- `config`: the path of `config.toml`; `exists`: whether it is there; `board`: the slug of `--board`,
-  or `null`.
+- `config`: the path of `config.toml`; `exists`: whether it is there; `board`: the slug on this
+  computer of the board that `--board` names, or `null`.
 - `error`: `null`, or `line` (can be `null`) and `message` if the file cannot be read. Then each
   `value` and `source` is `null`, only the defaults are known, and the command fails after it has
   printed them. Tell the user; do not correct their file unasked.
