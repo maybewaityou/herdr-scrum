@@ -3,7 +3,7 @@
 
 use jiff::SignedDuration;
 use serde::de::Error;
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -48,6 +48,31 @@ pub enum ConfigError {
         #[source]
         source: std::io::Error,
     },
+}
+
+impl ConfigError {
+    /// In which line of the file the mistake is, if that is known.
+    pub fn line(&self) -> Option<usize> {
+        match self {
+            Self::Parse { line, .. } => *line,
+            _ => None,
+        }
+    }
+
+    /// What is wrong, without the path and the line.
+    pub fn reason(&self) -> String {
+        match self {
+            Self::Parse {
+                unknown: Some(unknown),
+                ..
+            } => unknown.to_string(),
+            Self::Parse { source, .. } => source.message().trim_end().to_string(),
+            Self::Read { source, .. } | Self::StartTemplateRead { source, .. } => {
+                source.to_string()
+            }
+            Self::StartTemplate(reason) => reason.clone(),
+        }
+    }
 }
 
 fn line_of_its_own(message: Option<&Message>) -> String {
@@ -851,16 +876,20 @@ impl UiConfig {
         self.animations.unwrap_or(true)
     }
 
-    pub fn theme(&self) -> &str {
-        match self.theme.as_deref().map(str::trim) {
-            Some(name) if !name.is_empty() => name,
+    /// The theme that counts, by its usual name. An unknown one means `default`.
+    pub fn theme(&self) -> &'static str {
+        match lowercase(self.theme.as_ref()).as_str() {
+            "mono" | "monochrome" => "mono",
+            "dark" => "dark",
+            "light" => "light",
             _ => "default",
         }
     }
 
-    pub fn locale(&self) -> &str {
-        match self.locale.as_deref().map(str::trim) {
-            Some(name) if !name.is_empty() => name,
+    /// The language that counts, `en` or `zh`. An unknown one means `en`.
+    pub fn locale(&self) -> &'static str {
+        match lowercase(self.locale.as_ref()).as_str() {
+            "zh" | "zh-cn" | "zh_cn" | "chinese" => "zh",
             _ => "en",
         }
     }
@@ -1251,6 +1280,11 @@ pub struct FinalizeSettings {
     pub prepare_ahead: bool,
 }
 
+/// A name that is compared without regard to case or surrounding blanks.
+fn lowercase(name: Option<&String>) -> String {
+    name.map_or_else(String::new, |name| name.trim().to_ascii_lowercase())
+}
+
 /// A setting with surrounding blanks removed; blank counts as unset.
 fn non_blank(value: Option<&String>) -> Option<String> {
     value
@@ -1276,7 +1310,7 @@ pub struct NotificationsConfig {
 ///
 /// `Auto` detects both supported sets and prefers Matt Pocock's skills when
 /// they are installed alongside Superpowers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SkillsMode {
     #[default]
@@ -1296,7 +1330,7 @@ pub enum SkillsMode {
 /// The backend selects both the command-line preset and the multi-turn session
 /// strategy. `command`/`args` are only used in custom mode (when no backend is
 /// configured), so a preset cannot silently inherit another CLI's arguments.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum PlannerBackend {
     #[default]
@@ -1538,19 +1572,22 @@ impl Config {
     }
 
     pub fn load_from(path: &std::path::Path) -> Result<Self, ConfigError> {
-        let raw = match std::fs::read_to_string(path) {
-            Ok(raw) => raw,
-            Err(source) if source.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(Config::default());
-            }
-            Err(source) => {
-                return Err(ConfigError::Read {
-                    path: path.display().to_string(),
-                    source,
-                });
-            }
-        };
-        Self::parse(&raw, path)
+        match Self::read_text(path)? {
+            Some(raw) => Self::parse(&raw, path),
+            None => Ok(Config::default()),
+        }
+    }
+
+    /// The text of the file at `path`. `None` if there is no such file.
+    pub fn read_text(path: &std::path::Path) -> Result<Option<String>, ConfigError> {
+        match std::fs::read_to_string(path) {
+            Ok(raw) => Ok(Some(raw)),
+            Err(source) if source.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(source) => Err(ConfigError::Read {
+                path: path.display().to_string(),
+                source,
+            }),
+        }
     }
 
     /// The settings that the text `raw` of the file at `path` has.
@@ -3142,9 +3179,36 @@ mod tests {
         let config = Config::load_from(&path).expect("config");
         assert_eq!(config.ui.theme(), "mono");
 
-        std::fs::write(&path, "[ui]\ntheme = \"  \"\n").expect("write");
-        let config = Config::load_from(&path).expect("config");
-        assert_eq!(config.ui.theme(), "default");
+        for (written, counts) in [
+            ("  ", "default"),
+            (" Light ", "light"),
+            ("monochrome", "mono"),
+            ("tokyo-night", "default"),
+        ] {
+            let theme = Some(written.to_string());
+            let ui = UiConfig {
+                theme,
+                ..UiConfig::default()
+            };
+            assert_eq!(ui.theme(), counts, "{written:?}");
+        }
+    }
+
+    #[test]
+    fn a_language_has_several_names_and_an_unknown_one_means_english() {
+        for (written, counts) in [
+            ("ZH-cn", "zh"),
+            (" chinese", "zh"),
+            ("", "en"),
+            ("fr", "en"),
+        ] {
+            let locale = Some(written.to_string());
+            let ui = UiConfig {
+                locale,
+                ..UiConfig::default()
+            };
+            assert_eq!(ui.locale(), counts, "{written:?}");
+        }
     }
 
     #[test]

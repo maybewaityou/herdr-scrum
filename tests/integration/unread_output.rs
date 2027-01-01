@@ -39,6 +39,9 @@ fn commands_succeed_without_a_reader() {
     let board = board();
     for args in [
         &["doctor"][..],
+        &["config", "list"],
+        &["config", "list", "--json"],
+        &["config", "template"],
         &["boards"],
         &["boards", "--json"],
         &["item", "list"],
@@ -69,6 +72,7 @@ fn head_gets_the_first_line_and_nothing_else() {
     for (args, first) in [
         ("doctor", "herdr-scrum "),
         ("doctor 2>&1", "herdr-scrum "),
+        ("config template", "# The settings of herdr-scrum "),
         ("item list --json", "["),
         ("item list --json 2>&1", "["),
     ] {

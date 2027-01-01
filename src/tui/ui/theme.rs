@@ -253,12 +253,11 @@ impl Theme {
         }
     }
 
-    /// The theme that the user calls `name`. Only the default, which is also what
-    /// unknown names mean, asks for the background of the terminal. Without an
-    /// answer it is dark.
+    /// The theme with the name that `UiConfig::theme` gives. Only the default asks for the
+    /// background of the terminal. Without an answer it is dark.
     fn choose(name: &str, background: impl FnOnce() -> Option<Rgb>) -> Self {
-        match name.trim().to_ascii_lowercase().as_str() {
-            "mono" | "monochrome" => Self::mono(),
+        match name {
+            "mono" => Self::mono(),
             "dark" => Self::dark(),
             "light" => Self::light(),
             _ if background().is_some_and(is_light) => Self::light(),
@@ -1316,21 +1315,17 @@ mod tests {
         for (name, accent) in [
             ("dark", dark),
             ("light", light),
-            (" Light ", light),
             ("mono", Theme::mono().accent),
-            ("monochrome", Theme::mono().accent),
         ] {
             assert_eq!(Theme::choose(name, never).accent, accent, "{name}");
         }
-        for name in ["default", "tokyo-night"] {
-            for (background, accent) in [
-                (None, dark),
-                (Some((0x1a, 0x1b, 0x26)), dark),
-                (Some((0xe1, 0xe2, 0xe7)), light),
-            ] {
-                let theme = Theme::choose(name, || background);
-                assert_eq!(theme.accent, accent, "{name}, {background:?}");
-            }
+        for (background, accent) in [
+            (None, dark),
+            (Some((0x1a, 0x1b, 0x26)), dark),
+            (Some((0xe1, 0xe2, 0xe7)), light),
+        ] {
+            let theme = Theme::choose("default", || background);
+            assert_eq!(theme.accent, accent, "{background:?}");
         }
     }
 

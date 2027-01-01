@@ -368,10 +368,10 @@ pub(super) enum Locale {
 
 static LOCALE: std::sync::OnceLock<Locale> = std::sync::OnceLock::new();
 
-/// Select the TUI language once, before the first draw.
+/// Select the TUI language once, before the first draw: `name` is what `UiConfig::locale` gives.
 pub fn set_locale(name: &str) {
-    let locale = match name.trim().to_ascii_lowercase().as_str() {
-        "zh" | "zh-cn" | "zh_cn" | "chinese" => Locale::Zh,
+    let locale = match name {
+        "zh" => Locale::Zh,
         _ => Locale::En,
     };
     let _ = LOCALE.set(locale);
@@ -463,6 +463,17 @@ macro_rules! translations {
 
 translations! {
     match text {
+        // `config list`, which is in the language of the board
+        "Values: {}" => "可以是：{}",
+        "Default: {}" => "默认：{}",
+        "  Now: {}" => "  现在：{}",
+        "default" => "默认",
+        "written there: {}" => "那里写的是 {}",
+        "The settings as they are for all boards." => "对所有看板有效的设置。",
+        "The settings as they are for the board {}." => "看板 {} 的设置。",
+        "There is no such file, so every setting has its default." => "没有这个文件，所有设置都是默认值。",
+        "There is a mistake in line {}, so only the defaults are known: {}" => "第 {} 行有错误，只能列出默认值：{}",
+        "This file cannot be read, so only the defaults are known: {}" => "读不了这个文件，只能列出默认值：{}",
         // Statuses
         "Backlog" => "待办",
         "Ready" => "就绪",

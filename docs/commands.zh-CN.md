@@ -248,6 +248,8 @@ herdr-scrum boards rename "我的新项目"          # 或 --board demo
 herdr-scrum boards archive demo                 # 不再参与仓库自动解析
 herdr-scrum boards unarchive demo
 herdr-scrum boards delete demo                  # 连同全部数据删除;会先询问
+herdr-scrum config list                         # 全部设置和现在的值(见 configuration.zh-CN.md)
+herdr-scrum config template                     # 配置模板,可以从中抄需要的设置
 herdr-scrum doctor
 ```
 

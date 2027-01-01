@@ -263,6 +263,8 @@ herdr-scrum boards rename "我的新项目"          # or --board demo
 herdr-scrum boards archive demo                 # hide from repo auto-resolution
 herdr-scrum boards unarchive demo
 herdr-scrum boards delete demo                  # with all its data; asks first
+herdr-scrum config list                         # every setting and its value (see configuration.md)
+herdr-scrum config template                     # a config.toml to copy settings from
 herdr-scrum doctor
 ```
 

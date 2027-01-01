@@ -10,7 +10,8 @@ Whatever it does not set has its default.
 
 On the board, `,` opens the file in [your editor](board.md#your-editor), and what you have
 changed counts as soon as you close that. If there is no file yet, you get one in which the
-most common settings are commented out. It is only kept if you change something. On [the board
+most common settings are commented out. It is only kept if you change something. If you have a
+file already, [`config template`](#see-what-is-set) prints the same text. On [the board
 of another machine](machines.md#open-a-board-on-another-machine) as well, `,` opens the file
 of the computer that you are looking at.
 
@@ -38,44 +39,118 @@ of the computer that you are looking at.
   again with each refresh. If you change one of these with `,`, the board says that you have to
   reopen it.
 
+## See what is set
+
+```bash
+herdr-scrum config list                      # every setting
+herdr-scrum config list machines             # one section
+herdr-scrum config list review.auto_done     # one setting
+herdr-scrum --board my-repo config list      # as they are for one board
+herdr-scrum config template                  # what a new file starts with, to copy from it
+```
+
+Neither command changes anything. `config list` says for each setting what it can be, its default,
+and what it is now:
+
+```text
+[review] max_rework
+  How often in a row Automatic Review may return an item
+  Values: 0 or more · Default: 2
+  Now: 1 ([boards.my-repo])
+```
+
+- In parentheses is where the value is from: the default, `config.toml`, or the section for the
+  board that you have named with `--board`. Without `--board`, these are the values for all boards,
+  and `[boards.<slug>]` lists what single boards have instead.
+- If something else counts than what is written, both are there:
+  `Now: 300 (config.toml; written there: 1000)`.
+- Where you choose the name, as in `[machines.<name>]`, it lists what can be set, and below that
+  what you have set for each. `config list machines.mini` shows everything for one of them.
+- If the file cannot be read, it says why and in which line, lists the settings with their defaults,
+  and ends with an error.
+- The descriptions are those of the table below, in the [language](#language) of the board. With
+  `--json`, the names of the fields are the same in every language.
+- It shows commands and arguments as they are in the file. None of the settings is a secret: the
+  token and the key for the [hub](machines.md) are not in this file.
+
 ## All settings
 
-| Setting | What it is for | More |
-|---|---|---|
-| `default_board` | the board of commands without `--board` | [Choose a board](commands.md#choose-a-board) |
-| `default_sprint_days` | the length of a new sprint, 1 to 31 days (default 14) | |
-| `default_agent_kind`, `[agent_args]` | which agent starts, and with which arguments | [Agent kinds and arguments](working-with-agents.md#agent-kinds-and-arguments) |
-| `[extra_agent_args.<kind>]` `easy`, `medium`, `hard`, `review`, `finalize` | more arguments by the difficulty of the item, and for Reviewers and Finalizers (default: none) | [Agent kinds and arguments](working-with-agents.md#extra-agent-args) |
-| `workspace_mode` | where agents work: `shared`, `per-item` or `worktree` | [Workspace modes](working-with-agents.md#workspace-modes) |
-| `agent_language` | the language of briefs and agent replies | [Language](working-with-agents.md#language) |
-| `[start]` `prompt_template`, `prompt_template_file` | a task brief of your own | [The task brief](working-with-agents.md#the-task-brief) |
-| `[worktree]` `base_branch` | where an item's work starts and is merged back | [Base Branch](working-with-agents.md#base-branch) |
-| `[worktree]` `setup`, `setup_timeout_secs` | what prepares a worktree | [Prepare a worktree](working-with-agents.md#prepare-a-worktree) |
-| `[review]` `agent` | the default Reviewer | [Agent review](review-and-merge.md#agent-review) |
-| `[review]` `fallback_agent` | who reviews while Codex is short of its quota | [When Codex is short of its quota](review-and-merge.md#fallback) |
-| `[review]` `auto`, `max_rework` | checks, reviews and Rework without you | [Automatic Review](review-and-merge.md#automatic-review) |
-| `[review]` `auto_done` | acceptance without you | [Automatic Acceptance](review-and-merge.md#automatic-acceptance) |
-| `[finalize]` `agent`, `merge_args` | tests, merge and cleanup of accepted items | [Accept and merge](review-and-merge.md#accept-and-merge) |
-| `[finalize]` `prepare_ahead` | whether the next merge is prepared while one is under way (default: `false`) | [Prepare the next merge ahead](review-and-merge.md#prepare-the-next-merge-ahead) |
-| `[dod]` `items`, `enforce`, `timeout_secs` | what every Done item has to meet | [Definition of Done](review-and-merge.md#definition-of-done) |
-| `[dod]` `max_running` | how many items this computer checks at the same time, of all boards together (default: no limit) | [Check Queue](review-and-merge.md#check-queue) |
-| `[dor]` `require_acceptance`, `require_points`, `require_description`, `require_dependencies_done`, `max_points`, `enforce` | what every Ready item has to have | [Definition of Ready](sprints.md#definition-of-ready-and-refinement) |
-| `[sprint]` `auto_close`, `forecast_sprints` | the end of a sprint, and the forecast | [Timebox, scope and flow](sprints.md#timebox-scope-and-flow) |
-| `[sprint_planner]` `skills` | the workflow that the planner follows | [Requirements workflow skills](sprints.md#requirements-workflow-skills) |
-| `[sprint_planner]` `backend`, `command`, `args`, `timeout_secs` | what the planner runs | [Planner backend](sprints.md#planner-backend) |
-| `[sprint_review]` `tag`, `tag_prefix` | a Git tag for each closed sprint | [Sprint Review](sprints.md#sprint-review) |
-| `[wip_limits]` `in_progress`, `review`, `machines` | when a move, start or unblock warns about too much work, and when queued items [start](working-with-agents.md#items-that-start-by-themselves) | [Capacity and WIP limits](sprints.md#capacity-and-wip-limits) |
-| `[machines.<name>]` `priority`, `assign`, `max_difficulty` | which machines get new items, which of them first, and how hard their items may be | [Which machines get new items](machines.md#which-machines-get-new-items) |
-| `[machines.<name>]` `hand_over_after_mins` | after how many minutes offline other machines go on with the items of one; never without it | [When a machine is offline for too long](machines.md#when-a-machine-is-offline-for-too-long) |
-| `[machines.<name>]` `alias` | a name to show a machine by on the board, 1 to 20 display columns; only for display, and set on the main machine for all computers | [Machine aliases](machines.md#machine-aliases); the board and `hub machine` can [set it for you](machines.md#set-an-alias-or-a-colour) |
-| `[machines.<name>]` `color` | the colour of a machine on the board: one of 16 names, such as `violet` or `orange`, or `#rrggbb` (default: one that the board gives it); set on the main machine for all computers | [Machine colours](machines.md#machine-colours); the board and `hub machine` can [set it for you](machines.md#set-an-alias-or-a-colour) |
-| `[facilitator]` `enabled`, `standup_at`, `approval_after_mins`, `impediment_after_hours`, `aging_after_hours`, `refine_below` | reminders and Escalations | [Facilitator](facilitator-and-notifications.md#facilitator) |
-| `[notifications]` `enabled`, `command` | desktop notifications | [Notifications](facilitator-and-notifications.md#notifications) |
-| `[backup]` `dir`, `interval_hours`, `keep` | automatic backups | [Backup and restore](commands.md#backup-and-restore) |
-| `[ui]` `diff_command` | what `D` runs | [Looking at the changes](review-and-merge.md#looking-at-the-changes) |
-| `[ui]` `theme`, `locale`, `columns`, `details`, `animations`, `mouse`, `refresh_secs` | the board on the screen | [The look of the board](#the-look-of-the-board) |
-| `[keys]` | the keys of the board | [Keys](#keys) |
-| `[boards.<slug>]` | other settings for a single board | [Settings for one board](#settings-for-one-board) |
+| Setting | Values | Default | What it is for | More |
+|---|---|---|---|---|
+| `default_board` | a slug or number that `herdr-scrum boards` lists | none | The board of commands without `--board`; without it, that of the repository you are in | [Choose a board](commands.md#choose-a-board) |
+| `default_sprint_days` | 1 to 31 | `14` | How many days a new sprint takes | [Sprint](sprints.md#timebox-scope-and-flow) |
+| `default_agent_kind` | a kind of agent, such as `"claude"`, `"codex"` or `"pi"` | `"claude"` | Which agent starts | [Agent kinds and arguments](working-with-agents.md#agent-kinds-and-arguments) |
+| `[agent_args]` `<kind>` | a list of strings, such as `["--dangerously-skip-permissions"]` | `[]` | The arguments that agents of this kind start with | [Agent kinds and arguments](working-with-agents.md#agent-kinds-and-arguments) |
+| `[extra_agent_args.<kind>]` `easy` | a list of strings, such as `["--effort", "medium"]` | `[]` | More arguments for an agent of this kind that works on an easy item | [Extra arguments](working-with-agents.md#extra-agent-args) |
+| `[extra_agent_args.<kind>]` `medium` | a list of strings | `[]` | The same for a medium item, or one without a difficulty | [Extra arguments](working-with-agents.md#extra-agent-args) |
+| `[extra_agent_args.<kind>]` `hard` | a list of strings | `[]` | The same for a hard item | [Extra arguments](working-with-agents.md#extra-agent-args) |
+| `[extra_agent_args.<kind>]` `review` | a list of strings | `[]` | The same for a Reviewer, whatever the difficulty | [Extra arguments](working-with-agents.md#extra-agent-args) |
+| `[extra_agent_args.<kind>]` `finalize` | a list of strings | `[]` | The same for a Finalizer, whatever the difficulty | [Extra arguments](working-with-agents.md#extra-agent-args) |
+| `workspace_mode` | `"shared"`, `"per-item"` or `"worktree"` | `"shared"` | Where agents work: in a tab for each item, a workspace for each, or a Git worktree for each | [Workspace modes](working-with-agents.md#workspace-modes) |
+| `agent_language` | `"en"`, `"zh"` or the name of another language | `"en"` | The language of briefs and agent replies | [Language](working-with-agents.md#language) |
+| `[start]` `prompt_template` | a text with placeholders, such as `"{key}: {title}"` | none | A task brief of your own instead of the built-in one | [The task brief](working-with-agents.md#the-task-brief) |
+| `[start]` `prompt_template_file` | the path of a file | none | The same from a file; set only one of the two | [The task brief](working-with-agents.md#the-task-brief) |
+| `[worktree]` `base_branch` | a branch, such as `"main"` or `"origin/main"` | none | Where an item's work starts and is merged back; without it, the branch of the main checkout | [Base Branch](working-with-agents.md#base-branch) |
+| `[worktree]` `setup` | a shell command, such as `"pnpm install"` | none | What prepares a worktree before its agent starts | [Prepare a worktree](working-with-agents.md#prepare-a-worktree) |
+| `[worktree]` `setup_timeout_secs` | 1 to 7200 | `600` | How many seconds `setup` may take, and copying the files of `.worktreeinclude` | [Prepare a worktree](working-with-agents.md#prepare-a-worktree) |
+| `[review]` `agent` | a kind of agent, such as `"codex"` | that of `default_agent_kind` | The default Reviewer | [Agent review](review-and-merge.md#agent-review) |
+| `[review]` `fallback_agent` | a kind of agent, such as `"pi"` | none | Who reviews while Codex is short of its quota | [When Codex is short of its quota](review-and-merge.md#fallback) |
+| `[review]` `auto` | `true` or `false` | `false` | Whether what is reported is checked, reviewed and returned for Rework without you | [Automatic Review](review-and-merge.md#automatic-review) |
+| `[review]` `max_rework` | 0 or more | `2` | How often in a row Automatic Review may return an item | [Automatic Review](review-and-merge.md#automatic-review) |
+| `[review]` `auto_done` | `true` or `false` | `false` | Whether what a Reviewer approves is accepted without you | [Automatic Acceptance](review-and-merge.md#automatic-acceptance) |
+| `[finalize]` `agent` | a kind of agent, such as `"claude"` | none | Who tests and merges what you accept; without it, an accepted item is Done at once | [Accept and merge](review-and-merge.md#accept-and-merge) |
+| `[finalize]` `merge_args` | a list of strings, such as `["--ff-only"]` | `["--no-ff"]` | The arguments of the `git merge` into the Base Branch | [Accept and merge](review-and-merge.md#accept-and-merge) |
+| `[finalize]` `prepare_ahead` | `true` or `false` | `false` | Whether the next merge is prepared while one is under way | [Prepare the next merge ahead](review-and-merge.md#prepare-the-next-merge-ahead) |
+| `[finalize]` `base_branch` | a branch, such as `"main"` | none | The former place of `[worktree] base_branch`, which counts if both are set | [Settings for one board](#settings-for-one-board) |
+| `[dod]` `items` | a list, such as `[{ text = "Tests pass", check = "cargo test" }]` | `[]` | What every Done item has to meet, and the shell command that checks it if there is one | [Definition of Done](review-and-merge.md#definition-of-done) |
+| `[dod]` `enforce` | `"off"`, `"warn"` or `"block"` | `"warn"` | Whether these checks run, and whether one that fails only warns or keeps the item from being Done | [Definition of Done](review-and-merge.md#definition-of-done) |
+| `[dod]` `timeout_secs` | 1 to 7200 | `600` | How many seconds each check may take | [Definition of Done](review-and-merge.md#definition-of-done) |
+| `[dod]` `max_running` | 1 or more | none | How many items this computer checks at the same time, of all boards together; without it, there is no limit | [Check Queue](review-and-merge.md#check-queue) |
+| `[dor]` `require_acceptance` | `true` or `false` | `false` | Whether a Ready item needs acceptance criteria | [Definition of Ready](sprints.md#definition-of-ready-and-refinement) |
+| `[dor]` `require_points` | `true` or `false` | `false` | Whether a Ready item needs an estimate | [Definition of Ready](sprints.md#definition-of-ready-and-refinement) |
+| `[dor]` `require_description` | `true` or `false` | `false` | Whether a Ready item needs a description | [Definition of Ready](sprints.md#definition-of-ready-and-refinement) |
+| `[dor]` `require_dependencies_done` | `true` or `false` | `false` | Whether a Ready item may not wait for another one that is unfinished | [Definition of Ready](sprints.md#definition-of-ready-and-refinement) |
+| `[dor]` `max_points` | 0 or more | none | How many points a Ready item may have; a larger one has to be split | [Definition of Ready](sprints.md#definition-of-ready-and-refinement) |
+| `[dor]` `enforce` | `"off"`, `"warn"` or `"block"` | `"warn"` | Whether these rules count, and whether they only warn or keep an item from being Ready | [Definition of Ready](sprints.md#definition-of-ready-and-refinement) |
+| `[sprint]` `auto_close` | `true` or `false` | `false` | Whether a sprint is closed by itself after its last day | [Timebox, scope and flow](sprints.md#timebox-scope-and-flow) |
+| `[sprint]` `forecast_sprints` | 1 to 20 | `3` | How many closed sprints the forecast is the average of | [Timebox, scope and flow](sprints.md#timebox-scope-and-flow) |
+| `[sprint_planner]` `skills` | `"auto"`, `"off"`, `"mattpocock"` or `"superpowers"` | `"auto"` | The installed workflow that the planner follows | [Requirements workflow skills](sprints.md#requirements-workflow-skills) |
+| `[sprint_planner]` `backend` | `"pi"`, `"claude"`, `"codex"` or `"omp"` | `"pi"` | What the planner runs | [Planner backend](sprints.md#planner-backend) |
+| `[sprint_planner]` `command` | a program, such as `"my-agent"` | none | What the planner runs if `backend` is not set | [Planner backend](sprints.md#planner-backend) |
+| `[sprint_planner]` `args` | a list of strings, such as `["--print", "--session", "{session}"]` | those for `pi` | The arguments of `command`, if `backend` is not set | [Planner backend](sprints.md#planner-backend) |
+| `[sprint_planner]` `timeout_secs` | 1 to 3600 | `180` | How many seconds the planner may take for an answer | [Planner backend](sprints.md#planner-backend) |
+| `[sprint_review]` `tag` | `true` or `false` | `false` | Whether each closed sprint gets a Git tag | [Sprint Review](sprints.md#sprint-review) |
+| `[sprint_review]` `tag_prefix` | a text, such as `"sprint/"` | `"sprint/"` | What stands before the name of the sprint in the tag | [Sprint Review](sprints.md#sprint-review) |
+| `[wip_limits]` `in_progress` | 0 or more | none | How many items may be In Progress on a machine before a move, start or unblock warns, and before queued items wait | [Capacity and WIP limits](sprints.md#capacity-and-wip-limits), [Items that start by themselves](working-with-agents.md#items-that-start-by-themselves) |
+| `[wip_limits]` `review` | 0 or more | none | How many items may be in Review before a move warns | [Capacity and WIP limits](sprints.md#capacity-and-wip-limits) |
+| `[wip_limits.machines]` `<name>` | 0 or more | that of `in_progress` | The limit of the machine with this name instead of `in_progress` | [Capacity and WIP limits](sprints.md#capacity-and-wip-limits) |
+| `[machines.<name>]` `priority` | 1 to 5 | `3` | Which machines get new items first: 1 is the first and 5 the last | [Which machines get new items](machines.md#which-machines-get-new-items) |
+| `[machines.<name>]` `assign` | `true` or `false` | `true` | Whether the machine gets new items | [Which machines get new items](machines.md#which-machines-get-new-items) |
+| `[machines.<name>]` `max_difficulty` | `"easy"`, `"medium"` or `"hard"` | none | The hardest items that the machine takes; without it, all | [Which machines get new items](machines.md#which-machines-get-new-items) |
+| `[machines.<name>]` `hand_over_after_mins` | 1 or more | none | After how many minutes offline other machines go on with its items; without it, never | [When a machine is offline for too long](machines.md#when-a-machine-is-offline-for-too-long) |
+| `[machines.<name>]` `alias` | a name of at most 20 display columns, such as `"Mac mini"` | none | A name to show the machine by on the board, only for display; set it on the main machine for all computers | [Machine aliases](machines.md#machine-aliases); the board and `hub machine` can [set it for you](machines.md#set-an-alias-or-a-colour) |
+| `[machines.<name>]` `color` | one of 16 names, such as `"violet"` or `"orange"`, or any colour like `"#a98bfb"` | one that the board gives it | The colour of the machine on the board; set it on the main machine for all computers | [Machine colours](machines.md#machine-colours); the board and `hub machine` can [set it for you](machines.md#set-an-alias-or-a-colour) |
+| `[facilitator]` `enabled` | `true` or `false` | `false` | Whether you get reminders and Escalations | [Facilitator](facilitator-and-notifications.md#facilitator) |
+| `[facilitator]` `standup_at` | a local time, such as `"08:45"`, or `"off"` | `"09:00"` | When the daily standup digest comes | [Facilitator](facilitator-and-notifications.md#facilitator) |
+| `[facilitator]` `approval_after_mins` | 1 to 10080 | `10` | After how many minutes an agent that is Waiting for Approval is escalated | [Facilitator](facilitator-and-notifications.md#facilitator) |
+| `[facilitator]` `impediment_after_hours` | 1 to 720 | `4` | After how many hours an Impediment is escalated | [Facilitator](facilitator-and-notifications.md#facilitator) |
+| `[facilitator]` `aging_after_hours` | 0 to 720 | `48` | After how many hours In Progress or in Review you are reminded of an item; with 0, never | [Facilitator](facilitator-and-notifications.md#facilitator) |
+| `[facilitator]` `refine_below` | 0 or more | `3` | You are reminded to refine the Backlog when fewer Ready items than this can start; with 0, never | [Facilitator](facilitator-and-notifications.md#facilitator) |
+| `[notifications]` `enabled` | `true` or `false` | `false` | Whether a desktop notification tells you that an item needs you | [Notifications](facilitator-and-notifications.md#notifications) |
+| `[notifications]` `command` | a program, such as `"my-notifier"` | none | What shows a notification, from a title and a text, instead of `osascript` or `notify-send` | [Notifications](facilitator-and-notifications.md#notifications) |
+| `[backup]` `dir` | the path of a directory | none | Where automatic backups go; without it, there are none | [Backup and restore](commands.md#backup-and-restore) |
+| `[backup]` `interval_hours` | 1 to 720 | `24` | How many hours are between two of them at least | [Backup and restore](commands.md#backup-and-restore) |
+| `[backup]` `keep` | 1 to 100 | `7` | How many of them are kept for each board | [Backup and restore](commands.md#backup-and-restore) |
+| `[ui]` `diff_command` | a shell command with placeholders | `"git diff {base}...{branch}"` | What `D` runs to show the changes of an item | [Looking at the changes](review-and-merge.md#looking-at-the-changes) |
+| `[ui]` `theme` | `"default"`, `"dark"`, `"light"` or `"mono"` | `"default"` | The colours of the board; the default follows the terminal | [Theme](#theme) |
+| `[ui]` `locale` | `"en"` or `"zh"` | `"en"` | The language of the board and of `config list` | [Language](#language) |
+| `[ui]` `columns` | a list of these names or some of them, in your order | `["backlog", "ready", "in-progress", "blocked", "review", "done"]` | The columns of the board | [The look of the board](#the-look-of-the-board) |
+| `[ui]` `details` | `true` or `false` | `false` | Whether the board opens with the Details panel | [Details](board.md#details) |
+| `[ui]` `animations` | `true` or `false` | `true` | Whether cards glide to another column, and a light moves over progress bars | [The look of the board](#the-look-of-the-board) |
+| `[ui]` `mouse` | `true` or `false` | `true` | Whether the board can be used with the mouse | [Mouse, undo and refresh](board.md#mouse-undo-and-refresh) |
+| `[ui]` `refresh_secs` | 1 to 300 | `10` | After how many seconds the board looks for changes again | [Mouse, undo and refresh](board.md#mouse-undo-and-refresh) |
+| `[keys]` `<action>` | one character that no other action has | the key of the action | The key of an action on the board | [Keys](#keys) |
+| `[boards.<slug>]` | `workspace_mode`, and what `[worktree]`, `[review]`, `[finalize]`, `[facilitator]`, `[dod]` and `[dor]` have, except `max_running` | what holds for all boards | Other settings for a single board | [Settings for one board](#settings-for-one-board) |
 
 ## Settings for one board
 
@@ -161,7 +236,8 @@ dispatching an item to another machine or taking in work from one are in Chinese
 with paths, commands and errors from elsewhere left as they are. Other detailed errors
 that messages quote from the store, the services, Git and Herdr remain English, as in
 the CLI, whose output stays English so agents can parse it, like the documents that are
-written to `docs/`. Unknown locales fall back to English.
+written to `docs/`. Only [`config list`](#see-what-is-set) describes the settings in the
+language of the board. Unknown locales fall back to English.
 
 ## Keys
 

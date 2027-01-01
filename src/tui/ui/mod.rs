@@ -78,6 +78,7 @@ pub use self::refusal::{explain_elsewhere, explain_in};
 pub(crate) use self::status_text::status_text;
 pub use self::status_text::{StatusText, placeholders};
 pub use self::theme::set_theme;
+pub use self::wrap::hanging_text;
 
 /// A service message in the language of the board, with the aliases of the Machines.
 pub fn translate_in(view: &BoardView, message: &Message) -> String {

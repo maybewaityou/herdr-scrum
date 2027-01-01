@@ -6,6 +6,25 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `herdr-scrum config list` shows every setting: what it can be, its default, what it is now, and
+  whether that is the default, from `config.toml` or from `[boards.<slug>]` (with `--board`). A name
+  such as `machines` or `review.auto` lists only that section or setting, and for machines, agents
+  and boards it also lists what you have set for each. If something else counts than what is
+  written, such as a number that is too large, it shows both. The descriptions are in the language of
+  the board; `--json` has the same fields in every language. If the file cannot be read, it says why
+  and in which line, still lists the settings with their defaults, and fails.
+- `herdr-scrum config template` prints what a new `config.toml` starts with, such as the list of the
+  colours for machines. Until now only those who had no file yet saw it.
+
+### Changed
+
+- The [table of all
+  settings](https://github.com/maybewaityou/herdr-scrum/blob/main/docs/configuration.md#all-settings)
+  in the documentation has a row for each setting, with what it can be and its default. `config list`
+  prints the same descriptions.
+
 ## [0.5.0] - 2027-01-01
 
 What is new since 0.4.0, in short:

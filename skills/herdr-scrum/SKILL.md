@@ -188,8 +188,8 @@ herdr-scrum item move S-12 ready          # only when it is in the backlog
 herdr-scrum item move S-12 in-progress
 ```
 
-Without a task brief, look up where to work: `workspace_mode` in `config.toml`, whose path
-`herdr-scrum doctor` prints. `[boards.<slug>]` can have its own, and without any it is `shared`.
+Without a task brief, look up where to work: `value` in what
+`herdr-scrum --board <slug> config list workspace_mode --json` prints.
 
 - `shared` and `per-item`: work in the main checkout.
 - `worktree`: work in a worktree on the branch `scrum/<slug>/<key>`, in lower case. The checks
@@ -745,6 +745,8 @@ What the sections above do not mention:
 | Flow report: development, review, merge times by machine, rework counts and merge capacity | `report flow --format json` |
 | What is merged, but not on the remote yet | `push --dry-run --json` |
 | Snapshot of the whole board | `export --format md --out board.md` (or `json`, `csv`, `html`) |
+| Which settings there are, what each can be, and what it is now | `config list [NAME] --json`, such as `config list wip_limits --json`; with `--board`, as they are for that board |
+| A `config.toml` with comments, to show the user what they can copy | `config template` |
 | Which commit is this build from? | `--version` |
 
 ## More detail

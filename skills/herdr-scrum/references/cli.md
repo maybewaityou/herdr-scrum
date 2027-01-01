@@ -1173,6 +1173,8 @@ in one SQLite transaction.
 | `boards join [SLUG] [--json]` | Show the shared board of another machine in this clone of its repository; only when the user asks |
 | `boards leave [SLUG] [--json]` | End that, and delete the copy here; only when the user asks |
 | `boards delete <SLUG\|ID> [--yes] [--with-backups] [--json]` | Delete a board and all its data, after a last backup if `[backup] dir` is set; only when the user asks |
+| `config list [NAME] [--json]` | [Every setting](#config-list) with what it can be, its default and its value now; `NAME` is a section or a setting, such as `machines` or `review.auto` (read-only) |
+| `config template` | Print what a new `config.toml` starts with, with its comments (read-only; does not read the configuration) |
 | `doctor` | Print Herdr/plugin diagnostics, with the versions of Herdr and Git (read-only); the first line is that of `--version` |
 | `--version` | Version and commit of this build, such as `herdr-scrum 0.5.0 (6f2e672)`; only the number without Git information, `(debug)` for a debug build |
 | `board [--overlay]` | **Interactive TUI**; agents must not run it. `--overlay` shows it in its one Herdr pane, which it moves to the pane with the focus |
@@ -2119,10 +2121,36 @@ With a hub there is `live_connection` as well: `installed`, `problem`, `running`
 `log`. `doctor` prints the same in one line each, and warns when the Facilitator is on for a
 board but nothing runs it.
 
+### `config list`
+
+It only reads, creates neither a file nor a database, and opens the database only for `--board`.
+Without `--board`, the values are those for all boards. The text is in the language of the user's
+board, so use `--json`, whose fields are the same in every language:
+
+- `config`: the path of `config.toml`; `exists`: whether it is there; `board`: the slug of `--board`,
+  or `null`.
+- `error`: `null`, or `line` (can be `null`) and `message` if the file cannot be read. Then each
+  `value` and `source` is `null`, only the defaults are known, and the command fails after it has
+  printed them. Tell the user; do not correct their file unasked.
+- `settings`: for each one
+  - `name`, such as `[review] auto_done`. `NAME` takes that form or `review.auto_done`.
+  - `value`: what counts now, `null` for nothing; `source`: `default`, `config.toml` or
+    `[boards.SLUG]`; `written`: what the file has if something else counts, such as a number that is
+    too large, otherwise `null`.
+  - `default`; `default_text` and `values` (what can be written) in words; `description`.
+  - `entries`: for a name that the user chooses, as in `[machines.<name>] alias`, what is set, each
+    with `name`, `value`, `source`, `written` and `default`. Such a setting has no `value` and no
+    `source` itself. `[boards.<slug>]` has all that single boards set, and `[keys] <action>` every
+    action with its key.
+
+`config list machines.mini` has every setting of that one machine, and `config list boards.demo` what
+that board sets itself. A `NAME` that is no setting, or for which nothing is set, fails.
+
 ## Configuration relevant to agents
 
-[All settings](https://github.com/maybewaityou/herdr-scrum/blob/main/docs/configuration.md#all-settings)
-are in the documentation for the user.
+`config list` has [all
+settings](https://github.com/maybewaityou/herdr-scrum/blob/main/docs/configuration.md#all-settings),
+which are also in the documentation for the user.
 
 ```toml
 default_board = "demo"        # board used when --board is omitted

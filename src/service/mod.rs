@@ -88,6 +88,7 @@ pub mod saved_progress;
 mod scope;
 mod sessions;
 mod setting_text;
+pub mod settings;
 pub mod shared_boards;
 mod shell;
 mod shown_agents;
@@ -134,7 +135,7 @@ pub use board_pane::{
 };
 pub use cancel::{CancelledReview, Round, cancel_merge, cancel_review, cancel_round, cancel_start};
 pub use cleanup::cleanup_finished_rounds;
-pub use config_file::edit_config_interactive;
+pub use config_file::{TEMPLATE as CONFIG_TEMPLATE, edit_config_interactive};
 pub use delete_board::{Backups, delete_board, guard_unused};
 pub use diff::{Changes, Counted, count_changes, is_elsewhere, show_diff};
 pub use dispatch::queued::{GivenUp, dispatch_queued, look_around, preview_dispatches};
