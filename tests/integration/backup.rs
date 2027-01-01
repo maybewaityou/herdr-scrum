@@ -744,6 +744,71 @@ fn a_restored_board_has_every_burndown_and_closes_its_sprint_as_before() {
     assert_eq!(scope, [2, 2]);
 }
 
+/// A temporary file that a killed `backup --out` left beside the target is deleted by the next
+/// write to it, while other files and one that was just written stay.
+#[test]
+fn backup_out_deletes_an_abandoned_temporary_file_of_its_own() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let (state, config) = (temp.path().join("state"), temp.path().join("config"));
+    let project = temp.path().join("demo");
+    fs::create_dir(&project).expect("project");
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "task", "--json"],
+    );
+    let dir = temp.path().join("out");
+    fs::create_dir(&dir).expect("out dir");
+    let target = dir.join("board.json");
+    let abandoned = "board.json.aB3dE6.tmp";
+    let kept = [
+        "board.json.Zx9Yw8.tmp",
+        "board.json.tmp",
+        "board.json.not-ours.tmp",
+        "other.json.aB3dE6.tmp",
+    ];
+    for name in std::iter::once(abandoned).chain(kept) {
+        fs::write(dir.join(name), "half").expect("write");
+    }
+    let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(11 * 60);
+    for name in [abandoned, kept[1], kept[2], kept[3]] {
+        let file = fs::File::options()
+            .append(true)
+            .open(dir.join(name))
+            .expect("open");
+        file.set_modified(long_ago).expect("make it older");
+    }
+
+    let target = target.to_str().expect("path");
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["backup", "--out", target, "--json"],
+    );
+
+    let mut left: Vec<String> = fs::read_dir(&dir)
+        .expect("dir")
+        .map(|entry| {
+            entry
+                .expect("entry")
+                .file_name()
+                .into_string()
+                .expect("UTF-8")
+        })
+        .collect();
+    left.sort();
+    let mut expected: Vec<String> = std::iter::once("board.json".to_string())
+        .chain(kept.iter().map(|name| (*name).to_string()))
+        .collect();
+    expected.sort();
+    assert_eq!(left, expected);
+    let written = fs::read(target).expect("read");
+    let backup: Value = serde_json::from_slice(&written).expect("a whole backup");
+    assert_eq!(backup["items"][0]["key"], "S-1");
+}
+
 /// `backup --out` into an existing file leaves the old backup there until the new one is whole.
 #[test]
 fn a_backup_out_that_fails_keeps_the_old_file() {
