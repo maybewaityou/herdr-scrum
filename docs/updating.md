@@ -52,16 +52,21 @@ To go back, for example to 0.4.0 with schema v73:
    ```
 
 3. Put the backup in place of the database. `scrum.db-wal` and `scrum.db-shm`
-   belong to the upgraded database and have to go with it. Put the name of your backup
-   in the second line and run all lines as one command. It stops at the first one that
-   fails, so the backup is only copied once the upgraded database is out of its way:
+   belong to the upgraded database and have to go with it. Only `scrum.db`,
+   `scrum.db-wal` and `scrum.db-shm` move, the last two only when they exist, so a
+   backup renamed to a name that starts with `scrum.db`, such as `scrum.db.bak`,
+   stays where it is. Put the name of your backup in the second line and run all lines
+   as one command. It stops at the first one that fails, so the backup is only copied
+   once the upgraded database is out of its way:
 
    ```bash
    cd ~/.local/state/herdr/plugins/maybewaityou.scrum &&
      backup=scrum-v73-20270102-153000.db &&
      ls "$backup" &&
      upgraded=$(mktemp -d upgraded-XXXXXX) &&
-     mv scrum.db* "$upgraded/" &&
+     { [ ! -e scrum.db-wal ] || mv scrum.db-wal "$upgraded/"; } &&
+     { [ ! -e scrum.db-shm ] || mv scrum.db-shm "$upgraded/"; } &&
+     mv scrum.db "$upgraded/" &&
      cp "$backup" scrum.db
    ```
 
