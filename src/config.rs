@@ -95,7 +95,8 @@ fn unknown_setting(
     // not belong there is wrong.
     let takes_any_name = matches!(
         sections[..],
-        ["agent_args" | "boards" | "keys" | "machines"] | ["wip_limits", "machines"]
+        ["agent_args" | "boards" | "extra_agent_args" | "keys" | "machines"]
+            | ["wip_limits", "machines"]
     );
     let is_misplaced = (unknown.is_some() || takes_any_name) && is_misplaced(raw, &key);
     (unknown.is_some() || is_misplaced)
@@ -290,13 +291,22 @@ pub struct Config {
     /// `"shared"` (default), `"per-item"` or `"worktree"`. Read it through
     /// [`Config::workspace_mode_for`], which applies the board's override.
     pub workspace_mode: Option<String>,
-    /// Native arguments passed to the agent binary, keyed by Herdr agent kind.
+    /// Native arguments passed to the agent binary, keyed by Herdr agent kind. Read them through
+    /// [`Config::agent_args_for`], which adds the ones of `extra_agent_args`.
     ///
     /// ```toml
     /// [agent_args]
     /// claude = ["--dangerously-skip-permissions"]
     /// ```
     pub agent_args: HashMap<String, Vec<String>>,
+    /// More of them, by what the agent is for.
+    ///
+    /// ```toml
+    /// [extra_agent_args.claude]
+    /// easy = ["--effort", "medium"]
+    /// review = ["--effort", "high"]
+    /// ```
+    pub extra_agent_args: HashMap<String, ExtraAgentArgs>,
     /// Headless assistant used by the TUI sprint planner.
     pub sprint_planner: SprintPlannerConfig,
     /// Best-effort desktop notifications when an item needs the human.
@@ -835,6 +845,39 @@ fn by_machine<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
         Ok((checked, setting))
     });
     checked.collect()
+}
+
+/// What an agent is started as, and for a Developer Agent how hard its item is. Its arguments can
+/// depend on that.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentRole {
+    Developer(Difficulty),
+    Reviewer,
+    Finalizer,
+}
+
+/// The arguments that one kind of agent gets after those in `[agent_args]`
+/// (`[extra_agent_args.KIND]`). What is not written down adds nothing.
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+pub struct ExtraAgentArgs {
+    pub easy: Vec<String>,
+    pub medium: Vec<String>,
+    pub hard: Vec<String>,
+    pub review: Vec<String>,
+    pub finalize: Vec<String>,
+}
+
+impl ExtraAgentArgs {
+    fn of(&self, role: AgentRole) -> &[String] {
+        match role {
+            AgentRole::Developer(Difficulty::Easy) => &self.easy,
+            AgentRole::Developer(Difficulty::Medium) => &self.medium,
+            AgentRole::Developer(Difficulty::Hard) => &self.hard,
+            AgentRole::Reviewer => &self.review,
+            AgentRole::Finalizer => &self.finalize,
+        }
+    }
 }
 
 /// What the human wants of one Machine (`[machines.NAME]`).
@@ -1421,8 +1464,14 @@ impl Config {
         machines.any(|machine| machine.priority.is_some())
     }
 
-    pub fn agent_args_for(&self, kind: &str) -> Vec<String> {
-        self.agent_args.get(kind).cloned().unwrap_or_default()
+    /// The native arguments of an agent of this kind, unless whoever starts it has given others.
+    /// Nothing else decides about them.
+    pub fn agent_args_for(&self, kind: &str, role: AgentRole) -> Vec<String> {
+        let mut args = self.agent_args.get(kind).cloned().unwrap_or_default();
+        if let Some(extra) = self.extra_agent_args.get(kind) {
+            args.extend_from_slice(extra.of(role));
+        }
+        args
     }
 
     /// How `item` of `board` is worked on. Whatever is about a single item asks this one.
@@ -2227,6 +2276,16 @@ mod tests {
                 "agent_language",
             ),
             (
+                format!("[extra_agent_args]\n{language}"),
+                "extra_agent_args",
+                "agent_language",
+            ),
+            (
+                format!("[extra_agent_args.pi]\neasy = []\n{language}"),
+                "extra_agent_args.pi",
+                "agent_language",
+            ),
+            (
                 format!("[wip_limits.machines]\n{language}"),
                 "wip_limits.machines",
                 "agent_language",
@@ -2957,6 +3016,52 @@ mod tests {
         assert!(ranks("[machines.air]\npriority = 3\n"));
         assert!(!ranks("[machines.air]\nassign = false\n"));
         assert!(!ranks(""));
+    }
+
+    const ROLES: [AgentRole; 5] = [
+        AgentRole::Developer(Difficulty::Easy),
+        AgentRole::Developer(Difficulty::Medium),
+        AgentRole::Developer(Difficulty::Hard),
+        AgentRole::Reviewer,
+        AgentRole::Finalizer,
+    ];
+
+    #[test]
+    fn the_arguments_of_an_agent_depend_on_what_it_is_for() {
+        let config = "[agent_args]\nclaude = [\"--yes\"]\ncodex = [\"--search\"]\n\
+                      [extra_agent_args.claude]\neasy = [\"--effort\", \"low\"]\n\
+                      medium = [\"-m\"]\nhard = [\"-h\"]\nreview = [\"-r\"]\nfinalize = [\"-f\"]\n\
+                      [extra_agent_args.pi]\nreview = [\"--thinking\", \"high\"]\n";
+        let config: Config = toml::from_str(config).expect("config");
+        let of = |kind| ROLES.map(|role| config.agent_args_for(kind, role).join(" "));
+        let claude = [
+            "--yes --effort low",
+            "--yes -m",
+            "--yes -h",
+            "--yes -r",
+            "--yes -f",
+        ];
+        assert_eq!(of("claude"), claude);
+        assert_eq!(of("codex"), ["--search"; 5]);
+        assert_eq!(of("pi"), ["", "", "", "--thinking high", ""]);
+        assert_eq!(of("omp"), [""; 5]);
+    }
+
+    #[test]
+    fn a_wrong_name_among_the_extra_arguments_says_which_ones_there_are() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        let toml = "[extra_agent_args.claude]\neasy = []\nhardd = [\"--effort\", \"xhigh\"]\n";
+        std::fs::write(&path, toml).expect("write");
+        let error = Config::load_from(&path).expect_err("a wrong name");
+        let shown = error.to_string();
+        for part in [
+            "`[extra_agent_args.claude]` has no setting `hardd`",
+            "at line 3, ",
+            "expected one of `easy`, `medium`, `hard`, `review`, `finalize`",
+        ] {
+            assert!(shown.contains(part), "{part}: {shown}");
+        }
     }
 
     #[test]

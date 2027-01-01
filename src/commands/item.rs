@@ -1316,7 +1316,7 @@ fn rework(args: ItemReworkArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut options = StartOptions::from_config(ctx.config, &board, args.agent)?;
     options.force = args.force;
     if !args.agent_args.is_empty() {
-        options.agent_args = args.agent_args;
+        options.agent_args = args.agent_args.into();
     }
     let rework = NewRework {
         by: ReworkBy::Human,

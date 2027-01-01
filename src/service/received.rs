@@ -8,6 +8,7 @@
 //! and that the Main Machine hears how it went instead of the human here.
 
 use std::path::Path;
+use std::slice;
 
 use anyhow::{Context, bail};
 
@@ -16,6 +17,7 @@ use super::bundle::{self, Bundle, BundleError, Destination};
 use super::earlier_work::EarlierWork;
 use super::finalize::{branch_is_merged, rev_parse};
 use super::incoming::move_branch;
+use super::joined_boards::{get_newest, open_copy};
 use super::leftovers::Leftovers;
 use super::live_connection;
 use super::messages::commits::{commits_of, has};
@@ -95,6 +97,31 @@ pub(super) fn config_for(
     own.worktree.setup_timeout_secs = timeout;
     own.worktree.base_branch = Some(start.base.branch.clone());
     Ok(config)
+}
+
+/// Take down how hard the `item` of a Dispatch is, if the arguments of its agent depend on that.
+///
+/// The Dispatch does not say it, so it comes from the newest copy of the board. If there is none
+/// in time, the last one has to do, and without any the item stays as it is here.
+pub(super) fn learn_difficulty(
+    store: &mut Store,
+    board: &Board,
+    item: &Item,
+    options: &StartOptions,
+) -> Result<(), StoreError> {
+    if !options.agent_args.depend_on_difficulty() {
+        return Ok(());
+    }
+    let Some(joined) = store.joined_board(board.id)? else {
+        return Ok(());
+    };
+    get_newest(store, slice::from_ref(&joined));
+    let copy = open_copy(store, &joined).ok().flatten();
+    let there = copy.and_then(|copy| copy.store.get_item(copy.board.id, &item.key).ok()?);
+    if let Some(there) = there {
+        store.set_received_difficulty(item.id, there.difficulty)?;
+    }
+    Ok(())
 }
 
 /// Open a tab for every item whose agent has to be started, and end the starts that were
@@ -220,6 +247,7 @@ fn start(
     let mut options = StartOptions::from_config(&config, board, Some(queued.agent.clone()))?;
     options.from_commit = Some(start.base.commit.clone());
     options.hub_base = Some(start.base.branch.clone());
+    learn_difficulty(store, board, item, &options)?;
 
     let repo = start_queue::repository(board)?;
     let is_linked = stop_agents(store, &Herdr::new(), board, item)
