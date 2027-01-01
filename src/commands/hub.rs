@@ -73,7 +73,7 @@ fn connect(args: HubConnectArgs) -> anyhow::Result<()> {
     let mut store = open()?;
     let hub::Connection { link, is_stranger } = hub::connect(&mut store, &code)?;
     println!("connected to the hub as {}", link.name);
-    print_machines(&link, &Config::try_load().unwrap_or_default(), false);
+    print_machines(&link, &Config::load(), false);
     if link.can_invite {
         println!("`herdr-scrum hub invite NAME` makes a connection code for another computer");
     }
@@ -155,7 +155,7 @@ fn connection_works(timer: &TimerStatus) -> bool {
 fn status(args: HubStatusArgs) -> anyhow::Result<()> {
     let mut store = Store::open_default_for_reading().context("open scrum database")?;
     let status = hub::status(&mut store)?;
-    let config = Config::try_load().unwrap_or_default();
+    let config = Config::load();
     if args.json {
         let mut json = status_json(status.as_ref(), &config);
         if let Some(status) = &status {
@@ -705,7 +705,13 @@ fn clean_up() -> anyhow::Result<()> {
 }
 
 fn rework(args: &HubReworkArgs) -> anyhow::Result<()> {
-    match received_rework::go_on(&mut open()?, &Config::load(), &args.dispatch)? {
+    let config = Config::load();
+    let outcome = received_rework::go_on(&mut open()?, &config, &args.dispatch)?;
+    if config.settings_unreadable {
+        println!("config.toml cannot be read; the Rework waits until the file is corrected");
+        return Ok(());
+    }
+    match outcome {
         Some(outcome) => println!("{}: {} has the reason", outcome.item.key, outcome.agent),
         None => println!("there is no rework to begin"),
     }

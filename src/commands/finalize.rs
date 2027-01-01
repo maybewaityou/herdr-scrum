@@ -9,6 +9,7 @@ use crate::cli::{
 use crate::commands::agent_test;
 use crate::commands::context::{Ctx, look_up_board, open_board, resolve_board};
 use crate::commands::item::warn_left_open;
+use crate::commands::refusal::{waiting_command, waiting_commands_in};
 use crate::commands::sync::print_notices;
 use crate::config::{AgentRole, Config};
 use crate::domain::{
@@ -17,6 +18,7 @@ use crate::domain::{
 use crate::herdr::Herdr;
 use crate::output;
 use crate::service::auto_review::fail_merge;
+use crate::service::worktree::mode_of_the_work_in;
 use crate::service::{
     FinalizeOptions, Merge, MoveOutcome, Undelivered, announce, cancel_merge, finish_finalize,
     merge_queue, prepare_ahead, queue, refresh_item_badges, refresh_workspace_summary,
@@ -67,7 +69,8 @@ fn start(args: FinalizeStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     };
 
     let mut moved = MoveOutcome::default();
-    let merge = request_merge(&mut store, &board, config, &item, &options, &mut moved)?;
+    let merge = request_merge(&mut store, &board, config, &item, &options, &mut moved)
+        .map_err(|error| waiting_command(error, &args.key))?;
     for warning in &moved.warnings {
         eprintln!("warning: {warning}");
     }
@@ -188,14 +191,7 @@ fn finish(args: FinalizeFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     }
 
     leave_worktree(&board);
-    let finished = finish_finalize(
-        &mut store,
-        &board,
-        &item,
-        token,
-        note,
-        &ctx.config.finalize_for(&board.slug).merge_args,
-    );
+    let finished = finish_finalize(&mut store, &board, ctx.config, &item, token, note);
     let herdr = Herdr::new();
     let outcome = match finished {
         Ok(outcome) => outcome,
@@ -206,7 +202,7 @@ fn finish(args: FinalizeFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             return Err(error).context("finish finalize");
         }
     };
-    let mode = ctx.config.workspace_mode_of(&board, &outcome.item);
+    let mode = mode_of_the_work_in(&store, &board, ctx.config, &outcome.item);
     refresh_item_badges(&herdr, &store, &outcome.item, mode);
     let mode = ctx.config.workspace_mode_for(&board.slug);
     refresh_workspace_summary(&herdr, &store, &board, mode);
@@ -216,7 +212,7 @@ fn finish(args: FinalizeFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     } else {
         println!("{} merged and finalized; moved to Done", outcome.item.key);
         if let Some(note) = &outcome.finalize.note {
-            println!("note: {note}");
+            println!("note: {}", waiting_commands_in(note, &outcome.item.key));
         }
         for warning in &outcome.warnings {
             eprintln!("warning: {warning}");
@@ -312,7 +308,7 @@ fn fail(args: FinalizeFailArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         };
         println!("{} finalize failed; {next}", item.key);
         if let Some(note) = &finalize.note {
-            println!("note: {note}");
+            println!("note: {}", waiting_commands_in(note, &item.key));
         }
     }
     print_notices(&failed.progress.notices, None, args.json);
@@ -335,7 +331,7 @@ fn cancel(args: FinalizeCancelArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         println!("cancelled the pending finalize for {}", args.key);
     }
     if let Some(note) = finalize.note.as_ref().filter(|_| !args.json) {
-        println!("note: {note}");
+        println!("note: {}", waiting_commands_in(note, &args.key));
     }
     print_notices(&next.notices, None, args.json);
     Ok(())
@@ -367,12 +363,12 @@ fn show(args: FinalizeShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         return Ok(());
     }
     for finalize in &finalizes {
-        print_finalize(finalize);
+        print_finalize(finalize, &item.key);
     }
     Ok(())
 }
 
-fn print_finalize(finalize: &ItemFinalize) {
+fn print_finalize(finalize: &ItemFinalize, key: &str) {
     println!(
         "  #{} {} · {} · {}",
         finalize.id,
@@ -400,14 +396,14 @@ fn print_finalize(finalize: &ItemFinalize) {
             ahead.started_at
         );
         if let Some(note) = &ahead.note {
-            println!("     note: {note}");
+            println!("     note: {}", waiting_commands_in(note, key));
         }
     }
     if finalize.has_stopped() {
         println!("     note: {}", finalize.stopped_because());
     }
     if let Some(note) = &finalize.note {
-        println!("     note: {note}");
+        println!("     note: {}", waiting_commands_in(note, key));
     }
     if let Some(finished) = &finalize.finished_at {
         println!("     finished: {finished}");

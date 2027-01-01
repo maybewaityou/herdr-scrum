@@ -134,7 +134,7 @@ assign = false    # 不在这台机器上启动新的工作项
 - 改难度时,如果工作项超过了它那台机器的上限,修改照样保存,但会有一条警告,写明是哪台机器、上限是多少:它不能在那里启动。CLI(包括 `plan --dry-run` 与它的 `--json`)、看板和冲刺规划器预览都会提醒,已经启动的不提醒。
 - 已经在一台机器上做的不受影响,做到后来发现更难也一样,返工也仍然回到那里。
 
-和默认值不同的设置,在 `hub status`、`doctor` 和按 `M` 出现的列表里都看得到,例如 `priority 1`、`up to medium`、`no new items`(看板上是 `P1`、「难度上限：中等」、「不分配」)。`hub status` 和 `doctor` 还会写明一台机器离线多久以后[转交工作项](#机器离线太久时)。配置里写了同步服务不认识的名称时,`doctor` 会提醒。一台机器上最多几项 In Progress 是另一项设置:[`[wip_limits.machines]`](sprints.zh-CN.md#容量与-wip-上限)。
+和默认值不同的设置,在 `hub status`、`doctor` 和按 `M` 出现的列表里都看得到,例如 `priority 1`、`up to medium`、`no new items`(看板上是 `P1`、「难度上限：中等」、「不分配」)。`hub status` 和 `doctor` 还会写明一台机器离线多久以后[转交工作项](#机器离线太久时)。同步服务这次回答了时,配置里写了同步服务不认识的名称,`doctor` 才会提醒。一台机器上最多几项 In Progress 是另一项设置:[`[wip_limits.machines]`](sprints.zh-CN.md#容量与-wip-上限)。
 
 ### 机器别名
 
@@ -208,7 +208,7 @@ color = "violet"      # 或 "#a98bfb"
   herdr-scrum hub machine next-m6 --clear-alias --clear-color
   ```
 
-两种方式都只改这一台机器的 `alias` 和 `color`,还没有它的那一节时会加上。你的注释、顺序和其他设置原样不动;`config.toml` 是链接时(例如指向 dotfiles),仍然是链接。别名或颜色写错、别名已经被另一台机器用了,或者 `config.toml` 本来就有错误时,什么都不写,并说明哪里不对。在显示另一台机器的看板的电脑上,两种方式都会提示到主机上去做,不改这台电脑的设置。
+两种方式都只改这一台机器的 `alias` 和 `color`,还没有它的那一节时会加上。你的注释、顺序和其他设置原样不动;`config.toml` 是链接时(例如指向 dotfiles),仍然是链接。别名或颜色写错、别名已经被另一台机器用了,或者 `config.toml` 本来就有错误时,什么都不写,并说明哪里不对。在显示另一台机器的看板的电脑上,两种方式都会提示到主机上去做,不改这台电脑的设置。在那里只查看 `hub machine NAME` 时,即使本机的 `config.toml` 有错误,也照样显示副本里的别名和颜色。
 
 ### 机器离线时
 

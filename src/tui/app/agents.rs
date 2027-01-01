@@ -11,7 +11,9 @@ use super::forms::{
     StartMode,
 };
 use super::view::PromptPreview;
-use super::{App, BoardView, KeyAction, Keymap, SpawnKind, StartResult, WorkerUpdate};
+use super::{
+    App, BoardView, FormField, KeyAction, Keymap, Modal, SpawnKind, StartResult, WorkerUpdate,
+};
 use crate::domain::{EventKind, Item, Message, QueuedStart, Status, short_commit};
 use crate::herdr::Herdr;
 use crate::service::quota;
@@ -212,6 +214,7 @@ impl App {
     /// A notice of Automatic Review and the queues, with the aliases of the Machines.
     pub(super) fn notice(&self, notice: &crate::service::auto_review::Notice) -> StatusText {
         let text = notice.text_with(|name| self.view.display_name(name).to_string());
+        let text = ui::waiting_keys_in_text(&text, &self.view.keymap);
         StatusText::verbatim(text)
     }
 
@@ -249,7 +252,11 @@ impl App {
             return false;
         };
         let label = ui::tr(kind.label());
-        self.view.error(status_text!("{}: {}…", key, label));
+        let error = status_text!("{}: {}…", key, label);
+        match self.view.active_modal() {
+            Some(modal) if modal.is_form() => self.form_failed(modal, error, None),
+            _ => self.view.error(error),
+        }
         true
     }
 
@@ -499,6 +506,7 @@ impl App {
             mode: StartMode::Start,
             plan: planned(starts),
         });
+        self.view.clear_form_problem(Modal::StartForm);
     }
 
     /// Say how to take items out of the Start Queue that are all in it already: whoever
@@ -622,6 +630,7 @@ impl App {
             mode: StartMode::Review,
             plan: Vec::new(),
         });
+        self.view.clear_form_problem(Modal::StartForm);
     }
 
     pub(super) fn open_agent_dropdown(&mut self) {
@@ -644,6 +653,7 @@ impl App {
         let Some(form) = self.view.start_form.clone() else {
             return;
         };
+        self.view.clear_form_problem(Modal::StartForm);
         match form.mode {
             StartMode::Start => self.run_queued_start(&form),
             StartMode::Review => self.run_review(&form),
@@ -655,8 +665,11 @@ impl App {
     fn run_queued_start(&mut self, form: &StartForm) {
         let kind = form.agent_kind.trim().to_string();
         if kind.is_empty() {
-            self.view
-                .error(status_text!("start: agent kind is required"));
+            self.form_failed(
+                Modal::StartForm,
+                status_text!("start: agent kind is required"),
+                Some(FormField::Start(StartField::Agent)),
+            );
             return;
         }
         // A worker of this board may be starting one that is in the queue.
@@ -800,7 +813,7 @@ impl App {
 
     fn start_failed(&mut self, error: &anyhow::Error) {
         let why = one_line(&self.explain(error));
-        self.view.error(status_text!("start: {}", why));
+        self.form_failed(Modal::StartForm, status_text!("start: {}", why), None);
     }
 
     /// The briefs of the items that would start now, and what the others wait for.
@@ -867,13 +880,16 @@ impl App {
     fn run_review(&mut self, form: &StartForm) {
         let agent_kind = form.agent_kind.trim().to_string();
         if agent_kind.is_empty() {
-            self.view
-                .error(status_text!("review: agent kind is required"));
+            self.form_failed(
+                Modal::StartForm,
+                status_text!("review: agent kind is required"),
+                Some(FormField::Start(StartField::Agent)),
+            );
             return;
         }
         let failed = |app: &mut Self, error: &anyhow::Error| {
             let why = one_line(&app.explain(error));
-            app.view.error(status_text!("review: {}", why));
+            app.form_failed(Modal::StartForm, status_text!("review: {}", why), None);
         };
         // Something may have changed the items while the form was open.
         let items = match self.review_target(&form.item_keys) {
@@ -1110,16 +1126,21 @@ impl App {
             form.text = saved;
         }
         self.view.prompt_form = Some(form);
+        self.view.clear_form_problem(Modal::PromptForm);
         self.view.info(status_text!("prompt: type a message"));
     }
 
     pub(super) fn submit_prompt(&mut self) {
+        self.view.clear_form_problem(Modal::PromptForm);
         let Some(form) = &self.view.prompt_form else {
             return;
         };
         if form.text.trim().is_empty() {
-            self.view
-                .error(status_text!("prompt: a message is required"));
+            self.form_failed(
+                Modal::PromptForm,
+                status_text!("prompt: a message is required"),
+                None,
+            );
             return;
         }
         let key = form.item_key.clone();
@@ -1257,7 +1278,7 @@ mod tests {
 
     use super::{shortened, status_text};
     use crate::config::Config;
-    use crate::domain::{EventKind, Message, QueuedStart, Status, event_note};
+    use crate::domain::{Assignment, EventKind, Message, QueuedStart, Status, Waiting, event_note};
     use crate::service::{
         PreparationStep, PromptOutcome, QueueFor, QueuedAgent, Refusal, StartUpdate, prompt_item,
         queue_starts,
@@ -1265,7 +1286,7 @@ mod tests {
     use crate::store::Store;
     use crate::tui::app::forms::{DropdownTarget, StartField, StartForm, StartMode};
     use crate::tui::app::test_support::*;
-    use crate::tui::app::{App, SpawnKind, StartResult, WorkerUpdate};
+    use crate::tui::app::{App, Keymap, SpawnKind, StartResult, WorkerUpdate};
     use crate::tui::ui;
 
     /// A board with S-1 and S-2 in Ready and S-3 in the backlog.
@@ -2250,5 +2271,30 @@ mod tests {
         app.view.clear_status();
         app.reload();
         assert_eq!(app.view.status, "");
+    }
+
+    #[test]
+    fn a_notice_that_an_agent_waits_names_the_keys_from_the_config() {
+        let mut app = test_app();
+        let keys: std::collections::HashMap<String, String> = [("focus", "g"), ("review", "x")]
+            .map(|(name, key)| (name.to_string(), key.to_string()))
+            .into();
+        app.view.keymap = Keymap::from_config(&keys);
+        let waiting = Waiting {
+            assignment: Assignment::Review,
+            agent: "codex".to_string(),
+            repo: "~/demo".to_string(),
+        };
+        let notice = crate::service::auto_review::Notice::Stopped {
+            key: "S-1".to_string(),
+            why: waiting.to_string(),
+        };
+        let text = app.notice(&notice);
+        assert!(text.contains("(`g` on the board)"), "{text}");
+        assert!(text.contains("(`x`)"), "{text}");
+        assert!(!text.contains("(`f`"), "{text}");
+        let chinese = ui::in_chinese(|| app.notice(&notice).to_string());
+        assert!(chinese.contains("看板上按 `g`"), "{chinese}");
+        assert!(chinese.contains("（`x`）"), "{chinese}");
     }
 }

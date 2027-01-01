@@ -139,6 +139,7 @@ the item out of the sprint.
 `--estimate`, `--clear-estimate`, `--spent`, `--clear-spent`, `--goal-item`,
 `--no-goal-item`, `--json`.
 `--desc` and `--accept` take values that start with `-`, as in `item new`.
+A field and its `--clear-*` flag cannot be given in the same edit.
 
 Pass at least one flag. Without flags the command opens `$VISUAL` / `$EDITOR`, or
 else `nvim`, `vim` or `vi`; agents must never do that. What the human wrote there and could not save is kept in
@@ -464,6 +465,9 @@ if needed.
   its tab, workspace or worktree. For every other item, including one in review or merge, it asks
   the main machine, never using the Herdr ids recorded in the copy.
 - It changes nothing on the board.
+- An id that starts with `gone:`, such as `"pane_id": "gone:w5:p1"` in `item show --json`, counts
+  as closed: Herdr has started again and may have given that id to somebody else. Never take the
+  `gone:` off to use it. `item rework` or `item start` brings the item a new agent.
 
 ### Cross-board transfer
 
@@ -810,15 +814,16 @@ for S-1. It is separate from the runtime `Blocked` status. A `plan` writes the
 dependencies of its items in the same transaction; `item depend` is for an item that is
 already on the board.
 
-- `item move <key> in-progress` and `item start <key>` fail while any blocker is
-  not Done or Cancelled. `--force` overrides the guard; use it only when the user agrees.
+- `item move <key> in-progress` and `item start <key>` fail while any blocker that is
+  not archived is not Done or Cancelled. An archived blocker no longer counts as open.
+  `--force` overrides the guard; use it only when the user agrees.
   `item start <key> --queue` [waits](#start-queue) until they are Done.
 - [Automatic Acceptance](#automatic-acceptance) leaves such an item to the human.
 - `item list --ready` leaves out items with an open blocker.
 - `item show --json` includes
   `"dependencies": {"blocked_by": ["S-1"], "blocks": ["S-7"]}`.
-- Self-dependencies, duplicate edges and cycles are rejected. Adding an edge
-  that already exists is a no-op.
+- Self-dependencies and cycles are rejected. Adding an edge that already exists
+  is a no-op.
 - Events `dependency_added` / `dependency_removed` are recorded on the blocked
   item.
 - Backups include `dependencies` as blocker/blocked item keys; restores remap
@@ -1040,7 +1045,8 @@ in one SQLite transaction.
   `"S-3"`) to move that item into the sprint instead of creating a duplicate.
   Only keys from `item list --sprint backlog` are valid; an unknown key aborts
   the whole plan. Done/Cancelled items cannot be reused, and a key may appear
-  once.
+  once. A reused item keeps the points it has on the board; `points` in the
+  plan does not change them.
 - `id` is optional: a short name that only this plan knows. Another item can
   name it in `depends_on`.
 - `depends_on` is optional: what the item waits for, by an `id` in the plan or
@@ -1068,7 +1074,8 @@ in one SQLite transaction.
 - `--mode new` (default) starts a new sprint; `--mode append` adds items to the
   active sprint without creating another one.
 - `--dry-run` validates and prints the preview; it writes nothing. It checks
-  `--name` as applying would: trimmed, not empty and not already used.
+  `--name` as applying would: trimmed, not empty and not already used, and
+  refuses a reused item that is missing, Done or Cancelled.
 - `--json` prints machine-readable output.
 
 ### Behaviour
@@ -1084,15 +1091,18 @@ in one SQLite transaction.
 - An existing document gets a `-2`, `-3`, … suffix.
 - New items are attached to the sprint in the `backlog` status, matching the
   TUI planner. Reused items keep their fields, except for a `machine` or a `difficulty` in
-  the plan, and get `sprint_id` set in the same transaction. Reused items keep their
-  dependencies and only gain the ones that the plan names; the TUI plan preview shows each
-  item's `id` and dependencies too.
+  the plan, and their points always stay those on the board; they get `sprint_id` set in the
+  same transaction. Reused items keep their dependencies and only gain the ones that the plan
+  names; the TUI plan preview shows each item's `id` and dependencies too.
 - Dry-run output includes `mode` and each item's `existing_key` and `machine`, and its
-  `difficulty` if the plan has one. Each item's `id` and `depends_on` are in the text and
-  `--json` preview when the plan has them.
+  `difficulty` if the plan has one. A reused item's `points` and `total_points` show the
+  points it has on the board; when the plan wrote different `points` for it, the item has
+  those in `ignored_points` and a warning says that they do not take effect. Each item's
+  `id` and `depends_on` are in the text and `--json` preview when the plan has them.
 - If the plan changes a reused item's difficulty so that it is too hard for its machine, the plan
   is still applied and warns like `item edit`; `warnings` in `--json` (dry run or applied) holds
-  those warnings, and the text preview shows them under `warning:`.
+  those warnings, and the text preview shows them under `warning:`. The same warnings carry
+  points that a reused item ignores.
 - `--dry-run --json` returns:
 
 ```json
@@ -1243,7 +1253,7 @@ Backlog, so run them only when the user asks. `sprint review --print --json`
 is read-only apart from feedback and is safe for summarizing the Increment:
 `increment` (Done items meeting the DoD), `excluded` (Done but failing or
 bypassing the DoD, with `reason`), `unfinished`, `feedback`,
-[`follow_ups`](#follow-ups), `goal_progress` and `tag`.
+[`follow_ups`](#follow-ups), `goal_progress` and `tag`, which is `null` when the sprint has no tag.
 
 ### Capacity and WIP warnings
 
@@ -1528,6 +1538,12 @@ a human starts, with `auto` on or off. `doctor` lists the boards.
   cancel` end it, also while an item waits to be returned after a failed merge. Once the
   finalizer has started, `item review cancel` fails, and `item finalize cancel` stops the
   merge. With `auto` on, a new report starts another review.
+- <a id="reported-during-a-merge"></a>With `auto` on, a report that comes while the finalizer is
+  at work starts no review; `item move <key> review` says `<key> is being merged; Automatic Review
+  looks for new commits after that`. There is nothing to do for the agent. What was reported is
+  checked and reviewed once the finalizer has ended its turn, unless it has no new commits: then the
+  merge goes on. The same holds for a report after `item finalize cancel` while that finalizer is
+  still at work: `<key>: Automatic Review begins once the Finalizer of its last merge is gone`.
 - While another item is being merged, the accepted one waits in the [merge
   queue](#merge-queue), with `auto_review.step` still `accepting`. When its turn comes, the
   commit, the checkout and the dependencies are checked again. If something has changed, it
@@ -1669,6 +1685,13 @@ command warns on stderr and records a plain failure for the human.
    not, it changes nothing, exits with an error and the round stays pending:
    merge and test again, then retry with the same token;
 2. fails if the worktree has uncommitted changes or untracked files;
+   <a id="only-what-was-accepted"></a>also if the branch has commits that are newer than the
+   acceptance, whoever accepted the item and whether or not they were reported. The `note` names
+   them. Merge commits do not count, but what they bring in from anywhere but the Base Branch
+   does, so put what resolves a conflict into the merge commit. The human looks at the new commits
+   and accepts the item again, or they are reviewed once the agent has reported them (with `auto`
+   on). If they come while `finish` runs, the accepted work may be merged by then; the item stays
+   in Review all the same. A queued item with such commits gets no finalizer at its turn;
 3. merges the item's branch into the Base Branch with `git merge <merge_args>`.
    A checkout on the Base Branch is fast-forwarded; if that would overwrite
    uncommitted or ignored files, nothing moves and the finalize fails. Checkouts
@@ -1676,8 +1699,8 @@ command warns on stderr and records a plain failure for the human.
 4. removes the worktree with `git worktree remove <path>`;
 5. clears the item link and moves Review -> Done;
 6. deletes the item's local branch, whatever the main checkout is on. If the branch
-   has commits newer than the merged one or is checked out in another worktree, it
-   stays and `finish` only warns (`--json`: `.warnings`);
+   is checked out in another worktree, it stays and `finish` only warns (`--json`:
+   `.warnings`);
 7. closes the implementation workspace/tab. A removed worktree's workspace is
    closed as a whole, together with a finalizer running in it. Any other
    finalizer keeps its tab until the next `sync` / TUI reload. A board that is
@@ -1797,9 +1820,12 @@ it themselves with `>` on the board on the screen. Nothing else of herdr-scrum p
   `ssh://git@host/path`) stays in the command, because the remote needs it; a password and the user
   name and password of other addresses, such as `https`, are never shown. The board's "not pushed"
   count counts against the same address: when the push address differs from the fetch address, the
-  count appears only after a question or a push has learned where the branch is there. Until then
-  it is not shown, because a `git fetch` from the fetch address says nothing about the push
-  address.
+  count appears only after a question or a push has learned where the branch is there; a question
+  that finds no branch there makes every commit merged into the Base Branch count as unpushed.
+  Until then it is not shown, because a `git fetch` from the fetch address says nothing about the
+  push address. What is kept of a push address contains no password, and differs with the user name
+  of an `ssh` address, so changing only that user name hides the old count until the new address is
+  asked.
 - It exits with 1 and pushes nothing if no remote is set, if the remote has commits that the Base
   Branch lacks, if it does not answer within a minute, if Git would need a password, or if the
   `pre-push` hook or the remote refuses. The message says what the user can do. Do not do it for
@@ -1911,7 +1937,7 @@ that cannot be ended or may be the human's. Do not end the latter: the human dec
 that has to outlive the item has to be started by the human. Nothing ends while the item is in
 Review.
 
-`--watch` polls on an interval (default 10s, minimum 1s) and is meant for a human who
+`--watch` polls on an interval (default 10s, minimum 1s; a shorter interval is refused) and is meant for a human who
 wants to see what happens; with `--json` it prints one NDJSON array per
 change-bearing poll and stays quiet while idle. Each poll reports every change
 that agents caused since the previous one, including those the event hook or the

@@ -14,7 +14,7 @@ use crate::config::{PlannerKind, ResolvedPlanner, SprintPlannerConfig};
 use crate::domain::{Board, Difficulty, Item, ItemKind, NewItem, Status, machine_name};
 use crate::process::output_of_helper;
 use crate::service::skills::SkillWorkflow;
-use crate::store::ReusedItem;
+use crate::store::{ReusedItem, Store, StoreError};
 
 use super::whole_file::{
     ABANDONED_AFTER, is_partial_for, remove_abandoned_files, write_whole_file,
@@ -109,6 +109,19 @@ impl SprintPlanItem {
     }
 }
 
+/// The points that the items of a plan will have once it is applied: a new item gets the points
+/// the plan writes, and a reused item keeps the points it has on the board.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlanPoints {
+    /// The points of each item, in the order of the plan.
+    pub items: Vec<Option<u32>>,
+    /// The points that the plan wrote for an item that keeps its points from the board and so
+    /// do not take effect, in the order of the plan.
+    pub ignored: Vec<Option<u32>>,
+    /// The sum of the points in `items`.
+    pub total: u32,
+}
+
 /// A validated sprint draft: a goal, a timebox and at least one work item.
 #[derive(Debug, Clone)]
 pub struct SprintPlan {
@@ -119,6 +132,9 @@ pub struct SprintPlan {
     /// workflow. The app writes it to `docs/requirements/` when the plan is
     /// accepted.
     pub requirements: Option<String>,
+    /// What applying the plan will give its items on the board, filled in by
+    /// [`resolve_plan_points`]; while it is `None`, the points are those that the plan writes.
+    pub resolved_points: Option<PlanPoints>,
 }
 
 impl SprintPlan {
@@ -140,8 +156,28 @@ impl SprintPlan {
         reused.collect()
     }
 
+    /// The points that the item at `index` will have once the plan is applied. Before the plan
+    /// is resolved against the board, these are the points that the plan writes.
+    pub fn points_of(&self, index: usize) -> Option<u32> {
+        match &self.resolved_points {
+            Some(points) => points.items.get(index).copied().flatten(),
+            None => self.items.get(index).and_then(|item| item.points),
+        }
+    }
+
+    /// The points in the plan for the item at `index` that do not take effect, because the item
+    /// keeps the points it has on the board.
+    pub fn ignored_points(&self, index: usize) -> Option<u32> {
+        self.resolved_points
+            .as_ref()
+            .and_then(|points| points.ignored.get(index).copied().flatten())
+    }
+
     pub fn total_points(&self) -> u32 {
-        self.items.iter().filter_map(|item| item.points).sum()
+        match &self.resolved_points {
+            Some(points) => points.total,
+            None => self.items.iter().filter_map(|item| item.points).sum(),
+        }
     }
 }
 
@@ -211,7 +247,13 @@ Talk with the user to turn rough requirements into exactly one sprint plan.
     }
 
     prompt.push_str("\n## Existing backlog\n");
-    if backlog.is_empty() {
+    let plannable: Vec<&Item> = backlog
+        .iter()
+        .filter(|item| {
+            item.archived_at.is_none() && !matches!(item.status, Status::Done | Status::Cancelled)
+        })
+        .collect();
+    if plannable.is_empty() {
         prompt.push_str(
             "The product backlog is empty; every item will be new, and `existing_key` must\n\
              be `null`.\n",
@@ -223,7 +265,7 @@ Talk with the user to turn rough requirements into exactly one sprint plan.
              it if the item has none (`-`) or the user wants another one. Never invent a key;\n\
              only these keys are valid (key | kind | priority | points | difficulty | title):\n",
         );
-        for item in backlog.iter().take(MAX_ITEMS) {
+        for item in plannable.iter().take(MAX_ITEMS).copied() {
             let points = item
                 .points
                 .map(|points| points.to_string())
@@ -641,6 +683,70 @@ pub fn parse_plan(text: &str, default_days: u32) -> Result<SprintPlan, PlannerEr
         days,
         items,
         requirements,
+        resolved_points: None,
+    })
+}
+
+/// Check that every item a plan reuses is on the board and can still join a sprint.
+///
+/// Accepting a plan checks this as well, before it writes anything, but a preview or a dry
+/// run has to say so before the human is asked.
+pub fn check_plan_reuse(store: &Store, board: &Board, plan: &SprintPlan) -> anyhow::Result<()> {
+    for (index, item) in plan.items.iter().enumerate() {
+        let Some(key) = item.existing_key.as_deref() else {
+            continue;
+        };
+        let label = plan_item_label(index + 1, item.id.as_deref(), Some(key));
+        let Some(existing) = store.get_item(board.id, key)? else {
+            return Err(PlannerError::Parse(format!(
+                "{label} reuses `{key}`, which is not an item on the board"
+            ))
+            .into());
+        };
+        if matches!(existing.status, Status::Done | Status::Cancelled) {
+            return Err(PlannerError::Parse(format!(
+                "{label} reuses `{key}`, which is {} and cannot join a sprint",
+                existing.status.label()
+            ))
+            .into());
+        }
+    }
+    Ok(())
+}
+
+/// The points that the items of `plan` will have once it is applied: a new item gets the points
+/// the plan writes, and a reused item keeps the points it has on the board. The points that the
+/// plan writes for a reused item do not take effect when they differ from those on the board;
+/// they are in [`PlanPoints::ignored`].
+pub fn resolve_plan_points(
+    store: &Store,
+    board: &Board,
+    plan: &SprintPlan,
+) -> Result<PlanPoints, StoreError> {
+    let mut items = Vec::with_capacity(plan.items.len());
+    let mut ignored = Vec::with_capacity(plan.items.len());
+    let mut total = 0;
+    for item in &plan.items {
+        let (points, plan_ignored) = match item.existing_key.as_deref() {
+            Some(key) => {
+                let existing = store
+                    .get_item(board.id, key)?
+                    .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
+                let plan_ignored = item
+                    .points
+                    .filter(|&points| Some(points) != existing.points);
+                (existing.points, plan_ignored)
+            }
+            None => (item.points, None),
+        };
+        total += points.unwrap_or(0);
+        items.push(points);
+        ignored.push(plan_ignored);
+    }
+    Ok(PlanPoints {
+        items,
+        ignored,
+        total,
     })
 }
 
@@ -1037,11 +1143,19 @@ fn run_codex(
         message,
         planner.timeout(),
         Some(&out_file),
-    )?;
-
-    let id = find_codex_session_id(cwd, started).unwrap_or_else(|| "last".to_string());
-    let _ = std::fs::write(&id_file, id);
-    Ok(reply)
+    );
+    // Remember the thread also when this turn failed, so that the next one can go on with the
+    // conversation instead of starting a new one.
+    match (find_codex_session_id(cwd, started), reply.is_ok()) {
+        (Some(id), _) => {
+            let _ = std::fs::write(&id_file, id);
+        }
+        (None, true) => {
+            let _ = std::fs::write(&id_file, "last");
+        }
+        (None, false) => {}
+    }
+    reply
 }
 
 fn codex_exec_args(base: &[String], out: &Path) -> Vec<String> {
@@ -1646,6 +1760,163 @@ mod tests {
             !prompt.contains("To pull an existing backlog item"),
             "{prompt}"
         );
+    }
+
+    #[test]
+    fn the_planner_is_not_offered_finished_items_to_reuse() {
+        let mut store = Store::open_in_memory().expect("store");
+        let board = store
+            .get_or_create_board("demo", "Demo", None)
+            .expect("board");
+        let open = store
+            .create_item(board.id, &fn_item("open"), None)
+            .expect("open");
+        let done = store
+            .create_item(board.id, &fn_item("finished"), None)
+            .expect("done");
+        for status in [
+            Status::Ready,
+            Status::InProgress,
+            Status::Review,
+            Status::Done,
+        ] {
+            store.move_item(board.id, &done.key, status).expect("move");
+        }
+        let backlog = store
+            .list_items(
+                board.id,
+                ItemFilter {
+                    status: None,
+                    sprint: SprintFilter::Backlog,
+                    include_archived: false,
+                },
+            )
+            .expect("backlog");
+        let today = jiff::civil::date(2026, 12, 10);
+        let prompt = system_prompt_with_skills(&board, today, None, &backlog, None);
+        assert!(prompt.contains(&format!("- {} |", open.key)), "{prompt}");
+        let listed = |key: &str| {
+            prompt
+                .lines()
+                .any(|line| line.starts_with(&format!("- {key} |")))
+        };
+        assert!(
+            !listed(&done.key),
+            "a finished item cannot be reused: {prompt}"
+        );
+        let only_done: Vec<Item> = backlog
+            .into_iter()
+            .filter(|item| item.id == done.id)
+            .collect();
+        let prompt = system_prompt_with_skills(&board, today, None, &only_done, None);
+        assert!(prompt.contains("The product backlog is empty"), "{prompt}");
+    }
+
+    #[test]
+    fn a_plan_cannot_reuse_a_missing_or_finished_item() {
+        let mut store = Store::open_in_memory().expect("store");
+        let board = store
+            .get_or_create_board("demo", "Demo", None)
+            .expect("board");
+        let new = fn_item("work");
+        let done = store.create_item(board.id, &new, None).expect("done");
+        let open = store.create_item(board.id, &new, None).expect("open");
+        for status in [
+            Status::Ready,
+            Status::InProgress,
+            Status::Review,
+            Status::Done,
+        ] {
+            store.move_item(board.id, &done.key, status).expect("move");
+        }
+        let plan = |key: &str| {
+            parse_plan(
+                &format!(r#"{{"items":[{{"title":"again","existing_key":"{key}"}}]}}"#),
+                14,
+            )
+            .expect("plan")
+        };
+        check_plan_reuse(&store, &board, &plan(&open.key)).expect("open item can be reused");
+        let error = check_plan_reuse(&store, &board, &plan("S-99"))
+            .expect_err("missing item")
+            .to_string();
+        assert!(
+            error.contains("item 1") && error.contains("S-99") && error.contains("not an item"),
+            "{error}"
+        );
+        let error = check_plan_reuse(&store, &board, &plan(&done.key))
+            .expect_err("finished item")
+            .to_string();
+        assert!(
+            error.contains("item 1") && error.contains(&done.key) && error.contains("Done"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_plan_preview_keeps_the_points_of_reused_items() {
+        let mut store = Store::open_in_memory().expect("store");
+        let board = store
+            .get_or_create_board("demo", "Demo", None)
+            .expect("board");
+        let mut reused = fn_item("reused");
+        reused.points = Some(5);
+        let reused = store.create_item(board.id, &reused, None).expect("reused");
+        let no_points = store
+            .create_item(board.id, &fn_item("no points"), None)
+            .expect("no points");
+
+        let plan = |key: &str, planned: Option<u32>| {
+            let points = planned
+                .map(|points| format!(r#","points":{points}"#))
+                .unwrap_or_default();
+            let text = format!(
+                r#"{{"items":[{{"title":"fresh","points":2}},{{"title":"reuse","existing_key":"{key}"{points}}}]}}"#
+            );
+            let mut plan = parse_plan(&text, 14).expect("plan");
+            let points = resolve_plan_points(&store, &board, &plan).expect("points");
+            plan.resolved_points = Some(points);
+            plan
+        };
+
+        let without_points = plan(&reused.key, None);
+        assert_eq!(without_points.points_of(0), Some(2));
+        assert_eq!(without_points.points_of(1), Some(5));
+        assert_eq!(without_points.ignored_points(1), None);
+        assert_eq!(without_points.total_points(), 7);
+
+        let different = plan(&reused.key, Some(3));
+        assert_eq!(different.points_of(1), Some(5));
+        assert_eq!(different.ignored_points(1), Some(3));
+        assert_eq!(different.total_points(), 7);
+
+        let board_has_none = plan(&no_points.key, Some(3));
+        assert_eq!(board_has_none.points_of(1), None);
+        assert_eq!(board_has_none.ignored_points(1), Some(3));
+        assert_eq!(board_has_none.total_points(), 2);
+    }
+
+    fn fn_item(title: &str) -> NewItem {
+        NewItem {
+            kind: ItemKind::Task,
+            title: title.to_string(),
+            description: None,
+            acceptance: None,
+            priority: 2,
+            points: None,
+            difficulty: None,
+            labels: Vec::new(),
+            external_ref: None,
+            workspace_id: None,
+            pane_id: None,
+            tab_id: None,
+            agent_name: None,
+            due_on: None,
+            estimate_minutes: None,
+            spent_minutes: None,
+            goal_item: false,
+            machine: None,
+        }
     }
 
     #[test]

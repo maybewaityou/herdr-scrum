@@ -460,7 +460,9 @@ most useful ones stay, and `?` and the quit key (`q` by default) are always ther
 cards](#cards) and lists all keys as `[keys]` binds them, in two columns from 116 columns on;
 `no key` stands for an action that has [left its key to another one](configuration.md#keys), or
 is bound to something no key sends, such as a tab, and the name to set under `[keys]` is behind
-it. While you type a filter, or a form or another overlay is open, the footer shows the keys for
+it. Messages that tell what to do with an item whose agent is Waiting for Approval name the
+keys bound in `[keys]` as well, also in the details and the history, and name an action
+without a key as `no key`. While you type a filter, or a form or another overlay is open, the footer shows the keys for
 that instead, and the one that ends or closes it is always there. The line above the columns
 shows what an action came to, or why a key did nothing, until you press the next key. What a
 background start or merge reports while a form or another overlay is open appears once that is
@@ -603,7 +605,8 @@ The wheel or a trackpad scrolls what is under the pointer:
   column it does nothing.
 - **The Details panel**: its text scrolls, and the selection stays.
 - **An overlay**, wherever the pointer is: a text scrolls by one line for each event, and in
-  a list the selected row moves and stops at the ends. The fields of a form scroll when the
+  a list the selected row moves and stops at the ends. A form's reason for not submitting
+  scrolls when it is taller than its rows; otherwise the fields of a form scroll when the
   form is too low for all of them, and the field with the keys stays in sight; questions,
   charts and forms that fit take no notice. The wheel never changes what you have entered.
 
@@ -686,6 +689,14 @@ moves between fields. When the window is too low for all fields, the form scroll
 field with the keys is always on the screen, the wheel or a touch scroll scrolls the
 others, and the buttons stay in sight at the bottom. Every form of the board works like
 this, such as the one that starts an agent and the one that edits a sprint.
+
+When a form cannot be submitted, it says why inside the form itself, in the error colour,
+right above its button or at the bottom when it has no button, so the reason is seen in a
+window of only a few rows as well, where the status line is covered. A field that has to
+change takes the keys and is scrolled into sight. A long reason wraps; when it is taller
+than fits, the wheel, a touch scroll or PgUp/PgDn scrolls it. The reason goes once what was
+entered changes or the form is submitted again. The status line above the columns still
+says the same.
 
 Kind / Priority / Sprint / Difficulty are dropdowns: Enter or Space opens the list, ↑/↓
 selects and Enter confirms (←/→ also cycles quickly). Description and

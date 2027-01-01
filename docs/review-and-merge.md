@@ -154,7 +154,11 @@ enforce = "block"
   worktree.
   Opening a worktree again does not [prepare](working-with-agents.md#prepare-a-worktree) it,
   so run your `setup` there if the checks need it. The checks do run in the main checkout if
-  that is on the item's branch, or if the item has no branch. If you have the branch in a
+  that is on the item's branch, or if the item has no branch. If `workspace_mode` was changed
+  from `worktree` to `shared` or `per-item`, they stay with the branch while it has commits
+  that the Base Branch lacks, creating the worktree again at its recorded path if it is gone;
+  once the branch has no commits or its commits are merged, they follow the new mode. If you
+  have the branch in a
   directory of your own, they run there only if the board has not started the item; otherwise
   they are [refused](working-with-agents.md#checkout-of-your-own).
 - Checks find the programs that your shell finds, also from a board in Herdr; see
@@ -404,7 +408,9 @@ text back. Moving the item to In Progress with `m` still only changes the status
 
 **Done must be accepted from Review**, by you unless [`[review]
 auto_done`](#automatic-acceptance) is on; the TUI `d` key opens a confirmation dialog,
-which `j` / `k` scroll if it does not fit.
+which `j` / `k` scroll if it does not fit. When the item cannot be accepted as it is, the
+reason stays at the top of that dialog, in the error colour, so it is seen in a window of
+only a few rows too.
 
 When `[finalize] agent` is set, accepting a Review item starts a finalizer
 agent instead of moving it immediately, or puts the item in the [merge
@@ -426,6 +432,15 @@ The Base Branch only moves in that command, after the tests:
   agent](#unmerged) if its code has to change.
 - If it got new commits since the agent merged it, for example your own, `finish`
   changes nothing and has the agent merge and test again.
+- <a id="only-what-was-accepted"></a>Only what was accepted is merged: the commit that the item's
+  branch was on when you accepted it, before its checks ran, or the one that a Reviewer has approved
+  if nobody else has accepted the item. If the branch has got more commits since then, `finish`
+  merges nothing, and the item stays in Review. The reason names the new commits. Look at them and
+  accept the item again; with Automatic Review on, [they are reviewed](#reported-during-a-merge) once
+  the agent has reported them. Merge commits do not count, because the finalizer makes such commits
+  when it brings in the Base Branch and resolves conflicts. What a merge brings in from elsewhere
+  does count. An item that was accepted before herdr-scrum kept a record of that commit has to be
+  accepted once more.
 - A checkout that is on the Base Branch, usually the main one, is
   fast-forwarded. If that would overwrite uncommitted or ignored files, nothing
   moves, they stay as they are and the finalize fails. Checkouts on other
@@ -514,8 +529,9 @@ because another one was faster.
   accepted yourself: it fails and names `item finalize cancel`. An item also leaves the
   queue when you return, move or archive it, when you ask for another review, and when its
   agent reports again.
-- What you accepted is merged as it is when its turn comes. What `auto_done` accepted is
-  [checked again](#automatic-acceptance) first.
+- What you accepted is merged when its turn comes, unless it has got [new
+  commits](#only-what-was-accepted) by then: then no finalizer starts, and the item stays in Review.
+  What `auto_done` accepted is [checked again](#automatic-acceptance) first.
 - If its finalizer does not start, the item stays in Review with the reason in its history,
   you are [told once](facilitator-and-notifications.md#notifications), and the one behind it
   follows.
@@ -572,9 +588,9 @@ item is prepared ahead.
 ### The item's branch
 
 The item's branch is only deleted while it is exactly what was tested and merged,
-whatever the main checkout is on. If it has a newer commit or is checked out in
-another worktree, it stays and `finish` prints a warning; the item is Done all the
-same. An item that gets to Done without a merge keeps its branch: with `--force`,
+whatever the main checkout is on. If it is checked out in another worktree, it stays and
+`finish` prints a warning; the item is Done all the same. If it has got [a newer
+commit](#only-what-was-accepted), the item is not Done. An item that gets to Done without a merge keeps its branch: with `--force`,
 or on a board without a finalizer. On such a board, [queued
 items](working-with-agents.md#items-that-start-by-themselves) that depend on it wait until you
 have merged it. When you reopen an item whose branch is gone,
@@ -657,7 +673,8 @@ you`, `item show` and the top of the details say why, and with
   over.
 - The Reviewer
   [has a question at its start](working-with-agents.md#when-an-agent-asks-something-at-its-start).
-  The card then says so instead: `⚠ codex waits for you in demo: f, then v`.
+  The card then says so instead: `⚠ codex waits for you in demo: f, then v` (with the default
+  keys; `[keys]` bindings show instead, and an action without a key is named as `no key`).
 
 Good to know:
 
@@ -671,6 +688,28 @@ Good to know:
   approval or is gone needs you at once.
 - The sandbox of an agent or a Reviewer may keep it from reaching Herdr. The next sync,
   which the event hook, the TUI and `sync` all do, then takes the next step.
+- If a process is killed or the computer restarts in between, the next sync goes on with what
+  there is by then, also if the agent's report is on record and nothing has begun after it. A Reviewer that is at work already keeps the item, and its verdict counts, so
+  that a commit is not reviewed twice. Only if nobody can tell whether there is a Reviewer does
+  the item need you.
+- <a id="reported-during-a-merge"></a>An agent may report once more while its item is being
+  merged. No review starts then, because the finalizer has the checkout for itself, and the
+  agent is told that Automatic Review looks for new commits after that:
+  - If there are any, they are not merged, whether you or `auto_done` has accepted the item:
+    `finish` fails and names them. Once the finalizer is through, the item is checked and
+    reviewed with them, and then accepted as usual. You are not told that the merge failed.
+  - It does not matter when the report comes. `finish` refuses new commits also if nobody has
+    reported them yet. You are then told, and can accept the item again once you have looked at
+    them; if the agent reports them first, they are reviewed.
+  - New commits can even come while `finish` runs. If the accepted work is in the Base Branch by
+    then, it stays there, and the item stays in Review for the rest instead of going to Done. If
+    its worktree is gone already as well, the reason has the command that brings it back.
+  - If there are none, for example because the agent has only corrected its summary, the merge goes
+    on as if nothing had happened.
+  - If you cancel the merge, the review waits until the finalizer has ended its turn or is gone, also
+    if the agent reports only after that. If you accept the item again before that, you accept what was reported as well.
+  - If the item [goes back to its agent](#unmerged) because it cannot be merged, it is reviewed
+    after the next report.
 - A tab closes once it is done. One with failed checks, or in which something else went
   wrong, stays open until the item leaves Review or is reported again.
 - An item whose checks are running or [queued](#check-queue) cannot be accepted, except with
@@ -768,7 +807,8 @@ shows for which boards it is on.
   finalize cancel`](#one-merge-at-a-time). On the board it is `d` and then `c` for both.
   Once the finalizer has started, `item review cancel` refuses, and `item finalize cancel`
   stops the merge. After a failed merge you can do the same until the item is back with its
-  agent. With `auto` on, a new report starts another review.
+  agent. With `auto` on, a new report starts another review, or during a merge [after
+  that](#reported-during-a-merge).
 - What was approved before you turned `auto_done` on still waits for you.
 - With `auto` off it applies to the reviews that you start with `v` or `item review
   start`.
@@ -849,9 +889,13 @@ another computer, it is only right after the next question or `git fetch`. A que
 but the branches of the remote below `refs/remotes/`: if you have set Git to fetch a branch to a tag
 or to another place, that stays as it is. When pushes go to another address than fetches, what a
 question or a push learns of that address is kept below `refs/scrum/pushed/`, and a `git fetch` from
-the fetch address does not change it. Until a question or a push has learned where the branch is at
-that push address, the number is not shown instead of being counted from the fetch address. The
-number is also not there if Git does not say where to push, and on
+the fetch address does not change it. A question that finds no branch at the push address records
+that as well; every commit merged into the Base Branch then counts as unpushed. Nothing kept there
+holds a password, and the record belongs to the address as a command names it: the user name of an
+`ssh` address counts as part of it, so changing only that user name hides the old number until the
+new address is asked. Until a question or a push has learned where the branch is at that push
+address, the number is not shown instead of being counted from the fetch address. The number is
+also not there if Git does not say where to push, and on
 [the board of another machine](machines.md#open-a-board-on-another-machine).
 
 Press `>` or click it once. The board asks the remote what it lacks, and then shows the same as the
@@ -869,10 +913,14 @@ tap in the same place goes on by a tenth of the way to the next place of the bar
 
 The push goes on in the background while you use the board, and is done to its end if you close the
 board or its pane. The header says `pushing…` meanwhile, and the line above the columns what has come
-of it. After a failure, the header says `push failed`: `>` or a click there shows the whole reason,
-with all that Git and your `pre-push` hook have written. Nothing of it is left out, however long it
-is. It is kept until you close the reason or try again. **Try again** asks the remote again, and you confirm
-what it lacks now. Once you close the reason, the header has the number again.
+of it. If the push window is open when the push ends, it stays and shows the result: how many
+commits were pushed and where, and whether anything merged meanwhile is not pushed yet; if nothing
+is left, it says that the remote has all that is merged. A failure stays there as well and shows the
+whole reason, as if `>` had opened it afterwards. `Esc` or `Enter`, or a click or tap on **Close**,
+closes it. After a failure, the header says `push failed`: `>` or a click there shows the whole
+reason, with all that Git and your `pre-push` hook have written. Nothing of it is left out, however
+long it is. It is kept until you close the reason or try again. **Try again** asks the remote again,
+and you confirm what it lacks now. Once you close the reason, the header has the number again.
 
 Everything above counts here as well, and nobody can be asked for a password while the board is on
 the screen: if Git needs one, [have it kept](#push-password) or use the command.

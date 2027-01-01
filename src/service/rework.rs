@@ -10,7 +10,7 @@ use std::slice;
 use anyhow::{Context, anyhow};
 use serde::Serialize;
 
-use crate::config::{AgentLanguage, Config, WorkspaceMode};
+use crate::config::{AgentLanguage, Config};
 use crate::domain::{
     AgentStatus, Board, CheckState, DodCheckResult, FinalizeState, Item, ItemFinalize, ItemReview,
     Message, ReviewState, Rework, ReworkBy, ShownItem, Status, hanging,
@@ -19,11 +19,11 @@ use crate::herdr::Herdr;
 use crate::store::{NewRework, Store, StoreError};
 
 use super::away;
-use super::badges::item_workspace_mode;
 use super::completion::report_instructions;
 use super::dod::work_commit;
 use super::finalize::{own_command, shell_word};
 use super::finish_steps::FinishSteps;
+use super::herdr_runs::recognize_link;
 use super::moves::{
     MoveOptions, MoveOutcome, guard_blockers, merge_next, push_flow_warnings, settle_move,
 };
@@ -35,7 +35,7 @@ use super::start::{
 };
 use super::steps::{Round, steps_instructions};
 use super::sync::HandBack;
-use super::worktree::{item_worktree_path, started_base_branch};
+use super::worktree::{mode_of_the_work, started_base_branch};
 
 /// Who will do the Rework of an item.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,7 +87,7 @@ pub(super) fn guard_rework(
 /// An agent that is Waiting for Approval cannot take a message, and a second
 /// agent next to it would work on the same files. Only a human can answer it.
 pub fn rework_recipient(
-    store: &Store,
+    store: &mut Store,
     board: &Board,
     config: &Config,
     item: &Item,
@@ -104,20 +104,21 @@ pub fn rework_recipient(
             Recipient::Elsewhere(machine)
         });
     }
-    let new = || guard_assignment(store, item).map(|()| Recipient::New);
+    let new = |store: &Store| guard_assignment(store, item).map(|()| Recipient::New);
     if item.pane_id.is_none() && item.agent_name.is_none() {
-        return new();
+        return new(store);
     }
     // Here, its pane is somebody else's. The human takes the item to this session.
     if !store.is_in_this_session(item.id)? {
-        return new();
+        return new(store);
     }
 
-    let running = Herdr::new()
-        .agents()
-        .with_context(|| Refusal::AgentUnknown {
-            key: item.key.clone(),
-        })?;
+    let herdr = Herdr::new();
+    let unknown = || Refusal::AgentUnknown {
+        key: item.key.clone(),
+    };
+    let item = &recognize_link(store, &herdr, item).with_context(unknown)?;
+    let running = herdr.agents().with_context(unknown)?;
     // The pane is the better match: an agent can be renamed.
     let in_pane =
         |agent: &&crate::herdr::Agent| item.pane_id.is_some() && agent.pane_id == item.pane_id;
@@ -125,10 +126,10 @@ pub fn rework_recipient(
         |agent: &&crate::herdr::Agent| item.agent_name.is_some() && agent.name == item.agent_name;
     let agents = &running.agents;
     let Some(agent) = agents.iter().find(in_pane).or(agents.iter().find(by_name)) else {
-        return new();
+        return new(store);
     };
     let Some(target) = agent.name.clone().or_else(|| agent.pane_id.clone()) else {
-        return new();
+        return new(store);
     };
     if agent.status() == AgentStatus::Blocked {
         return Err(waiting_for_approval(item, target).into());
@@ -165,7 +166,14 @@ pub fn rework_item(
     let before = store
         .get_item(board.id, key)?
         .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
-    let here = work_commit(board, &before, options.workspace_mode.for_item(&before));
+    let mode = mode_of_the_work(
+        store,
+        board,
+        &before,
+        options.workspace_mode,
+        options.base_branch.as_deref(),
+    );
+    let here = work_commit(board, &before, mode);
     let rework = NewRework {
         reason,
         commit: rework.commit.or(here.as_deref()),
@@ -173,6 +181,10 @@ pub fn rework_item(
     };
 
     let recipient = rework_recipient(store, board, config, &before, options.force)?;
+    // That may have found out that its link leads to somebody else by now.
+    let before = store
+        .get_item(board.id, key)?
+        .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
     match rework.by {
         ReworkBy::Human => store.take_over_item(before.id)?,
         // They may have begun to deal with it in the meantime.
@@ -231,7 +243,13 @@ fn tell_linked_agent(
     options: &StartOptions,
 ) -> anyhow::Result<ReworkOutcome> {
     let key = before.key.clone();
-    let mode = mode_of_the_work(store, board, &before, options.workspace_mode);
+    let mode = mode_of_the_work(
+        store,
+        board,
+        &before,
+        options.workspace_mode,
+        options.base_branch.as_deref(),
+    );
     let base = board.repo_root.as_deref().and_then(|repo| {
         let branch = worktree_branch(board, &before);
         let configured = options.base_branch.as_deref();
@@ -297,20 +315,6 @@ fn tell_linked_agent(
         started: None,
         warnings: outcome.warnings,
     })
-}
-
-/// The workspace mode that leads to the work already done on `item`, which is
-/// not always the `configured` one of the board: that may have changed since.
-pub(super) fn mode_of_the_work(
-    store: &Store,
-    board: &Board,
-    item: &Item,
-    configured: WorkspaceMode,
-) -> WorkspaceMode {
-    if item_worktree_path(board, item).is_some() {
-        return WorkspaceMode::Worktree;
-    }
-    item_workspace_mode(store, item, configured.for_item(item))
 }
 
 /// What speaks against accepting `item`, as a draft for the reason: the opinion
@@ -674,6 +678,7 @@ fn push_reasons(section: &mut String, reworks: &[Rework], zh: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::WorkspaceMode;
     use crate::domain::DodItem;
     use crate::domain::{EntryVerdict, ItemKind, NewItem, ReviewVerdict};
     use crate::service::bundle::tests::{branches, shell};
@@ -802,7 +807,7 @@ mod tests {
         let mut demo = Demo::in_review();
         let mode = |demo: &Demo| {
             let shared = WorkspaceMode::Shared;
-            mode_of_the_work(&demo.store, &demo.board, &demo.item, shared)
+            mode_of_the_work(&demo.store, &demo.board, &demo.item, shared, None)
         };
         assert_eq!(mode(&demo), WorkspaceMode::Shared);
         let marked = demo.store.set_always_worktree(demo.board.id, "S-1", true);

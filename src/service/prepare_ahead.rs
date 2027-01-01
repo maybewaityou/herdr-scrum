@@ -26,7 +26,8 @@ use super::boot::Boot;
 use super::dod::{changes, is_clean};
 use super::finalize::{
     FinalizeFinish, FinalizeOptions, FinalizeTarget, MergeError, Plan, complete, covers, git,
-    guard_reviewed, has_become, merge_round, rev_parse, target_to_merge, worktree_registered,
+    guard_prepared, has_become, merge_round, not_accepted, rev_parse, target_to_merge,
+    worktree_registered,
 };
 use super::leftovers::Leftovers;
 use super::merge_queue::{self, go_on_from_tab};
@@ -44,8 +45,8 @@ use crate::domain::event_note::{
     AHEAD_NOT_QUEUED, AHEAD_NOT_THE_SAME, AHEAD_TOO_SLOW,
 };
 use crate::domain::{
-    AheadState, Assignment, Board, Item, ItemFinalize, MergeAhead, Message, review_settle_grace,
-    short_commit,
+    AheadState, Assignment, Board, Item, ItemFinalize, MergeAhead, Message, Waiting,
+    review_settle_grace, short_commit,
 };
 use crate::herdr::Herdr;
 use crate::store::{AheadAgent, NewFinalize, NewMergeAhead, Store, StoreError};
@@ -383,6 +384,10 @@ pub(super) fn prepare_next(
     let Some((started_from, built_on)) = commits else {
         return Ok(None);
     };
+    // At its turn it stays in Review for that.
+    if not_accepted(board, round)?.is_some() {
+        return Ok(None);
+    }
     if let Some(review) = auto_review::accepted_by(store, &item)?
         && !auto_review::is_mergeable(store, board, config, &item, &review)?
     {
@@ -485,10 +490,25 @@ pub fn run(
     let Some(_alive) = Alive::hold_in_turn(store, &lock_name(id))? else {
         return Err(anyhow!("another process already prepares {key}"));
     };
+    if config.settings_unreadable {
+        if let Some(ahead) = store
+            .merge_ahead(id)?
+            .filter(|it| it.state == AheadState::Starting && it.agent.is_none())
+        {
+            store.forget_ahead(ahead.id)?;
+        }
+        let _ = writeln!(
+            out,
+            "{key} is not prepared ahead: config.toml cannot be read; the next sync prepares it \
+             again once the file is corrected"
+        );
+        return Ok(());
+    }
     let herdr = Herdr::new();
     if let Err(error) = start(store, &herdr, board, config, key, id, out) {
         let why = format!("{error:#}");
-        let _ = writeln!(out, "{key} is not prepared ahead: {why}");
+        let shown = Waiting::commands_in(&why, key);
+        let _ = writeln!(out, "{key} is not prepared ahead: {shown}");
         store.void_ahead(id, &why)?;
         if let (Some(ahead), Some(repo)) = (store.merge_ahead(id)?, repo_of(board)) {
             // Otherwise the next sync does it.
@@ -638,15 +658,12 @@ pub fn report_ready(
             changes.trim_end()
         ));
     }
-    if let Some(review) = auto_review::accepted_by(store, item)?
-        && let Some(reviewed) = &review.commit
+    if let Some(round) = store.finalize_by_id(ahead.finalize_id)?
+        && let Err(error) = guard_prepared(place, &round, &tested, &ahead.built_on)
     {
-        let seen = guard_reviewed(place, &item.key, &tested, reviewed, &ahead.built_on);
-        if let Err(error) = seen {
-            let why = format!("{error:#}");
-            store.ahead_has_failed(ahead.id, Some(&why), false)?;
-            return Err(error);
-        }
+        let why = format!("{error:#}");
+        store.ahead_has_failed(ahead.id, Some(&why), false)?;
+        return Err(error);
     }
     // Otherwise its turn has just come.
     Ok(store.ahead_is_ready(ahead.id, note)?.then_some(ahead))
@@ -684,6 +701,7 @@ fn still_counts(
 ) -> anyhow::Result<Option<MergeAhead>> {
     let key = &item.key;
     let void = |why: &str| {
+        let why = Waiting::commands_in(why, key);
         anyhow!(
             "{key} is not prepared ahead any more: {why}. Nothing was changed, and there is \
              nothing left to do: stop here"
@@ -759,10 +777,7 @@ pub(super) fn take_over(
             ..round.clone()
         };
         let merged = if ahead.state == AheadState::Ready {
-            let review = auto_review::accepted_by(store, item)?;
-            let reviewed = review.as_ref().and_then(|review| review.commit.as_deref());
-            let args = &settings.merge_args;
-            match merge_round(store, board, &round, Some(&ahead), reviewed, args) {
+            match merge_round(store, board, config, &round, Some(&ahead)) {
                 Err(MergeError::Retry(error)) => {
                     // Nobody is there who could.
                     give_up(store, herdr, repo, &ahead, &format!("{error:#}"), out)?;
@@ -790,7 +805,7 @@ pub(super) fn take_over(
         let (token, note) = (pending.token.clone(), ahead.note.as_deref());
         return Ok(Some(match merged {
             Some(Ok(merged)) => {
-                let finished = complete(store, board, item, &pending, merged, note)?;
+                let finished = complete(store, board, config, item, &pending, merged, note)?;
                 Taken::Merged(Box::new(finished))
             }
             Some(Err(MergeError::Refused(error) | MergeError::Retry(error))) => {
@@ -810,7 +825,7 @@ pub(super) fn take_over(
                     needs_rework,
                 )?;
                 for notice in &failed.progress.notices {
-                    let _ = writeln!(out, "{notice}");
+                    let _ = writeln!(out, "{}", notice.command_text());
                 }
                 Taken::Failed(failed.finalize)
             }

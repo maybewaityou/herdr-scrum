@@ -370,3 +370,25 @@ fn doctor_validates_the_definition_of_done() {
     assert!(stdout.contains("[dod]: WARNING"), "stdout: {stdout}");
     assert!(stdout.contains("empty text"), "stdout: {stdout}");
 }
+
+#[test]
+fn doctor_reports_block_without_a_check_even_without_items() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    write_config(&config, "[dod]\nenforce = \"block\"\n");
+    let output = scrum(&state, &config, temp.path(), &["doctor"]);
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains(
+            "[dod]: WARNING enforce = \"block\" has no effect without at least one item with a \
+             check"
+        ),
+        "{stdout}"
+    );
+    assert!(
+        !stdout.contains("definition of done: not configured"),
+        "{stdout}"
+    );
+}

@@ -174,9 +174,10 @@ pub(super) mod tests {
     /// The tables whose rows are not those of a board. Deleting one leaves them alone.
     /// The messages are named after the board as the Hub knows it, and go when that is unshared,
     /// which has to come first.
-    pub(in super::super) const OF_NO_BOARD: [&str; 14] = [
+    pub(in super::super) const OF_NO_BOARD: [&str; 15] = [
         "asked_focus",
         "away_machine",
+        "herdr_run",
         "hub",
         "incoming_message",
         "machine",
@@ -396,6 +397,7 @@ pub(super) mod tests {
             head_ref: Some("scrum/demo/s-10"),
             worktree_path: Some("/tmp/wt-s-10"),
             source_checkout: Some("/tmp/repo"),
+            accepted_commit: None,
             auto_review: None,
             chosen_agent: None,
         };

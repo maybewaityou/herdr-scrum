@@ -7,7 +7,7 @@ use crate::cli::HubMachineArgs;
 use crate::config::{Config, plugin_config_dir};
 use crate::domain::{Board, JoinedBoard};
 use crate::service::machine_look::{
-    Change, LookChange, change_look, decided_elsewhere, guard_known,
+    Change, LookChange, LookRefusal, change_look, decided_elsewhere, guard_known,
 };
 use crate::service::{aliases_in_copy, colors_in_copy, joined_boards};
 use crate::store::Store;
@@ -22,15 +22,41 @@ pub fn run(args: HubMachineArgs, board: Option<&str>) -> anyhow::Result<()> {
     }
     let path = plugin_config_dir().join("config.toml");
     let (store, board) = place(board)?;
-    let changed = change != LookChange::default()
-        && change_look(&store, board.as_ref(), &path, &args.name, &change)?;
+    let changed = if change != LookChange::default() {
+        change_look(&store, board.as_ref(), &path, &args.name, &change).map_err(|error| {
+            // A wrong alias or colour names the Machine it belongs to, as in the settings.
+            if matches!(
+                error.downcast_ref::<LookRefusal>(),
+                Some(LookRefusal::Alias(_) | LookRefusal::Color(_))
+            ) {
+                anyhow::anyhow!("machine {}: {error}", args.name)
+            } else {
+                error
+            }
+        })?
+    } else {
+        false
+    };
 
-    let config = Config::load_from(&path)?;
-    guard_known(&store, &config, &args.name)?;
     let decided = decided_elsewhere(&store, board.as_ref())?;
     let (alias, color) = match &decided {
-        Some(joined) => look_in_copy(&store, joined, &args.name)?,
+        Some(joined) => {
+            // A joined board takes how a machine is shown from its copy, so a mistake in this
+            // computer's own settings does not keep the human from reading it.
+            if change == LookChange::default()
+                && let Ok(config) = Config::load_from(&path)
+            {
+                guard_known(&store, &config, &args.name)?;
+            }
+            look_in_copy(&store, joined, &args.name)?
+        }
         None => {
+            let config = Config::load_from(&path)?;
+            // A change already checked the name before writing; clearing its last setting can
+            // remove the only place the name was known from the file.
+            if change == LookChange::default() {
+                guard_known(&store, &config, &args.name)?;
+            }
             let settings = config.machine(&args.name);
             (settings.alias, settings.color)
         }

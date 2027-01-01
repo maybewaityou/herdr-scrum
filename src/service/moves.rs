@@ -23,7 +23,7 @@ use super::auto_review::{self, Notice};
 use super::badges::{refresh_after_link_change, refresh_item_badges, refresh_workspace_summary};
 use super::check_queue::{self, Runner};
 use super::dod::{Checks, OnFailure, PassedChecks};
-use super::finalize::{FinalizeOptions, Merge, request_finalize};
+use super::finalize::{FinalizeOptions, Merge, request_finalize, tip_to_accept};
 use super::live_connection;
 use super::messages::name_of;
 use super::notify::{Undelivered, announce};
@@ -37,7 +37,7 @@ use super::sync::HandBack;
 use super::warnings as own_warnings;
 use super::wip_limits::{ExceededLimit, exceeded_by_move, exceeded_by_work};
 use super::workspaces::close_cancelled;
-use super::worktree::uncommitted_review_warning;
+use super::worktree::{mode_of_the_work_in, uncommitted_review_warning};
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct MoveOptions {
@@ -116,6 +116,11 @@ pub fn move_one(
         dor_gate(store, board, config, &before, options.force, &mut outcome)?;
     }
     if accepts_done(&before, target) {
+        // Before the checks. For an Automatic Review, `confirm` looks after them.
+        let accepted = match options.accepting {
+            Some(_) => None,
+            None => tip_to_accept(board, &before),
+        };
         if options.accepting.is_none() {
             if !options.force {
                 store.guard_decided_here(&before)?;
@@ -135,6 +140,7 @@ pub fn move_one(
         {
             let finalizer = FinalizeOptions {
                 auto_review: options.accepting,
+                accepted,
                 ..finalizer
             };
             match request_merge(store, board, config, &before, &finalizer, &mut outcome)? {
@@ -241,7 +247,7 @@ pub fn block_item(
     let item = store.block_item(board.id, key, reason, caller_pane)?;
     // If it came from the Main Machine of its board, that has to hear of it.
     live_connection::wake(store);
-    let mode = config.workspace_mode_of(board, &item);
+    let mode = mode_of_the_work_in(store, board, config, &item);
     refresh_item_badges(&Herdr::new(), store, &item, mode);
     Ok(item)
 }
@@ -264,7 +270,7 @@ pub fn unblock_item(
     live_connection::wake(store);
     let warnings = hand_back.finish(store, slice::from_mut(&mut after));
 
-    let mode = config.workspace_mode_of(board, &after);
+    let mode = mode_of_the_work_in(store, board, config, &after);
     refresh_item_badges(&herdr, store, &after, mode);
     refresh_workspace_summary(&herdr, store, board, config.workspace_mode_for(&board.slug));
     let mut outcome = MoveOutcome::default();
@@ -359,6 +365,7 @@ pub(super) fn report_incoming(
         }
         None => {
             auto_review::forget_not_prepared(store, &after)?;
+            store.review_is_due(after.id)?;
             request_auto_review(store, board, config, &after, &mut outcome);
             store.settle_incoming(after.id, report.message)?;
         }
@@ -439,7 +446,7 @@ pub(super) fn settle_move(
 ) {
     if !options.skip_herdr {
         let herdr = Herdr::new();
-        let mode = config.workspace_mode_of(board, &after);
+        let mode = mode_of_the_work_in(store, board, config, &after);
         let left_open = &mut outcome.left_open;
         apply_link_side_effects(&herdr, store, board, Some(&before), &after, mode, left_open);
         refresh_workspace_summary(&herdr, store, board, config.workspace_mode_for(&board.slug));
@@ -537,7 +544,7 @@ pub fn move_many(
     if !options.skip_herdr {
         let herdr = Herdr::new();
         for item in &moved {
-            let mode = config.workspace_mode_of(board, item);
+            let mode = mode_of_the_work_in(store, board, config, item);
             let previous = before.iter().find(|candidate| candidate.key == item.key);
             let left_open = &mut outcome.left_open;
             apply_link_side_effects(&herdr, store, board, previous, item, mode, left_open);
@@ -705,8 +712,12 @@ fn dod_gate(
     }
 
     if dod.items.iter().any(|entry| entry.check().is_some()) {
-        match super::dod::check_dir_ready(store, board, item, config.workspace_mode_of(board, item))
-        {
+        match super::dod::check_dir_ready(
+            store,
+            board,
+            item,
+            super::worktree::mode_of_the_work_in(store, board, config, item),
+        ) {
             Err(error) => {
                 let passed = PassedChecks::on_branch(store, &dod.items, board, item)?;
                 if let Some(PassedChecks { results, .. }) = passed {
@@ -864,7 +875,7 @@ pub(super) fn push_flow_warnings(
         outcome.warn(warnings);
     }
     for item in before {
-        let mode = config.workspace_mode_of(board, item);
+        let mode = mode_of_the_work_in(store, board, config, item);
         outcome.warn(uncommitted_review_warning(board, item, target, mode));
     }
 }

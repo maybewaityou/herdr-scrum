@@ -29,7 +29,7 @@ standup_at = "off"
 它们可以同时运行,不会重复提醒。如果某个看板开启了 Facilitator,却既没有定时任务也没有
 `sync --watch` 在运行它,`doctor` 会给出警告。
 
-不管 `[notifications] enabled` 是否开启,它都会发出自己的[通知](#通知)。
+不管 `[notifications] enabled` 是否开启,它都会发出自己的[通知](#通知)。归档的看板不再收到 Facilitator 的提醒,也不再收到关于其工作项的桌面通知。
 
 - **Escalation(障碍升级)**:Agent 处于 Waiting for Approval 满 10 分钟时升级,每段等待只通知一次
   (Agent 恢复后重新计时)。它可以是 Developer Agent、审核者或 Finalizer,工作项这时
@@ -42,7 +42,7 @@ standup_at = "off"
   因为那时不需要人。提醒写明工作项、状态、已停留多久和所在机器,桌面通知里机器名用别名,
   并记为一条 `escalated` 工作项事件。它从不移动工作项,也不给 Agent 发消息。
 - **Backlog 细化**:有进行中的冲刺时,可以开始的 Ready 工作项少于 `refine_below`(默认 3,`0` 关闭)
-  而 Backlog 里还有工作项时,每天提醒一次。「可以开始」和 `item list --ready` 一样:依赖都已完成或取消,
+  而 Backlog 里还有工作项时,每天提醒一次。「可以开始」和 `item list --ready` 一样:依赖都已完成、取消或归档,
   且不在启动队列里、不在去另一台机器的路上、也没有分配给其他机器。提醒写明有几项 Ready 可以开始、
   Backlog 里有几项;设置了 Definition of Ready 时,还写明其中几项不满足,以及优先级最高的三项
   各缺什么,并写出编号、标题和 `herdr-scrum item refine` 命令。它只发给最近 7 天有工作项活动的看板,
@@ -58,12 +58,15 @@ standup_at = "off"
 - **事件节奏**:活跃冲刺最后一天的前一天提醒(错过则在最后一天提醒)。过了最后一天,每天提醒一次,
   直到你关闭或取消这个冲刺;设置了 `[sprint] auto_close = true` 时由同步关闭它,不提醒。冲刺关闭后第二天起,
   每天提醒尚未举行的 Sprint Review(`sprint review`)与 Retrospective(`retro write`);
-  取消的冲刺只提醒 Retro;下一个冲刺开始后不再提醒,也不阻止开新冲刺。无活跃冲刺时每天提醒一次。
+  提醒正文照原样写出冲刺名,显示的命令里只在 shell 需要时为 `--sprint` 加引用:
+  普通的冲刺名写成 `--sprint S1`,含空格或引号的名字仍作为一个词。
+  取消的冲刺只提醒 Retro;下一个冲刺开始后不再提醒,也不阻止开新冲刺。无活跃冲刺时每天提醒一次,
+  并写出 `[keys]` 中 `planner` 实际绑定的按键来规划下一个冲刺;没有绑定时只写 `herdr-scrum sprint start` 命令。
   无活跃冲刺时的提醒仅发给近 7 天内有过工作项活动的看板。
 
 无论用 CLI 还是 TUI,写入 Sprint Review 或 Retrospective 的文档时,都会在冲刺上记录举行时间
 (`review_held_at`、`retro_held_at`)。只输出或只起草不算举行;文档已存在而没有写入也不算,
-除非你在 TUI 中选择保留它。哪些提醒已发送记录在单独的表中,不进备份。`doctor` 会校验 `[facilitator]`。
+除非你在 TUI 中选择保留它。哪些提醒已发送记录在单独的表中,不进备份。`doctor` 会校验 `[facilitator]`,并写出哪些看板的设置和全局不同、不同在哪里。
 
 ## 通知
 
@@ -76,7 +79,7 @@ standup_at = "off"
 | Agent 没有报告就停下,或运行了 `item block` | `[notifications] enabled` |
 | 自动审核停下,例如返工次数已用完 | `[notifications] enabled` |
 | 你自己发起的审核被驳回,或没有结论就结束 | `[notifications] enabled` |
-| 接受后合并失败([自动退回给 Agent](review-and-merge.zh-CN.md#unmerged) 时不通知),或[自动接受](review-and-merge.zh-CN.md#自动接受automatic-acceptance)没能接受审核通过的工作项 | `[notifications] enabled` |
+| 接受后合并失败([自动退回给 Agent](review-and-merge.zh-CN.md#unmerged),或[先审核新的内容](review-and-merge.zh-CN.md#reported-during-a-merge)时不通知),或[自动接受](review-and-merge.zh-CN.md#自动接受automatic-acceptance)没能接受审核通过的工作项 | `[notifications] enabled` |
 | 收尾 Agent [没有结果就停下](review-and-merge.zh-CN.md#收尾-agent-没有结果就停下) | `[notifications] enabled` |
 | [启动队列](working-with-agents.zh-CN.md#排队启动)里的工作项没能启动 | `[notifications] enabled` |
 | 工作项没能[在另一台机器上启动](machines.zh-CN.md#在另一台机器上启动工作项) | `[notifications] enabled` |
@@ -147,4 +150,4 @@ herdr-scrum watch install
 
 ### `sync --watch`
 
-`sync --watch` 在运行期间做同样的事,间隔由你选(默认 10 秒;`--interval 5s`、`1m`、`1h`),并显示发生了什么:它会报告上次轮询之后由 Agent 引起的所有变化,包括钩子或 TUI 抢先写入的。输出已经没有人读时(例如 `sync --watch | head`),它就会结束,看板没有变化时也一样。看板被[删除](commands.zh-CN.md#删除看板)后,它会在下一次轮询时说明这一点,并以状态码 1 结束;要同步同一个仓库的新看板,需要重新运行 `sync --watch`。加上 `--all-boards` 时,它会继续同步现有的看板。
+`sync --watch` 在运行期间做同样的事,间隔由你选(默认 10 秒,最小 1 秒;`--interval 5s`、`1m`、`1h`),并显示发生了什么:它会报告上次轮询之后由 Agent 引起的所有变化,包括钩子或 TUI 抢先写入的。输出已经没有人读时(例如 `sync --watch | head`),它就会结束,看板没有变化时也一样。看板被[删除](commands.zh-CN.md#删除看板)后,它会在下一次轮询时说明这一点,并以状态码 1 结束;要同步同一个仓库的新看板,需要重新运行 `sync --watch`。加上 `--all-boards` 时,它会继续同步现有的看板。

@@ -32,6 +32,7 @@ use super::dod::{PassedChecks, head};
 use super::earlier_work::EarlierWork;
 use super::finalize::{own_command, shell_word};
 use super::finish_steps::{Finish, FinishSteps};
+use super::herdr_runs::recognize_link;
 use super::moves::guard_blockers;
 use super::prepare::{PreparationStep, Prepared, prepare};
 use super::quota;
@@ -39,8 +40,7 @@ use super::refusal::{NotStartable, Refusal};
 use super::release::LeftOpen;
 use super::replaced_texts;
 use super::rework::{
-    brief_section as rework_brief_section, failed_check, guard_rework, mode_of_the_work,
-    review_brief_section,
+    brief_section as rework_brief_section, failed_check, guard_rework, review_brief_section,
 };
 use super::steps::{Round, steps_instructions};
 use super::unmerged;
@@ -52,7 +52,8 @@ use super::workspaces::{
 use super::worktree::{
     BranchCheckout, CREATION_LIMIT, OwnWorktree, base_branch_for_start, branch_checkout,
     commit_for_start, configured_or_current_branch, guard_worktree_place, hold_worktrees,
-    item_worktree_path, local_branch_exists, recreate_deleted_worktree, started_base_branch,
+    item_worktree_path, local_branch_exists, mode_of_the_work, recreate_deleted_worktree,
+    restore_missing_worktree, started_base_branch,
 };
 
 /// The native arguments of a Developer Agent. They can depend on the difficulty of its item, and
@@ -476,9 +477,20 @@ fn launch(
     report: &mut dyn FnMut(PreparationStep),
 ) -> anyhow::Result<StartOutcome> {
     guard_launch(store, board, item, occasion, options.force)?;
+    let herdr = Herdr::new();
+    let item = &match options.dry_run {
+        true => item.clone(),
+        false => recognize_link(store, &herdr, item)?,
+    };
     let rework = occasion.rework();
     let requested = match occasion {
-        Occasion::Rework(_) => mode_of_the_work(store, board, item, options.workspace_mode),
+        Occasion::Rework(_) => mode_of_the_work(
+            store,
+            board,
+            item,
+            options.workspace_mode,
+            options.base_branch.as_deref(),
+        ),
         Occasion::ByHand | Occasion::Turn(_) => options.workspace_mode,
     }
     .for_item(item);
@@ -557,7 +569,6 @@ fn launch(
         }),
     ]);
     let setup = branch.as_ref().and(options.setup.command.clone());
-    let herdr = Herdr::new();
 
     if options.dry_run {
         let known_worktree = branch
@@ -1133,6 +1144,11 @@ pub fn request_review(
         }
         .into());
     }
+    let herdr = Herdr::new();
+    let item = &match options.dry_run {
+        true => item.clone(),
+        false => recognize_link(store, &herdr, item)?,
+    };
 
     let Launch {
         repo_root,
@@ -1144,7 +1160,13 @@ pub fn request_review(
     } = resolve_launch(
         board,
         item,
-        mode_of_the_work(store, board, item, options.workspace_mode),
+        mode_of_the_work(
+            store,
+            board,
+            item,
+            options.workspace_mode,
+            options.base_branch.as_deref(),
+        ),
         format!("{} · review", item_label(item)),
     )?;
     let repo = Path::new(repo_root);
@@ -1153,7 +1175,6 @@ pub fn request_review(
     let base_branch = branch.as_deref().and_then(|branch| {
         started_base_branch(repo, item, branch, options.base_branch.as_deref()).ok()
     });
-    let herdr = Herdr::new();
     // Whoever has not chosen the agent has to know that it is not the one of the settings.
     let fallback = |reviewer: &str| {
         let shortage = options.instead_of.as_ref()?;
@@ -2401,11 +2422,23 @@ fn worktree_target(
         return target.map(|target| (target, warning));
     }
 
-    // Herdr may no longer list a worktree whose directory was deleted, but Git still does.
-    let recovered = recovered.or_else(|| match branch_checkout(repo, &own) {
-        BranchCheckout::Worktree(path) => Some(path),
-        _ => None,
-    });
+    // Herdr may no longer list a worktree whose directory was deleted, but Git still does. A
+    // branch whose worktree was removed goes back to the place that the board recorded, also if
+    // Herdr creates worktrees somewhere else by now.
+    let recovered = match recovered {
+        Some(path) => Some(path),
+        None => match branch_checkout(repo, &own) {
+            BranchCheckout::Worktree(path) => Some(path),
+            BranchCheckout::Missing { .. } => match own.recorded_place() {
+                Some(path) => {
+                    restore_missing_worktree(repo, branch, path)?;
+                    Some(path.to_path_buf())
+                }
+                None => None,
+            },
+            _ => None,
+        },
+    };
     let place = repository_workspace(store, herdr, board, repo, &listed)?;
     if let Some(path) = recovered {
         let path = path.display().to_string();
@@ -2548,7 +2581,12 @@ pub(crate) fn unique_agent_name(base: &str, herdr: &Herdr) -> anyhow::Result<Str
 }
 
 pub(super) fn item_label(item: &Item) -> String {
-    let mut label = format!("[{}] {}", item.key, item.title);
+    label_of(&item.key, &item.title)
+}
+
+/// What the board calls the tab and the workspace of an item.
+pub(super) fn label_of(key: &str, title: &str) -> String {
+    let mut label = format!("[{key}] {title}");
     if label.chars().count() > 80 {
         label = label.chars().take(77).collect::<String>() + "...";
     }
@@ -4046,6 +4084,8 @@ case "$1 $2" in
       *) git -C "$4" worktree add --quiet "$new" "$6" ;;
     esac || exit 1
     printf '{"result":{"workspace":{"workspace_id":"w8"},"root_pane":{"pane_id":"w8:p1"},"worktree":{"path":"%s"}}}' "$new" ;;
+  "worktree open")
+    printf '{"result":{"workspace":{"workspace_id":"w8"},"root_pane":{"pane_id":"w8:p1"},"worktree":{"path":"%s"}}}' "$6" ;;
   "agent list") echo '{"result":{"agents":[]}}' ;;
   "agent wait") echo '{"error":{"code":"timeout","message":"timed out"}}' >&2; exit 1 ;;
   "agent "*) echo '{"result":{"agent":{}}}' ;;

@@ -362,6 +362,25 @@ fn a_run_that_fails_is_reported_once_and_shown_by_the_status() {
 }
 
 #[test]
+fn a_broken_config_is_shown_by_watch_status_with_what_is_paused() {
+    let home = Home::new();
+    home.ok(&["watch", "install"]);
+    write_config(&home.path("config"), "broken = [");
+    let output = home.tick();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let status = home.ok(&["watch", "status"]);
+    assert!(status.contains("WARNING its last run failed"), "{status}");
+    assert!(status.contains("parse "), "{status}");
+    assert!(
+        status.contains(
+            "dispatch, queued starts and Base Branch reporting are paused until config.toml is \
+             corrected"
+        ),
+        "{status}"
+    );
+}
+
+#[test]
 fn doctor_warns_when_nothing_runs_the_facilitator() {
     let home = Home::new();
     let warning = "[facilitator]: WARNING it is on for demo, but nothing runs it";

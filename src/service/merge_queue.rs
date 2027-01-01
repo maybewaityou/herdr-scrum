@@ -22,8 +22,9 @@ use super::refusal::{Refusal, is_cancelled_merge};
 use super::removed_checkouts;
 use super::sessions::has_ended;
 use super::start::{create_side_tab, item_label};
+use super::worktree::mode_of_the_work_in;
 use crate::config::Config;
-use crate::domain::{AutoReview, Board, Item, ItemFinalize};
+use crate::domain::{AutoReview, Board, Item, ItemFinalize, Waiting};
 use crate::herdr::Herdr;
 use crate::store::Store;
 
@@ -211,9 +212,26 @@ pub fn run_turn(
     let Some(_alive) = Alive::hold_in_turn(store, &lock_name(id))? else {
         return Err(anyhow!("another process already starts the merge of {key}"));
     };
+    if config.settings_unreadable {
+        let item = store.get_item(board.id, key)?;
+        if let Some(round) = store
+            .finalize_by_id(id)?
+            .filter(|round| round.is_starting())
+            && item.is_some_and(|item| item.id == round.item_id)
+        {
+            store.unclaim_merge(round.id)?;
+            let _ = writeln!(
+                out,
+                "{key} is not being merged: config.toml cannot be read; it stays in the Merge \
+                 Queue and merges once the file is corrected"
+            );
+            return Ok(());
+        }
+    }
     // What goes wrong is in the history; the transcript is for whoever watches.
     let finished = take_turn(store, board, config, key, id, out).unwrap_or_else(|error| {
-        let _ = writeln!(out, "{key} is not being merged: {error:#}");
+        let why = Waiting::commands_in(&format!("{error:#}"), key);
+        let _ = writeln!(out, "{key} is not being merged: {why}");
         None
     });
     go_on_from_tab(store, board, config, out);
@@ -234,7 +252,7 @@ pub(super) fn go_on_from_tab(
 ) {
     let next = queue::advance(store, &Herdr::new(), board, config);
     for notice in &next.notices {
-        let _ = writeln!(out, "{notice}");
+        let _ = writeln!(out, "{}", notice.command_text());
     }
     let undelivered = announce(store, board, config, Undelivered::Drop);
     for warning in next.warnings.iter().chain(&undelivered) {
@@ -332,6 +350,7 @@ fn say_taken(
         }
         Taken::Failed(round) => {
             let why = round.note.unwrap_or_default();
+            let why = Waiting::commands_in(&why, key);
             let _ = writeln!(out, "{key} could not be merged: {why}");
             None
         }
@@ -341,7 +360,7 @@ fn say_taken(
                 let _ = writeln!(out, "warning: {warning}");
             }
             let herdr = Herdr::new();
-            let mode = config.workspace_mode_of(board, &finished.item);
+            let mode = mode_of_the_work_in(store, board, config, &finished.item);
             refresh_item_badges(&herdr, store, &finished.item, mode);
             let mode = config.workspace_mode_for(&board.slug);
             refresh_workspace_summary(&herdr, store, board, mode);

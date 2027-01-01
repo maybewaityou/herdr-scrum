@@ -600,6 +600,23 @@ impl Store {
         )?;
         Ok(claimed > 0)
     }
+
+    /// Give a claimed Rework back to the next step, because `config.toml` cannot be read, so
+    /// that it begins once the file is corrected.
+    pub fn release_rework(&self, received: &ReceivedDispatch) -> Result<(), StoreError> {
+        let step = match received.reported {
+            Some(_) => ReceivedStep::Reported,
+            None => ReceivedStep::Started,
+        };
+        self.conn.execute(
+            &format!(
+                "UPDATE received_dispatch SET rework_begun_at = NULL, step = ?2
+                 WHERE id = ?1 AND rework_begun_at IS NOT NULL AND {TO_BEGIN}"
+            ),
+            params![received.id, step.as_str()],
+        )?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]

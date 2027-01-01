@@ -19,7 +19,13 @@ use crate::store::{Store, StoreError};
 /// turn. Everything calls this that may have ended a merge or a dependency, or made room
 /// in In Progress, and so does every sync, after it has taken down which agents have
 /// stopped.
+///
+/// Without readable settings neither queue moves: which items may start or merge, and where,
+/// comes from the settings.
 pub fn advance(store: &mut Store, herdr: &Herdr, board: &Board, config: &Config) -> Progress {
+    if config.settings_unreadable {
+        return Progress::default();
+    }
     let mut progress = merge_queue::advance(store, herdr, board, config);
     progress.append(start_queue::advance(store, herdr, board, config));
     progress

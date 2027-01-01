@@ -6,14 +6,16 @@ use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 
-use super::forms::{Button, draw_buttons, draw_fields, form_row};
+use super::forms::{
+    Button, draw_buttons, draw_fields, draw_problem, form_row, problem_lines, problem_rows,
+};
 use super::i18n::{fill, tr};
 use super::machines::color_with;
 use super::marks::MACHINE;
-use super::theme::{chosen_machine_color, gray, muted_text, red, yellow};
+use super::theme::{chosen_machine_color, gray, muted_text, yellow};
 use super::wrap::wrapped;
 use super::{active_style, active_text, centered_rect_fixed, clear_popup, discard_question};
-use crate::tui::app::{BoardView, FormField, MachineField, MachineForm, Target};
+use crate::tui::app::{BoardView, FormField, MachineField, MachineForm, Modal, Target};
 
 /// The colour that the board shows the Machine in once this is saved. `None` while a number is
 /// being written.
@@ -23,12 +25,8 @@ fn color_of(view: &BoardView, form: &MachineForm) -> Option<Color> {
     is_whole.then(|| color_with(view, &form.machine, chosen))
 }
 
-/// What there is to say about the present field, and in which colour. Why the form was not saved
-/// comes first.
+/// What there is to say about the present field, and in which colour.
 fn note(form: &MachineForm) -> (String, Color) {
-    if !form.problem.is_empty() {
-        return (form.problem.to_string(), red());
-    }
     if let Some(chosen) = form.chosen_color()
         && chosen_machine_color(chosen).is_none()
     {
@@ -53,20 +51,26 @@ pub(super) fn draw_machine_form(
     form: &MachineForm,
     asks: bool,
     area: Rect,
-) {
+) -> bool {
     const WIDTH: u16 = 60;
     /// The header and two fields.
     const FIELDS: u16 = 3;
     /// It keeps its size while the human goes through the fields: there is a finger on it.
     const NOTE: usize = 2;
 
-    let width = usize::from(WIDTH.min(area.width).saturating_sub(2));
+    let popup_width = WIDTH.min(area.width);
+    let width = usize::from(popup_width.saturating_sub(2));
+    let problem = problem_lines(view, Modal::MachineForm, popup_width.saturating_sub(2));
+    let problem_count = u16::try_from(problem.len()).unwrap_or(u16::MAX);
     let (note, note_color) = note(form);
     let note = wrapped([Line::styled(note, Style::default().fg(note_color))], width);
     let note_rows = u16::try_from(note.len().max(NOTE)).unwrap_or(u16::MAX);
     // With the frame, a blank line, how the Machine looks, and the buttons.
-    let height = note_rows.saturating_add(FIELDS + 5);
-    let popup = centered_rect_fixed(WIDTH.min(area.width), height.min(area.height), area);
+    let height = note_rows
+        .saturating_add(FIELDS + 5)
+        .saturating_add(problem_count)
+        .min(area.height);
+    let popup = centered_rect_fixed(popup_width, height, area);
     let title = fill("Alias and colour of {}", &[&form.machine]);
     let block = Block::default()
         .borders(Borders::ALL)
@@ -76,25 +80,43 @@ pub(super) fn draw_machine_form(
     let inner = block.inner(popup);
     clear_popup(frame, popup);
     frame.render_widget(block, popup);
-    let [fields, _, look, below, buttons] = if inner.height >= 6 {
-        Layout::vertical([
+    let has_problem = !problem.is_empty();
+    let (fields, look, below, problem_area, buttons) = if has_problem {
+        let need = problem_rows(&problem, inner.height, 3);
+        let remaining = inner.height.saturating_sub(need.saturating_add(1));
+        let fields_height = FIELDS.min(remaining).max(2.min(remaining));
+        let remaining = remaining.saturating_sub(fields_height);
+        let look_height = u16::from(remaining >= 1);
+        let [fields, look, below, problem_area, buttons] = Layout::vertical([
+            Constraint::Length(fields_height),
+            Constraint::Length(look_height),
+            Constraint::Min(0),
+            Constraint::Length(need),
+            Constraint::Length(1),
+        ])
+        .areas(inner);
+        (fields, look, below, Some(problem_area), buttons)
+    } else if inner.height >= 6 {
+        let [fields, _, look, below, buttons] = Layout::vertical([
             Constraint::Length(FIELDS),
             Constraint::Length(1),
             Constraint::Length(1),
             Constraint::Min(0),
             Constraint::Length(1),
         ])
-        .areas(inner)
+        .areas(inner);
+        (fields, look, below, None, buttons)
     } else {
         // Little room: the note and its blank lines go, but the fields and the buttons stay.
-        Layout::vertical([
+        let [fields, _, look, below, buttons] = Layout::vertical([
             Constraint::Length(FIELDS.min(inner.height.saturating_sub(1))),
             Constraint::Length(0),
             Constraint::Length(u16::from(inner.height == 5)),
             Constraint::Length(0),
             Constraint::Length(1),
         ])
-        .areas(inner)
+        .areas(inner);
+        (fields, look, below, None, buttons)
     };
 
     let is_alias = form.field == MachineField::Alias;
@@ -136,8 +158,14 @@ pub(super) fn draw_machine_form(
         let name = format!(" ({})", form.machine);
         line.push_span(Span::styled(name, Style::default().fg(muted_text())));
     }
-    frame.render_widget(line, look);
-    frame.render_widget(Paragraph::new(note), below);
+    if look.height > 0 {
+        frame.render_widget(line, look);
+    }
+    if below.height > 0 {
+        frame.render_widget(Paragraph::new(note), below);
+    }
+    let overflow = problem_area
+        .is_some_and(|area| draw_problem(frame, view, Modal::MachineForm, &problem, area));
 
     let button = |field, label| Button {
         target: Target::Field(FormField::Machine(field)),
@@ -151,6 +179,7 @@ pub(super) fn draw_machine_form(
     let save = button(MachineField::Save, "[ Save ]");
     let cancel = button(MachineField::Cancel, "[ Cancel ]");
     draw_buttons(frame, view, &[save, cancel], buttons);
+    overflow
 }
 
 #[cfg(test)]
@@ -259,5 +288,22 @@ mod tests {
             let says_so = text.contains("this terminal cannot show it");
             assert_eq!(says_so, chosen.is_none(), "{theme}");
         });
+    }
+
+    #[test]
+    fn a_problem_saving_is_seen_in_a_short_window() {
+        let problem = "M4 is already the alias of mini";
+        for (width, height) in [(40, 8), (60, 8), (60, 9), (60, 10), (60, 15)] {
+            let mut view = form_for_air();
+            view.set_form_problem(
+                Modal::MachineForm,
+                crate::tui::ui::StatusText::verbatim(problem),
+                None,
+            );
+            let cells = screen_cells(width, height, |frame| draw(frame, &view));
+            let rows: Vec<String> = cells.iter().map(|row| row.concat()).collect();
+            let shown = rows.join("\n");
+            assert!(shown.contains(problem), "{width}x{height}: {shown}");
+        }
     }
 }

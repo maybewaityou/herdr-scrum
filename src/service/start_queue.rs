@@ -494,6 +494,17 @@ pub fn run_turn(
         .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
     let queued = store.queued_start(&item)?;
     let queued = queued.filter(|queued| queued.id == id && queued.is_starting());
+    if config.settings_unreadable
+        && let Some(queued) = &queued
+    {
+        store.release_start(queued.id)?;
+        let _ = writeln!(
+            out,
+            "{key} is not started: config.toml cannot be read; it stays in the Start Queue and \
+             starts once the file is corrected"
+        );
+        return Ok(());
+    }
     let dispatch = received::current(store, &item)?;
     // What goes wrong is in the history; the transcript is for whoever watches.
     match queued {
@@ -520,7 +531,11 @@ pub fn run_turn(
                     }
                 }
                 Err(error) => {
-                    let _ = writeln!(out, "{key} was not started: {error:#}");
+                    let said = match error.downcast_ref::<crate::domain::Waiting>() {
+                        Some(waiting) => waiting.command_text(key),
+                        None => format!("{error:#}"),
+                    };
+                    let _ = writeln!(out, "{key} was not started: {said}");
                 }
             }
         }
@@ -536,7 +551,7 @@ pub fn run_turn(
     }
     let next = queue::advance(store, &Herdr::new(), board, config);
     for notice in &next.notices {
-        let _ = writeln!(out, "{notice}");
+        let _ = writeln!(out, "{}", notice.command_text());
     }
     let undelivered = announce(store, board, config, Undelivered::Drop);
     for warning in next.warnings.iter().chain(&undelivered) {

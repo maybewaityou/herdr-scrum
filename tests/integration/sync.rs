@@ -523,3 +523,14 @@ fn a_watcher_of_all_boards_goes_on_with_the_next_one() {
     assert_eq!(before["item"]["status"], "in_progress");
     assert_eq!(after["item"]["status"], "blocked");
 }
+
+#[test]
+fn the_help_does_not_offer_an_interval_below_the_minimum() {
+    let output = herdr_scrum()
+        .args(["sync", "--help"])
+        .output()
+        .expect("run");
+    let help = String::from_utf8(output.stdout).expect("utf-8");
+    assert!(help.contains("minimum 1s"), "{help}");
+    assert!(!help.contains("500ms"), "{help}");
+}

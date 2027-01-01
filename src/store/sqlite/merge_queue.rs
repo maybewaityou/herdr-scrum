@@ -5,7 +5,7 @@
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 use super::agents::{round_on_this_server, this_server};
-use super::auto_review::forget_acceptance;
+use super::auto_review::{forget_acceptance, review_is_not_due};
 use super::error::StoreError;
 use super::finalize::{
     FINALIZE_COLUMNS, MERGES, accept, acceptable_item, cancel_round, finalize_by_id, map_finalize,
@@ -23,6 +23,8 @@ pub struct NewMerge<'a> {
     pub head_ref: Option<&'a str>,
     pub worktree_path: Option<&'a str>,
     pub source_checkout: Option<&'a str>,
+    /// What the checkout of the item is at, if that is known.
+    pub accepted_commit: Option<&'a str>,
     /// The Automatic Review that accepts the item; `None` for a human.
     pub auto_review: Option<i64>,
     pub chosen_agent: Option<&'a ChosenAgent>,
@@ -70,6 +72,7 @@ pub(super) fn drop_from_queue(
 /// Take an item out of the Merge Queue that is archived. Should it come back, a human
 /// decides about it.
 pub(super) fn archive_queued(tx: &Transaction<'_>, item_id: i64) -> Result<(), StoreError> {
+    review_is_not_due(tx, item_id)?;
     if drop_from_queue(tx, item_id, None)? {
         forget_acceptance(tx, item_id)?;
     }
@@ -105,8 +108,8 @@ impl Store {
         tx.execute(
             "INSERT INTO item_finalize
                (item_id, agent, token, base_ref, head_ref, worktree_path, source_checkout,
-                requested_at, state, reviewed_commit, agent_kind, agent_args)
-             VALUES (?1, '', '', ?2, ?3, ?4, ?5, ?6, 'queued', ?7, ?8, ?9)",
+                requested_at, state, reviewed_commit, agent_kind, agent_args, accepted_commit)
+             VALUES (?1, '', '', ?2, ?3, ?4, ?5, ?6, 'queued', ?7, ?8, ?9, ?10)",
             params![
                 item.id,
                 request.base_ref,
@@ -117,6 +120,7 @@ impl Store {
                 reviewed_commit,
                 agent.map(|agent| &agent.kind),
                 args.transpose()?,
+                request.accepted_commit,
             ],
         )?;
         let id = tx.last_insert_rowid();
@@ -207,6 +211,17 @@ impl Store {
         Ok(())
     }
 
+    /// Give a claimed round back to the Merge Queue while `config.toml` cannot be read,
+    /// keeping the tab on record so that the next sync closes it.
+    pub fn unclaim_merge(&self, id: i64) -> Result<(), StoreError> {
+        self.conn.execute(
+            "UPDATE item_finalize SET opened_at = NULL, due_at = NULL
+             WHERE id = ?1 AND state = 'queued' AND opened_at IS NOT NULL",
+            [id],
+        )?;
+        Ok(())
+    }
+
     /// Take down since when it is the turn of a round that this Herdr session does not
     /// start.
     pub fn merge_is_due(&self, id: i64) -> Result<(), StoreError> {
@@ -241,7 +256,7 @@ impl Store {
             "SELECT f.id, f.item_id, f.start_workspace_id, f.start_tab_id FROM item_finalize f
              JOIN item i ON i.id = f.item_id
              WHERE i.board_id = ?1 AND f.start_tab_id IS NOT NULL
-               AND f.state <> 'queued' AND {here}
+               AND (f.state <> 'queued' OR f.opened_at IS NULL) AND {here}
              ORDER BY f.id"
         ))?;
         let rows = stmt.query_map(params![board_id, this_server()], |row| {
@@ -312,6 +327,7 @@ mod tests {
             head_ref: Some("scrum/demo/item"),
             worktree_path: Some("/tmp/wt"),
             source_checkout: Some("/tmp/repo"),
+            accepted_commit: None,
             auto_review,
             chosen_agent: None,
         })
@@ -571,6 +587,7 @@ mod tests {
                 head_ref: None,
                 worktree_path: None,
                 source_checkout: None,
+                accepted_commit: None,
                 auto_review: None,
                 chosen_agent: None,
             };
@@ -812,6 +829,7 @@ mod tests {
                 head_ref: Some("scrum/demo/s-2"),
                 worktree_path: None,
                 source_checkout: None,
+                accepted_commit: None,
                 auto_review: None,
                 chosen_agent: Some(&chosen),
             })

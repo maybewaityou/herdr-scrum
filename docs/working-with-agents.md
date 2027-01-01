@@ -219,11 +219,22 @@ accepting and Automatic Review) then create it again at its old path, on the ite
 and a warning says that uncommitted changes that were in it are gone. Only that
 worktree's registration is cleared; other worktrees stay, and a locked one
 (`git worktree lock`, for example because its disk is not mounted) is not cleared:
-the command refuses and says why. If the directory is still there, but
+the command refuses and says why. If the worktree was removed, starting or restarting the item,
+a Rework with a new agent and starting a Reviewer create it again at the path that the board
+recorded for the item, also if Herdr has been told since to create worktrees in another directory.
+If the directory is still there, but
 another branch or a detached HEAD is checked out in it, nothing is changed. The
 command refuses and gives the `git -C ... switch ...` command that switches the
 directory back to the item's branch; run it yourself, because somebody may be
 working there.
+
+If `workspace_mode` is changed from `worktree` to `shared` or `per-item`, a Reviewer, the new
+agent of a Rework and the Definition of Done checks (`item check`, accepting and Automatic Review)
+stay with the item's work as long as its branch has commits that the Base Branch lacks: if the
+worktree has been removed, they create it again first, at the place that the board recorded for the
+item, also if Herdr has been told since to create worktrees in another directory. The board's
+changes, progress and badges use that same branch as well, so they agree with the checks. Once
+the branch has no commits or its commits are merged, they follow the new mode.
 
 <a id="checkout-of-your-own"></a>No agent works in a checkout of your own. If you have the item's
 branch checked out in another directory than [the worktree that the board has
@@ -504,10 +515,15 @@ answer that: the brief is not sent, and the board stops with a message such as:
 > S-1 needs you: the Reviewer codex is Waiting for Approval in ~/work/demo; answer it
 > (`f` on the board), then start the review again (`v`)
 
-1. Press `f` on the item, or run `herdr-scrum item focus S-1`, to get to the agent,
-   whose tab is still open. Answer it there.
-2. Start it again with the key in the message. That closes the old tab and starts a new
-   agent, which gets the brief:
+On the board, such a message names the keys that `[keys]` binds for `focus` and the action,
+and names the action as `no key` when it has none; the details, the history and the status
+line do the same. The command line has no keys, so there it names the commands, such as
+`item focus S-1` and `item review start S-1`.
+
+1. Press `f` on the item (or the key bound to `focus`), or run `herdr-scrum item focus S-1`,
+   to get to the agent, whose tab is still open. Answer it there.
+2. Start it again with the key in the message (or the command). That closes the old tab and
+   starts a new agent, which gets the brief:
 
 | Who asked | The item stays in | Start it again |
 |---|---|---|
@@ -759,6 +775,28 @@ any more. There is no line about a tab that stays open, and no `tab_left_open` e
 in this one. `item focus` opens the item's worktree; without one, it says why there is
 nowhere to go. If nobody can tell whether the session has ended, as in a sandbox that hides
 the sockets of Herdr, it counts as one that still exists.
+
+### When Herdr starts again
+
+Herdr restores your workspaces with their ids, names and agents, and the items in them go on as
+before. But it gives the id of a workspace that you have closed to the next new one. So after
+Herdr has started again, or an update has handed its panes over to a new server, the board first
+makes sure for each workspace on record that it is still the same. One of these has to be so:
+
+- An agent in it has the name or the agent session that the board knows.
+- It is called as at the last sync, or as the board names it. A name that Herdr gives by itself,
+  such as that of the directory, does not count.
+- A shell in it is older than the record, as after an update of Herdr.
+
+A workspace that none of them shows to be the same counts as closed, with its tabs and agents,
+even if that is a mistake: a new agent is better than a message to the wrong one. An item whose
+agent was in there then goes on as if the agent had exited. `item rework` and `item start` bring
+it a new one, `item focus` opens its worktree, if it has one, and nothing goes to whoever has the
+id now. The ids on record stay, with `gone:` in front, such as `pane=gone:w5:p1` in the details of
+the item. To keep the agent after such a mistake, link it again with `item link`.
+
+If you have given a workspace or an agent another name, the board knows that from the next sync
+on. When you update from a version that did not look for this yet, it does the same once.
 
 ## Badges in the Herdr sidebar
 

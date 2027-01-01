@@ -11,7 +11,7 @@ use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use super::agents::{other_server, round_on_this_server, round_server, this_server};
 use super::checks::{end_checks, request_check};
 use super::error::StoreError;
-use super::finalize::pending_finalize;
+use super::finalize::{REPORTED_MEANWHILE, forget_reports, pending_finalize};
 use super::items::query_item;
 use super::merge_queue::{drop_from_queue, leave_queue};
 use super::relations::guard_dependencies;
@@ -20,8 +20,8 @@ use super::transitions::move_reviewed;
 use super::turns::{mark_known, mark_own};
 use super::{Store, now_rfc3339};
 use crate::domain::{
-    AutoReview, AutoReviewStep, EventKind, Item, ItemEvent, ItemReview, Message, ReworkBy,
-    StopCause, automatic_reworks, event_note, short_commit,
+    AutoReview, AutoReviewStep, EventKind, Item, ItemEvent, ItemFinalize, ItemReview, Message,
+    ReworkBy, Status, StopCause, automatic_reworks, event_note, short_commit,
 };
 
 const COLUMNS: &str = "a.id, a.item_id, a.step, a.requested_at, a.head_commit, a.review_id, \
@@ -262,6 +262,9 @@ pub(super) fn accept_again(tx: &Transaction<'_>, item_id: i64) -> Result<(), Sto
 /// for this reason and nobody to go on with it. The Automatic Review that accepted
 /// the item is over, so this begins one. It has the approval that did not lead to a
 /// merge; nothing else that is returned has one.
+///
+/// What the agent has reported during that merge needs no review of its own: it hears why the
+/// merge failed, and reports again.
 pub(super) fn return_next(
     tx: &Transaction<'_>,
     item_id: i64,
@@ -269,6 +272,7 @@ pub(super) fn return_next(
     unmerged: &Unmerged<'_>,
 ) -> Result<AutoReview, StoreError> {
     let now = now_rfc3339();
+    forget_reports(tx, item_id)?;
     tx.execute(
         "UPDATE auto_review SET superseded_at = ?1
          WHERE item_id = ?2 AND superseded_at IS NULL",
@@ -377,13 +381,18 @@ fn cancel_its_review(tx: &Transaction<'_>, item_id: i64, note: &str) -> Result<(
 
 /// The human does not have to hear of the last approval of an item any more.
 fn forget_approval(tx: &Transaction<'_>, item_id: i64) -> Result<(), StoreError> {
-    let approval: Option<i64> = tx.query_row(
+    forget_last(tx, item_id, EventKind::ReviewApproved)
+}
+
+/// The human does not have to hear any more of the last event of this `kind`.
+fn forget_last(tx: &Transaction<'_>, item_id: i64, kind: EventKind) -> Result<(), StoreError> {
+    let last: Option<i64> = tx.query_row(
         "SELECT MAX(id) FROM item_event WHERE item_id = ?1 AND kind = ?2",
-        params![item_id, EventKind::ReviewApproved.as_str()],
+        params![item_id, kind.as_str()],
         |row| row.get(0),
     )?;
-    match approval {
-        Some(approval) => mark_known(tx, approval),
+    match last {
+        Some(last) => mark_known(tx, last),
         None => Ok(()),
     }
 }
@@ -393,10 +402,40 @@ fn forget_approval(tx: &Transaction<'_>, item_id: i64) -> Result<(), StoreError>
 pub(super) const WITHOUT_VERDICT: &str =
     "a.step = 'stopped' AND a.stop_cause = 'no_verdict' AND a.superseded_at IS NULL";
 
+/// Take down that an item was reported or moved to Review, together with that: whoever does it may
+/// be killed before it has begun the review, see [`Store::due_reviews`].
+///
+/// What is reported during a merge is counted there instead, see `report_during_merge`.
+pub(super) fn review_is_due(tx: &Connection, item_id: i64) -> Result<(), StoreError> {
+    tx.execute(
+        "UPDATE item SET review_due = 1
+         WHERE id = ?1 AND status = 'review'
+           AND NOT EXISTS (SELECT 1 FROM item_finalize f
+                           WHERE f.item_id = ?1 AND f.state = 'pending')",
+        [item_id],
+    )?;
+    Ok(())
+}
+
+/// The review of an item is not due any more: it has begun, there is nothing to begin with, or
+/// somebody else deals with the item. `false` if it was not due.
+pub(super) fn review_is_not_due(tx: &Connection, item_id: i64) -> Result<bool, StoreError> {
+    let changed = tx.execute(
+        "UPDATE item SET review_due = 0 WHERE id = ?1 AND review_due",
+        [item_id],
+    )?;
+    Ok(changed == 1)
+}
+
 /// End an Automatic Review that has no verdict, could not start or return somebody,
 /// could not begin or accept the item, or was about to accept or return it, now that a
 /// human has started somebody who sees to that. It does not need them any more.
+///
+/// That one deals with the item as it is now, and so with what was reported during an earlier
+/// merge or after it.
 pub(super) fn end_for_human(tx: &Transaction<'_>, item_id: i64) -> Result<(), StoreError> {
+    forget_reports(tx, item_id)?;
+    review_is_not_due(tx, item_id)?;
     tx.execute(
         &format!(
             "UPDATE auto_review AS a SET superseded_at = ?1
@@ -409,6 +448,61 @@ pub(super) fn end_for_human(tx: &Transaction<'_>, item_id: i64) -> Result<(), St
     Ok(())
 }
 
+/// See [`Store::start_auto_review`]. One that only says why nobody judges the item may begin
+/// beside a merge. What was reported during that still has to be looked at then.
+fn begin(
+    tx: &Transaction<'_>,
+    item_id: i64,
+    commit: Option<&str>,
+    first: FirstStep<'_>,
+) -> Result<AutoReview, StoreError> {
+    let (key, status): (String, String) = tx.query_row(
+        "SELECT key, status FROM item WHERE id = ?1",
+        [item_id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let status = status.parse().unwrap_or(Status::Backlog);
+    if status != Status::Review {
+        return Err(StoreError::ItemNotInReview(status));
+    }
+    if pending_finalize(tx, item_id)?.is_none() {
+        forget_reports(tx, item_id)?;
+    } else if !matches!(first, FirstStep::Stopped { .. }) {
+        return Err(StoreError::PendingFinalizeBlocksReview(key));
+    }
+    review_is_not_due(tx, item_id)?;
+    let now = now_rfc3339();
+    cancel_its_review(tx, item_id, event_note::REPORTED_AGAIN)?;
+    leave_queue(tx, item_id, event_note::REPORTED_AGAIN)?;
+    // It was about something else.
+    forget_approval(tx, item_id)?;
+    tx.execute(
+        "UPDATE auto_review SET superseded_at = ?1
+         WHERE item_id = ?2 AND superseded_at IS NULL",
+        params![now, item_id],
+    )?;
+    tx.execute(
+        "INSERT INTO auto_review (item_id, requested_at, head_commit) VALUES (?1, ?2, ?3)",
+        params![item_id, now, commit],
+    )?;
+    let id = tx.last_insert_rowid();
+    let review = auto_review_by_id(tx, id)?;
+    match first {
+        FirstStep::Checking { commit } => {
+            request_check(tx, item_id, commit)?;
+        }
+        FirstStep::Asking => {
+            end_checks(tx, item_id, "there are no checks any more")?;
+            step(tx, &review, NextStep::Asking, false)?;
+        }
+        FirstStep::Stopped { cause, note } => {
+            let next = NextStep::Stopped { cause, note };
+            step(tx, &review, next, false)?;
+        }
+    }
+    auto_review_by_id(tx, id)
+}
+
 impl Store {
     /// Begin the Automatic Review of an item in Review, whose checkout is at
     /// `commit`.
@@ -417,6 +511,10 @@ impl Store {
     /// something outdated and is therefore cancelled. All of that is one
     /// transaction, or another process could go on with it by the results of
     /// earlier checks.
+    ///
+    /// Nothing begins beside a Finalizer, which has the checkout for itself
+    /// ([`StoreError::PendingFinalizeBlocksReview`]), nor for an item that has left Review
+    /// ([`StoreError::ItemNotInReview`]).
     pub fn start_auto_review(
         &mut self,
         item_id: i64,
@@ -424,38 +522,83 @@ impl Store {
         first: FirstStep<'_>,
     ) -> Result<AutoReview, StoreError> {
         let tx = self.write_tx()?;
-        let now = now_rfc3339();
-        cancel_its_review(&tx, item_id, event_note::REPORTED_AGAIN)?;
-        leave_queue(&tx, item_id, event_note::REPORTED_AGAIN)?;
-        // It was about something else.
-        forget_approval(&tx, item_id)?;
-        tx.execute(
-            "UPDATE auto_review SET superseded_at = ?1
-             WHERE item_id = ?2 AND superseded_at IS NULL",
-            params![now, item_id],
-        )?;
-        tx.execute(
-            "INSERT INTO auto_review (item_id, requested_at, head_commit) VALUES (?1, ?2, ?3)",
-            params![item_id, now, commit],
-        )?;
-        let id = tx.last_insert_rowid();
-        let review = auto_review_by_id(&tx, id)?;
-        match first {
-            FirstStep::Checking { commit } => {
-                request_check(&tx, item_id, commit)?;
-            }
-            FirstStep::Asking => {
-                end_checks(&tx, item_id, "there are no checks any more")?;
-                step(&tx, &review, NextStep::Asking, false)?;
-            }
-            FirstStep::Stopped { cause, note } => {
-                let next = NextStep::Stopped { cause, note };
-                step(&tx, &review, next, false)?;
-            }
-        }
-        let review = auto_review_by_id(&tx, id)?;
+        let review = begin(&tx, item_id, commit, first)?;
         tx.commit()?;
         Ok(review)
+    }
+
+    /// The same for an item whose review is due, see [`Self::due_reviews`].
+    ///
+    /// `None` if it is not due any more. Of all processes that come across it, one begins the
+    /// review.
+    pub fn start_due_review(
+        &mut self,
+        item_id: i64,
+        commit: Option<&str>,
+        first: FirstStep<'_>,
+    ) -> Result<Option<AutoReview>, StoreError> {
+        let tx = self.write_tx()?;
+        if !review_is_not_due(&tx, item_id)? {
+            return Ok(None);
+        }
+        let review = begin(&tx, item_id, commit, first)?;
+        tx.commit()?;
+        Ok(Some(review))
+    }
+
+    /// The items that were reported or moved to Review while nobody has begun to review them yet:
+    /// their keys and ids. Usually the process that did that is about to begin. It may also have
+    /// been killed, or the review has to wait until the Finalizer of a merge that is over has left
+    /// the checkout.
+    pub fn due_reviews(&self, board_id: i64) -> Result<Vec<(String, i64)>, StoreError> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT key, id FROM item
+             WHERE board_id = ?1 AND review_due AND status = 'review' AND archived_at IS NULL
+             ORDER BY id",
+        )?;
+        let rows = stmt.query_map([board_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Have the review of an item begin later, or as soon as another process comes across it.
+    pub fn review_is_due(&self, item_id: i64) -> Result<(), StoreError> {
+        review_is_due(&self.conn, item_id)
+    }
+
+    /// Nothing is left to begin with for an item whose review was due.
+    pub fn settle_due_review(&self, item_id: i64) -> Result<(), StoreError> {
+        review_is_not_due(&self.conn, item_id)?;
+        Ok(())
+    }
+
+    /// The same for what the agent has reported during the `merge`, which is over. The human
+    /// need not hear that it failed: it is not the last word on the item.
+    ///
+    /// `None` if that is out of date. Of all processes that come across the report, one begins
+    /// the review.
+    pub fn start_reported_review(
+        &mut self,
+        merge: &ItemFinalize,
+        commit: Option<&str>,
+        first: FirstStep<'_>,
+    ) -> Result<Option<AutoReview>, StoreError> {
+        let tx = self.write_tx()?;
+        let taken = tx.execute(
+            &format!(
+                "UPDATE item_finalize AS f SET reports = 0
+                 WHERE f.id = ?1 AND {REPORTED_MEANWHILE}"
+            ),
+            [merge.id],
+        )?;
+        if taken == 0 {
+            return Ok(None);
+        }
+        for failure in [EventKind::FinalizeFailed, EventKind::FinalizeAborted] {
+            forget_last(&tx, merge.item_id, failure)?;
+        }
+        let review = begin(&tx, merge.item_id, commit, first)?;
+        tx.commit()?;
+        Ok(Some(review))
     }
 
     /// Go on from the step `review` was seen in.
@@ -601,12 +744,13 @@ impl Store {
         Ok(())
     }
 
-    /// A Reviewer that seemed to have given up has a verdict after all.
+    /// A Reviewer that seemed to have given up has a verdict after all. `false` if the
+    /// Automatic Review did not stop for the lack of one.
     ///
     /// For any other cause, some process has seen that verdict already, and this
     /// one would only stop once more.
-    pub fn resume_auto_review(&self, review_id: i64) -> Result<(), StoreError> {
-        self.conn.execute(
+    pub fn resume_auto_review(&self, review_id: i64) -> Result<bool, StoreError> {
+        let resumed = self.conn.execute(
             &format!(
                 "UPDATE auto_review AS a
                  SET step = 'reviewing', stop_cause = NULL, note = NULL
@@ -614,7 +758,7 @@ impl Store {
             ),
             [review_id],
         )?;
-        Ok(())
+        Ok(resumed == 1)
     }
 
     /// A human goes on with an item whose Reviewer has given up, or which was about
@@ -690,6 +834,17 @@ impl Store {
         Ok(())
     }
 
+    /// Give a claimed step back to the next sync while `config.toml` cannot be read,
+    /// keeping the tab on record so that the next attempt closes it.
+    pub fn unclaim_auto_review(&self, review: &AutoReview) -> Result<(), StoreError> {
+        self.conn.execute(
+            "UPDATE auto_review SET opened_at = NULL
+             WHERE id = ?1 AND step = ?2 AND opened_at IS NOT NULL AND superseded_at IS NULL",
+            params![review.id, review.step.as_str()],
+        )?;
+        Ok(())
+    }
+
     pub fn set_auto_review_tab(
         &self,
         id: i64,
@@ -754,6 +909,9 @@ impl Store {
 
     /// Those that something is still to be done for, with the keys of their items and the
     /// Herdr session that has to do it, if that is another one than this.
+    ///
+    /// One that has stopped without a verdict is among them as soon as there is one: whoever
+    /// recorded it may have been killed before it could go on.
     pub fn open_auto_reviews(
         &self,
         board_id: i64,
@@ -764,7 +922,11 @@ impl Store {
              JOIN item i ON i.id = a.item_id
              WHERE i.board_id = ?1 AND a.superseded_at IS NULL
                AND i.archived_at IS NULL AND i.status = 'review'
-               AND a.step NOT IN ('approved', 'stopped')
+               AND (a.step NOT IN ('approved', 'stopped')
+                    OR ({WITHOUT_VERDICT}
+                        AND EXISTS (SELECT 1 FROM item_review r
+                                    WHERE r.id = a.review_id
+                                      AND r.state IN ('approved', 'rejected'))))
              ORDER BY a.id"
         ))?;
         let rows = stmt.query_map([board_id], |row| {
@@ -844,7 +1006,7 @@ mod tests {
     use super::*;
 
     use crate::domain::{
-        Automation, Board, CheckState, FinalizeState, ReviewState, ReviewVerdict, Shortage, Status,
+        Automation, Board, CheckState, FinalizeState, ReviewState, ReviewVerdict, Shortage,
         automatic_acceptance,
     };
     use crate::store::sqlite::test_support::*;
@@ -1200,11 +1362,227 @@ mod tests {
         for cause in StopCause::ALL {
             let (mut store, board, item) = in_review();
             let round = stopped(&mut store, &board, &item, cause);
-            store.resume_auto_review(round.id).unwrap();
-
             let resumed = cause == StopCause::NoVerdict;
+            assert_eq!(store.resume_auto_review(round.id).unwrap(), resumed);
+            assert!(!store.resume_auto_review(round.id).unwrap(), "only once");
+
             let step = current(&store, &item).step;
             assert_eq!(step == AutoReviewStep::Reviewing, resumed, "{cause:?}");
+        }
+    }
+
+    /// Whoever has recorded the verdict may have been killed before it could go on.
+    #[test]
+    fn a_late_verdict_is_something_to_go_on_with() {
+        for cause in StopCause::ALL {
+            let (mut store, board, item) = in_review();
+            stopped(&mut store, &board, &item, cause);
+            assert!(store.open_auto_reviews(board.id).unwrap().is_empty());
+
+            approve(&mut store, &board, &item, false);
+            let open = store.open_auto_reviews(board.id).unwrap().len();
+            assert_eq!(open == 1, cause == StopCause::NoVerdict, "{cause:?}");
+        }
+    }
+
+    /// The item is being merged, and its agent has reported once more.
+    fn reported_while_merging() -> (Store, Board, Item) {
+        let (mut store, board, item) = in_review();
+        assert!(!store.report_during_merge(item.id).unwrap(), "not yet");
+        start_test_finalize(&mut store, board.id, &item.key);
+        let (key, pane) = (&item.key, Some("w9:p1"));
+        store
+            .report_completion(board.id, key, "more", pane)
+            .unwrap();
+        (store, board, item)
+    }
+
+    fn fail_merge(store: &mut Store, board: &Board, item: &Item) {
+        let failed = store.fail_finalize(board.id, &item.key, "finalize-token", None);
+        failed.unwrap();
+    }
+
+    fn reports(store: &Store, board: &Board) -> Vec<ItemFinalize> {
+        let reports = store.reports_after_merge(board.id).unwrap();
+        reports.into_iter().map(|(_, merge, _)| merge).collect()
+    }
+
+    #[test]
+    fn no_review_begins_beside_a_merge() {
+        let (mut store, board, item) = reported_while_merging();
+        for first in [CHECKING, FirstStep::Asking] {
+            let refused = store.start_auto_review(item.id, None, first);
+            let refused = refused.expect_err("its Finalizer is at work");
+            assert!(
+                matches!(refused, StoreError::PendingFinalizeBlocksReview(key) if key == "S-1")
+            );
+        }
+        assert!(store.current_auto_review(item.id).unwrap().is_none());
+        assert!(store.current_check(item.id).unwrap().is_none());
+
+        // One that only says what is wrong does not touch the checkout.
+        let (cause, note) = (StopCause::NotPrepared, None);
+        let first = FirstStep::Stopped { cause, note };
+        store.start_auto_review(item.id, None, first).unwrap();
+        assert!(reports(&store, &board).is_empty(), "it is being merged");
+        fail_merge(&mut store, &board, &item);
+        assert_eq!(reports(&store, &board).len(), 1, "it is not forgotten");
+    }
+
+    /// Its merge may have ended between the report and the review that it asks for.
+    #[test]
+    fn no_review_begins_for_an_item_that_is_done() {
+        let (mut store, board, item) = reported_while_merging();
+        let done = store.finish_finalize(board.id, &item.key, "finalize-token", None, None);
+        done.unwrap();
+        for first in [CHECKING, FirstStep::Asking] {
+            let refused = store.start_auto_review(item.id, None, first).unwrap_err();
+            let is_over = matches!(refused, StoreError::ItemNotInReview(Status::Done));
+            assert!(is_over, "{refused}");
+        }
+        assert!(store.current_auto_review(item.id).unwrap().is_none());
+    }
+
+    #[test]
+    fn what_was_reported_during_a_merge_is_reviewed_once() {
+        let (mut store, board, item) = reported_while_merging();
+        fail_merge(&mut store, &board, &item);
+        let merge = reports(&store, &board).remove(0);
+
+        let begin = |store: &mut Store| {
+            let begun = store.start_reported_review(&merge, Some("def"), CHECKING);
+            begun.unwrap()
+        };
+        let begun = begin(&mut store).expect("a review");
+        assert_eq!(begun.commit.as_deref(), Some("def"));
+        assert!(begin(&mut store).is_none(), "another process was first");
+        assert_eq!(current(&store, &item).id, begun.id);
+        assert!(reports(&store, &board).is_empty());
+    }
+
+    /// They deal with the item as it is now, or nobody does any more.
+    #[test]
+    fn what_was_reported_during_a_merge_is_forgotten_once_somebody_deals_with_the_item() {
+        type Act = fn(&mut Store, &Board, &Item);
+        let acts: [(&str, Act); 5] = [
+            ("nothing new", |store, board, _| {
+                let merge = reports(store, board).remove(0);
+                store.settle_report(merge.id).unwrap();
+            }),
+            ("merge", |store, board, item| {
+                start_test_finalize(store, board.id, &item.key);
+                fail_merge(store, board, item);
+            }),
+            ("review", |store, board, item| {
+                start_test_review(store, board.id, &item.key);
+            }),
+            ("report again", |store, _, item| {
+                let review = store.start_auto_review(item.id, None, CHECKING);
+                review.unwrap();
+            }),
+            ("take back", |store, board, item| {
+                let to = [Status::InProgress, Status::Review];
+                for status in to {
+                    store.move_item(board.id, &item.key, status).unwrap();
+                }
+            }),
+        ];
+        for (what, act) in acts {
+            let (mut store, board, item) = reported_while_merging();
+            fail_merge(&mut store, &board, &item);
+            let merge = reports(&store, &board).remove(0);
+            act(&mut store, &board, &item);
+
+            assert!(reports(&store, &board).is_empty(), "{what}");
+            let late = store.start_reported_review(&merge, None, CHECKING);
+            assert!(late.unwrap().is_none(), "{what}");
+        }
+    }
+
+    fn due(store: &Store, board: &Board) -> Vec<String> {
+        let due = store.due_reviews(board.id).unwrap();
+        due.into_iter().map(|(key, _)| key).collect()
+    }
+
+    /// An item that is in Review since a moment ago, or has just been reported there once more.
+    fn about_to_be_reviewed() -> (Store, Board, Item) {
+        let (mut store, board, item) = in_review();
+        store.settle_due_review(item.id).unwrap();
+        let (key, pane) = (&item.key, Some("w9:p1"));
+        let reported = store.report_completion(board.id, key, "more", pane);
+        reported.unwrap();
+        (store, board, item)
+    }
+
+    #[test]
+    fn a_review_is_due_from_the_report_or_the_move_until_one_process_begins() {
+        let (mut store, board, item) = in_review();
+        assert_eq!(due(&store, &board), ["S-1"], "it was moved");
+        let begin = |store: &mut Store| {
+            let begun = store.start_due_review(item.id, Some("abc"), CHECKING);
+            begun.unwrap()
+        };
+        let begun = begin(&mut store).expect("a review");
+        assert_eq!(begun.commit.as_deref(), Some("abc"));
+        assert!(due(&store, &board).is_empty());
+        assert!(begin(&mut store).is_none(), "another process was first");
+        assert_eq!(current(&store, &item).id, begun.id);
+
+        let (mut store, board, _) = about_to_be_reviewed();
+        assert_eq!(due(&store, &board), ["S-1"], "it was reported");
+        assert!(begin(&mut store).is_some());
+    }
+
+    /// What is reported then is counted with the merge, which decides whether it is anything new.
+    #[test]
+    fn no_review_is_due_for_what_is_reported_during_a_merge() {
+        let (mut store, board, item) = in_review();
+        store.settle_due_review(item.id).unwrap();
+        start_test_finalize(&mut store, board.id, &item.key);
+        let (key, pane) = (&item.key, Some("w9:p1"));
+        let reported = store.report_completion(board.id, key, "more", pane);
+        reported.unwrap();
+        store.review_is_due(item.id).unwrap();
+        fail_merge(&mut store, &board, &item);
+        assert!(due(&store, &board).is_empty());
+        assert_eq!(reports(&store, &board).len(), 1);
+    }
+
+    /// They deal with the item as it is now, or nobody does any more.
+    #[test]
+    fn no_review_is_due_any_more_once_somebody_deals_with_the_item() {
+        type Act = fn(&mut Store, &Board, &Item);
+        let acts: [(&str, Act); 6] = [
+            ("nothing to begin with", |store, _, item| {
+                store.settle_due_review(item.id).unwrap();
+            }),
+            ("merge", |store, board, item| {
+                start_test_finalize(store, board.id, &item.key);
+                fail_merge(store, board, item);
+            }),
+            ("review", |store, board, item| {
+                start_test_review(store, board.id, &item.key);
+            }),
+            ("another process", |store, _, item| {
+                let review = store.start_auto_review(item.id, None, CHECKING);
+                review.unwrap();
+            }),
+            ("return", |store, board, item| {
+                let to = Status::InProgress;
+                store.move_item(board.id, &item.key, to).unwrap();
+                store.review_is_due(item.id).unwrap();
+            }),
+            ("archive", |store, board, item| {
+                store.archive_item(board.id, &item.key).unwrap();
+                store.unarchive_item(board.id, &item.key).unwrap();
+            }),
+        ];
+        for (what, act) in acts {
+            let (mut store, board, item) = about_to_be_reviewed();
+            act(&mut store, &board, &item);
+            assert!(due(&store, &board).is_empty(), "{what}");
+            let late = store.start_due_review(item.id, None, CHECKING);
+            assert!(late.unwrap().is_none(), "{what}");
         }
     }
 

@@ -94,6 +94,9 @@ pub fn enforce_timebox(
     config: &Config,
     today: Date,
 ) -> anyhow::Result<Option<TimeboxOutcome>> {
+    if config.settings_unreadable {
+        return Ok(None);
+    }
     let Some(sprint) = store.current_sprint(board.id)? else {
         return Ok(None);
     };
@@ -702,7 +705,7 @@ fn flow_report_of(
     let flow_items: Vec<FlowItem> = entries.iter().map(|entry| entry.item.clone()).collect();
     let summary = flow_summary(&flow_items);
 
-    let mut grouped: BTreeMap<(bool, String), Vec<FlowItem>> = BTreeMap::new();
+    let mut grouped: BTreeMap<(bool, String, Option<String>), Vec<FlowItem>> = BTreeMap::new();
     for item in &flow_items {
         let shown = item
             .machine_alias
@@ -710,7 +713,7 @@ fn flow_report_of(
             .or_else(|| item.machine.clone())
             .unwrap_or_else(|| "-".to_string());
         grouped
-            .entry((item.machine.is_none(), shown))
+            .entry((item.machine.is_none(), shown, item.machine.clone()))
             .or_default()
             .push(item.clone());
     }
@@ -1009,6 +1012,23 @@ pub fn render_impediments_markdown(title: &str, impediments: &[Impediment]) -> S
 mod tests {
     use super::*;
     use crate::domain::AgentRole;
+
+    #[test]
+    fn a_sprint_is_not_closed_automatically_without_readable_settings() {
+        let mut store = Store::open_in_memory().expect("store");
+        let board = store.get_or_create_board("demo", "Demo", None).unwrap();
+        let sprint = store.start_sprint(board.id, "s1", 7, None).unwrap();
+        store
+            .backdate_sprint(sprint.id, "2026-01-01", "2026-01-07")
+            .unwrap();
+        let today: Date = "2026-01-10".parse().unwrap();
+        let mut config = Config::default();
+        config.sprint.auto_close = true;
+        config.settings_unreadable = true;
+        let outcome = enforce_timebox(&mut store, &board, &config, today).unwrap();
+        assert!(outcome.is_none());
+        assert!(store.current_sprint(board.id).unwrap().is_some());
+    }
 
     fn event(
         id: i64,
@@ -1625,8 +1645,35 @@ mod tests {
             .expect("no machine");
         assert_eq!(none.summary.completed, 1);
         assert_eq!(report.merge_capacity.merges, 2);
-        assert_eq!(report.merge_capacity.gaps, 0);
         assert_eq!(report.merge_capacity.average_gap_minutes, None);
+    }
+
+    /// An alias may be the name of a machine that has no settings of its own. Each machine
+    /// still has a row of its own.
+    #[test]
+    fn flow_report_has_one_row_for_each_machine_even_when_an_alias_is_another_name() {
+        let items = vec![
+            titled_item(1, "S-1", Status::Done, Some("air"), Some(1)),
+            titled_item(2, "S-2", Status::Done, Some("mini"), Some(1)),
+        ];
+        let aliases = BTreeMap::from([("air".to_string(), "mini".to_string())]);
+        let events = HashMap::new();
+        let cycles = HashMap::new();
+        let report = flow_report_of(&items, &events, &cycles, &items, &aliases, &HashMap::new());
+        let machines = &report.machines;
+        assert_eq!(machines.len(), 2, "{machines:?}");
+        let air = machines
+            .iter()
+            .find(|machine| machine.machine.as_deref() == Some("air"))
+            .expect("air");
+        assert_eq!(air.machine_alias.as_deref(), Some("mini"));
+        assert_eq!(air.summary.completed, 1);
+        let mini = machines
+            .iter()
+            .find(|machine| machine.machine.as_deref() == Some("mini"))
+            .expect("mini");
+        assert_eq!(mini.machine_alias, None);
+        assert_eq!(mini.summary.completed, 1);
     }
 
     #[test]

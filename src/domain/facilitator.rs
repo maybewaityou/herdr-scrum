@@ -421,18 +421,20 @@ pub fn cadence_due(input: &CadenceInput<'_>, marks: &HashMap<String, String>) ->
                     mark_value: today,
                 });
             }
-        } else if let Some((_, ends_on)) = sprint.date_range()
-            && input.today >= ends_on.yesterday().unwrap_or(ends_on)
-            && !already(SPRINT_ENDING_MARK, &sprint.id.to_string())
-        {
-            due.push(DueReminder {
-                reminder: Reminder::SprintEndsSoon {
-                    sprint: sprint.name.clone(),
-                    ends_today: input.today == ends_on,
-                },
-                mark_key: SPRINT_ENDING_MARK,
-                mark_value: sprint.id.to_string(),
-            });
+        } else if let Some((_, ends_on)) = sprint.date_range() {
+            let ending = format!("{}@{}", sprint.id, date_key(ends_on));
+            if input.today >= ends_on.yesterday().unwrap_or(ends_on)
+                && !already(SPRINT_ENDING_MARK, &ending)
+            {
+                due.push(DueReminder {
+                    reminder: Reminder::SprintEndsSoon {
+                        sprint: sprint.name.clone(),
+                        ends_today: input.today == ends_on,
+                    },
+                    mark_key: SPRINT_ENDING_MARK,
+                    mark_value: ending,
+                });
+            }
         }
         return due;
     }
@@ -1033,8 +1035,37 @@ mod tests {
             }],
             "a missed day-before is caught up on the last day"
         );
-        let sent = marks(&[(SPRINT_ENDING_MARK, "7")]);
+        let sent = marks(&[(SPRINT_ENDING_MARK, "7@2026-12-14")]);
         assert!(reminders("2026-12-14", Some(&active), None, None, &sent).is_empty());
+    }
+
+    #[test]
+    fn extending_a_sprint_announces_its_new_end_again() {
+        let mut active = sprint(SprintState::Active, "2026-12-14", None);
+        let none = marks(&[]);
+        let due = cadence_due(
+            &CadenceInput {
+                today: "2026-12-13".parse().unwrap(),
+                tz: &TimeZone::UTC,
+                active: Some(&active),
+                auto_close: false,
+                last_finished: None,
+                last_activity: None,
+            },
+            &none,
+        );
+        assert_eq!(due.len(), 1);
+        let sent = marks(&[(due[0].mark_key, due[0].mark_value.as_str())]);
+
+        active.ends_on = "2026-12-21".to_string();
+        assert_eq!(
+            reminders("2026-12-20", Some(&active), None, None, &sent),
+            vec![Reminder::SprintEndsSoon {
+                sprint: "S7".to_string(),
+                ends_today: false
+            }],
+            "the sprint now ends later, so its new end is announced as well"
+        );
     }
 
     #[test]

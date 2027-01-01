@@ -110,7 +110,8 @@ pub fn board_with_every_column(store: &mut Store, slug: &str) -> Board {
                              estimate_minutes = 60, spent_minutes = 30, goal_item = 1,
                              base_branch = 'main', machine = 'air', always_worktree = 1,
                              branch = 'scrum/there/s-1', difficulty = 'hard',
-                             agent_waiting_since = '2026-12-28', worktree_path = '/wt/s-1'
+                             agent_waiting_since = '2026-12-28', worktree_path = '/wt/s-1',
+                             review_due = 1
                WHERE id = {parent};
              UPDATE item SET labels = '[]' WHERE id = {child};
              UPDATE item_event SET from_status = 'ready', to_status = 'in_progress', note = 'go',

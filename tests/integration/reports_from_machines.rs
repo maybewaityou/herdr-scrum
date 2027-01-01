@@ -380,6 +380,28 @@ fn what_another_machine_has_finished_is_reviewed_and_merged_here() {
     review_and_merge(mac, &commit);
 }
 
+/// A Completion Report that has arrived is still taken in while `config.toml` cannot be read.
+#[test]
+fn an_arrived_report_is_taken_in_without_readable_settings() {
+    let machines = Machines::new(1, "");
+    let Machines { mac, mini, .. } = &machines;
+    let commit = machines.commit(1, "work");
+    succeeded(machines.report(1));
+    mini.tick();
+    write_config(&mac.path("config"), "broken = [");
+    mac.tick();
+    let tabs = machines.take_ins();
+    assert_eq!(tabs.len(), 1, "{tabs:?}");
+    assert_eq!(show(mac, 1)["arrived_report"]["machine"], "mini");
+    let said = run_tab(mac, &tabs[0]);
+    assert!(said.contains("S-1 is in Review"), "{said}");
+    assert_eq!(
+        (status(mac, 1), machines.on_mac(1)),
+        ("review".into(), commit)
+    );
+    assert_eq!(show(mac, 1)["completion_report"]["summary"], "It is done");
+}
+
 /// The criteria are those of the board here. An agent there cannot change them: its board refuses
 /// every `item edit`, see [`crate::received`].
 #[test]

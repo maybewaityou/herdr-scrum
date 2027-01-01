@@ -9,6 +9,7 @@ use std::thread::{self, JoinHandle};
 
 use super::App;
 use crate::domain::Item;
+use crate::service::worktree::modes_without_the_branch;
 use crate::service::{Counted, Tips, count_changes, is_elsewhere, work_commits};
 
 /// The count that is under way. There is one at a time, however often the board reloads.
@@ -51,6 +52,7 @@ impl App {
         }
         let (board, config) = (self.board.clone(), self.config.clone());
         let base = self.config.base_branch_for(&board.slug);
+        let otherwise = modes_without_the_branch(&self.store, &board, &config, &items);
         let known = Counted {
             changes: self.view.changes.clone(),
             apart: self.counting.apart.clone(),
@@ -61,7 +63,7 @@ impl App {
             };
             Found {
                 counted: count_changes(&board, &items, &tips, &known),
-                commits: work_commits(&config, &board, &items, &tips),
+                commits: work_commits(&board, &items, &tips, |item| otherwise[&item.id]),
             }
         };
         self.counting.thread = Some(thread::spawn(count));
@@ -109,6 +111,13 @@ mod tests {
         assert!(status.expect("run git").success(), "git {args:?}");
     }
 
+    fn git_out(repo: &Path, args: &[&str]) -> String {
+        let output =
+            process::output(Command::new("git").arg("-C").arg(repo).args(args)).expect("run git");
+        assert!(output.status.success(), "git {args:?}");
+        String::from_utf8_lossy(&output.stdout).trim().to_string()
+    }
+
     /// Commit a file with this many lines on the branch that is checked out.
     fn commit(repo: &Path, file: &str, lines: usize) {
         std::fs::write(repo.join(file), "line\n".repeat(lines)).expect("write");
@@ -128,9 +137,11 @@ mod tests {
         repo
     }
 
+    /// Automatic Review has nothing to begin with after that.
     fn move_to(app: &mut App, status: Status) {
         let moved = app.store.move_item(app.board.id, "S-1", status);
-        moved.expect("move");
+        let item = moved.expect("move");
+        app.store.settle_due_review(item.id).expect("settle");
     }
 
     /// S-1 in Review on such a repository.
@@ -257,6 +268,79 @@ mod tests {
         archived.expect("archive");
         app.view.show_archived = true;
         assert_eq!(refreshed(&mut app), None);
+    }
+
+    /// The checks run on the branch of the item. Once its worktree is gone and the board says
+    /// `shared` or `per-item`, the card still shows that branch's changes and commit, so its
+    /// stages count for the same commit as the checks did.
+    #[test]
+    fn the_card_follows_the_branch_when_the_mode_changed_and_the_worktree_is_gone() {
+        for mode in ["shared", "per-item"] {
+            let dir = tempfile::tempdir().expect("tempdir");
+            herdr_listing(dir.path(), "w1:p1", "idle");
+            let mut app = test_app();
+            let repo = dir.path().join("repo");
+            std::fs::create_dir(&repo).expect("mkdir");
+            git(&repo, &["init", "-q", "-b", "main"]);
+            git(&repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
+            let worktree = dir.path().join("worktree");
+            let worktree_text = worktree.to_str().expect("UTF-8");
+            git(
+                &repo,
+                &[
+                    "worktree",
+                    "add",
+                    "-q",
+                    "-b",
+                    "scrum/demo/s-1",
+                    worktree_text,
+                ],
+            );
+            commit(&worktree, "work.txt", 3);
+            app.board.repo_root = Some(repo.to_string_lossy().into_owned());
+            let settings = |mode: &str| {
+                toml::from_str(&format!(
+                    "workspace_mode = \"{mode}\"\n[worktree]\nbase_branch = \"main\"\n\
+                     [dod]\nitems = [{{ text = \"tests\", check = \"true\" }}]\n\
+                     [review]\nauto = true\n"
+                ))
+                .expect("config")
+            };
+            app.config = settings("worktree");
+            let item = detail_test_item(&mut app);
+            for status in [Status::Ready, Status::InProgress, Status::Review] {
+                move_to(&mut app, status);
+            }
+            let check = |app: &mut App| {
+                let (board, config) = (app.board.clone(), app.config.clone());
+                let mut out = Vec::new();
+                let request = CheckRequest::ByHand { all: false };
+                let checked = check_item(
+                    &mut app.store,
+                    &board,
+                    &config,
+                    "S-1",
+                    request,
+                    None,
+                    &mut out,
+                );
+                assert!(matches!(checked.expect("check"), CheckRun::Finished { .. }));
+            };
+            check(&mut app);
+            assert_eq!(refreshed(&mut app), Some(3), "{mode}");
+            let bar = app.view.progress_bar(&app.view.items[0]).expect("a bar");
+            assert_eq!(bar, ProgressBar::Done { done: 1, total: 3 }, "{mode}");
+
+            git(&repo, &["worktree", "remove", worktree_text]);
+            app.config = settings(mode);
+            assert_eq!(refreshed(&mut app), Some(3), "{mode}");
+            let branch = git_out(&repo, &["rev-parse", "scrum/demo/s-1"]);
+            let main = git_out(&repo, &["rev-parse", "main"]);
+            assert_ne!(branch, main, "{mode}");
+            assert_eq!(app.view.commit(item.id), Some(branch.as_str()), "{mode}");
+            let bar = app.view.progress_bar(&app.view.items[0]).expect("a bar");
+            assert_eq!(bar, ProgressBar::Done { done: 1, total: 3 }, "{mode}");
+        }
     }
 
     /// Git hangs. The board reloads and does what the keys say, and does not start another

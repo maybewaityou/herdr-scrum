@@ -94,7 +94,7 @@ pub(super) fn hold(store: &Store) -> io::Result<Option<Alive>> {
 /// Stop the agent of an item that is finished elsewhere, if there still is one. Returns why it
 /// could not be stopped yet.
 pub(super) fn stop_agent_of(
-    store: &Store,
+    store: &mut Store,
     item: &Item,
     received: &ReceivedDispatch,
 ) -> Result<(), String> {

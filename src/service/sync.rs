@@ -9,7 +9,7 @@ use std::fs::File;
 use anyhow::Context;
 use jiff::Timestamp;
 
-use crate::config::{Config, WorkspaceMode};
+use crate::config::Config;
 use crate::domain::{
     AGENT_CHECKING, AGENT_QUEUED, AgentStatus, Board, Item, ItemFinalize, Message, OpenCheck,
     Status,
@@ -17,11 +17,13 @@ use crate::domain::{
 use crate::herdr::{Agent, Herdr};
 use crate::service::agent_tests;
 use crate::service::auto_review;
+use crate::service::herdr_runs;
 use crate::service::live_connection;
 use crate::service::refresh_item_badges;
 use crate::service::sessions::gone_sessions;
 use crate::service::shown_agents;
 use crate::service::steps_back;
+use crate::service::worktree::mode_of_the_work_in;
 use crate::store::{AgentStateUpdate, AgentSyncChange, RecordedAgent, Store, StoreError};
 
 /// Herdr's agents at one moment, and what that changed on each board.
@@ -107,7 +109,7 @@ pub fn sync_agents(
     config: &Config,
     boards: &[Board],
 ) -> anyhow::Result<AgentSync> {
-    let seen = Observation::new(store, herdr)?;
+    let (seen, run) = observe_one_run(store, herdr)?;
     // One moment for what the age of a link and a check means and for how long the board
     // waits until it looks again. Both happen after this; if they were told apart, a grace
     // that ends between them would be missed.
@@ -117,12 +119,32 @@ pub fn sync_agents(
         .iter()
         .map(|board| apply(store, board, config, &seen.updates, &gone, at))
         .collect();
+    if let Some(run) = run {
+        // The next sync does it if this one cannot.
+        let _ = herdr_runs::remember(store, herdr, &run, &seen.agents);
+    }
     Ok(AgentSync {
         agents: seen.agents,
         updates: seen.updates,
         boards,
         at,
     })
+}
+
+/// The agents of Herdr, after all ids on record that may be those of others by now were marked.
+/// Returns the run of Herdr that both are of, unless it cannot be seen.
+fn observe_one_run(
+    store: &mut Store,
+    herdr: &Herdr,
+) -> anyhow::Result<(Observation, Option<String>)> {
+    loop {
+        let run = herdr_runs::recognize(store, herdr)?;
+        let seen = Observation::new(store, herdr)?;
+        // Herdr may have started again in between, or only then.
+        if store.is_copy() || herdr.run() == run {
+            return Ok((seen, run));
+        }
+    }
 }
 
 /// Items on their way back to agents that may be at work already.
@@ -281,17 +303,18 @@ pub fn boards_of_agent(store: &Store, herdr: &Herdr, pane_id: &str) -> anyhow::R
     }
 }
 
-/// `mode` is that of the board.
+/// `config` is that of this computer.
 pub fn refresh_changed_badges(
     herdr: &Herdr,
     store: &Store,
     board: &Board,
     changes: &[AgentSyncChange],
-    mode: WorkspaceMode,
+    config: &Config,
 ) {
     for change in changes {
         if let Ok(Some(item)) = store.get_item(board.id, &change.key) {
-            refresh_item_badges(herdr, store, &item, mode.for_item(&item));
+            let mode = mode_of_the_work_in(store, board, config, &item);
+            refresh_item_badges(herdr, store, &item, mode);
         }
     }
 }

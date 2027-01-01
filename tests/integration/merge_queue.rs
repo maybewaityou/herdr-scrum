@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use crate::auto_review::{Board, succeeded};
 use crate::common::{
-    end_session, git, list_agents, open_workspace, record_worktree, track_workspaces,
+    end_session, git, list_agents, open_workspace, record_worktree, track_workspaces, write_config,
 };
 use crate::unread_output::nobody;
 
@@ -271,6 +271,56 @@ fn an_item_waits_until_the_one_before_it_is_merged() {
     assert_eq!(queue.board.notifications(), "");
 }
 
+/// The tab for S-2 was opened just before `config.toml` became unreadable. It starts no
+/// Finalizer with the default settings, says why and gives the turn back; once the file is
+/// readable again, the next sync merges S-2.
+#[test]
+fn a_merge_tab_with_an_unreadable_config_gives_the_turn_back_until_it_is_fixed() {
+    let queue = Queue::new(2, ACCEPT);
+    let started = queue.accept(1);
+    assert!(started.contains("finalize started for S-1"), "{started}");
+    queue.approve(2);
+    succeeded(queue.board.run_tab());
+    queue.agents(&[(1, "working")]);
+    let finished = queue.finish(1);
+    assert!(
+        finished.contains("S-2: its turn to be merged"),
+        "{finished}"
+    );
+    assert_eq!(queue.turns(), ["S-2"]);
+
+    let config = queue.board.temp.path().join("config/config.toml");
+    let saved = fs::read_to_string(&config).expect("config");
+    write_config(&queue.board.temp.path().join("config"), "broken = [");
+    let transcript = succeeded(queue.board.run_tab());
+    assert!(
+        transcript.contains("config.toml cannot be read"),
+        "{transcript}"
+    );
+    assert_eq!(
+        queue.finalizers(),
+        ["S-1"],
+        "no Finalizer starts with default settings"
+    );
+    assert_eq!(queue.states(), ["completed", "queued"]);
+    assert_eq!(queue.status(2), "review");
+
+    write_config(&queue.board.temp.path().join("config"), &saved);
+    queue.board.ok(&["sync"]);
+    assert_eq!(
+        queue.turns(),
+        ["S-2", "S-2"],
+        "the next sync takes the turn up again"
+    );
+    let transcript = succeeded(queue.board.run_tab());
+    assert!(
+        transcript.contains("finalize-demo-s-2 merges S-2"),
+        "{transcript}"
+    );
+    assert_eq!(queue.finalizers(), ["S-1", "S-2"]);
+    assert_eq!(queue.states(), ["completed", "pending"]);
+}
+
 /// Several people and processes accept at once.
 #[test]
 fn items_accepted_at_the_same_moment_have_one_finalizer() {
@@ -483,6 +533,23 @@ fn a_finalizer_that_does_not_start_lets_the_next_one_begin() {
     );
 }
 
+#[test]
+fn a_finalizer_that_waits_at_its_start_names_the_commands_in_the_tab() {
+    let queue = Queue::accepted(2, "");
+    let state = PathBuf::from(format!("{}.state", queue.board.log.display()));
+    queue.finish(1);
+    fs::write(state.join("agents_waiting"), "early").expect("write");
+    let transcript = text(queue.board.run_tab());
+    assert!(transcript.contains("`item focus S-2`"), "{transcript}");
+    assert!(transcript.contains("`item move S-2 done`"), "{transcript}");
+    assert!(!transcript.contains("(`f`"), "{transcript}");
+    assert!(!transcript.contains("(`d`"), "{transcript}");
+    assert_eq!(queue.round(2)["state"], "failed");
+    let note = queue.round(2)["note"].as_str().expect("a note").to_string();
+    assert!(note.contains("answer it (`f` on the board)"), "{note}");
+    assert!(note.contains("accept the item again (`d`)"), "{note}");
+}
+
 /// Only what was reviewed is merged without a human (ADR 0003).
 #[test]
 fn an_item_accepted_without_a_human_is_not_merged_once_it_has_changed() {
@@ -540,6 +607,47 @@ fn an_item_accepted_without_a_human_is_not_merged_once_it_has_changed() {
             );
         }
     }
+}
+
+/// Nor is more than the human has accepted. Nobody tests it in vain, and they hear which commits are
+/// new.
+fn new_commits_keep_a_queued_item_from_being_merged(early: bool) {
+    let queue = Queue::accepted(3, "");
+    let change = || [queue.commit(2, "later"), queue.commit(2, "even-later")];
+    let early_change = early.then(change);
+    queue.finish(1);
+    assert_eq!(queue.turns(), ["S-2"]);
+    let new = early_change.unwrap_or_else(change);
+    queue.board.run_tab();
+
+    assert_eq!(queue.finalizers(), ["S-1"], "{early}");
+    assert_eq!(queue.status(2), "review");
+    assert_eq!(queue.turns(), ["S-2", "S-3"], "{early}");
+    let news = queue.board.notifications();
+    assert_eq!(news.lines().count(), 1, "{news}");
+    for part in ["S-2 needs you", &new[0][..7], &new[1][..7], "even-later"] {
+        assert!(news.contains(part), "{early}: {part} in {news}");
+    }
+    succeeded(queue.board.run_tab());
+    queue.finish(3);
+
+    // They have seen it by now.
+    queue.accept(2);
+    queue.finish(2);
+    assert_eq!(queue.status(2), "done");
+    let main = git(&queue.board.project, &["ls-tree", "--name-only", "main"]);
+    assert!(main.contains("even-later"), "{main}");
+}
+
+#[test]
+fn an_item_accepted_by_a_human_is_not_merged_with_commits_from_before_its_turn() {
+    new_commits_keep_a_queued_item_from_being_merged(true);
+}
+
+/// The tab opens at that moment.
+#[test]
+fn an_item_accepted_by_a_human_is_not_merged_with_commits_from_its_turn() {
+    new_commits_keep_a_queued_item_from_being_merged(false);
 }
 
 #[test]

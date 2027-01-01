@@ -7,6 +7,7 @@ use jiff::civil::Date;
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 
 use super::agents::{clear_link, is_any_agent, this_server};
+use super::auto_review::review_is_due;
 use super::checks::end_checks;
 use super::dispatches::{NOT_RECEIVED, guard_may_leave_board};
 use super::error::StoreError;
@@ -169,7 +170,14 @@ fn move_by_hand(
 ) -> Result<(), StoreError> {
     let before = query_item(tx, board_id, key)?;
     move_in_tx(tx, board_id, key, to, kind)?;
-    before.map_or(Ok(()), |before| waits_after_move(tx, &before))
+    let Some(before) = before else {
+        return Ok(());
+    };
+    if to == Status::Review {
+        // Together with the move: nobody would review it if this process was killed now.
+        review_is_due(tx, before.id)?;
+    }
+    waits_after_move(tx, &before)
 }
 
 pub(super) fn validate_due_on(value: Option<&str>) -> Result<Option<String>, StoreError> {

@@ -10,7 +10,7 @@ use serde::Serialize;
 
 use crate::cli::SyncArgs;
 use crate::commands::context::{Ctx, resolve_board};
-use crate::config::{Config, WorkspaceMode};
+use crate::config::Config;
 use crate::domain::{AgentRole, Board, EventKind, Message, Status};
 use crate::herdr::{Agent, Herdr};
 use crate::output;
@@ -200,7 +200,7 @@ fn finish_sync(
     }
     let herdr = Herdr::new();
     let mode = config.workspace_mode_for(&board.slug);
-    let mut warnings = review_warnings(store, board, &changes.items, mode);
+    let mut warnings = review_warnings(store, board, config, &changes.items);
     // Release tabs of rounds that just reached a terminal state. Done before
     // badge refresh so an emptied shared workspace is not written to again.
     if let Err(error) = cleanup_finished_rounds(store, &herdr, board) {
@@ -224,7 +224,7 @@ fn finish_sync(
         let left_open = release_items(&herdr, store, &summary.carryover, mode);
         warnings.extend(left_open.messages());
     }
-    let badged = refresh_board_badges(store, board, mode)?;
+    let badged = refresh_board_badges(store, board, config)?;
     Ok(SyncOutcome {
         is_joined: false,
         changes,
@@ -244,12 +244,11 @@ fn finish_received(
     config: &Config,
     changes: AgentChanges,
 ) -> anyhow::Result<SyncOutcome> {
-    let mode = config.workspace_mode_for(&board.slug);
-    let mut warnings = review_warnings(store, board, &changes.items, mode);
+    let mut warnings = review_warnings(store, board, config, &changes.items);
     if let Err(error) = cleanup_finished_rounds(store, &Herdr::new(), board) {
         warnings.push(own_warnings::round_cleanup_failed(&format!("{error:#}")));
     }
-    let badged = refresh_board_badges(store, board, mode)?;
+    let badged = refresh_board_badges(store, board, config)?;
     Ok(SyncOutcome {
         is_joined: true,
         changes,
@@ -262,19 +261,20 @@ fn finish_received(
 
 /// Entering Review in worktree mode only merges what was committed; warn
 /// (without blocking) when the item's checkout still has uncommitted work.
-/// `mode` is that of the board.
+/// `config` is that of this computer.
 pub(super) fn review_warnings(
     store: &Store,
     board: &Board,
+    config: &Config,
     changes: &[AgentSyncChange],
-    mode: WorkspaceMode,
 ) -> Vec<Message> {
     changes
         .iter()
         .filter(|change| change.to == Status::Review && change.waiting.is_none())
         .filter_map(|change| store.get_item(board.id, &change.key).ok().flatten())
         .filter_map(|item| {
-            uncommitted_review_warning(board, &item, Status::Review, mode.for_item(&item))
+            let mode = crate::service::worktree::mode_of_the_work_in(store, board, config, &item);
+            uncommitted_review_warning(board, &item, Status::Review, mode)
         })
         .collect()
 }
@@ -315,7 +315,13 @@ fn watch(
         if polls > 0 {
             match Config::try_load() {
                 Ok(fresh) => config = with_flags(&fresh, args),
-                Err(error) => eprintln!("config: {error}; keeping the previous config"),
+                Err(error) => {
+                    config.settings_unreadable = true;
+                    eprintln!(
+                        "config: {error}; keeping the previous config; dispatch, queued starts \
+                         and Base Branch reporting are paused until config.toml is corrected"
+                    );
+                }
             }
         }
         match poll(store, &herdr, &config, target, &mut last_event) {
@@ -592,9 +598,9 @@ pub(super) fn print_notices(notices: &[Notice], label: Option<&str>, json: bool)
     let prefix = prefix(label);
     for notice in notices {
         if json {
-            eprintln!("{prefix}{notice}");
+            eprintln!("{prefix}{}", notice.command_text());
         } else {
-            println!("{prefix}{notice}");
+            println!("{prefix}{}", notice.command_text());
         }
     }
 }
@@ -643,13 +649,13 @@ fn parse_interval(value: &str) -> anyhow::Result<Duration> {
     let number: u64 = number
         .trim()
         .parse()
-        .map_err(|_| anyhow!("invalid interval `{value}`; use 500ms, 10s, 1m or 1h"))?;
-    if number == 0 {
+        .map_err(|_| anyhow!("invalid interval `{value}`; use 1s, 10s, 1m or 1h"))?;
+    let millis = number.saturating_mul(millis_per_unit);
+    if millis < MIN_INTERVAL.as_millis() as u64 {
         return Err(anyhow!("interval must be at least 1s"));
     }
 
-    let millis = number.saturating_mul(millis_per_unit);
-    Ok(Duration::from_millis(millis).clamp(MIN_INTERVAL, MAX_INTERVAL))
+    Ok(Duration::from_millis(millis).min(MAX_INTERVAL))
 }
 
 fn format_interval(interval: Duration) -> String {
@@ -754,7 +760,7 @@ mod tests {
     fn parses_seconds_milliseconds_minutes_and_hours() {
         assert_eq!(parse_interval("10s").expect("10s"), Duration::from_secs(10));
         assert_eq!(
-            parse_interval("500ms").expect("500ms"),
+            parse_interval("1000ms").expect("1000ms"),
             Duration::from_secs(1),
             "the minimum is one second"
         );
@@ -768,6 +774,18 @@ mod tests {
             parse_interval("5").expect("bare seconds"),
             Duration::from_secs(5)
         );
+    }
+
+    #[test]
+    fn rejects_intervals_below_one_second() {
+        for value in ["500ms", "999ms"] {
+            let error = parse_interval(value).expect_err(value).to_string();
+            assert!(error.contains("at least 1s"), "{value}: {error}");
+            assert!(!error.contains("500ms"), "{value}: {error}");
+        }
+        let error = parse_interval("soon").expect_err("soon").to_string();
+        assert!(error.contains("1s"), "{error}");
+        assert!(!error.contains("500ms"), "{error}");
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! The branch of an item and the worktree that it is checked out in, and which Base Branch the item
 //! starts from.
 
+use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fs::{File, TryLockError};
 use std::os::unix::ffi::OsStrExt;
@@ -11,11 +12,12 @@ use std::time::Duration;
 
 use anyhow::{Context, anyhow};
 
+use super::badges::item_workspace_mode;
 use super::dod::is_clean;
 use super::file_lock::FileLock;
-use super::finalize::{git, rev_parse, same_path, shell_quote};
+use super::finalize::{branch_is_merged, git, rev_parse, same_path, shell_quote};
 use super::refusal::Refusal;
-use crate::config::{WorkspaceMode, herdr_worktrees};
+use crate::config::{Config, WorkspaceMode, herdr_worktrees};
 use crate::domain::{Board, Item, Message, Status};
 use crate::process;
 use crate::store::{Store, StoreError};
@@ -106,6 +108,92 @@ pub fn item_worktree_path(board: &Board, item: &Item) -> Option<PathBuf> {
     let repo = board.repo_root.as_deref().map(Path::new)?;
     let branch = super::start::worktree_branch(board, item);
     find_worktree_path(&worktree_listing(repo)?, &branch)
+}
+
+/// Whether the item's branch exists and holds commits that its Base Branch lacks. The work is
+/// still on the branch, so it is not in the main checkout, even when the board's
+/// `workspace_mode` has changed since the item was started.
+pub(super) fn branch_has_unmerged_commits(
+    board: &Board,
+    item: &Item,
+    configured_base: Option<&str>,
+) -> bool {
+    let Some(repo) = board.repo_root.as_deref().map(Path::new) else {
+        return false;
+    };
+    if !repo.is_dir() {
+        return false;
+    }
+    let branch = super::start::worktree_branch(board, item);
+    if !local_branch_exists(repo, &branch) {
+        return false;
+    }
+    let Ok(base) = started_base_branch(repo, item, &branch, configured_base) else {
+        // Without a Base Branch nobody can tell that the commits are merged; keep them in view.
+        return true;
+    };
+    if base == branch {
+        return true;
+    }
+    let head = format!("refs/heads/{branch}");
+    let into = format!("refs/heads/{base}");
+    match branch_is_merged(repo, &head, &into) {
+        Ok(merged) => !merged,
+        Err(_) => true,
+    }
+}
+
+/// The workspace mode that leads to the work already done on `item`, which is
+/// not always the `configured` one of the board: that may have changed since.
+pub(super) fn mode_of_the_work(
+    store: &Store,
+    board: &Board,
+    item: &Item,
+    configured: WorkspaceMode,
+    configured_base: Option<&str>,
+) -> WorkspaceMode {
+    if item_worktree_path(board, item).is_some()
+        || branch_has_unmerged_commits(board, item, configured_base)
+    {
+        return WorkspaceMode::Worktree;
+    }
+    item_workspace_mode(store, item, configured.for_item(item))
+}
+
+/// [`mode_of_the_work`] with the workspace mode and Base Branch of `board` that `config` names.
+pub(crate) fn mode_of_the_work_in(
+    store: &Store,
+    board: &Board,
+    config: &Config,
+    item: &Item,
+) -> WorkspaceMode {
+    let base = config.base_branch_for(&board.slug);
+    mode_of_the_work(
+        store,
+        board,
+        item,
+        config.workspace_mode_for(&board.slug),
+        base.as_deref(),
+    )
+}
+
+/// The workspace mode that each of `items` has when its work is not on its branch: the
+/// configured one, or the shared workspace that its link says; see [`item_workspace_mode`].
+/// This is the last resort of [`super::tips::Tips::mode_of_the_work`].
+pub(crate) fn modes_without_the_branch(
+    store: &Store,
+    board: &Board,
+    config: &Config,
+    items: &[Item],
+) -> HashMap<i64, WorkspaceMode> {
+    items
+        .iter()
+        .map(|item| {
+            let configured = config.workspace_mode_of(board, item);
+            let mode = item_workspace_mode(store, item, configured);
+            (item.id, mode)
+        })
+        .collect()
 }
 
 /// Where the branch of an item is checked out, or what stands in the way.
@@ -217,6 +305,12 @@ impl OwnWorktree {
 
     pub fn is_at(&self, path: &Path) -> bool {
         self.is_known && same_path(&self.place, path)
+    }
+
+    /// Where the board has recorded the worktree, if it did. `None` in an item whose worktree
+    /// only has the place where Herdr creates it now.
+    pub fn recorded_place(&self) -> Option<&Path> {
+        self.recorded.then_some(self.place.as_path())
     }
 
     /// Whether the board has started the item, as far as anybody knows.
@@ -490,6 +584,30 @@ pub(super) fn unlock_command(repo: &Path, path: &Path) -> String {
     )
 }
 
+/// Create the worktree of `branch` again at `path` when the branch exists but no worktree
+/// checks it out any more. The board recorded `path` for it, where the worktree belongs, even
+/// if Herdr creates worktrees somewhere else by now.
+pub(super) fn restore_missing_worktree(
+    repo: &Path,
+    branch: &str,
+    path: &Path,
+) -> anyhow::Result<()> {
+    let path_text = path.to_string_lossy().into_owned();
+    git(
+        repo,
+        &[
+            "worktree",
+            "add",
+            "--force",
+            "--",
+            path_text.as_str(),
+            branch,
+        ],
+    )
+    .with_context(|| format!("restore the worktree of {branch} at {path_text}"))?;
+    Ok(())
+}
+
 /// Create the worktree of `branch` again at `path`, where Git still has it on record and
 /// its directory was deleted.
 ///
@@ -717,7 +835,7 @@ pub(super) fn worktree_listing(repo: &Path) -> Option<String> {
 /// `git worktree list` always lists the main checkout first, so skip that block:
 /// the item's branch belongs to a linked worktree, and a branch checked out in
 /// the source checkout is not this item's workspace.
-fn find_worktree_path(listing: &str, branch: &str) -> Option<PathBuf> {
+pub(super) fn find_worktree_path(listing: &str, branch: &str) -> Option<PathBuf> {
     let expected = format!("refs/heads/{branch}");
     let mut current: Option<PathBuf> = None;
     let mut main_checkout = true;

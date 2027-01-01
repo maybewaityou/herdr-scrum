@@ -15,6 +15,21 @@
 //! quota, returning the item and accepting it by `item review continue` ([`run_steps`]).
 //! An agent's sandbox may not let it reach Herdr; the tab is then opened by the
 //! next sync.
+//!
+//! Any of these processes can be killed between two things that it writes down. While it lives,
+//! it holds a lock ([`tab::Alive`]). Once that is free, the next sync finds one of these:
+//!
+//! | Step | Written down already | What the next sync does |
+//! |---|---|---|
+//! | checking | a check round without a result | the checks are run again, or the human hears why not ([`checks`]) |
+//! | asking | no Reviewer | the human is told: one may be at work that nobody knows of |
+//! | asking | the round of a Reviewer, maybe with its verdict | waits for it, or goes on with the verdict ([`Conductor::has_reviewer`]) |
+//! | reviewing | the verdict | goes on with it |
+//! | stopped without a verdict | the verdict, which came late | goes on with it |
+//! | checking quota | nothing | takes the quota for unknown |
+//! | returning, accepting | nothing; the item and the step change together | the human is told |
+//! | none yet | the move to Review or a report | begins the review, once no Finalizer is in the checkout ([`take_up`]) |
+//! | any, while a Finalizer merges the item | a report | looks at it once the merge is over ([`take_up`]) |
 
 use std::collections::HashMap;
 use std::fmt;
@@ -29,6 +44,7 @@ use super::check_queue::{self, Runner};
 use super::dod::{
     Checks, check_dir, check_dir_ready, clean_commit, head, is_clean, is_in_repository,
 };
+use super::finalize::not_accepted;
 use super::moves::{MoveOptions, move_one};
 use super::notify::{Undelivered, announce};
 use super::queue;
@@ -38,11 +54,12 @@ use super::release::LeftOpen;
 use super::rework::{failed_checks, finalize_failure, rejection, rework_item};
 use super::sessions::{OtherSessions, has_ended};
 use super::start::{ReviewOptions, StartOptions, create_side_tab, item_label, request_review};
+use super::worktree::mode_of_the_work_in;
 use crate::config::{Config, ReviewSettings};
 use crate::domain::{
-    AutoReview, AutoReviewStep, Board, CheckState, Enforce, EventKind, FinalizeState, Item,
-    ItemChecks, ItemFinalize, ItemReview, Message, ReviewState, ReworkBy, ReworkKind, SettlesIn,
-    Shortage, Status, StopCause, automatic_reworks, review_settle_grace, short_commit,
+    AgentStatus, AutoReview, AutoReviewStep, Board, CheckState, Enforce, EventKind, FinalizeState,
+    Item, ItemChecks, ItemFinalize, ItemReview, Message, ReviewState, ReworkBy, ReworkKind,
+    SettlesIn, Shortage, Status, StopCause, automatic_reworks, review_settle_grace, short_commit,
 };
 use crate::herdr::Herdr;
 use crate::store::{
@@ -93,6 +110,11 @@ pub enum Notice {
         what: &'static str,
         reason: String,
     },
+    /// Its agent has reported while the item is being merged.
+    AfterMerge { key: String },
+    /// Its agent has reported after a merge that is over, and the Finalizer of that may still be
+    /// in the checkout.
+    AfterFinalizer { key: String },
     /// It is the human's turn.
     Stopped { key: String, why: String },
 }
@@ -123,6 +145,18 @@ impl Notice {
                     display(machine)
                 )
             }
+            _ => self.to_string(),
+        }
+    }
+
+    /// The notice where there are no keys, as in a tab transcript or on the command line:
+    /// a waiting agent is named with the commands that answer it and start it again.
+    pub fn command_text(&self) -> String {
+        match self {
+            Notice::Stopped { key, why } => format!(
+                "{key} needs you: {}",
+                crate::domain::Waiting::commands_in(why, key)
+            ),
             _ => self.to_string(),
         }
     }
@@ -182,6 +216,14 @@ impl fmt::Display for Notice {
             Notice::Waiting { key, what, reason } => {
                 write!(f, "{key}: the next sync {what} ({reason})")
             }
+            Notice::AfterMerge { key } => write!(
+                f,
+                "{key} is being merged; Automatic Review looks for new commits after that"
+            ),
+            Notice::AfterFinalizer { key } => write!(
+                f,
+                "{key}: Automatic Review begins once the Finalizer of its last merge is gone"
+            ),
             Notice::Stopped { key, why } => write!(f, "{key} needs you: {why}"),
         }
     }
@@ -243,8 +285,14 @@ pub fn current(
 /// explicitly, or reported once more.
 ///
 /// This only writes to the database, so that it cannot get lost: the process may
-/// belong to an agent that stops at any moment. The notice says that it stops
-/// right here.
+/// belong to an agent that stops at any moment. Whoever has moved the item has taken down in the
+/// same step that its review is due ([`Store::due_reviews`]), so that even this may be cut short.
+/// The notice says that it stops right here.
+///
+/// While the item is being merged, nothing starts: its Finalizer tests and merges what is in the
+/// checkout. The report is taken down, and [`take_up`] looks at it once the merge is over. The same
+/// holds after a merge that was cancelled or has failed, for as long as its Finalizer may still be
+/// at work: until its tab is closed. Only a sync knows whether it is.
 ///
 /// An item that was dispatched to this computer is judged on the Main Machine of its board.
 pub(super) fn request(
@@ -253,11 +301,47 @@ pub(super) fn request(
     config: &Config,
     item: &Item,
 ) -> anyhow::Result<Option<Notice>> {
+    if is_on(config, board)
+        && !store.is_received(item.id)?
+        && let Some(merge) = last_merge(store, item.id)?
+        && merge.tab_id.is_some()
+    {
+        store.review_is_due(item.id)?;
+        let key = item.key.clone();
+        return Ok(Some(Notice::AfterFinalizer { key }));
+    }
+    begin_due(store, board, config, item)
+}
+
+/// The merge of an item that stayed in Review after it, if it is over.
+fn last_merge(store: &Store, item_id: i64) -> anyhow::Result<Option<ItemFinalize>> {
+    let merge = store.current_finalize(item_id)?;
+    Ok(merge.filter(|merge| !merge.is_open()))
+}
+
+/// Begin the Automatic Review of an item that is due, or find out that there is none to begin.
+fn begin_due(
+    store: &mut Store,
+    board: &Board,
+    config: &Config,
+    item: &Item,
+) -> anyhow::Result<Option<Notice>> {
+    let notice = try_begin_due(store, board, config, item)?;
+    store.settle_due_review(item.id)?;
+    Ok(notice)
+}
+
+fn try_begin_due(
+    store: &mut Store,
+    board: &Board,
+    config: &Config,
+    item: &Item,
+) -> anyhow::Result<Option<Notice>> {
     if store.is_received(item.id)? {
         return Ok(None);
     }
-    let current = store.current_auto_review(item.id)?;
     if !is_on(config, board) {
+        let current = store.current_auto_review(item.id)?;
         // Nobody reviews what its agent has done since the approval, unless the
         // human wants that.
         let accepting = current.filter(|it| it.step == AutoReviewStep::Accepting);
@@ -277,6 +361,49 @@ pub(super) fn request(
             _ => Ok(None),
         };
     }
+    let after_merge = || {
+        let key = item.key.clone();
+        Ok(Some(Notice::AfterMerge { key }))
+    };
+    if store.report_during_merge(item.id)? {
+        return after_merge();
+    }
+    match judge(store, board, config, item, None) {
+        // It was accepted in this moment.
+        Err(error) if is_being_merged(&error) && store.report_during_merge(item.id)? => {
+            after_merge()
+        }
+        // It is Done since: whoever ended its merge has seen the report, and nothing was new.
+        Err(error) if has_left_review(&error) => Ok(None),
+        judged => judged,
+    }
+}
+
+fn is_being_merged(error: &anyhow::Error) -> bool {
+    let error = error.downcast_ref::<StoreError>();
+    matches!(error, Some(StoreError::PendingFinalizeBlocksReview(_)))
+}
+
+fn has_left_review(error: &anyhow::Error) -> bool {
+    let error = error.downcast_ref::<StoreError>();
+    matches!(error, Some(StoreError::ItemNotInReview(_)))
+}
+
+/// Have an item judged whose review is due, unless that has been done or goes on already. If the
+/// agent has reported it during a `merge` that is over, this is for that report. Of all processes
+/// that come across either of them, one begins.
+fn judge(
+    store: &mut Store,
+    board: &Board,
+    config: &Config,
+    item: &Item,
+    merge: Option<&ItemFinalize>,
+) -> anyhow::Result<Option<Notice>> {
+    let current = store.current_auto_review(item.id)?;
+    let start = |store: &mut Store, commit: Option<&str>, first: FirstStep<'_>| match merge {
+        Some(merge) => store.start_reported_review(merge, commit, first),
+        None => store.start_due_review(item.id, commit, first),
+    };
     let checkout = match Checkout::of(store, board, config, item) {
         Ok(checkout) => checkout,
         // The human has to know that nobody will judge it.
@@ -289,8 +416,8 @@ pub(super) fn request(
             }
             let note = Some(why.as_str());
             let first = FirstStep::Stopped { cause, note };
-            let review = store.start_auto_review(item.id, None, first)?;
-            return Ok(Some(Notice::stopped(&item.key, &review)));
+            let review = start(store, None, first)?;
+            return Ok(review.map(|review| Notice::stopped(&item.key, &review)));
         }
     };
     if current.is_some_and(|it| !checkout.may_differ_from(it.commit.as_deref())) {
@@ -311,9 +438,80 @@ pub(super) fn request(
         FirstStep::Asking
     };
     checks::give_up_stopped(store, board, item, config)?;
-    let review = store.start_auto_review(item.id, checkout.commit.as_deref(), first)?;
-    let stopped = review.step == AutoReviewStep::Stopped;
-    Ok(stopped.then(|| Notice::stopped(&item.key, &review)))
+    let review = start(store, checkout.commit.as_deref(), first)?;
+    let stopped = review.filter(|review| review.step == AutoReviewStep::Stopped);
+    Ok(stopped.map(|review| Notice::stopped(&item.key, &review)))
+}
+
+/// Have judged what is due, because the process that should have begun was killed or a Finalizer
+/// was in the way, and what agents have reported while their items were being merged, now that these
+/// merges are over. Both wait until no Finalizer works in the checkout. [`advance_at`] goes on from
+/// there.
+fn take_up(
+    store: &mut Store,
+    herdr: &Herdr,
+    board: &Board,
+    config: &Config,
+    agents: &[AgentStateUpdate],
+    progress: &mut Progress,
+) -> anyhow::Result<()> {
+    let sessions = OtherSessions::new(herdr);
+    // If its merge was cancelled, nobody has told the Finalizer.
+    let is_gone = |merge: &ItemFinalize, session: Option<&str>| {
+        let is_at_work = agents.iter().any(|agent| {
+            let goes_on = [AgentStatus::Working, AgentStatus::Blocked].contains(&agent.status);
+            goes_on && agent.is_finalizer_of(merge)
+        });
+        !is_at_work && sessions.is_ours(session)
+    };
+    for (key, id) in store.due_reviews(board.id)? {
+        let is_free = match last_merge(store, id)? {
+            Some(merge) => {
+                let session = store.other_session_of_finalize(merge.id)?;
+                is_gone(&merge, session.as_deref())
+            }
+            None => true,
+        };
+        if is_free
+            && sessions.is_ours(store.other_session_of_item(id)?.as_deref())
+            && let Some(item) = store.get_item(board.id, &key)?
+        {
+            let begun = begin_due(store, board, config, &item);
+            progress.add(&key, begun);
+        }
+    }
+    for (key, merge, session) in store.reports_after_merge(board.id)? {
+        if is_gone(&merge, session.as_deref()) {
+            let taken_up = take_up_report(store, board, config, &key, &merge);
+            progress.add(&key, taken_up);
+        }
+    }
+    Ok(())
+}
+
+/// See [`take_up`]. An item without anything new stays as the `merge` has left it: that work was
+/// judged before.
+fn take_up_report(
+    store: &mut Store,
+    board: &Board,
+    config: &Config,
+    key: &str,
+    merge: &ItemFinalize,
+) -> anyhow::Result<Option<Notice>> {
+    let Some(item) = store.get_item(board.id, key)? else {
+        return Ok(None);
+    };
+    // Whoever prepares the worktree goes on with the item.
+    let current = store.current_auto_review(item.id)?;
+    let is_ready = current.is_none_or(|it| it.stop_cause != Some(StopCause::NotPrepared));
+    // Nobody can tell after an error, so it may be new.
+    let is_new = is_ready && !matches!(not_accepted(board, merge), Ok(None));
+    let notice = match is_on(config, board) && is_new {
+        true => judge(store, board, config, &item, Some(merge))?,
+        false => None,
+    };
+    store.settle_report(merge.id)?;
+    Ok(notice)
 }
 
 /// Leave an item to the human whose work has come from another Machine and whose worktree
@@ -498,8 +696,13 @@ fn checkout_dir(
     config: &Config,
     item: &Item,
 ) -> anyhow::Result<PathBuf> {
-    check_dir(store, board, item, config.workspace_mode_of(board, item))?
-        .ok_or_else(|| anyhow!("the board has no repository checkout"))
+    check_dir(
+        store,
+        board,
+        item,
+        mode_of_the_work_in(store, board, config, item),
+    )?
+    .ok_or_else(|| anyhow!("the board has no repository checkout"))
 }
 
 /// Where the checks and agents of Automatic Review run, creating the worktree again if its
@@ -510,8 +713,13 @@ fn checkout_dir_ready(
     config: &Config,
     item: &Item,
 ) -> anyhow::Result<(PathBuf, Option<Message>)> {
-    check_dir_ready(store, board, item, config.workspace_mode_of(board, item))?
-        .ok_or_else(|| anyhow!("the board has no repository checkout"))
+    check_dir_ready(
+        store,
+        board,
+        item,
+        mode_of_the_work_in(store, board, config, item),
+    )?
+    .ok_or_else(|| anyhow!("the board has no repository checkout"))
 }
 
 fn waits_for_checks(store: &Store, item_id: i64) -> anyhow::Result<bool> {
@@ -564,7 +772,11 @@ pub fn advance_at(
     agents: &[AgentStateUpdate],
     now: Timestamp,
 ) -> anyhow::Result<Progress> {
+    if config.settings_unreadable {
+        return Ok(Progress::default());
+    }
     let mut progress = Progress::default();
+    take_up(store, herdr, board, config, agents, &mut progress)?;
     checks::advance(store, herdr, board, config, &mut progress)?;
     let reviews = store.open_auto_reviews(board.id)?;
     let sessions = OtherSessions::new(herdr);
@@ -584,12 +796,8 @@ pub fn after_review(
     board: &Board,
     config: &Config,
     key: &str,
-    review: &ItemReview,
 ) -> anyhow::Result<Progress> {
     let mut progress = Progress::default();
-    if matches!(review.state, ReviewState::Approved | ReviewState::Rejected) {
-        store.resume_auto_review(review.id)?;
-    }
     Conductor::new(store, board, config).go_on(herdr, key, &[], &mut progress);
     Ok(progress)
 }
@@ -623,7 +831,7 @@ pub(super) fn after_cancelled_review(
     caller_pane: Option<&str>,
 ) -> anyhow::Result<Progress> {
     if caller_pane.is_some() && caller_pane == review.reviewer_pane.as_deref() {
-        return after_review(store, herdr, board, config, key, review);
+        return after_review(store, herdr, board, config, key);
     }
     let current = store.current_auto_review(review.item_id)?;
     if let Some(current) = current.filter(|it| it.review_id == Some(review.id)) {
@@ -779,6 +987,21 @@ pub fn run_steps(
     let Some(_alive) = Alive::hold_in_turn(store, &lock_name(id))? else {
         return Err(anyhow!("another process is already at work on {key}"));
     };
+    if config.settings_unreadable {
+        if let Some(item) = store.get_item(board.id, key)?
+            && let Some(review) = store
+                .current_auto_review(item.id)?
+                .filter(|review| review.id == id)
+        {
+            store.unclaim_auto_review(&review)?;
+            let _ = writeln!(
+                out,
+                "{key} waits: config.toml cannot be read; Automatic Review goes on once the \
+                 file is corrected"
+            );
+        }
+        return Ok(());
+    }
     Conductor::new(store, board, config).run_steps(key, id, out)
 }
 
@@ -923,6 +1146,9 @@ impl<'a> Conductor<'a> {
                 Ok(true)
             }
             AutoReviewStep::Checking => self.leave_checking(item, review, claimed),
+            AutoReviewStep::Asking if self.has_reviewer(review, claimed)? => {
+                self.go_on_with_reviewer(review, claimed)
+            }
             AutoReviewStep::Asking | AutoReviewStep::Returning
                 if claimed || review.is_waiting() =>
             {
@@ -956,14 +1182,10 @@ impl<'a> Conductor<'a> {
             | AutoReviewStep::CheckingQuota
             | AutoReviewStep::Returning
             | AutoReviewStep::Accepting => {
-                let lock = lock_name(review.id);
-                let gone = Alive::was_killed(self.store, &lock)
-                    || (tab::is_overdue(review.opened_at.as_deref())
-                        && !Alive::is_held(self.store, &lock));
-                if !gone {
+                if !self.is_interrupted(review) {
                     return Ok(false);
                 }
-                Alive::forget(self.store, &lock);
+                Alive::forget(self.store, &lock_name(review.id));
                 let (cause, what) = match review.step {
                     AutoReviewStep::Asking => (StopCause::Failed, AutoReview::ASKING_INTERRUPTED),
                     // Nobody knows more than before.
@@ -978,8 +1200,46 @@ impl<'a> Conductor<'a> {
                 self.stop(review, cause, Some(what))
             }
             AutoReviewStep::Reviewing => self.leave_reviewing(item, review, caller),
+            // The Reviewer has a verdict after all.
+            AutoReviewStep::Stopped if self.is_judged(review)? => match review.review_id {
+                Some(round) => Ok(self.store.resume_auto_review(round)?),
+                None => Ok(false),
+            },
             AutoReviewStep::Approved | AutoReviewStep::Stopped => Ok(false),
         }
+    }
+
+    /// Whether the process that has set out to do the step is gone, and has not done it.
+    fn is_interrupted(&self, review: &AutoReview) -> bool {
+        queue::is_gone(
+            self.store,
+            &lock_name(review.id),
+            review.opened_at.as_deref(),
+        )
+    }
+
+    /// Whether the Reviewer that `review` asks for is there already, or has even judged the
+    /// item, while the process that has started it was killed before it could say so. As long as
+    /// that one exists, it does that itself; if this one has `claimed` the step, it is gone.
+    ///
+    /// The round of a Reviewer that was cancelled or has exited is not it: that one may be from
+    /// before another one was to be asked.
+    fn has_reviewer(&self, review: &AutoReview, claimed: bool) -> anyhow::Result<bool> {
+        let round = self.round_of(review)?;
+        let is_there = round.is_some_and(|round| round.state != ReviewState::Cancelled);
+        Ok(is_there && (claimed || self.is_interrupted(review)))
+    }
+
+    /// See [`Self::has_reviewer`]. Should it not have got its brief any more, it counts as
+    /// stopped like any other one.
+    fn go_on_with_reviewer(&mut self, review: &AutoReview, claimed: bool) -> anyhow::Result<bool> {
+        if !claimed {
+            Alive::forget(self.store, &lock_name(review.id));
+        }
+        let commit = self.round_of(review)?.and_then(|round| round.commit);
+        let commit = commit.as_deref();
+        let next = NextStep::Reviewing { commit };
+        Ok(self.store.step_auto_review(review, next, true)?)
     }
 
     fn leave_checking(
@@ -1225,7 +1485,7 @@ impl<'a> Conductor<'a> {
             warnings.push(warning);
         }
         let label = format!("{} · {what}", item_label(item));
-        let mode = self.config.workspace_mode_for(&self.board.slug);
+        let mode = mode_of_the_work_in(self.store, self.board, self.config, item);
         let target = create_side_tab(self.store, herdr, self.board, item, mode, &dir, &label)?;
         if let Some(old) = &review.tab_id
             && self.store.auto_review_tab_is_here(review.id)?
@@ -1268,7 +1528,8 @@ impl<'a> Conductor<'a> {
                 AutoReviewStep::Accepting => self.accept(&item, &review, out)?,
                 AutoReviewStep::Stopped if moved => {
                     // The transcript is a service to whoever watches.
-                    let _ = writeln!(out, "{}", Notice::stopped(key, &review));
+                    let notice = Notice::stopped(key, &review);
+                    let _ = writeln!(out, "{}", notice.command_text());
                     let (store, board, config) = (&*self.store, self.board, self.config);
                     for warning in announce(store, board, config, Undelivered::Drop) {
                         let _ = writeln!(out, "warning: {warning}");
@@ -1544,7 +1805,7 @@ impl<'a> Conductor<'a> {
             (None, None) => writeln!(out, "{key} is Done"),
         };
         for notice in &outcome.review_notices {
-            let _ = writeln!(out, "{notice}");
+            let _ = writeln!(out, "{}", notice.command_text());
         }
         self.say_left_open(key, &outcome.left_open, out)?;
         Ok(false)

@@ -32,6 +32,7 @@ use crate::service::dod::{CheckNotRun, CheckResults, Checks, OnFailure, changes,
 use crate::service::sessions::OtherSessions;
 use crate::service::start::{create_side_tab, item_label};
 use crate::service::steps_back;
+use crate::service::worktree::mode_of_the_work_in;
 use crate::store::Store;
 
 /// Name of the lock that shows that a round is being run, or waits for its turn.
@@ -260,7 +261,7 @@ fn open(
     }
 
     let label = format!("{} · checks", item_label(item));
-    let mode = config.workspace_mode_for(&board.slug);
+    let mode = mode_of_the_work_in(store, board, config, item);
     let target = create_side_tab(store, herdr, board, item, mode, &dir, &label)?;
     store.set_check_tab(round.id, &target.workspace_id, target.tab_id.as_deref())?;
     let round_id = round.id.to_string();
@@ -296,6 +297,8 @@ pub enum CheckRun {
     /// it. Whoever asks for the checks themselves gets an error instead: they would take
     /// it for a pass.
     NotNeeded,
+    /// `config.toml` cannot be read: the round was given back and waits for the next sync.
+    Paused,
 }
 
 /// Who asks for the checks, and how a failure is treated.
@@ -330,6 +333,23 @@ pub fn check_item(
         CheckRequest::ByHand { all: true } => (None, OnFailure::Continue),
         CheckRequest::ByHand { all: false } => (None, OnFailure::Stop),
     };
+    if let Some(id) = automatic
+        && config.settings_unreadable
+    {
+        let Some(round) = store
+            .current_check(item.id)?
+            .filter(|round| round.id == id && round.state == CheckState::Pending)
+        else {
+            return Ok(CheckRun::NotNeeded);
+        };
+        store.unclaim_check(round.id)?;
+        let _ = writeln!(
+            out,
+            "{key} waits for its DoD checks: config.toml cannot be read; the next sync runs \
+             them once the file is corrected"
+        );
+        return Ok(CheckRun::Paused);
+    }
     let round = match automatic {
         Some(id) => store.current_check(item.id)?.filter(|it| it.id == id),
         None => Some(request_by_hand(store, board, config, &item, caller_pane)?),
@@ -381,8 +401,13 @@ fn request_by_hand(
             board.slug
         ));
     }
-    check_dir(store, board, item, config.workspace_mode_of(board, item))?
-        .ok_or_else(|| anyhow!("the board has no repository checkout"))?;
+    check_dir(
+        store,
+        board,
+        item,
+        mode_of_the_work_in(store, board, config, item),
+    )?
+    .ok_or_else(|| anyhow!("the board has no repository checkout"))?;
     if let Some(round) = store.current_check(item.id)?
         && let Some(place) = running_place(store, &round)
     {
@@ -400,7 +425,7 @@ fn request_by_hand(
         && after.status != item.status
     {
         let herdr = Herdr::new();
-        let mode = config.workspace_mode_of(board, &after);
+        let mode = mode_of_the_work_in(store, board, config, &after);
         refresh_item_badges(&herdr, store, &after, mode);
         refresh_workspace_summary(&herdr, store, board, config.workspace_mode_for(&board.slug));
     }

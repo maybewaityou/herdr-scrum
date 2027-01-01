@@ -20,6 +20,7 @@ use crate::service::focus_elsewhere::{Asking, ShownElsewhere};
 use crate::service::moves;
 use crate::service::queue;
 use crate::service::retro::RetroDraft;
+use crate::service::worktree::mode_of_the_work_in;
 use crate::service::{
     DispatchOutcome, ExceededLimit, PassedOn, PreparationStep, PromptOutcome, ReworkOutcome,
     RunningBuild, StartOutcome, Undelivered, agent_kinds, agent_statuses, aliases_in_copy,
@@ -96,7 +97,7 @@ pub use self::forms::{
 // Only the UI tests name these directly.
 pub use self::away::AwayDialog;
 #[cfg(test)]
-pub use self::forms::{PlannedOutcome, PlannedStart, SprintChoice};
+pub use self::forms::{PlannedOutcome, PlannedStart, SprintChoice, TextTarget};
 pub use self::keymap::{KeyAction, Keymap};
 pub use self::machine_form::{MachineField, MachineForm};
 #[cfg(test)]
@@ -504,6 +505,7 @@ impl App {
             }
             Err(error) => {
                 // That was about what the file said before.
+                self.config.settings_unreadable = true;
                 self.view.ignored_keys = StatusText::default();
                 Some(self.config_problem(&error))
             }
@@ -560,12 +562,15 @@ impl App {
                     .as_ref()
                     .map_or_else(|| StatusText::verbatim(source.message()), StatusText::from);
                 status_text!(
-                    "config.toml, line {}: {}; keeping the previous config",
+                    "config.toml, line {}: {}; keeping the previous config; dispatch paused",
                     line,
                     mistake
                 )
             }
-            _ => status_text!("config: {}; keeping the previous config", error),
+            _ => status_text!(
+                "config: {}; keeping the previous config; dispatch paused",
+                error
+            ),
         };
         self.push_key_to_correct(&mut text);
         text
@@ -607,9 +612,9 @@ impl App {
         self.config.workspace_mode_for(&self.board.slug)
     }
 
-    /// The workspace mode of an item of this board.
+    /// The workspace mode of the work on an item of this board.
     pub(super) fn workspace_mode_of(&self, item: &Item) -> WorkspaceMode {
-        self.config.workspace_mode_of(&self.board, item)
+        mode_of_the_work_in(&self.store, &self.board, &self.config, item)
     }
 
     /// Bring up to date what follows from what has changed since the last frame. Called
@@ -768,7 +773,7 @@ impl App {
                                 &self.store,
                                 &self.board,
                                 &changes.items,
-                                self.workspace_mode(),
+                                &self.config,
                             );
                         }
                         Err(error) => {
@@ -787,8 +792,7 @@ impl App {
                 }
                 progress.append(queue::advance(store, herdr, board, config));
                 // The cards show what goes well.
-                let notices = progress.notices.iter().filter(|it| it.is_problem());
-                problems.extend(notices.map(|it| StatusText::verbatim(it.to_string())));
+                problems.extend(self.problem_notices(&progress.notices));
                 let warnings = progress
                     .warnings
                     .iter()
@@ -828,6 +832,12 @@ impl App {
             Err(error) => problems.push(status_text!("timebox: {}", format_args!("{error:#}"))),
         }
         agents
+    }
+
+    /// The notices of a sync that ask for the human, as the status line shows them.
+    fn problem_notices(&self, notices: &[crate::service::auto_review::Notice]) -> Vec<StatusText> {
+        let notices = notices.iter().filter(|it| it.is_problem());
+        notices.map(|it| self.notice(it)).collect()
     }
 
     /// Read everything that is on the screen. `agents` are those that Herdr has.
@@ -1071,10 +1081,14 @@ mod tests {
         std::fs::write(&path, "workspace_mode = [").expect("write broken config");
         let problem = app.reload_config().expect("parse error is reported");
         assert!(problem.contains("keeping the previous config"), "{problem}");
+        assert!(app.config.settings_unreadable);
         assert_eq!(
             app.config.workspace_mode_for("demo"),
             crate::config::WorkspaceMode::PerItem
         );
+        std::fs::write(&path, "workspace_mode = \"per-item\"\n").expect("write valid config");
+        assert_eq!(app.reload_config(), None);
+        assert!(!app.config.settings_unreadable);
     }
 
     #[test]
@@ -1170,38 +1184,41 @@ mod tests {
         for (text, english, chinese) in [
             (
                 "theem = \"dark\"\n",
-                "config.toml, line 1: there is no setting `theem`; keeping the previous config \
-                 · press , to correct it",
-                "config.toml 第 1 行：没有 `theem` 这个设置；沿用之前的配置 · 按 , 修改",
+                "config.toml, line 1: there is no setting `theem`; keeping the previous config; \
+                 dispatch paused · press , to correct it",
+                "config.toml 第 1 行：没有 `theem` 这个设置；沿用之前的配置；派发已暂停 · 按 , 修改",
             ),
             (
                 "# mine\n[ui]\ntheem = \"dark\"\n",
-                "config.toml, line 3: `[ui]` has no setting `theem`; keeping the previous config \
-                 · press , to correct it",
-                "config.toml 第 3 行：`[ui]` 里没有 `theem` 这个设置；沿用之前的配置 · 按 , 修改",
+                "config.toml, line 3: `[ui]` has no setting `theem`; keeping the previous config; \
+                 dispatch paused · press , to correct it",
+                "config.toml 第 3 行：`[ui]` 里没有 `theem` 这个设置；沿用之前的配置；\
+                 派发已暂停 · 按 , 修改",
             ),
             (
                 "[machines.vps]\npriority = 1\nagent_language = \"zh\"\n",
                 "config.toml, line 3: `[machines.vps]` has no setting `agent_language`; move it \
-                 above the first `[...]`; keeping the previous config · press , to correct it",
+                 above the first `[...]`; keeping the previous config; dispatch paused · press \
+                 , to correct it",
                 "config.toml 第 3 行：`[machines.vps]` 里没有 `agent_language` 这个设置，\
-                 请把它移到第一个 `[...]` 之前；沿用之前的配置 · 按 , 修改",
+                 请把它移到第一个 `[...]` 之前；沿用之前的配置；派发已暂停 · 按 , 修改",
             ),
             (
                 "[ui]\nmouse = 3\n",
                 "config.toml, line 2: invalid type: integer `3`, expected a boolean; keeping the \
-                 previous config · press , to correct it",
+                 previous config; dispatch paused · press , to correct it",
                 "config.toml 第 2 行：invalid type: integer `3`, expected a boolean；\
-                 沿用之前的配置 · 按 , 修改",
+                 沿用之前的配置；派发已暂停 · 按 , 修改",
             ),
             (
                 "[extra_agent_args]\nclaude = [\"--effort\", \"high\"]\n",
                 "config.toml, line 2: `[extra_agent_args]` has no setting `claude`; write a \
                  section `[extra_agent_args.claude]` with `easy`, `medium`, `hard`, `review` or \
-                 `finalize`; keeping the previous config · press , to correct it",
+                 `finalize`; keeping the previous config; dispatch paused · press , to correct \
+                 it",
                 "config.toml 第 2 行：`[extra_agent_args]` 里没有 `claude` 这个设置；请写成 \
                  `[extra_agent_args.claude]` 小节，里面可以写 `easy`、`medium`、`hard`、\
-                 `review` 或 `finalize`；沿用之前的配置 · 按 , 修改",
+                 `review` 或 `finalize`；沿用之前的配置；派发已暂停 · 按 , 修改",
             ),
         ] {
             assert_eq!(said_after(&mut app, text), [["", english], ["", chinese]]);
@@ -1257,10 +1274,15 @@ mod tests {
         app.reload();
         assert_ne!(app.view.ignored_keys, "", "until it is corrected");
 
-        // A file that is wrong as a whole has another message, about what is in it now.
+        // A value that is not a string only means that this one entry has no effect.
         edit_config(&mut app, "[keys]\nstart = 3\n");
-        assert_eq!(app.view.ignored_keys, "");
-        assert!(app.view.notice.contains("line 2"), "{}", app.view.notice);
+        assert_eq!(app.view.notice, "", "nothing is wrong with the file");
+        assert_eq!(
+            app.view.ignored_keys.to_string(),
+            "check config.toml: `[keys] start = 3` has no effect: a key is a single character \
+             · press , to correct it"
+        );
+        assert_eq!(app.view.keymap.action_for('s'), Some(KeyAction::Start));
         // The key of an action that came later is there for the user.
         edit_config(&mut app, "[keys]\nstart = \"w\"\n");
         assert_eq!(app.view.ignored_keys, "");
@@ -1281,12 +1303,12 @@ mod tests {
                     "",
                     "config.toml, line 3: `[wip_limits.machines]` has no setting \
                      `default_sprint_days`; move it above the first `[...]`; keeping the \
-                     previous config · press , to correct it"
+                     previous config; dispatch paused · press , to correct it"
                 ],
                 [
                     "",
                     "config.toml 第 3 行：`[wip_limits.machines]` 里没有 `default_sprint_days` \
-                     这个设置，请把它移到第一个 `[...]` 之前；沿用之前的配置 · 按 , 修改"
+                     这个设置，请把它移到第一个 `[...]` 之前；沿用之前的配置；派发已暂停 · 按 , 修改"
                 ],
             ]
         );

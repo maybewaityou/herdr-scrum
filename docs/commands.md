@@ -148,7 +148,8 @@ herdr-scrum item start S-1 S-2 S-3
 # Start now what can start, and the rest once its dependencies are Done and there is room
 herdr-scrum item start S-1 S-2 S-3 --queue
 herdr-scrum item unqueue S-3            # it stays Ready
-# Native agent args go after `--`; repeat --agent-arg for more than one
+# Native agent args are the value of --agent-arg (they may start with -); repeat it for more
+# than one
 herdr-scrum item start S-1 --agent claude --agent-arg --dangerously-skip-permissions
 
 # Return a Review item for Rework: status, message to the agent and history in one
@@ -321,7 +322,8 @@ but obvious change is easy, and a short one in concurrent code can be hard.
 ### Edit items
 
 `item edit` changes an item in any status, with flags or in [your
-editor](board.md#your-editor), which `e` on the board opens as well. The history says what each
+editor](board.md#your-editor), which `e` on the board opens as well. A field and its
+`--clear-*` flag cannot be given in the same edit. The history says what each
 edit was about, in `item show` and in the details:
 
 - `changed: points, acceptance` names the fields. `changed by an agent: acceptance` says that the
@@ -368,12 +370,14 @@ its agent is being started; with `--json`, every item has the same `queued_start
 plan](sprints.md#plan-a-sprint-from-a-file) writes the dependencies of its new and reused
 items in the same transaction; use `item depend` for items that are already on the board.
 Moving an item to
-In Progress or starting it is refused while any blocker is not Done or Cancelled;
+In Progress or starting it is refused while any blocker that is not archived is not Done or
+Cancelled; an archived blocker no longer counts as open.
 `--force` overrides the guard in the CLI, and a [queued
 start](working-with-agents.md#items-that-start-by-themselves) waits until they are Done and
 merged. You can still accept such an item;
 [Automatic Acceptance](review-and-merge.md#automatic-acceptance) leaves it to you.
-Self-dependencies, duplicate edges and cycles are rejected. This is separate from the runtime
+Self-dependencies and cycles are rejected; adding a dependency that already exists does
+nothing. This is separate from the runtime
 `Blocked` status: a dependency is a planning relationship, not an agent or human block.
 `item show` reports `blocked_by` and `blocks`; the TUI marks blocked cards with `⛓`, lists
 both directions in the details panel, and refuses the `m` move to In Progress while a

@@ -6,8 +6,9 @@ use crossterm::event::{KeyCode, KeyModifiers};
 use super::App;
 use super::test_support::*;
 use crate::config::Config;
-use crate::domain::Status;
-use crate::tui::app::{SpawnKind, StartResult, WorkerUpdate};
+use crate::domain::{Assignment, Status, Waiting};
+use crate::service::auto_review::Notice;
+use crate::tui::app::{Keymap, SpawnKind, StartResult, WorkerUpdate};
 use crate::tui::ui;
 
 /// A board with S-1 in the backlog, S-2 and S-3 In Progress and S-4 in Review.
@@ -149,6 +150,38 @@ fn an_error_from_elsewhere_keeps_its_words() {
     let error = english.strip_prefix("diff: ").expect("the prefix");
     assert!(error.is_ascii() && !error.is_empty(), "{error}");
     assert_eq!(chinese, format!("改动：{error}"));
+}
+
+#[test]
+fn a_sync_notice_of_a_waiting_agent_names_the_keys_from_the_config() {
+    let mut app = test_app();
+    let keys: std::collections::HashMap<String, String> = [("focus", "g"), ("review", "x")]
+        .map(|(name, key)| (name.to_string(), key.to_string()))
+        .into();
+    app.view.keymap = Keymap::from_config(&keys);
+    let waiting = Waiting {
+        assignment: Assignment::Review,
+        agent: "codex".to_string(),
+        repo: "~/demo".to_string(),
+    };
+    let notice = Notice::Stopped {
+        key: "S-1".to_string(),
+        why: waiting.to_string(),
+    };
+    let said = app.problem_notices(&[notice]);
+    assert_eq!(said.len(), 1);
+    assert!(said[0].contains("(`g` on the board)"), "{}", said[0]);
+    assert!(said[0].contains("(`x`)"), "{}", said[0]);
+    assert!(!said[0].contains("(`f`"), "{}", said[0]);
+    let chinese = ui::in_chinese(|| {
+        let notice = Notice::Stopped {
+            key: "S-1".to_string(),
+            why: waiting.to_string(),
+        };
+        app.problem_notices(&[notice])[0].to_string()
+    });
+    assert!(chinese.contains("看板上按 `g`"), "{chinese}");
+    assert!(chinese.contains("（`x`）"), "{chinese}");
 }
 
 #[test]

@@ -3,9 +3,12 @@
 use jiff::ZonedDateTime;
 
 use super::drafts::{self, FormDraft};
-use super::forms::{CloseSprintPreview, PendingUnplan, SprintEditForm, SprintForm, SprintMode};
+use super::forms::{
+    CloseSprintPreview, PendingUnplan, SprintEditField, SprintEditForm, SprintField, SprintForm,
+    SprintMode,
+};
 use super::view::{SprintHistory, SprintView};
-use super::{App, clean_option};
+use super::{App, FormField, Modal, clean_option};
 use crate::domain::{GoalProgress, Sprint, Status};
 use crate::herdr::Herdr;
 use crate::service::flow::{EndedSprint, close_sprint};
@@ -45,19 +48,25 @@ impl App {
             form.field = field;
         }
         self.view.sprint_form = Some(form);
+        self.view.clear_form_problem(Modal::SprintForm);
     }
 
     pub(super) fn submit_sprint_form(&mut self) {
+        self.view.clear_form_problem(Modal::SprintForm);
         let Some(form) = self.view.sprint_form.clone() else {
             return;
         };
         let days = match form.days.trim().parse::<u32>() {
             Ok(days) if crate::domain::is_valid_sprint_length(days) => days,
             _ => {
-                self.view.error(status_text!(
-                    "start sprint: days must be 1..={}",
-                    crate::domain::MAX_SPRINT_DAYS
-                ));
+                self.form_failed(
+                    Modal::SprintForm,
+                    status_text!(
+                        "start sprint: days must be 1..={}",
+                        crate::domain::MAX_SPRINT_DAYS
+                    ),
+                    Some(FormField::Sprint(SprintField::Days)),
+                );
                 return;
             }
         };
@@ -91,7 +100,9 @@ impl App {
                 }
                 self.reload_requested = true;
             }
-            Err(error) => self.view.error(status_text!("sprint: {}", error)),
+            Err(error) => {
+                self.form_failed(Modal::SprintForm, status_text!("sprint: {}", error), None)
+            }
         }
     }
 
@@ -129,26 +140,35 @@ impl App {
             form.field = field;
         }
         self.view.sprint_edit_form = Some(form);
+        self.view.clear_form_problem(Modal::SprintEditForm);
     }
 
     pub(super) fn submit_sprint_edit_form(&mut self) {
+        self.view.clear_form_problem(Modal::SprintEditForm);
         let Some(form) = self.view.sprint_edit_form.clone() else {
             return;
         };
         let days = match form.days.trim().parse::<u32>() {
             Ok(days) if crate::domain::is_valid_sprint_length(days) => days,
             _ => {
-                self.view.error(status_text!(
-                    "edit sprint: days must be 1..={}",
-                    crate::domain::MAX_SPRINT_DAYS
-                ));
+                self.form_failed(
+                    Modal::SprintEditForm,
+                    status_text!(
+                        "edit sprint: days must be 1..={}",
+                        crate::domain::MAX_SPRINT_DAYS
+                    ),
+                    Some(FormField::SprintEdit(SprintEditField::Days)),
+                );
                 return;
             }
         };
         let name = form.name.trim();
         if name.is_empty() {
-            self.view
-                .error(status_text!("edit sprint: name must not be empty"));
+            self.form_failed(
+                Modal::SprintEditForm,
+                status_text!("edit sprint: name must not be empty"),
+                Some(FormField::SprintEdit(SprintEditField::Name)),
+            );
             return;
         }
 
@@ -169,7 +189,11 @@ impl App {
                     .info(status_text!("updated {} ({} days)", sprint.name, days));
                 self.reload_requested = true;
             }
-            Err(error) => self.view.error(status_text!("edit sprint: {}", error)),
+            Err(error) => self.form_failed(
+                Modal::SprintEditForm,
+                status_text!("edit sprint: {}", error),
+                None,
+            ),
         }
     }
 

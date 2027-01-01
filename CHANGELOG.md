@@ -24,21 +24,34 @@ intends to follow [Semantic Versioning](https://semver.org/).
   Review count as review, as in the stage times.
 - `herdr-scrum push` pushes what is merged into the Base Branch. It asks the remote where its branch
   is, lists the commits, the items and where they go, asks once, and pushes exactly the commit that
-  it has shown; what is merged meanwhile stays for the next time. `--dry-run` only shows it, `--yes`
-  does not ask, and `--json` is for scripts. It never forces a push and merges nothing: if the remote
-  has other commits, or Git has no remote for the branch, it says what to do. Git asks for no
-  password, each step has a limit, and a password or a user name in an address such as `https` is
-  never shown; only a command that merges commits of an `ssh` address keeps the user name it needs.
-  The history of each item says who pushed it, when and up to which commit. Neither the board nor
-  an agent pushes by itself, and [ADR 0007](docs/adr/0007-a-human-confirms-every-push.md) says why.
+  it has shown; what is merged meanwhile stays for the next time. Where Git sets a `pushurl`, it asks
+  the first push address instead of the address it fetches from, so the commits listed and pushed
+  are those that the push target lacks; with several push addresses the first is the one compared
+  with, and the output says so. `--dry-run` only shows it, `--yes` does not ask, and `--json` is for
+  scripts. It never forces a push and merges nothing: if the remote has other commits, or Git has no
+  remote for the branch, it says what to do; the merge command it gives keeps the user name of an
+  `ssh` push address (`git@host:path`, `ssh://git@host/path`), so it runs as shown. Git asks for no
+  password, each step has a limit, and a password or the user name of an address such as `https` is
+  never shown. The advice about a missing password follows only when Git could not log in: when your
+  `pre-push` hook or the remote refuses the push, or when that cannot be told, only what Git says is
+  shown. To tell the two apart, Git is asked again in English (`LC_ALL=C`) with `--dry-run
+  --no-verify`, so no hook runs then and the hook of the push keeps the environment that you gave
+  it. The history of each item says who pushed it, when and up to which commit. Neither the board
+  nor an agent pushes by itself, and [ADR 0007](docs/adr/0007-a-human-confirms-every-push.md) says
+  why.
 - The board says in the border of the header how much is merged and not pushed yet, such as
-  `3 items not pushed (>)`, without asking the remote. `>`, or one click or tap there, shows where it
-  goes, how many commits and which items, and asks; **Cancel** is chosen, and nothing is pushed
-  before you have confirmed it. The push runs in the background and is done to its end even if you
-  close the board. The line above the columns says what has come of it, and after a failure `>` shows
-  the whole reason, with all that Git and your `pre-push` hook have written, however long that is.
-  All of it works with taps alone and in a narrow window: what does not fit has buttons that turn its
-  pages, and a long reason also has a scroll bar. The board of another machine does not show it. The key is `push` under `[keys]`; if you have bound another
+  `3 items not pushed (>)`, without asking the remote. The number counts against the same address
+  that `herdr-scrum push` asks: the first push address when the remote has a `pushurl` of its own.
+  When pushes go to another address than fetches, what a question or a push learns of that address
+  is kept below `refs/scrum/pushed/`, and a `git fetch` from the fetch address does not change it;
+  until then the number is hidden instead of being counted from the fetch address. `>`, or one
+  click or tap there, shows where it goes, how many commits and which items, and asks; **Cancel** is
+  chosen, and nothing is pushed before you have confirmed it. The push runs in the background and is
+  done to its end even if you close the board. The line above the columns says what has come of it,
+  and after a failure `>` shows the whole reason, with all that Git and your `pre-push` hook have
+  written, however long that is. All of it works with taps alone and in a narrow window: what does
+  not fit has buttons that turn its pages, and a long reason also has a scroll bar. The board of
+  another machine does not show it. The key is `push` under `[keys]`; if you have bound another
   action to `>`, that one keeps it.
 - Facilitator: `[facilitator] aging_after_hours` (default 48, `0` turns it off, and a board can
   override it) reminds the human once per visit when an item has stayed In Progress or in Review
@@ -49,9 +62,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   override it) reminds the human once a day when fewer Ready items can start than that while
   the Backlog has items. With an active sprint it counts what `item list --ready` shows and
   leaves out items in the start queue, names how many Ready items can start and how many items
-  are in the Backlog, tells how many of them miss the Definition of Ready, and lists the three
-  highest-priority Backlog items with their key, title and what each misses. It only goes to
-  boards with activity in the last 7 days, never to an archived one, and changes no item.
+  are in the Backlog, and lists the three highest-priority Backlog items with their key and
+  title. When a Definition of Ready is configured, it also tells how many Backlog items do not
+  meet it and what each of those three misses. It only goes to boards with activity in the last
+  7 days, never to an archived one, and changes no item.
 - A sprint plan can write what its items depend on. An item may have a short `id` that only
   the plan knows, and `depends_on` lists what it waits for: ids in the plan or keys of items
   already on the board, such as `["csv", "S-20"]`. An item reused with `existing_key` keeps
@@ -68,7 +82,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
   ignores. A wrong one is refused with the name of the machine and what it can be. Machines without
   a `color` keep the one they had, also when others get one. It counts on cards, in the details, in
   the list of `M` and in the preview of a sprint plan, from the next refresh of an open board on.
-  A new `config.toml`, which `,` opens, lists all names in a section for machines.
+  The template for a new `config.toml`, which `,` opens when there is none yet, lists all names in a
+  section for machines.
 - The colours need to be set only on the main machine, like the aliases: its copies of a board have
   them, and a joined board goes by these and not by its own `config.toml`. The database moves to
   schema v74, so update the plugin on all machines: an older version cannot open the new copies.
@@ -79,13 +94,122 @@ intends to follow [Semantic Versioning](https://semver.org/).
   `--color`, `--clear-alias` and `--clear-color`, shows what is set without them, and has `--json`.
   Only these two settings change: comments, order and everything else in the file stay as they are,
   and a link to a file elsewhere stays one. What is wrong, or already was, is refused with the
-  reason. On a joined board both point to its main machine.
+  reason; a wrong alias or colour names the machine too. On a joined board both point to its main
+  machine.
 - The list of `M` can be used without a keyboard: with a hub, or once an item is assigned to a
   machine, the last line of the board has `M Machines`, which opens it with one tap, and there are
   buttons below the list.
 
 ### Fixed
 
+- When the push window (`>`) is open while a push ends, it no longer closes: it shows how many
+  commits were pushed and where, and whether anything merged meanwhile is not pushed yet (or that
+  the remote has all that is merged). On failure it shows the same reason that `>` opens from
+  `push failed`. It closes with `Esc` or `Enter`, or with **Close** by click or tap.
+- Every form of the board now shows why it was not submitted inside the form itself, in the
+  error colour right above its buttons, also in a window of only a few rows where the status
+  line is covered. A field that has to change takes the keys and comes into sight, a long
+  reason wraps and scrolls with the wheel, touch or PgUp/PgDn, and the reason goes once the
+  content changes or the form is submitted again; the status line still says it as before.
+  The Done confirmation keeps why an item cannot be accepted at the top of its dialog, in
+  the error colour.
+- After Herdr has started again, the board no longer takes somebody else's workspace or agent for
+  that of an item. Herdr gives the ids of closed workspaces to new ones then, so the reason for a
+  Rework could go to another agent, an item could follow the state of that agent or refuse to start
+  because of it, and `item focus`, a start or a review could jump to another workspace, rename it or
+  open tabs in there. Now the board first makes sure that each workspace on record is still the
+  same. If it cannot tell, the workspace counts as closed and the item gets a new agent, see
+  [When Herdr starts again](docs/working-with-agents.md#when-herdr-starts-again). Workspaces and
+  agents that Herdr has restored, that you have renamed, or that were at work before this update go
+  on as before.
+- The sprint planner preview, `plan --dry-run` in text and `--json`, and the applied result now
+  agree on the points of reused items: the preview shows the points the item has on the board and
+  counts them in the total instead of the plan's points, and warns when the plan wrote different
+  points that will not take effect. The `--json` preview marks them as `ignored_points`.
+- `plan --dry-run` now refuses a plan that reuses an item that is missing, Done or Cancelled, as
+  applying and the board's planner preview do, instead of printing a preview that fails when it
+  is applied.
+- When `config.toml` cannot be read, the background timer, the live connection, a sync, the board
+  and the agent event hook now pause what depends on the settings instead of using the built-in
+  defaults or the previous ones: dispatching from the Start Queue and choosing a machine, starting
+  queued items on this computer, reporting the Base Branch, Automatic Review, the Merge Queue,
+  timebox auto-close, the Facilitator and notifications. Messages still go out and arrive,
+  Completion Reports that have arrived are still taken in, and the computer stays online; the next
+  sync goes on once the file is corrected. The existing config error notices of the board,
+  `hub status` and `watch status` say that dispatch is paused.
+- When `config.toml` cannot be read by the time a tab runs a command that the board had already
+  opened, that command no longer starts, merges, reviews, checks or prepares ahead with the
+  built-in defaults: `item start-queued`, `hub rework`, `item finalize continue`,
+  `item finalize prepare`, `item review continue` and `item check --round` say why, give back
+  their place, and leave the step to the next sync once the file is corrected. Commands that you
+  run yourself in a terminal still warn and use the built-in defaults.
+- The Facilitator's Sprint Review and Retrospective reminders write the sprint
+  name as it is in their text and quote it in the commands they show only when
+  the shell needs it: `--sprint S1` for an ordinary name, while a name with
+  spaces or quotes still reaches the command as one word.
+- The Facilitator's reminder that no sprint is active names the key that `[keys]`
+  binds to `planner` instead of always `G`, and gives only `herdr-scrum sprint
+  start` when `planner` has no key.
+- Automatic Review no longer stops with `starting a Reviewer was interrupted` if the process that
+  starts the Reviewer is killed after the review has begun. The next sync goes on with that
+  Reviewer, or with its verdict, and does not ask for a second one.
+- With Automatic Review on, a report that comes while the item is being merged no longer starts a
+  review beside the finalizer, whose checkout the checks then ran in. The review follows once
+  the finalizer has ended its turn. A report without new commits leaves the merge alone.
+- `item finalize finish` only merges what was accepted, whether a human or the board has accepted the
+  item, with Automatic Review on or off, and whether or not the agent has reported what is new. If
+  there are newer commits, the item stays in Review, and the reason names them. The human accepts the
+  item again, or with Automatic Review on they are reviewed once the agent has reported them. The
+  merges that the finalizer makes do not count. A queued item with new commits no longer gets a
+  finalizer, and is not prepared ahead. What counts is the commit at the moment of the acceptance, not
+  the one after its checks. If new commits come while `finish` runs, the item stays in Review for them
+  instead of going to Done. Items that were queued to be merged before the update may have to be
+  accepted once more. The database moves to schema v78.
+- After `item finalize cancel`, a report no longer starts an Automatic Review beside the finalizer that
+  is still at work. The review begins once that one has ended its turn or is gone.
+- Automatic Review no longer misses an item if the process that reports it, or moves it to Review, is
+  killed right after that. The next sync begins with the review. The database moves to schema v80.
+- A verdict that comes after Automatic Review has stopped for the lack of one now also counts if the
+  process that records it is killed right after that: the next sync goes on with it, and the item no
+  longer waits for the human.
+- Turning the wheel between two clicks makes the second one a new click even where the wheel
+  scrolled nothing, such as at the end of a list or over an empty column, so it no longer acts
+  as a double click that expands a column or moves an item.
+- A second tap right after a button that acts at once, the push label of the header or the
+  chosen button of the push question, does nothing more instead of scrolling the reason,
+  closing the next question or selecting what is behind it.
+- The form for a machine's alias and colour keeps showing why a value was not saved in a low
+  window instead of dropping the reason when there are only a few rows.
+- `item edit` now refuses a field together with its `--clear-*` flag, such as `--points 5
+  --clear-points`, instead of clearing the field and silently ignoring the value; the other fields
+  already did.
+- `sync --watch --interval` now refuses an interval shorter than 1s instead of silently using 1s,
+  and its help and error examples no longer suggest 500ms.
+- `sprint review --print --json` always has `tag`, `null` when the sprint has no tag, instead of
+  leaving the field out.
+- `report flow` and the Flow window now keep a row for each machine even when one machine's alias
+  is the name of another machine, instead of joining the two into one row.
+- The Flow window wraps lines that are wider than its frame, so in a narrow window the longest
+  column and the machine headings are not cut off and can be reached by scrolling.
+- `hub machine` names the machine when it refuses an alias or a colour, as the settings do.
+- When two board windows have the push question open and one of them pushes, confirming the other
+  one's old question no longer starts another push or writes a second history event; it closes the
+  question and shows what has arrived.
+- Archived boards no longer get the Facilitator's reminders or desktop notifications from a
+  background sync. Editing a sprint so that it ends on another day announces the new end again,
+  and the Sprint Review and Retrospective reminders quote a sprint name that has spaces or other
+  shell characters in the commands they show.
+- The sprint planner no longer offers Done or Cancelled unsprinted items for reuse, and a plan
+  that reuses an item that is missing, Done or Cancelled is refused when it arrives instead of
+  when it is accepted. A message typed but not sent when a plan is accepted is kept as a draft,
+  and reopening the planner no longer replaces a newer message with an older draft.
+- The Codex planner remembers its thread after a turn that timed out or failed, so the next turn
+  goes on with the same conversation instead of starting a new one.
+- When an agent is Waiting for Approval, the details, the history and the status line name the
+  keys bound in `[keys]` for `focus` and `start`, `rework`, `review` or `done`, and name an
+  action without a key as `no key`; notes stored before still show the keys of today. The
+  command line, tab transcripts and notifications have no keys and name the commands, such as
+  `item focus S-1` and `item review start S-1`, instead of the default keys.
 - When Herdr had been told to create worktrees in another directory and the worktree of an
   item whose path the board had recorded was removed, `item check` and accepting gave `herdr
   worktree create`, which created it at the new directory, and the next refusal only then moved
@@ -113,27 +237,35 @@ intends to follow [Semantic Versioning](https://semver.org/).
   work, as before, and the queue counts the item in the number of items ahead.
 - A Reviewer stays with the worktree of an item whose branch is there, also after the board's
   `workspace_mode` was changed from `worktree` to `shared`.
+- When `workspace_mode` was changed from `worktree` to `shared` or `per-item` after the item's
+  worktree had been removed, a Reviewer or the new agent of a Rework started in the main
+  checkout even though the item's branch still had commits that the Base Branch lacks. They now
+  work on the branch again and create the worktree again if it is gone; once the branch has no
+  commits or its commits are merged, they follow the new mode. Your own checkouts are left as
+  they are.
+- When `workspace_mode` was changed from `worktree` to `shared` or `per-item` after the item's
+  worktree was gone, `item check`, accepting and Automatic Review ran the Definition of Done
+  checks in the main checkout even though the item's branch still had commits that the Base
+  Branch lacks. They now check the branch again and create the worktree again if it is gone;
+  once the branch has no commits or its commits are merged, the new mode counts.
+- After `workspace_mode` was changed from `worktree` to `shared` or `per-item`, the changes,
+  progress and badges that the board showed for an item followed the new mode while its branch
+  still had commits that the Base Branch lacks, unlike its checks. They now use the same branch
+  as the checks, and a refresh asks Git for no more processes per item than before.
+- When Herdr had been told to create worktrees in another directory, a Reviewer or the new agent
+  of a Rework that reopened a removed worktree created it where Herdr creates worktrees now
+  instead of where the board recorded it. They now create it again at the recorded path, as the
+  refusal command of `item check` and accepting does, and open that checkout in Herdr.
 - The Start Queue of a joined machine now shows an item whose machine was sent away as waiting
   until that machine is back, and an item handed over from it as waiting for the last work from it,
   as the main machine does. Copies of a board left out which machines were away and which
   had been handed over, so joined machines showed these items as ready to start once another
   machine had room.
-
-- `herdr-scrum push`, and the question before a push on the board, ask a remote's `pushurl` where
-  the branch is instead of the address it fetches from, so the commits listed and pushed are those
-  that the push target lacks. With several push addresses the first is the one compared with, and
-  the output says so; passwords and the user names of addresses such as `https` stay hidden, except
-  the user name an SSH address needs in a merge command.
-- The merge command that `herdr-scrum push` gives when the remote has commits that the Base Branch
-  lacks keeps the user name of an `ssh` push address (`git@host:path`, `ssh://git@host/path`), so it
-  runs as shown; user names and passwords of other addresses, such as `https`, are still never
-  shown. The board's "not pushed" count now counts against the first push address when `pushurl`
-  points elsewhere than the fetch address, and is hidden until a question or a push has learned
-  where the branch is there instead of counting from the fetch address.
-- The advice about a missing password after a push failure appears only when Git could not log in.
-  When a `pre-push` hook or the remote refuses the push, or when that cannot be told, only what Git
-  says is shown. Git is asked again in English (`LC_ALL=C`) with `--dry-run --no-verify` to tell,
-  so no hook runs then and the hook of the push keeps the environment that you gave it.
+- The board's "not pushed" count now also appears after a question when the push address has no
+  branch yet: every commit merged into the Base Branch counts as unpushed, and a push records where
+  the branch is as usual. What is kept of a push address changes with the user name of an `ssh`
+  address, so changing only that user name hides the old count until the new address is asked, and
+  no password is saved.
 - Confirming the return of marked items to the backlog now looks at the items again: items
   that became Done or Cancelled, were archived, or left the sprint while the question was open
   are skipped and named in the message, and the rest return to the backlog; the direction never
@@ -162,6 +294,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - `plan --dry-run` now checks `--name` as applying does: a blank name or one already used
   by another sprint is refused instead of printing a preview. A dry run shows the trimmed
   name that applying would write.
+- `retro add-action --accept` now takes acceptance criteria that start with `-` (a Markdown
+  list), as `item new --accept` and `item edit --accept` do, instead of refusing the value
+  as an unknown option.
+- CLI help and the documentation now match the commands: native agent arguments are the
+  value of `--agent-arg` and may start with `-`, `item list --text` also matches labels,
+  `item list --ready` counts archived blockers as no longer open and excludes only
+  assignment to another machine, and adding an existing dependency does nothing.
 - `sprint edit` on a cancelled sprint now says that it is cancelled and cannot be edited,
   instead of calling it closed.
 - `standup --since` now refuses negative durations such as `-5h` and timestamps in the
@@ -342,6 +481,29 @@ intends to follow [Semantic Versioning](https://semver.org/).
   for Review, `等待你确认` for Waiting for Approval, `报告了完工` for reporting completion,
   `匹配过滤条件` for matching the filter, `跳过，直接整理回顾` for skipping to the Retrospective, and
   `解除阻塞`/`解除关联` in the key help.
+- `doctor` now reports `[dod] enforce = "block"` without any item that has a check also when
+  `[dod]` has no items, instead of saying that the Definition of Done is not configured.
+- `doctor` no longer names archived boards or boards joined from another machine as lacking
+  DoD checks when a `[boards.<slug>.review]` section turns Automatic Review on for them.
+- `doctor` shows the Facilitator settings of a board that enables it through
+  `[boards.<slug>.facilitator]`, instead of the global defaults around it.
+- `doctor` no longer warns that the hub knows no machine with a name in `[machines]` when the
+  hub did not answer this time: the list from an earlier answer says nothing about now.
+- A value under `[keys]` that is not a string, such as `help = 1`, now only means that this entry
+  has no effect and gets a warning, as the other entries under `[keys]` do; the rest of the file
+  counts, and other type mistakes still make the whole file invalid.
+- `doctor` now shows how `[boards.<slug>.facilitator]` overrides change the Facilitator settings,
+  naming each board whose settings differ from the global ones and where; without overrides the
+  summary is as short as before.
+- `hub status` and `hub connect` now warn when `config.toml` cannot be read and use the
+  built-in defaults, as the other commands do.
+- `hub machine` no longer reports that the machine is unknown after clearing the last alias
+  or colour of a machine that was written with dotted keys or an inline table.
+- `hub machine NAME` on a computer that shows another machine's board now reads the alias, the
+  colour and the main machine from the copy even when `config.toml` here has a mistake, as it
+  already did when changing them.
+- The sprint planner detects skills that a Claude plugin declares in `.claude-plugin/plugin.json`
+  as one path string, or as a directory that contains the skills.
 
 ## [0.4.0] - 2027-01-01
 
