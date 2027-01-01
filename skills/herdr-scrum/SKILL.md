@@ -659,9 +659,8 @@ When a human or Automatic Review returns your item, you get a message with the r
 or a new agent gets a brief with every reason so far. Continue from the existing work,
 address each point, and report completion again with
 `item move S-12 review --summary "..."`. If the message says that the merge into the
-Base Branch failed, first merge that branch into the item's branch as it tells you, then
-solve the problem in the merged code and test it. That is the one merge before your report,
-so leave it out of the steps above. If you work on another machine than the
+Base Branch failed, follow the steps in it: they begin with the one merge of that branch
+before your report. If you work on another machine than the
 board's main one, the message may first tell you to run `git merge refs/scrum/incoming/s-12`:
 commit what you have, then do that. All reasons stay in the history:
 
