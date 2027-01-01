@@ -2832,7 +2832,7 @@ pub(super) mod tests {
         view.select_column(1);
         view.toggle_expand();
         // 1 + 5 + 37 + 5 + 8 = 56: the hidden columns fit whole exactly here.
-        let line = status_line(&view, 56);
+        let line = status_line(&view, 56, false);
         assert_eq!(
             line.to_string(),
             "x  ·  hidden: Blocked 1 · Review 4 · Done 2  ·  17 items"
