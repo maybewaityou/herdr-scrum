@@ -151,7 +151,9 @@ enforce = "block"
   worktree.
   Opening a worktree again does not [prepare](working-with-agents.md#prepare-a-worktree) it,
   so run your `setup` there if the checks need it. The checks do run in the main checkout if
-  that is on the item's branch, or if the item has no branch.
+  that is on the item's branch, or if the item has no branch. If you have the branch in a
+  directory of your own, they run there only if the board has not started the item; otherwise
+  they are [refused](working-with-agents.md#checkout-of-your-own).
 - Checks find the programs that your shell finds, also from a board in Herdr; see
   [which `PATH` they use](working-with-agents.md#which-path-setup-and-checks-use).
 - A check that has passed on the commit in the checkout is not run on it again.
@@ -443,6 +445,16 @@ The Base Branch only moves in that command, after the tests:
   that directory. The command in the refusal gets the branch back into the item's worktree: your
   directory keeps all its files and stays at the same commit, on a detached HEAD, and the main
   checkout switches to the Base Branch.
+
+  The board knows its worktree by the path that it records when it creates it. An item that an older
+  version has started, or that comes from a backup, has no such record. Its worktree is then the one
+  in exactly the directory in which Herdr creates it: `<repository>/<branch>` below the `directory`
+  under `[worktrees]` in Herdr's settings. If you have changed that since, accepting is refused, and
+  the command in the refusal opens a new worktree for the branch there.
+
+  If there is no record that the board has started the item, for example because you have worked on
+  it in a worktree that you have created, the work is yours. Nothing is merged or removed, and the
+  refusal has the command with which you merge the branch yourself. Then accept the item again.
 - If the directory of the board's repository is not there, for example because its disk is not
   mounted, nobody can tell what is merged. An item that was started on a branch then stays in
   Review, and the refusal names the directory; accept the item again once it is back.

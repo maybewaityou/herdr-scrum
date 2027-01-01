@@ -2543,6 +2543,22 @@ translations! {
             "{} 还没有合并：{} 有 {} 没有的提交，但它检出在 {}，那里不是看板建的 worktree，\
              看板不会动它；用这条命令把分支换回工作项的 worktree，再重新接受该工作项：`{}`"
         }
+        "{} is not merged: {} has commits that {} lacks, but the board has no record of starting \
+         the item, so it does not know whose work that is and neither merges nor removes it; merge \
+         it yourself with `{}`, then accept the item again" => {
+            "{} 还没有合并：{} 有 {} 没有的提交，但看板没有启动过该工作项的记录，不知道这是谁的内容，\
+             不会合并也不会删除；请用这条命令自行合并，再重新接受该工作项：`{}`"
+        }
+        "{}: its branch {} is checked out in {}, which the board has not created and does not work \
+         in; take the branch out of there with `{}`, then try again" => {
+            "{}：它的分支 {} 检出在 {}，那里不是看板建的 worktree，看板不会在里面工作；\
+             用这条命令把分支移出来，再试一次：`{}`"
+        }
+        "the base branch of {} is not known: {} is its own branch, and the main checkout is on \
+         that; switch the main checkout to the base branch, or set `[worktree] base_branch`: {}" => {
+            "不知道 {} 的基础分支：{} 是它自己的分支，而主检出正在这个分支上；\
+             请把主检出切到基础分支，或在 `[worktree]` 里设置 `base_branch`：{}"
+        }
         "{} stays in Review: its repository {} is not there, so nobody can tell whether its work \
          is merged; bring that directory back, for example by mounting its disk, then accept the \
          item again" => {

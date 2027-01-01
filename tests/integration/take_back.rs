@@ -16,7 +16,6 @@ use crate::test_dispatch::{AGENT, PANE, TestDispatch, dispatched, received};
 use crate::watch::Home;
 
 const BRANCH: &str = "scrum/demo/s-1";
-/// Named as Herdr does it, or it would be a checkout that the board has not created.
 pub const WORKTREE: &str = "scrum-demo-s-1";
 
 /// The computers `mac`, `mini` and `vps`. S-1 of `mac` is at `mini`, whose agent has made one
@@ -49,6 +48,8 @@ impl Three {
         let worktree = mini.path(WORKTREE).display().to_string();
         let demo = mini.path("demo");
         git_run(&demo, &["worktree", "add", "-q", "-b", BRANCH, &worktree]);
+        let database = mini.path("state/scrum.db");
+        record_worktree(&database, "demo", "S-1", &mini.path(WORKTREE));
         let commit = ["commit", "--quiet", "--allow-empty", "-m", "not sent yet"];
         git_run(&mini.path(WORKTREE), &commit);
         fs::write(mini.path(WORKTREE).join("draft.txt"), "half").expect("write");
