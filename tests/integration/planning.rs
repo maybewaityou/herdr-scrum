@@ -1417,6 +1417,7 @@ fn a_codex_planner_turn_that_did_not_answer_still_keeps_its_thread() {
             "#!/bin/sh\n\
              printf 'TURN\\n' >> '{log}'\n\
              for arg in \"$@\"; do printf '%s\\n' \"$arg\" >> '{log}'; done\n\
+             printf 'TURN-END\\n' >> '{log}'\n\
              if [ -f '{marker}' ]; then printf 'answer'; exit 0; fi\n\
              mkdir -p '{sessions}'\n\
              printf '{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"thread-1\",\"cwd\":\"%s\"}}}}\\n' \
@@ -1463,7 +1464,7 @@ fn a_codex_planner_turn_that_did_not_answer_still_keeps_its_thread() {
     screen.send("\r");
     screen.wait_until("the second planner turn", |_| {
         fs::read_to_string(&log)
-            .map(|text| text.lines().filter(|line| *line == "TURN").count() >= 2)
+            .map(|text| text.lines().filter(|line| *line == "TURN-END").count() >= 2)
             .unwrap_or(false)
     });
 
