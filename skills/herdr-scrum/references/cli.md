@@ -139,6 +139,7 @@ the item out of the sprint.
 `--estimate`, `--clear-estimate`, `--spent`, `--clear-spent`, `--goal-item`,
 `--no-goal-item`, `--json`.
 `--desc` and `--accept` take values that start with `-`, as in `item new`.
+A field and its `--clear-*` flag cannot be given in the same edit.
 
 Pass at least one flag. Without flags the command opens `$VISUAL` / `$EDITOR`, or
 else `nvim`, `vim` or `vi`; agents must never do that. What the human wrote there and could not save is kept in
@@ -1244,7 +1245,7 @@ Backlog, so run them only when the user asks. `sprint review --print --json`
 is read-only apart from feedback and is safe for summarizing the Increment:
 `increment` (Done items meeting the DoD), `excluded` (Done but failing or
 bypassing the DoD, with `reason`), `unfinished`, `feedback`,
-[`follow_ups`](#follow-ups), `goal_progress` and `tag`.
+[`follow_ups`](#follow-ups), `goal_progress` and `tag`, which is `null` when the sprint has no tag.
 
 ### Capacity and WIP warnings
 
@@ -1915,7 +1916,7 @@ that cannot be ended or may be the human's. Do not end the latter: the human dec
 that has to outlive the item has to be started by the human. Nothing ends while the item is in
 Review.
 
-`--watch` polls on an interval (default 10s, minimum 1s) and is meant for a human who
+`--watch` polls on an interval (default 10s, minimum 1s; a shorter interval is refused) and is meant for a human who
 wants to see what happens; with `--json` it prints one NDJSON array per
 change-bearing poll and stays quiet while idle. Each poll reports every change
 that agents caused since the previous one, including those the event hook or the
