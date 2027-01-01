@@ -277,7 +277,12 @@ impl App {
                 self.view.clamp_details_scroll();
                 Some((&self.view.details_scroll, step))
             }
-            Place::Overlay(overlay) => self.text_of(overlay, step),
+            Place::Overlay(overlay) => {
+                if self.scroll_form(overlay, step) {
+                    return true;
+                }
+                self.text_of(overlay, step)
+            }
             Place::Column(_) => None,
         };
         if let Some((offset, lines)) = text {
@@ -327,6 +332,56 @@ impl App {
             _ => return None,
         };
         Some((offset, step))
+    }
+
+    /// Scroll the fields of a form by `step` rows. The field with the keys stays in
+    /// sight: if it would leave, the nearest row that stays takes the keys. `false`
+    /// for overlays that have no rows of fields, or when there is nothing to scroll.
+    fn scroll_form(&mut self, overlay: Modal, step: i8) -> bool {
+        if !matches!(
+            overlay,
+            Modal::NewItem
+                | Modal::StartForm
+                | Modal::LinkForm
+                | Modal::SprintForm
+                | Modal::SprintEditForm
+                | Modal::MachineForm
+        ) {
+            return false;
+        }
+        let Some(form) = self.view.form_view.borrow().clone() else {
+            return false;
+        };
+        let total = u16::try_from(form.fields.len()).unwrap_or(u16::MAX);
+        let max_top = total.saturating_sub(form.visible);
+        if form.visible == 0 || max_top == 0 {
+            return false;
+        }
+        let before = form.top.min(max_top);
+        let after = before.saturating_add_signed(i16::from(step)).min(max_top);
+        if after == before {
+            return false;
+        }
+        self.view.form_scroll.borrow_mut().insert(overlay, after);
+        if let Some(view) = self.view.form_view.borrow_mut().as_mut() {
+            view.top = after;
+        }
+        let focused = match self.view.selected_in(overlay) {
+            Some(Selection::Field(field)) => Some(field),
+            _ => None,
+        };
+        if let Some(field) = focused
+            && let Some(row) = form.fields.iter().position(|it| *it == field)
+        {
+            let row = row as u16;
+            if !(after..after + form.visible).contains(&row) {
+                let nearest = row.clamp(after, after + form.visible - 1) as usize;
+                if let Some(field) = form.fields.get(nearest) {
+                    self.view.focus(*field);
+                }
+            }
+        }
+        true
     }
 
     /// Select the entry `step` rows down in the list of an overlay. `None` if it has no

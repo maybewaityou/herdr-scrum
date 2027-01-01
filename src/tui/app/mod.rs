@@ -105,7 +105,7 @@ pub use self::machines::{MachineChoice, MachinePicker};
 pub use self::motion::{CardPlace, Gliding, ShownCards, light_phase};
 pub use self::push::{PushDialog, PushField, PushShows};
 pub use self::take_back::TakeBackDialog;
-pub use self::targets::{FormField, Target};
+pub use self::targets::{FormField, FormView, Target};
 #[cfg(test)]
 pub use self::view::BoardList;
 pub use self::view::{

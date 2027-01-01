@@ -2,12 +2,14 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 
 use serde_json::Value;
 
 use crate::common::{
-    fake_herdr, for_at_most, git, git_init, git_run, herdr_scrum, is_running, scrum, scrum_json,
-    scrum_json_with_fake, scrum_with_fake, wait_until, while_test_runs, write_config, write_script,
+    command_with_fake, fake_herdr, for_at_most, git, git_init, git_run, herdr_scrum, is_running,
+    scrum, scrum_json, scrum_json_with_fake, scrum_with_fake, wait_until, while_test_runs,
+    write_config, write_script,
 };
 
 #[test]
@@ -73,6 +75,64 @@ fn m2_start_item_creates_workspace_and_agent() {
     assert!(!log.contains("tab create"), "log: {log}");
     assert!(log.contains("agent start"), "log: {log}");
     assert!(log.contains("agent prompt"), "log: {log}");
+}
+
+/// Moving the item out of Ready while its agent boots must not send the brief.
+#[test]
+fn an_item_moved_out_of_ready_while_its_agent_starts_is_not_briefed() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    let (herdr, log) = fake_herdr(temp.path());
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "start me", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-1", "ready", "--json"],
+    );
+    let fake_state = PathBuf::from(format!("{}.state", log.display()));
+    fs::create_dir_all(&fake_state).expect("fake herdr state");
+    let slow = fake_state.join("agents_slow");
+    fs::write(&slow, "").expect("hold the agent start");
+
+    let mut start = command_with_fake(
+        &state,
+        &config,
+        &project,
+        &herdr,
+        &log,
+        None,
+        &["item", "start", "S-1"],
+    );
+    let start = start
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("start herdr-scrum");
+    wait_until("the agent is asked to start", || {
+        fs::read_to_string(&log).is_ok_and(|log| log.contains("agent start "))
+    });
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-1", "backlog", "--json"],
+    );
+    fs::remove_file(&slow).expect("let the start go on");
+
+    let output = start.wait_with_output().expect("wait for the start");
+    assert!(!output.status.success(), "{output:?}");
+    let calls = fs::read_to_string(&log).expect("fake herdr log");
+    assert!(!calls.contains("agent prompt"), "{calls}");
+    assert_eq!(item_status(&state, &config, &project, "S-1"), "backlog");
 }
 
 #[test]
@@ -953,6 +1013,46 @@ if [ "$1 $2 $3" = "agent start scrum-demo-project-s-2" ]; then touch "$other"; f
     for key in ["S-1", "S-2"] {
         assert_eq!(item_status(&state, &config, &project, key), "in_progress");
     }
+}
+
+/// The brief of a dry run points at the checkout the agent will work in, also in a worktree.
+#[test]
+fn a_dry_run_of_a_worktree_start_names_its_worktree() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let (state, config, project) = ready_worktree_board(temp.path(), 1);
+    let (herdr, log) = fake_herdr(temp.path());
+    let started = scrum_json_with_fake(
+        &state,
+        &config,
+        &project,
+        &herdr,
+        &log,
+        None,
+        &["item", "start", "S-1", "--json"],
+    );
+    let worktree = started["worktree_path"].as_str().expect("a worktree");
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-1", "ready", "--json"],
+    );
+
+    let planned = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "start", "S-1", "--dry-run", "--json"],
+    );
+
+    let planned_worktree = planned["worktree_path"].as_str().expect("a worktree");
+    assert_eq!(
+        fs::canonicalize(planned_worktree).expect("planned worktree"),
+        fs::canonicalize(worktree).expect("started worktree"),
+        "{planned}"
+    );
+    let prompt = planned["prompt"].as_str().expect("a brief");
+    assert!(prompt.contains(planned_worktree), "{prompt}");
 }
 
 #[test]

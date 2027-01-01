@@ -316,7 +316,11 @@ fn try_advance(
         };
         if queued.awaits_work() && !queued.has_open_dependencies() {
             // It gets its place in a moment. The queue has kept that for one that it chooses for.
-            let is_for_here = queued.choice.is_none() && queued.destination.is_none();
+            let is_for_here = queued.destination.is_none()
+                && match &queued.choice {
+                    Some(choice) => choice.now.as_deref() == here.as_deref(),
+                    None => true,
+                };
             reserved += u32::from(is_for_here);
             continue;
         }
@@ -581,4 +585,124 @@ fn take_turn(
         store.fail_queued_start(queued.id, &format!("{error:#}"))?;
     }
     Err(error)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::dispatch::{NewDispatch, StartPayload};
+    use crate::domain::{MachineRule, MachineRules, Status};
+    use crate::service::moves::tests::new_item;
+    use crate::store::{NewQueuedStart, StartAt, connect_to_sample_hub};
+    use crate::test_dispatch::TestDispatch;
+    use crate::test_fake::write_fake;
+
+    /// The work of S-1 is done at `air`, which goes away while its last progress is on its way.
+    /// S-3 fills the only place here and finishes; S-2 waits in the queue behind S-1 for that
+    /// place. S-1 goes before S-2 and keeps it, although its work has not arrived yet.
+    #[test]
+    fn the_place_of_handed_over_work_is_kept_while_its_last_work_is_on_its_way() {
+        let mut store = Store::open_in_memory().expect("store");
+        connect_to_sample_hub(&mut store);
+        let board = store.get_or_create_board("demo", "Demo", None).unwrap();
+        store.share_board(board.id, "b_1").expect("share");
+        let herdr_dir = tempfile::tempdir().expect("dir");
+        let herdr_bin = herdr_dir.path().join("herdr");
+        write_fake(
+            &herdr_bin,
+            "#!/bin/sh\necho '{\"result\":{\"workspaces\":[]}}'\n",
+        );
+        crate::config::TEST_HERDR_BIN.set(herdr_bin.to_string_lossy().into_owned());
+
+        let start_item = |store: &mut Store, title: &str| {
+            let item = store
+                .create_item(board.id, &new_item(title), None)
+                .expect("item");
+            store
+                .move_item(board.id, &item.key, Status::Ready)
+                .expect("ready")
+        };
+        let s1 = start_item(&mut store, "one");
+        let start: StartPayload = serde_json::from_value(
+            TestDispatch {
+                key: s1.key.clone(),
+                ..TestDispatch::default()
+            }
+            .start(),
+        )
+        .expect("start");
+        let dispatch = store
+            .in_one_transaction(|handling| {
+                let dispatch = handling.dispatch(NewDispatch {
+                    board_id: board.id,
+                    machine: "air",
+                    start: &start,
+                    file: None,
+                    replaces: None,
+                    turn: None,
+                })?;
+                handling.record_dispatch(&dispatch, &start)?;
+                Ok(dispatch)
+            })
+            .expect("dispatch");
+        store
+            .in_one_transaction(|handling| handling.agent_has_started(&dispatch, "air-dev"))
+            .expect("started");
+        let taken = store
+            .send_away("m_air", false, &[], "claude")
+            .expect("away");
+        assert_eq!(taken.len(), 1, "S-1 is handed over");
+        let handed_over = store.get_item(board.id, &s1.key).unwrap().unwrap();
+        let queued = store.queued_start(&handed_over).unwrap().unwrap();
+        assert!(queued.awaits_work(), "it waits for air's last work");
+
+        // The only place is taken here, so S-2 waits for room.
+        let busy = start_item(&mut store, "busy");
+        store
+            .move_item(board.id, &busy.key, Status::InProgress)
+            .expect("in progress");
+        let s2 = start_item(&mut store, "next");
+        let rules = MachineRules {
+            machines: vec![MachineRule {
+                name: "mini".to_string(),
+                rank: 1,
+                limit: Some(1),
+                max_difficulty: None,
+            }],
+            ..MachineRules::default()
+        };
+        let request = NewQueuedStart {
+            agent: "claude",
+            agent_args: None,
+            limit: Some(1),
+        };
+        store
+            .queue_starts_at(
+                board.id,
+                std::slice::from_ref(&s2.key),
+                StartAt::Assigned,
+                &rules,
+                request,
+            )
+            .expect("queue");
+        let queued_s2 = store.queued_start(&s2).unwrap().unwrap();
+        assert!(!queued_s2.is_starting(), "S-2 waits for room");
+
+        // The place becomes free, but S-1's place is still to come.
+        store
+            .move_item(board.id, &busy.key, Status::Review)
+            .expect("review");
+        let config: Config = toml::from_str("[wip_limits]\nin_progress = 1\n").expect("config");
+        let herdr = Herdr::new();
+        let _ = advance(&mut store, &herdr, &board, &config);
+
+        let queued_s2 = store
+            .queued_start(&s2)
+            .unwrap()
+            .expect("still in the queue");
+        assert!(
+            queued_s2.is_open() && !queued_s2.is_starting(),
+            "S-1 goes first, so S-2 is still waiting"
+        );
+    }
 }

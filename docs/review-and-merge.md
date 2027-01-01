@@ -809,6 +809,9 @@ Push 5 commits to origin/main? [y/N]
   and the command to merge them is shown. It does not merge them itself.
 - Where to push is up to Git: the `pushRemote` of the Base Branch, or its upstream. If neither is
   set, the command that sets it is shown.
+- If the remote has a `pushurl` of its own, it asks that address where the branch is, not the
+  address it fetches from. Git pushes to all of its push addresses; with several, the first one is
+  the one compared with, and the output says so.
 - Your `pre-push` hook runs as always. You see its output, and it can refuse the push.
 - Without a terminal, as in a script, it pushes only with `--yes`. An agent may run it only if you
   have asked for the push.
@@ -825,7 +828,11 @@ address, have a [credential helper](https://git-scm.com/docs/gitcredentials) kee
 run `GIT_TERMINAL_PROMPT=1 herdr-scrum push` in a terminal. If you have set `GIT_SSH_COMMAND`,
 `GIT_SSH` or `core.sshCommand`, that is used as it is. The remote gets a minute to answer, and the
 push with your hook 30 minutes. If it fails, you see what Git says, but without the user name and
-the password if the address has them.
+the password if the address has them. The advice about a password follows only when Git could not
+log in. When your `pre-push` hook or the remote refuses the push, you see what Git says and nothing
+more. To tell the two apart, herdr-scrum asks Git again with `--dry-run --no-verify` in English
+(`LC_ALL=C`) when Git ends with status 128: nothing arrives then, your hook does not run, and the
+hook of the push itself keeps the environment that you gave it.
 
 ### Push from the board
 

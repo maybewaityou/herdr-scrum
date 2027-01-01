@@ -473,6 +473,10 @@ if it is obvious how; if not, the item [goes back to its agent](review-and-merge
 Agent briefs call `herdr-scrum` by name if that leads to the running build, and by its
 full path otherwise.
 
+Branch names and references in commands of briefs are quoted where the shell needs it:
+an ordinary name stays as it is, and one with a quote, `$` or `;` still reaches Git as
+one word.
+
 ### Language
 
 ```toml
