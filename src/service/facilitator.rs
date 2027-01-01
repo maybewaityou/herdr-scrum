@@ -100,7 +100,7 @@ pub fn facilitate(
     agents: &[Agent],
 ) -> anyhow::Result<Vec<Notice>> {
     // An archived board is done with and stays quiet.
-    if board.archived_at.is_some() {
+    if board.archived_at.is_some() || config.settings_unreadable {
         return Ok(Vec::new());
     }
     let _lock = super::sync::lock(store, "facilitator").context("lock the Facilitator")?;
@@ -890,6 +890,33 @@ mod tests {
                 item.key
             )
         );
+    }
+
+    #[test]
+    fn the_facilitator_says_nothing_without_readable_settings() {
+        let (mut store, board) = fixture();
+        item_in(
+            &mut store,
+            &board,
+            "stuck work",
+            &[Status::Ready, Status::InProgress],
+        );
+        let when = Timestamp::now() + SignedDuration::from_hours(49);
+        let config = Config {
+            settings_unreadable: true,
+            ..Config::default()
+        };
+        let notices = facilitate(
+            &mut store,
+            &board,
+            &settings(),
+            &config,
+            when,
+            &TimeZone::UTC,
+            &[],
+        )
+        .expect("facilitate");
+        assert!(notices.is_empty(), "{notices:?}");
     }
 
     #[test]

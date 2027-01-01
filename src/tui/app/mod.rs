@@ -504,6 +504,7 @@ impl App {
             }
             Err(error) => {
                 // That was about what the file said before.
+                self.config.settings_unreadable = true;
                 self.view.ignored_keys = StatusText::default();
                 Some(self.config_problem(&error))
             }
@@ -1076,10 +1077,14 @@ mod tests {
         std::fs::write(&path, "workspace_mode = [").expect("write broken config");
         let problem = app.reload_config().expect("parse error is reported");
         assert!(problem.contains("keeping the previous config"), "{problem}");
+        assert!(app.config.settings_unreadable);
         assert_eq!(
             app.config.workspace_mode_for("demo"),
             crate::config::WorkspaceMode::PerItem
         );
+        std::fs::write(&path, "workspace_mode = \"per-item\"\n").expect("write valid config");
+        assert_eq!(app.reload_config(), None);
+        assert!(!app.config.settings_unreadable);
     }
 
     #[test]

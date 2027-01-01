@@ -576,6 +576,9 @@ pub fn advance_at(
     agents: &[AgentStateUpdate],
     now: Timestamp,
 ) -> anyhow::Result<Progress> {
+    if config.settings_unreadable {
+        return Ok(Progress::default());
+    }
     let mut progress = Progress::default();
     checks::advance(store, herdr, board, config, &mut progress)?;
     let reviews = store.open_auto_reviews(board.id)?;

@@ -94,6 +94,9 @@ pub fn enforce_timebox(
     config: &Config,
     today: Date,
 ) -> anyhow::Result<Option<TimeboxOutcome>> {
+    if config.settings_unreadable {
+        return Ok(None);
+    }
     let Some(sprint) = store.current_sprint(board.id)? else {
         return Ok(None);
     };
@@ -1009,6 +1012,23 @@ pub fn render_impediments_markdown(title: &str, impediments: &[Impediment]) -> S
 mod tests {
     use super::*;
     use crate::domain::AgentRole;
+
+    #[test]
+    fn a_sprint_is_not_closed_automatically_without_readable_settings() {
+        let mut store = Store::open_in_memory().expect("store");
+        let board = store.get_or_create_board("demo", "Demo", None).unwrap();
+        let sprint = store.start_sprint(board.id, "s1", 7, None).unwrap();
+        store
+            .backdate_sprint(sprint.id, "2026-01-01", "2026-01-07")
+            .unwrap();
+        let today: Date = "2026-01-10".parse().unwrap();
+        let mut config = Config::default();
+        config.sprint.auto_close = true;
+        config.settings_unreadable = true;
+        let outcome = enforce_timebox(&mut store, &board, &config, today).unwrap();
+        assert!(outcome.is_none());
+        assert!(store.current_sprint(board.id).unwrap().is_some());
+    }
 
     fn event(
         id: i64,
