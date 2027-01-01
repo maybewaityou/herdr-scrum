@@ -573,23 +573,12 @@ mod tests {
     }
 
     fn edit_machine(store: &mut Store, board: &Board, key: &str, machine: Option<Option<String>>) {
-        let item = item(store, board, key);
         let edit = ItemEdit {
-            title: "another title".to_string(),
-            kind: item.kind,
-            priority: item.priority,
-            points: item.points,
-            difficulty: item.difficulty,
-            description: item.description,
-            acceptance: item.acceptance,
-            labels: item.labels,
-            external_ref: item.external_ref,
-            due_on: None,
-            estimate_minutes: None,
-            spent_minutes: None,
+            title: Some("another title".to_string()),
             machine,
+            ..ItemEdit::default()
         };
-        store.update_item(board.id, key, &edit).expect("edit");
+        store.update_item(board.id, key, &edit, None).expect("edit");
     }
 
     fn queue_at(store: &mut Store, board: &Board, key: &str, at: StartAt<'_>) {

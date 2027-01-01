@@ -285,6 +285,16 @@ herdr-scrum doctor
 - 难度不影响点数、容量、速率、报表和工作项的次序。
 - [备份](#备份与恢复)和[转移到另一个看板](#转移到另一个看板)之后,难度还在。
 
+### 编辑工作项
+
+`item edit` 可以修改任何状态的工作项,用参数或者在[你的编辑器](board.zh-CN.md#使用编辑器)里改;看板上按 `e` 也会打开编辑器。每次编辑改了什么,`item show` 和详情的历史里都有:
+
+- `changed: points, acceptance` 写明改了哪些字段(中文界面为 `修改了:点数、验收标准`)。`changed by an agent: acceptance`(`由 Agent 修改:验收标准`)表示这次编辑来自为看板工作的 Agent 的 Herdr 窗格:为工作项启动的 Agent、审核 Agent 或收尾 Agent。其他的编辑都算你做的,包括你让自己的 Agent 做的。
+- 描述或验收标准变了时,历史会保留改之前的原文。在 `item show KEY --json` 里,它在这个事件的 `edit.before` 中,原来没有内容时是 `null`;`edit.by_human` 说明这次编辑算不算你做的。[备份](#备份与恢复)里两者都有。
+- `fields updated` 表示这次编辑没有改变任何内容,或者是历史还不写明字段时留下的。
+
+工作开始之后改过的内容,会[给审核者看](review-and-merge.zh-CN.md#changed-criteria)。
+
 ### 移动与排序
 
 状态机是严格的:`Ready → In Progress → Review → Done`。
@@ -340,7 +350,7 @@ herdr-scrum doctor
 
 ## 备份与恢复
 
-`backup` 写入带版本号的 JSON 备份格式,内容是看板在同一时刻的样子:工作项及其事件、依赖和遗留事项,所有冲刺及其[燃尽图](reports.zh-CN.md#燃尽图)和[范围变更](sprints.zh-CN.md#时间盒范围与流动),以及 Product Goal;`--out` 写入文件。`restore` 将备份插入以 `--as-slug` 指定的全新看板;该 slug 必须尚不存在。`--repo-root` 可覆盖备份中的仓库路径,`--dry-run` 只校验并打印数量而不写入。
+`backup` 写入带版本号的 JSON 备份格式,内容是看板在同一时刻的样子:工作项及其事件、依赖和遗留事项,所有冲刺及其[燃尽图](reports.zh-CN.md#燃尽图)和[范围变更](sprints.zh-CN.md#时间盒范围与流动),以及 Product Goal;`--out` 写入文件。`restore` 将备份插入以 `--as-slug` 指定的全新看板;该 slug 必须尚不存在,并且必须是 herdr-scrum 生成的格式:小写字母、数字和夹在中间的单个连字符,例如 `herdr-scrum`。备份中每个工作项编号必须是 `S-` 加数字,例如 `S-12`。`restore` 和 `--dry-run` 会拒绝不符合格式的值并说明是哪一个,不写入任何数据。看板里已有的 slug 和编号保持不变。`--repo-root` 可覆盖备份中的仓库路径,`--dry-run` 只校验并打印数量而不写入。
 
 恢复后的看板没有以下内容:
 

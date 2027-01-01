@@ -61,6 +61,15 @@ pub(super) fn v1_database(path: &Path) {
         .expect("v1 schema");
 }
 
+/// Create a database as version 0.3.0 left it, with two boards and their history.
+pub(super) fn v20_database(path: &Path) {
+    let conn = Connection::open(path).expect("open v20");
+    conn.execute_batch("PRAGMA foreign_keys = ON;")
+        .expect("foreign keys");
+    conn.execute_batch(include_str!("../../../tests/fixtures/scrum-v20.sql"))
+        .expect("v20 database");
+}
+
 pub(super) fn board(store: &mut Store) -> Board {
     store
         .get_or_create_board("demo", "Demo", None)

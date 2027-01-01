@@ -11,9 +11,10 @@ use super::error::StoreError;
 use super::items::count_own_items;
 use super::messages::forget_messages;
 use super::received::start_nothing;
-use crate::domain::JoinedBoard;
+use crate::domain::{JoinedBoard, is_valid_board_slug};
 
-/// A Shared Board that is to be joined, as the Hub lists it.
+/// A Shared Board that is to be joined, as the Hub lists it. Its `slug` must be one that this
+/// program makes, see [`is_valid_board_slug`].
 #[derive(Debug, Clone, Copy)]
 pub struct NewJoin<'a> {
     pub hub_id: &'a str,
@@ -128,6 +129,9 @@ impl Store {
         repo: &Path,
         joins: NewJoin<'_>,
     ) -> Result<JoinedBoard, StoreError> {
+        if !is_valid_board_slug(joins.slug) {
+            return Err(StoreError::InvalidBoardSlug(joins.slug.to_string()));
+        }
         let tx = self.write_tx()?;
         let elsewhere: Option<String> = tx
             .query_row(
@@ -331,6 +335,21 @@ mod tests {
             "{refused:?}"
         );
         assert_eq!(contents(&store), before);
+    }
+
+    #[test]
+    fn a_joined_board_must_have_a_slug_that_this_program_makes() {
+        let mut store = store();
+        let before = contents(&store);
+        for slug in ["Bad_Slug", "bad slug", "bad--slug", "-bad", ""] {
+            let joins = NewJoin { slug, ..SHOP };
+            let refused = store.join_board(None, repo(), joins);
+            assert!(
+                matches!(&refused, Err(StoreError::InvalidBoardSlug(value)) if value == slug),
+                "{slug}: {refused:?}"
+            );
+            assert_eq!(contents(&store), before, "{slug}");
+        }
     }
 
     /// The repository would show another board, or none, and the hub would not know.
