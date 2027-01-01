@@ -199,7 +199,6 @@ fn finish_sync(
         return finish_received(store, board, config, changes);
     }
     let herdr = Herdr::new();
-    let mode = config.workspace_mode_for(&board.slug);
     let mut warnings = review_warnings(store, board, config, &changes.items);
     // Release tabs of rounds that just reached a terminal state. Done before
     // badge refresh so an emptied shared workspace is not written to again.
@@ -221,7 +220,7 @@ fn finish_sync(
         }
     };
     if let Some(TimeboxOutcome::Closed(summary)) = &timebox {
-        let left_open = release_items(&herdr, store, &summary.carryover, mode);
+        let left_open = release_items(&herdr, store, board, &summary.carryover, config);
         warnings.extend(left_open.messages());
     }
     let badged = refresh_board_badges(store, board, config)?;

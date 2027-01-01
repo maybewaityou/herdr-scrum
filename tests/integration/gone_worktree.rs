@@ -1374,3 +1374,89 @@ fn badges_follow_the_branch_after_the_mode_changed() {
         }
     }
 }
+
+/// After `workspace_mode` changed from `worktree` to `shared` or `per-item`, releasing an item
+/// in this way follows the item's branch, as its checks do: the managed tab stays open, the
+/// workspace badges are cleared, and the commit and the worktree stay where they are.
+fn assert_release_follows_the_work(mode: &str, way: &str) {
+    let item = Item::started("block", "");
+    let board = &item.board;
+    let shown = board.show();
+    let workspace = shown["item"]["workspace_id"]
+        .as_str()
+        .expect("a workspace")
+        .to_string();
+    let tab = shown["item"]["tab_id"].as_str().expect("a tab").to_string();
+    if way == "close sprint" {
+        board.ok(&["sprint", "start", "--name", "s1", "--days", "7"]);
+        let database = board.temp.path().join("state/scrum.db");
+        let changed = Connection::open(database)
+            .expect("open database")
+            .execute(
+                "UPDATE item SET sprint_id = (SELECT id FROM sprint WHERE state = 'active')
+                 WHERE key = 'S-1'",
+                [],
+            )
+            .expect("put it in the sprint");
+        assert_eq!(changed, 1);
+    }
+    configure(
+        board,
+        "block",
+        &format!("[boards.demo]\nworkspace_mode = \"{mode}\"\n"),
+    );
+    let before = fs::read_to_string(&board.log).expect("log");
+    match way {
+        "unlink" => drop(board.ok(&["item", "unlink", "S-1"])),
+        "archive" => drop(board.ok(&["item", "archive", "S-1"])),
+        "close sprint" => drop(board.ok(&["sprint", "close"])),
+        other => panic!("unknown {other}"),
+    }
+    let after = fs::read_to_string(&board.log).expect("log");
+    let calls = after.strip_prefix(&before).expect("only more calls");
+    assert!(
+        !calls.lines().any(|line| line == format!("tab close {tab}")),
+        "{mode}: {way}: the managed tab was closed:\n{calls}"
+    );
+    let badge = format!("workspace report-metadata {workspace} ");
+    assert!(
+        calls
+            .lines()
+            .any(|line| line.starts_with(&badge) && line.contains("--clear-token")),
+        "{mode}: {way}: the workspace badges were not cleared:\n{calls}"
+    );
+    assert_eq!(
+        git(&board.project, &["rev-parse", BRANCH]),
+        item.commit,
+        "{mode}: {way}: the commit is gone"
+    );
+    assert!(
+        item.checkout.is_dir(),
+        "{mode}: {way}: the worktree is gone"
+    );
+    assert!(
+        item.checkout.join("ok").is_file(),
+        "{mode}: {way}: the worktree was changed"
+    );
+}
+
+#[test]
+fn unlinking_an_item_follows_its_work_after_the_mode_changed() {
+    for mode in ["shared", "per-item"] {
+        assert_release_follows_the_work(mode, "unlink");
+    }
+}
+
+#[test]
+fn archiving_an_item_follows_its_work_after_the_mode_changed() {
+    for mode in ["shared", "per-item"] {
+        assert_release_follows_the_work(mode, "archive");
+    }
+}
+
+#[test]
+fn closing_a_sprint_follows_the_work_of_carryover_items_after_the_mode_changed() {
+    for mode in ["shared", "per-item"] {
+        assert_release_follows_the_work(mode, "close sprint");
+    }
+}

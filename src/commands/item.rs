@@ -1572,7 +1572,13 @@ fn unlink(args: ItemUnlinkArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mode = ctx.config.workspace_mode_for(&board.slug);
 
     let item = store.unlink_item(board.id, &args.key)?;
-    warn_left_open(&release_items(&herdr, &store, &[existing], mode));
+    warn_left_open(&release_items(
+        &herdr,
+        &store,
+        &board,
+        &[existing],
+        ctx.config,
+    ));
     refresh_workspace_summary(&herdr, &store, &board, mode);
 
     if args.json {
@@ -1777,7 +1783,13 @@ fn transfer(args: ItemTransferArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     if !args.copy {
         let herdr = Herdr::new();
         let mode = ctx.config.workspace_mode_for(&source_board.slug);
-        warn_left_open(&release_items(&herdr, &store, &[source_item], mode));
+        warn_left_open(&release_items(
+            &herdr,
+            &store,
+            &source_board,
+            &[source_item],
+            ctx.config,
+        ));
         refresh_workspace_summary(&herdr, &store, &source_board, mode);
         start_queue::go_on(&mut store, &source_board, ctx.config, args.json);
     }
@@ -1834,7 +1846,6 @@ fn archive(args: ItemArchiveArgs, ctx: Ctx<'_>, archive: bool) -> anyhow::Result
         .transpose()?
         .flatten();
     let herdr = Herdr::new();
-    let mode = ctx.config.workspace_mode_for(&board.slug);
     let action = if archive {
         ArchiveAction::Archive
     } else {
@@ -1846,7 +1857,7 @@ fn archive(args: ItemArchiveArgs, ctx: Ctx<'_>, archive: bool) -> anyhow::Result
         &board,
         slice::from_ref(&args.key),
         action,
-        mode,
+        ctx.config,
     );
     let result = outcome
         .results

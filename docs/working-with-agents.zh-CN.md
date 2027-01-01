@@ -93,7 +93,7 @@ workspace_mode = "shared"   # shared | per-item | worktree
 
 如果只删掉了 worktree 的目录,Git 仍登记着它:重新启动工作项、用新 Agent 返工、开审核 Agent(看板没有校验命令时 Automatic Review 开审核 Agent 也一样),以及运行校验(包括接受和 Automatic Review)时,会在原来的位置按工作项的分支重新开出 worktree,并提醒其中没有提交的改动已经没有了。只清除这一个 worktree 的登记,不动别的;被锁住的(`git worktree lock`,例如所在磁盘没有插上)不会清除,命令会拒绝并说明原因。worktree 已经被移除时,启动或重新启动工作项、用新 Agent 返工和开审核 Agent 会在看板记录的位置重新开出它,即使 Herdr 后来被设置为在别的目录创建 worktree。目录还在、里面却检出了别的分支或处于 detached HEAD 时,什么都不改动:命令会拒绝,并给出在那个目录里切回工作项分支的 `git -C ... switch ...` 命令;请自己运行,因为那里可能有人正在工作。
 
-把 `workspace_mode` 从 `worktree` 改成 `shared` 或 `per-item` 以后,只要工作项的分支上还有基础分支没有的提交,审核者、返工的新 Agent 和完成定义的校验(`item check`、接受和 Automatic Review)都仍按 worktree 处理工作项:worktree 已经移除时,会先在看板记录的位置重新开出它,即使 Herdr 后来被设置为在别的目录创建 worktree。看板显示的改动、进度和徽章也按同一个分支判断,与校验一致。分支上没有提交或提交都已合并时,按新的模式走。
+把 `workspace_mode` 从 `worktree` 改成 `shared` 或 `per-item` 以后,只要工作项的分支上还有基础分支没有的提交,审核者、返工的新 Agent 和完成定义的校验(`item check`、接受和 Automatic Review)都仍按 worktree 处理工作项:worktree 已经移除时,会先在看板记录的位置重新开出它,即使 Herdr 后来被设置为在别的目录创建 worktree。看板显示的改动、进度和徽章也按同一个分支判断,与校验一致。分支上没有提交或提交都已合并时,按新的模式走。释放工作项时——解除关联、归档,以及关闭冲刺或时间盒结束时工作项返回 Backlog——也按同一个模式判断:分支还有未合并提交时,受管理的标签页保持打开,工作区徽章按 worktree 清除,worktree、提交和检出都保持原样。
 
 <a id="checkout-of-your-own"></a>Agent 不会在你自己的检出里工作。工作项的分支检出在别的目录里,而不是在[看板为它建的 worktree](review-and-merge.zh-CN.md#own-worktree) 里时,启动或重新启动工作项、用新 Agent 返工、开审核 Agent 和运行校验都会被拒绝,那个目录里什么都不会改变。拒绝给出的命令把分支换回工作项的 worktree:你的目录保留全部文件,停在同一个提交上(detached HEAD)。运行之后再试一次即可。看板没有启动过的工作项不同,因为那是你自己在做:校验和审核 Agent 就看你的目录,只有启动和用新 Agent 返工会被拒绝。
 
@@ -121,6 +121,8 @@ worktree 模式下审核 diff 与 finalize 合并都以 commit 为准,因此内�
 ## 基础分支
 
 新的工作项分支从该工作项的**基础分支(Base Branch)**切出,与主检出停在哪个分支无关。基础分支依次取 `[boards.<slug>.worktree] base_branch`、全局的 `[worktree] base_branch`、主检出的当前分支。启动时会把它记录在工作项上,审核 diff 和 finalize 合并都使用记录的分支,所以之后修改配置只影响后来启动的工作项。只要工作项分支还在,重新启动就沿用原来的基础分支。`item show` 和 TUI 详情会显示它。该分支在本地不存在,或者没有配置而主检出处于 detached HEAD 时,启动会被拒绝。工作项自己的分支不能当它的基础分支:没有记录也没有配置,而主检出正在工作项的分支上时,启动和接受都会被拒绝,直到你把主检出切到别的分支,或者设置 `base_branch`。`shared` 与 `per-item` 模式没有需要合并的分支,因此也没有基础分支。
+
+判断工作项分支是否已合并时,Git 按基础分支的记录或配置名解析,本地分支、`origin/main` 这样的远端分支和标签都可以;如果 Git 无法解析,就按未合并处理,不删除任何东西。
 
 显示这块看板的其他电脑,会自动[得到这个分支的新提交](machines.zh-CN.md#每台机器上的基础分支)。
 

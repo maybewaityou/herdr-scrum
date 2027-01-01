@@ -271,9 +271,8 @@ fn an_item_that_always_has_a_worktree_shows_on_its_workspace() {
 fn a_new_agent_leaves_the_tab_of_the_old_one_open() {
     let (texts, _) = said(Session::Work, |app| {
         let item = app.store.get_item(app.board.id, "S-1").unwrap().unwrap();
-        let mode = app.workspace_mode();
         let started = StartOutcome {
-            left_open: release_items(&Herdr::new(), &app.store, &[item], mode),
+            left_open: release_items(&Herdr::new(), &app.store, &app.board, &[item], &app.config),
             ..outcome("S-1")
         };
         app.starting.insert("S-1".to_string(), SpawnKind::Start);

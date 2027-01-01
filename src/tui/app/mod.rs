@@ -820,8 +820,13 @@ impl App {
             Ok(Some(outcome @ crate::service::flow::TimeboxOutcome::Closed(_))) => {
                 let mut message = StatusText::verbatim(outcome.message());
                 if let crate::service::flow::TimeboxOutcome::Closed(summary) = &outcome {
-                    let mode = self.workspace_mode();
-                    let left_open = release_items(herdr, &self.store, &summary.carryover, mode);
+                    let left_open = release_items(
+                        herdr,
+                        &self.store,
+                        &self.board,
+                        &summary.carryover,
+                        &self.config,
+                    );
                     message.push_left_open(&left_open);
                     self.ask_about_events(&summary.sprint);
                 }
