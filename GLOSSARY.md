@@ -138,7 +138,7 @@ _Avoid_: Attention needed, alert, action required
 ### Machines
 
 **Machine**:
-A computer of the human that is connected to the **Hub** under a name of its own. An item can be assigned to one, and its **Developer Agent** then works there. In Chinese it is 机器.
+A computer of the human that is connected to the **Hub** under a name of its own. An item can be assigned to one, and its **Developer Agent** then works there. An item of a **Shared Board** that nobody has assigned gets the **Main Machine** once the work on it begins there; the history then says started on, not assigned to. In Chinese it is 机器.
 _Avoid_: Worker, node, host, device
 
 **Machine Priority**:
@@ -146,7 +146,7 @@ How early a **Machine** is to be considered when somebody chooses one for an ite
 _Avoid_: Weight, rank, order
 
 **Queue's Choice**:
-The **Machine** that the **Start Queue** finds for an item which the human has not given to one: by **Machine Priority**, among those that get new items, are not **Away**, have joined the board, are Online, have room and take its **Difficulty**. It is made when the item is dispatched or started, and then stays. Until then the interface shows which one it would be now. The human asks for it in the settings or when they queue the item, and an item above the **Difficulty Limit** of the **Main Machine** is always up to it; otherwise the item starts on the **Main Machine**. In Chinese it is 由队列选机器.
+The **Machine** that the **Start Queue** finds for an item which the human has not given to one: by **Machine Priority**, among those that get new items, are not **Away**, have joined the board, are Online, have room and take its **Difficulty**. It is made when the item is dispatched or started, and then stays, also if it is the **Main Machine**. Until then the interface shows which one it would be now. The human asks for it in the settings or when they queue the item, and an item above the **Difficulty Limit** of the **Main Machine** is always up to it; otherwise the item starts on the **Main Machine**. In Chinese it is 由队列选机器.
 _Avoid_: Load balancing, scheduling, auto-assignment
 
 **Excluded Machine**:
