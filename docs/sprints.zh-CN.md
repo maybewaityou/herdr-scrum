@@ -135,7 +135,7 @@ enforce = "warn"                     # off | warn(默认)| block
 
 - **关闭**:`sprint close` 会把未完成的冲刺工作项返回 Backlog,并记录速率。已归档的未完成项保持归档(保留原冲刺与状态),并在关闭摘要中单独报告,不会被重新打开。在另一台机器上的工作项会被[收回](machines.zh-CN.md#收回工作项),取消冲刺时也一样。
 - **取消冲刺**:`sprint cancel --reason "..."` 在冲刺目标失效时提前结束当前冲刺。未完成项回到 Backlog(记录 `sprint_cancelled` 事件),已完成项保留在该冲刺中;被取消的冲刺不记录速率,预测与 `report velocity` 都会忽略它。
-- **范围变更**:加入或移出冲刺会记录 `added_to_sprint` / `removed_from_sprint` 事件。关闭冲刺时会冻结第一天之后新增或移出的点数(`scope_added_points`、`scope_removed_points`);`sprint close` 会打印它们,`report velocity` 在 *Committed*(最终范围)旁增加 *Scope change* 列。燃尽报告增加范围列与燃起图(`report burndown`;TUI 的 `B` 图表增加范围线),避免把新增工作误读为交付变慢。
+- **范围变更**:加入或移出冲刺会记录 `added_to_sprint` / `removed_from_sprint` 事件。关闭冲刺时会按本地日期冻结第一天之后新增或移出的点数(`scope_added_points`、`scope_removed_points`);已关闭的冲刺保留当时记下的数字。`sprint close` 会打印它们,`report velocity` 在 *Committed*(最终范围)旁增加 *Scope change* 列。燃尽报告增加范围列与燃起图(`report burndown`;TUI 的 `B` 图表增加范围线),避免把新增工作误读为交付变慢。
 - **时间盒**:超过结束日期的活跃冲刺会在 TUI 标题栏(`已超期 N 天 · 按 X 关闭`)与 `sync` 中提示(`sync --watch` 每小时重复一次;后台定时任务写入它的日志)。[Facilitator](facilitator-and-notifications.zh-CN.md#facilitator推动者) 每天通知你一次。配置
 
   ```toml

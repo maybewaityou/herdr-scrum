@@ -234,6 +234,26 @@ fn an_open_board_says_when_nothing_new_arrives_and_goes_back_to_the_own_one() {
 }
 
 #[test]
+fn a_board_with_a_slug_that_is_not_ours_is_not_joined() {
+    let machines = Machines::new();
+    let Machines { hub, mini, .. } = &machines;
+    let slug = "Bad_Slug";
+    hub.set_slug("demo", slug);
+    machines.clone_with(&[]);
+    let before = json_of(mini, &["boards", "--json"]);
+    let said = refused(mini, &["boards", "join"]);
+    assert!(said.contains(slug), "{said}");
+    assert!(said.contains("slug"), "{said}");
+    assert!(hub.joined(slug).is_empty());
+    let boards = json_of(mini, &["boards", "--json"]);
+    assert_eq!(
+        boards, before,
+        "something of the board was left here: {boards}"
+    );
+    assert!(!mini.path("state/copies").exists());
+}
+
+#[test]
 fn a_board_is_found_by_the_first_commit_of_its_repository() {
     let machines = Machines::new();
     let Machines { mac, mini, .. } = &machines;

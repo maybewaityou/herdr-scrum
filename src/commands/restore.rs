@@ -397,7 +397,7 @@ mod tests {
         ] {
             let mut broken = json.clone();
             broken["follow_ups"][0][field] = value.into();
-            let name = format!("broken-{field}");
+            let name = format!("broken-{}", field.replace('_', "-"));
             let payload = parse_backup(&broken.to_string(), name.clone(), None).expect("parse");
             let error = store.restore_board(&payload).expect_err(field).to_string();
             assert!(error.contains(problem), "{error}");
