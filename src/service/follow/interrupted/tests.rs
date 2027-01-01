@@ -411,7 +411,7 @@ fn what_the_human_deletes_when_all_was_written_stays_deleted() {
 }
 
 /// Git had removed both files, and the attempt after that has put them back before it was killed
-/// as well.
+/// as well. This can take more than a second, because it is about two processes that are killed.
 #[test]
 fn what_the_human_removes_once_it_was_put_back_stays_removed() {
     let (moments, files) = (
@@ -422,7 +422,8 @@ fn what_the_human_removes_once_it_was_put_back_stays_removed() {
     what_the_human_removes_stays_removed(&moments, killed, files.0, files.1);
 }
 
-/// Nothing can be put back without the new files, and they can be very large.
+/// Nothing can be put back without the new files, and they can be very large. This can take more
+/// than a second, because a process is killed and it is tried three times after that.
 #[test]
 fn an_attempt_that_was_interrupted_waits_for_room_as_well() {
     let machines = Machines::new();

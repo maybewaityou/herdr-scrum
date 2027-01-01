@@ -6,27 +6,6 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-### Fixed
-
-- If the disk has too little room for the new files of a Base Branch, `hub follow` does not write
-  them to `.git/objects` again every minute only to find that out. It notes how much is needed in
-  `scrum-follow-room` in the Git directory, and tries again once there is that much, when the main
-  machine has new commits, or after an hour. The reason now says how much has to be free in all.
-- Files that you delete or empty after `hub follow` was interrupted stay like that in three more
-  cases: if an attempt that was interrupted as well had already put them back, if the disk keeps
-  only whole seconds or no date at all (HFS+, FAT and exFAT), and if the file is empty in the new
-  commit too.
-- When Git fails to move the Base Branch and is then stuck a second time, the old files are back
-  after 2 seconds, as documented. Until now they could wait for Git to end, for more than a minute.
-- A temporary file that a killed `backup --out` left beside its target is deleted by the next
-  write to the same target once it is ten minutes old; other files and newer temporary files
-  stay.
-- Accepting a plan whose requirements document cannot be saved removes the empty
-  `docs/requirements` and `docs` directories that it had just made; directories that were there
-  before stay.
-- A backup keeps the commit that a Rework returned, so a restored board still knows that
-  Automatic Review does not judge that commit a second time. Older backups without it restore as
-  usual.
 ### Added
 
 - You can choose the colour of a machine on the board with `color` in `[machines.NAME]`, such as
@@ -56,6 +35,25 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - `doctor` no longer says `no DoD checks to run before the Reviewer` based only on the global
   `[dod]`. It looks at the boards here that have Automatic Review on, names the ones with no
   checks, and leaves out archived boards and boards joined from another machine.
+- If the disk has too little room for the new files of a Base Branch, `hub follow` does not write
+  them to `.git/objects` again every minute only to find that out. It notes how much is needed in
+  `scrum-follow-room` in the Git directory, and tries again once there is that much, when the main
+  machine has new commits, or after an hour. The reason now says how much has to be free in all.
+- Files that you delete or empty after `hub follow` was interrupted stay like that in three more
+  cases: if an attempt that was interrupted as well had already put them back, if the disk keeps
+  only whole seconds or no date at all (HFS+, FAT and exFAT), and if the file is empty in the new
+  commit too.
+- When Git fails to move the Base Branch and is then stuck a second time, the old files are back
+  after 2 seconds, as documented. Until now they could wait for Git to end, for more than a minute.
+- A temporary file that a killed `backup --out` left beside its target is deleted by the next
+  write to the same target once it is ten minutes old; other files and newer temporary files
+  stay.
+- Accepting a plan whose requirements document cannot be saved removes the empty
+  `docs/requirements` and `docs` directories that it had just made; directories that were there
+  before stay.
+- A backup keeps the commit that a Rework returned, so a restored board still knows that
+  Automatic Review does not judge that commit a second time. Older backups without it restore as
+  usual.
 
 ## [0.4.0] - 2027-01-01
 

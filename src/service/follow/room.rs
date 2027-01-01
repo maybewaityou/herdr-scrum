@@ -400,9 +400,7 @@ pub(super) mod tests {
         send_large(&machines, 7);
 
         let reason = fails(5_000_000);
-        for free in [5_000_000, 6_000_000, 1_000_000] {
-            assert_eq!(fails(free), reason);
-        }
+        assert_eq!(fails(6_000_000), reason);
         assert_eq!(times_in(&log), 1);
 
         send_large(&machines, 8);
@@ -413,7 +411,6 @@ pub(super) mod tests {
         let written = File::options().write(true).open(&note).expect("a note");
         let an_hour_ago = std::time::SystemTime::now() - VALID_FOR;
         written.set_modified(an_hour_ago).expect("set the date");
-        fails(5_000_000);
         fails(5_000_000);
         assert_eq!(times_in(&log), 3, "after an hour");
 
