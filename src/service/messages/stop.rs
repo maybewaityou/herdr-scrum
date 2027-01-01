@@ -22,11 +22,10 @@ use crate::domain::{Incoming, Item, Outcome};
 use crate::herdr::{Herdr, HerdrError};
 use crate::hub::Hub;
 use crate::service::badges::clear_item_badges;
-use crate::service::herdr_runs::recognize_link;
+use crate::service::herdr_runs::{recognize_link, running_agent};
 use crate::service::hub::limit;
 use crate::service::leftovers::Leftovers;
 use crate::service::live_connection;
-use crate::service::start::is_agent_of;
 use crate::service::worktree::item_worktree_path;
 use crate::store::{Handling, Store, StoreError};
 
@@ -114,36 +113,41 @@ pub(in crate::service) fn let_go(store: &mut Store) -> Result<Vec<NotStopped>, S
 /// Close the pane of the agent that works on an item, and have the programs ended that it has left
 /// running. Whatever else is open in the workspace of its worktree stays; if that was all, Herdr
 /// closes the workspace too.
+///
+/// The agent is the one that [`running_agent`] confirms as that of the item. Without a session on
+/// record, that is the agent in the pane of the item, or one with the name of its agent when the
+/// item has no pane, as before. When nothing confirms it, no pane is closed: another agent may
+/// have taken its name or pane.
 pub(in crate::service) fn stop_agent(store: &mut Store, item: &Item) -> anyhow::Result<()> {
     if item.linked_to().is_none() {
         return Ok(());
     }
     let herdr = herdr_of(store, item)?;
-    let item = &recognize_link(store, &herdr, item)?;
-    let store = &*store;
-    let leftovers = |panes: &[&str]| {
-        let Some(board) = store.board_by_id(item.board_id)? else {
-            return Ok(Leftovers::default());
-        };
-        let worktree = item_worktree_path(&board, item);
-        let worktree = worktree.as_deref();
-        Ok::<_, StoreError>(Leftovers::of_item(
-            store, &herdr, &board, item, panes, worktree,
-        ))
-    };
-    let agents = match herdr.agents() {
-        Ok(list) => list.agents,
+    let look = match running_agent(store, &herdr, item) {
+        Ok(look) => look,
         // The agent has ended with its session.
-        Err(error) if error.is_not_running() => {
-            leftovers(&[])?.end();
+        Err(error) if is_not_running(&error) => {
+            let item = &recognize_link(store, &herdr, item)?;
+            leftovers_of(store, &herdr, item, &[])?.end();
             return Ok(());
         }
-        Err(error) => return Err(error).context("look for the agent"),
+        Err(error) => return Err(error.context("look for the agent")),
     };
+    let item = &recognize_link(store, &herdr, item)?;
     clear_item_badges(&herdr, store, item, WorkspaceMode::Worktree);
-    let its_own = agents.iter().filter(|agent| is_agent_of(agent, item));
-    let panes: Vec<&str> = its_own.filter_map(|it| it.pane_id.as_deref()).collect();
-    let leftovers = leftovers(&panes)?;
+    let agent = if let Some(same) = &look.same {
+        Some(same)
+    } else if look.session.is_none() && item.pane_id.is_none() {
+        // Without a session on record, an item with no pane is still found by its agent's name.
+        look.other.as_ref()
+    } else {
+        None
+    };
+    let panes: Vec<&str> = agent
+        .into_iter()
+        .filter_map(|it| it.pane_id.as_deref())
+        .collect();
+    let leftovers = leftovers_of(store, &herdr, item, &panes)?;
     for pane in panes {
         match herdr.pane_close(pane) {
             Err(error) if !is_gone(&error) => return Err(error).context("close its pane"),
@@ -152,6 +156,24 @@ pub(in crate::service) fn stop_agent(store: &mut Store, item: &Item) -> anyhow::
     }
     leftovers.end();
     Ok(())
+}
+
+/// The programs that the agents of `item` have left, in `panes` or elsewhere. Look for them
+/// before the panes are closed.
+fn leftovers_of(
+    store: &Store,
+    herdr: &Herdr,
+    item: &Item,
+    panes: &[&str],
+) -> anyhow::Result<Leftovers> {
+    let Some(board) = store.board_by_id(item.board_id)? else {
+        return Ok(Leftovers::default());
+    };
+    let worktree = item_worktree_path(&board, item);
+    let worktree = worktree.as_deref();
+    Ok(Leftovers::of_item(
+        store, herdr, &board, item, panes, worktree,
+    ))
 }
 
 /// The Herdr session that an item is worked on in. The Background Timer may belong to another.
@@ -164,6 +186,12 @@ pub(in crate::service) fn herdr_of(store: &Store, item: &Item) -> Result<Herdr, 
 
 fn is_gone(error: &HerdrError) -> bool {
     error.is_not_found() || error.is_not_running()
+}
+
+fn is_not_running(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<HerdrError>()
+        .is_some_and(HerdrError::is_not_running)
 }
 
 /// End the Dispatches of the boards that `me`, this computer, does not take part in any more.
@@ -213,6 +241,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use rusqlite::Connection;
+    use serde_json::json;
 
     use crate::config::{Config, TEST_HERDR_BIN};
     use crate::domain::{Board, Status};
@@ -227,7 +256,7 @@ mod tests {
     use crate::service::shared_boards::unshare;
     use crate::service::take_back::take_back;
     use crate::store::{NewJoin, link_in_session};
-    use crate::test_dispatch::{PANE, TestDispatch, dispatched, received};
+    use crate::test_dispatch::{AGENT, PANE, TestDispatch, dispatched, received};
     use crate::test_fake::write_fake;
     use crate::test_hub::TestHub;
 
@@ -249,9 +278,12 @@ case "$(cat "$here/state") $*" in
   "stuck pane close w1:p3") echo '{"error":{"code":"busy","message":"try again"}}' >&2; exit 1 ;;
 esac
 case "$1 $2" in
-  "agent list") echo '{"result":{"agents":[
-    {"name":"scrum-demo-s-1","pane_id":"w1:p1"},{"name":"of the user","pane_id":"w1:p2"},
-    {"name":"scrum-demo-s-2","pane_id":"w1:p3"}]}}' ;;
+  "agent list")
+    if [ -f "$here/agents" ]; then
+      cat "$here/agents"
+    else
+      echo '{"result":{"agents":[{"name":"scrum-demo-s-1","pane_id":"w1:p1"},{"name":"of the user","pane_id":"w1:p2"},{"name":"scrum-demo-s-2","pane_id":"w1:p3"}]}}'
+    fi ;;
   *) echo '{"result":{}}' ;;
 esac
 "#;
@@ -309,6 +341,49 @@ esac
 
         fn herdr(&self, state: &str) {
             fs::write(self.mini.dir.path().join("state"), state).expect("write");
+        }
+
+        fn agents_are(&self, agents: serde_json::Value) {
+            let list = json!({ "result": { "agents": agents } });
+            fs::write(self.mini.dir.path().join("agents"), list.to_string()).expect("write");
+        }
+
+        /// Record `session` as that of the agent of S-1, which stays linked to its pane and name.
+        fn linked_with_session(&mut self, session: &str) {
+            let item = self.there();
+            self.mini
+                .store
+                .link_item_with_session(
+                    item.board_id,
+                    &item.key,
+                    None,
+                    Some(PANE),
+                    None,
+                    Some(AGENT),
+                    Some(session),
+                )
+                .expect("record the session");
+        }
+
+        /// The same, with the item linked to its agent by name only.
+        fn linked_by_name_with_session(&mut self, session: &str) {
+            let item = self.there();
+            self.mini
+                .store
+                .unlink_item(item.board_id, &item.key)
+                .expect("unlink");
+            self.mini
+                .store
+                .link_item_with_session(
+                    item.board_id,
+                    &item.key,
+                    None,
+                    None,
+                    None,
+                    Some(AGENT),
+                    Some(session),
+                )
+                .expect("record the session");
         }
 
         /// The panes that were closed on `mini`, each with the session.
@@ -407,6 +482,89 @@ esac
         pair.mini.check_in().expect("check in");
         assert!(pair.has_let_go());
         assert_eq!(pair.closed(), [(session.to_string(), PANE.to_string())]);
+    }
+
+    /// The same agent, under another name and in another pane, is still the one linked to the
+    /// item: its session says so.
+    #[test]
+    fn the_same_agent_after_a_rename_and_a_move_is_stopped() {
+        let mut pair = Pair::new();
+        pair.linked_with_session("5f0c");
+        pair.agents_are(json!([
+            {"name": "helper", "pane_id": "w9:p4", "agent_session": {"value": "5f0c"}},
+            {"name": "scrum-demo-s-1", "pane_id": "w9:p5", "agent_session": {"value": "9a1"}},
+        ]));
+        pair.take_back();
+        pair.mini.check_in().expect("check in");
+
+        let closed: Vec<String> = pair.closed().into_iter().map(|(_, pane)| pane).collect();
+        assert_eq!(closed, ["w9:p4"]);
+        let item = pair.there();
+        assert_eq!((item.status, item.linked_to()), (Status::Ready, None));
+    }
+
+    /// Another agent that has the name of the linked one, with another session, is not stopped.
+    #[test]
+    fn another_agent_with_the_same_name_is_not_stopped() {
+        let mut pair = Pair::new();
+        pair.linked_by_name_with_session("5f0c");
+        pair.agents_are(json!([
+            {"name": "scrum-demo-s-1", "pane_id": "w9:p4", "agent_session": {"value": "9a1"}},
+        ]));
+        pair.take_back();
+        pair.mini.check_in().expect("check in");
+
+        assert!(pair.closed().is_empty(), "{:?}", pair.closed());
+        assert!(pair.has_let_go());
+    }
+
+    /// Another agent that has taken the pane of the linked one, with another session, is not
+    /// stopped.
+    #[test]
+    fn an_agent_in_the_reused_pane_is_not_stopped() {
+        let mut pair = Pair::new();
+        pair.linked_with_session("5f0c");
+        pair.agents_are(json!([
+            {"name": "of the user", "pane_id": "w1:p1", "agent_session": {"value": "9a1"}},
+        ]));
+        pair.take_back();
+        pair.mini.check_in().expect("check in");
+
+        assert!(pair.closed().is_empty(), "{:?}", pair.closed());
+        assert!(pair.has_let_go());
+    }
+
+    /// Without a session on record, an item with no pane is still found by its agent's name.
+    #[test]
+    fn without_a_session_an_agent_without_a_pane_is_found_by_name() {
+        let mut pair = Pair::new();
+        let item = pair.there();
+        pair.mini
+            .store
+            .unlink_item(item.board_id, &item.key)
+            .expect("unlink");
+        pair.mini
+            .store
+            .link_item_with_session(
+                item.board_id,
+                &item.key,
+                None,
+                None,
+                None,
+                Some(AGENT),
+                None,
+            )
+            .expect("link by name");
+        pair.agents_are(json!([
+            {"name": "scrum-demo-s-1", "pane_id": "w9:p4"},
+        ]));
+        pair.take_back();
+        pair.mini.check_in().expect("check in");
+
+        let closed: Vec<String> = pair.closed().into_iter().map(|(_, pane)| pane).collect();
+        assert_eq!(closed, ["w9:p4"]);
+        let item = pair.there();
+        assert_eq!((item.status, item.linked_to()), (Status::Ready, None));
     }
 
     /// The Hub drops the `stop` message together with the board.
