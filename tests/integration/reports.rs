@@ -393,3 +393,46 @@ fn a_malformed_since_window_is_an_error_not_a_panic() {
         assert!(!stderr.contains("panicked"), "{since}: {stderr}");
     }
 }
+
+#[test]
+fn the_standup_heading_names_the_local_date() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+
+    // Pick an offset that puts the local date on another day than UTC now.
+    let now = jiff::Timestamp::now();
+    let utc_hour = now
+        .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+        .hour()
+        .unsigned_abs();
+    let (tz, offset) = if utc_hour >= 10 {
+        ("Etc/GMT-14", 14)
+    } else {
+        ("Etc/GMT+12", -12)
+    };
+    let expected = now
+        .to_zoned_datetime(jiff::tz::TimeZone::fixed(jiff::tz::offset(offset)))
+        .date()
+        .strftime("%Y-%m-%d")
+        .to_string();
+    let output = crate::common::herdr_scrum()
+        .args(["standup"])
+        .current_dir(&project)
+        .env("HERDR_PLUGIN_STATE_DIR", &state)
+        .env("HERDR_PLUGIN_CONFIG_DIR", &config)
+        .env("HERDR_BIN_PATH", "/nonexistent/herdr")
+        .env("TZ", tz)
+        .env_remove("HERDR_PLUGIN_CONTEXT_JSON")
+        .env_remove("HERDR_PANE_ID")
+        .output()
+        .expect("run herdr-scrum");
+    assert!(output.status.success(), "{output:?}");
+    let markdown = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        markdown.contains(&format!("# Standup — {expected}")),
+        "{markdown}"
+    );
+}

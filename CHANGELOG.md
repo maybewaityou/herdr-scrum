@@ -35,6 +35,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The heading of the `standup` document now names the local date of the report, as the
+  file the board writes already did, instead of the UTC date. In the evening west of UTC,
+  for example at UTC-5, it no longer shows the next day.
 - `standup --since` with a malformed value such as `1天` or `中` now reports the usual
   `invalid --since` error instead of panicking.
 - `item list --not-ready` now lists only Backlog and Ready items that miss a Definition of
