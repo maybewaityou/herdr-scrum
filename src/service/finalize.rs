@@ -2162,7 +2162,7 @@ pub fn branch_is_merged(repo: &Path, head: &str, base: &str) -> anyhow::Result<b
 }
 
 /// The short name of the local branch that `base` names, if it names one.
-fn local_branch(repo: &Path, base: &str) -> Option<String> {
+pub(super) fn local_branch(repo: &Path, base: &str) -> Option<String> {
     let branch = base.strip_prefix("refs/heads/").unwrap_or(base);
     local_branch_exists(repo, branch).then(|| branch.to_string())
 }
