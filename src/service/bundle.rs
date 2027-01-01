@@ -725,8 +725,9 @@ pub(super) mod tests {
     use super::*;
 
     use std::collections::BTreeMap;
+    use std::io::Write;
 
-    use crate::test_script::write_script;
+    use crate::test_fake::write_fake;
 
     /// Two Machines with a clone each of a repository with one commit, and a directory for
     /// the files that pass between them.
@@ -833,10 +834,18 @@ pub(super) mod tests {
         line_of(&output.stdout)
     }
 
+    /// Settings with which whoever runs in `repo` can commit. Git also need not look after every
+    /// commit whether there is something to tidy up, which these repositories are too small for.
     pub(in crate::service) fn identify(repo: &Path) {
-        git(repo, &["config", "user.email", "test@example.com"]);
-        git(repo, &["config", "user.name", "Test"]);
-        git(repo, &["config", "commit.gpgSign", "false"]);
+        let settings = "[user]\n\temail = test@example.com\n\tname = Test\n\
+                        [commit]\n\tgpgSign = false\n\
+                        [maintenance]\n\tauto = false\n";
+        // Git would need a process for each of them.
+        let config = fs::File::options()
+            .append(true)
+            .open(repo.join(".git/config"));
+        let written = config.and_then(|mut config| config.write_all(settings.as_bytes()));
+        written.expect("write the settings");
     }
 
     /// Commit a new file called `name`.
@@ -1376,7 +1385,7 @@ pub(super) mod tests {
         let ran = machines.file("a-hook-ran");
         let refuse = format!("#!/bin/sh\ntouch '{}'\nexit 1\n", ran.display());
         for hook in ["reference-transaction", "post-index-change", "pre-auto-gc"] {
-            write_script(hooks.join(hook), &refuse);
+            write_fake(hooks.join(hook), &refuse);
         }
         let hook = path(&hooks.join("reference-transaction")).to_string();
         // A signature that nobody can check any more.

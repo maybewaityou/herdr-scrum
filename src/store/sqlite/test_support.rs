@@ -1,7 +1,10 @@
 //! Fixtures shared by the store tests.
 
+use std::cell::Cell;
 use std::path::Path;
+use std::sync::{LazyLock, Mutex, PoisonError};
 
+use rusqlite::backup::Backup;
 use rusqlite::{Connection, params};
 
 use super::Store;
@@ -11,7 +14,38 @@ use super::reviews::NewReview;
 use crate::domain::{
     Board, HubLink, Item, ItemFinalize, ItemKind, ItemReview, Machine, NewItem, Status,
 };
+use crate::store::migrations;
 use crate::test_dispatch::{self, TestDispatch};
+
+thread_local! {
+    static MIGRATES_EVERY_STEP: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Have this thread bring new databases through every version, as the program does it.
+pub(super) fn migrate_every_step() {
+    MIGRATES_EVERY_STEP.set(true);
+}
+
+/// Give a new database the tables that all migrations together lead to. Nearly every test has
+/// one of its own, and the migrations would take most of the time of those that are fast.
+pub(super) fn fill_if_new(conn: &mut Connection) -> rusqlite::Result<()> {
+    /// It went through all migrations.
+    static MIGRATED: LazyLock<Mutex<Connection>> = LazyLock::new(|| {
+        let conn = Connection::open_in_memory().expect("open");
+        migrations::migrate(&conn).expect("migrate");
+        Mutex::new(conn)
+    });
+
+    let tables = "SELECT count(*) FROM sqlite_master";
+    let tables: i64 = conn.query_row(tables, [], |row| row.get(0))?;
+    let is_new = tables == 0 && migrations::schema_version(conn)? == 0;
+    if !is_new || MIGRATES_EVERY_STEP.get() {
+        return Ok(());
+    }
+    // A test that has failed meanwhile has only read from it.
+    let migrated = MIGRATED.lock().unwrap_or_else(PoisonError::into_inner);
+    Backup::new(&migrated, conn)?.step(-1).map(|_| ())
+}
 
 pub(super) fn store() -> Store {
     Store::open_in_memory().expect("in-memory store")

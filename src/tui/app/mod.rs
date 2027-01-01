@@ -994,9 +994,11 @@ mod tests {
 
     use crate::domain::{Completion, NewItem, Status, Steps};
     use crate::herdr::client::TEST_READ_TIMEOUT;
+    use crate::process::with_enough_time;
     use crate::service::{MoveOptions, install_plugin, move_one};
     use crate::store::Store;
-    use crate::test_script::{for_at_most, while_test_runs, write_script};
+    use crate::test_fake::write_fake;
+    use crate::test_script::{for_at_most, while_test_runs};
     use crate::tui::app::keymap::KeyAction;
     use crate::tui::app::test_support::*;
     use crate::tui::app::view::SprintView;
@@ -1428,7 +1430,7 @@ mod tests {
         let sent = dir.path().join("sent");
         let notifier = dir.path().join("notify.sh");
         let script = format!("#!/bin/sh\necho \"$2\" >> '{}'\n", sent.display());
-        write_script(&notifier, script);
+        write_fake(&notifier, script);
         let open = || {
             let mut app = test_app();
             app.store = Store::open(&path).expect("store");
@@ -1954,10 +1956,6 @@ mod tests {
         assert!(!app.db_changed(), "one more reload is enough");
     }
 
-    /// How long the board waits for a call that hangs. A call next to it that does not
-    /// has to be answered in that time as well, which takes seconds on a busy machine.
-    const WHILE_HERDR_HANGS: Duration = Duration::from_secs(10);
-
     /// An app that runs an installed plugin, and a Herdr without agents that lists
     /// the plugin as [`install`] left it. Files in `dir` change how Herdr answers.
     fn app_with_a_plugin(dir: &Path) -> App {
@@ -2046,19 +2044,26 @@ mod tests {
 
     #[test]
     fn an_update_is_noticed_while_the_agents_cannot_be_read() {
+        let usual = TEST_READ_TIMEOUT.get();
         for (how, problem) in [
             ("agents-fail", "agent list` failed"),
             ("agents-hang", "agent list` timed out"),
         ] {
-            let dir = tempfile::tempdir().expect("tempdir");
-            let mut app = app_with_a_plugin(dir.path());
-            TEST_READ_TIMEOUT.set(WHILE_HERDR_HANGS);
-            mark(dir.path(), how);
-            install(dir.path(), "8-0", "two");
-            app.reload();
-            assert!(app.view.new_version, "{how}: on the first reload");
-            assert!(app.view.notice.contains(problem), "{}", app.view.notice);
-            assert!(app.view.notice_is_error);
+            // The call next to the one that hangs has to be answered before the time is up.
+            with_enough_time(|limit| {
+                let dir = tempfile::tempdir().expect("tempdir");
+                let mut app = app_with_a_plugin(dir.path());
+                mark(dir.path(), how);
+                install(dir.path(), "8-0", "two");
+                TEST_READ_TIMEOUT.set(if how == "agents-hang" { limit } else { usual });
+                app.reload();
+                TEST_READ_TIMEOUT.set(usual);
+                assert!(app.view.notice.contains(problem), "{}", app.view.notice);
+                assert!(app.view.notice_is_error);
+                let is_noticed = app.view.new_version;
+                assert!(is_noticed || how == "agents-hang", "on the first reload");
+                is_noticed.then_some(())
+            });
         }
     }
 
@@ -2080,7 +2085,8 @@ mod tests {
         for file in ["agents-hang", "plugin-hangs"] {
             mark(dir.path(), file);
         }
-        TEST_READ_TIMEOUT.set(WHILE_HERDR_HANGS);
+        // Neither of them is answered, however long it waits.
+        TEST_READ_TIMEOUT.set(Duration::from_millis(100));
         app.reload();
         assert!(app.view.new_version);
         assert!(app.view.notice.contains("timed out"), "{}", app.view.notice);

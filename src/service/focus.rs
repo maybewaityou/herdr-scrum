@@ -534,7 +534,7 @@ mod tests {
     use crate::service::joined_boards::main_machine_link;
     use crate::store::{NewFinalize, NewJoin, NewReview};
     use crate::test_dispatch::TestDispatch;
-    use crate::test_script::write_script;
+    use crate::test_fake::write_fake;
 
     #[test]
     fn a_message_reads_as_english_until_it_is_translated() {
@@ -775,7 +775,7 @@ esac
                 workspaces = pattern(workspaces),
             );
             let path = dir.path().join("herdr");
-            write_script(&path, script);
+            write_fake(&path, script);
             TEST_HERDR_BIN.set(path.to_string_lossy().into_owned());
             let herdr = Herdr::new();
             (Self { _dir: dir, log }, herdr)

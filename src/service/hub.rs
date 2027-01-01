@@ -607,8 +607,8 @@ pub(crate) mod tests {
     use std::fs;
 
     use crate::config::NotificationsConfig;
+    use crate::test_fake::write_fake;
     use crate::test_hub::{Fault, TestHub, contents};
-    use crate::test_script::write_script;
 
     /// A computer of its own, with a directory for its database.
     pub struct Computer {
@@ -780,7 +780,7 @@ pub(crate) mod tests {
         let mut mac = Computer::first(&hub, "mac");
         let calls = mac.dir.path().join("calls");
         let notifier = mac.dir.path().join("notifier");
-        write_script(
+        write_fake(
             &notifier,
             format!("#!/bin/sh\necho \"$1|$2\" >> '{}'\n", calls.display()),
         );
@@ -829,7 +829,7 @@ pub(crate) mod tests {
         let mac = Computer::first(&hub, "mac");
         let calls = mac.dir.path().join("calls");
         let notifier = mac.dir.path().join("notifier");
-        write_script(
+        write_fake(
             &notifier,
             format!("#!/bin/sh\necho told >> '{}'\n", calls.display()),
         );

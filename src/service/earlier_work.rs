@@ -774,7 +774,7 @@ mod tests {
         let hooks = here.repo.join(".git/hooks");
         fs::create_dir_all(&hooks).expect("mkdir");
         let hook = hooks.join("post-checkout");
-        crate::test_script::write_script(&hook, "#!/bin/sh\ntouch hook-ran\n");
+        crate::test_fake::write_fake(&hook, "#!/bin/sh\ntouch hook-ran\n");
 
         let found = here.restore();
         assert_eq!(here.uncommitted(), " M edited\n D removed\n?? new");

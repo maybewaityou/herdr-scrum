@@ -338,11 +338,12 @@ mod tests {
     use crate::service::auto_review::{
         self, CheckRequest, CheckRun, Notice, check_item, run_steps,
     };
+    use crate::service::bundle::tests::identify;
     use crate::service::bundle::{Bundle, Destination, pack, receive};
     use crate::service::finalize::finish_finalize;
     use crate::service::notify::your_turns;
     use crate::store::{EntryVerdicts, dispatched_to_mini};
-    use crate::test_script::write_script;
+    use crate::test_fake::write_fake;
 
     /// The only worktree is next to this script. No workspace stays open, and no agent says
     /// anything.
@@ -442,7 +443,7 @@ esac
             git(&other, &["switch", "-q", "-c", BRANCH]);
 
             let herdr = dir.path().join("herdr");
-            write_script(&herdr, HERDR);
+            write_fake(&herdr, HERDR);
             TEST_HERDR_BIN.set(path(&herdr).to_string());
             let mut store = Store::open(&dir.path().join("scrum.db")).expect("store");
             let board = store
@@ -634,12 +635,6 @@ esac
         String::from_utf8_lossy(&output.stdout)
             .trim_end()
             .to_string()
-    }
-
-    fn identify(repo: &Path) {
-        git(repo, &["config", "user.email", "test@example.com"]);
-        git(repo, &["config", "user.name", "Test"]);
-        git(repo, &["config", "commit.gpgSign", "false"]);
     }
 
     fn commit(repo: &Path, name: &str, content: &str) -> String {

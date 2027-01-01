@@ -519,6 +519,7 @@ mod tests {
 
     use crate::domain::DodItem;
     use crate::process::{assert_gone, pid_in, with_enough_time};
+    use crate::service::bundle::tests::identify;
     use crate::service::moves::tests::new_item;
     use crate::test_script::for_at_most;
 
@@ -573,8 +574,7 @@ mod tests {
         let repo = dir.path().join("repo");
         std::fs::create_dir(&repo).expect("mkdir");
         git_ok(&repo, &["init", "-q"]);
-        git_ok(&repo, &["config", "user.name", "Test"]);
-        git_ok(&repo, &["config", "user.email", "test@example.com"]);
+        identify(&repo);
         git_ok(&repo, &["commit", "-q", "--allow-empty", "-m", "one"]);
         (dir, repo)
     }
@@ -646,7 +646,7 @@ mod tests {
     fn a_slow_check_times_out() {
         let (pid, dir) = with_enough_time(|limit| {
             let dir = tempfile::tempdir().expect("tempdir");
-            let secs = limit.as_secs();
+            let secs = limit.as_secs().max(1);
             let finished = dir.path().join("finished");
             // The check would pass, and write the marker, if the program waited for it instead
             // of stopping it.
