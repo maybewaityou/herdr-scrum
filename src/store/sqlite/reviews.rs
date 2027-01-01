@@ -686,11 +686,14 @@ impl Store {
             }
 
             let tx = self.write_tx()?;
-            tx.execute(
+            let cancelled = tx.execute(
                 "UPDATE item_review SET state = 'cancelled', note = ?3, finished_at = ?1
                  WHERE item_id = ?2 AND state = 'pending'",
                 params![now_text, item_id, ItemReview::EXITED],
             )?;
+            if cancelled == 0 {
+                continue;
+            }
             tx.execute(
                 "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
                  VALUES (?1, ?2, 'review_aborted', 'review', 'review', ?3)",
@@ -1161,6 +1164,75 @@ mod tests {
         assert!(
             matches!(error, StoreError::ItemNotInReview(Status::Backlog)),
             "unexpected error: {error}"
+        );
+    }
+
+    /// A verdict that another process records while the exit of the Reviewer is handled: the
+    /// review did not exit without one, and the history must not say that it did.
+    #[test]
+    fn a_review_that_ends_while_the_exit_is_handled_is_not_reported_aborted() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::{Arc, mpsc};
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("scrum.db");
+        let mut store = Store::open(&path).expect("store");
+        let board = board(&mut store);
+        let item = item_in_review(&mut store, board.id, "reviewed meanwhile");
+        let review = start_test_review(&mut store, board.id, &item.key);
+        store
+            .conn
+            .execute(
+                "UPDATE item_review SET requested_at = '2026-01-01T00:00:00Z' WHERE id = ?1",
+                [review.id],
+            )
+            .expect("age");
+
+        let mut other = Store::open(&path).expect("other store");
+        let (blocked_tx, blocked_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let sent = Arc::new(AtomicBool::new(false));
+        let sent_in_handler = sent.clone();
+        other
+            .conn
+            .busy_handler(Some(move |_| {
+                if !sent_in_handler.swap(true, Ordering::SeqCst) {
+                    let _ = blocked_tx.send(());
+                    let _ = release_rx.recv();
+                }
+                true
+            }))
+            .expect("busy handler");
+
+        store
+            .conn
+            .execute_batch("BEGIN IMMEDIATE")
+            .expect("hold the write lock");
+        let board_id = board.id;
+        let handle = std::thread::spawn(move || {
+            other
+                .abort_stale_reviews(board_id, &[])
+                .expect("abort stale reviews")
+        });
+        blocked_rx
+            .recv()
+            .expect("the exit wait reaches the write lock");
+        store
+            .conn
+            .execute(
+                "UPDATE item_review SET state = 'approved', finished_at = ?2 WHERE id = ?1",
+                params![review.id, "2027-01-01T00:00:00Z"],
+            )
+            .expect("a verdict arrives meanwhile");
+        store.conn.execute_batch("COMMIT").expect("commit");
+        release_tx.send(()).expect("let the other one go on");
+        let aborted = handle.join().expect("thread");
+
+        assert!(aborted.is_empty(), "{aborted:?}");
+        let events = store.events_for_item(item.id).expect("events");
+        assert!(
+            !events.iter().any(|event| event.kind == "review_aborted"),
+            "{events:?}"
         );
     }
 

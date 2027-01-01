@@ -92,6 +92,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - Quitting the board with a built-in form open keeps a draft that was restored and left
   unchanged, including the prompt and Rework forms; changing it back to the values the form has
   without a draft removes the old draft. Drafts of other forms stay.
+- A review that ends while the sync is handling its Reviewer's exit is no longer written down
+  as a Reviewer that exited without a verdict, and the human is not told so after the review
+  was approved.
+- Accepting an item no longer takes Definition of Done checks as passed when the checkout got
+  another commit while they ran. With `enforce = "block"` the item stays in Review; with
+  `warn` it moves on with a warning that says to run the checks again.
 - `retro write` and `sprint review` now write the document as a whole through a temporary file,
   and the document and the items it creates on the board (action items and feedback) change
   together or not at all: if the file cannot be written, the board is left as it was and an
