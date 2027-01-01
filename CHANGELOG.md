@@ -45,6 +45,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- When Codex's quota cannot be looked up, the last shortage that a review recorded on any board
+  decides who reviews: while the renewal it names has not passed, the fallback reviews instead of
+  Codex, also when a Reviewer of an automatic review stops without a verdict and the quota cannot
+  be looked up again. The recorded reason and renewal time appear as before, and `doctor` names
+  the same next Reviewer. Once that time has passed, or if no shortage was ever recorded, Codex
+  reviews as before; when the quota can be looked up, nothing changes.
 - The event hook for agent status changes no longer waits while the checks or tests of an item
   run. It ends at once and holds none of Herdr's 32 plugin command slots, so other events are not
   dropped because the limit is reached. The process that ends the checks or test has the board

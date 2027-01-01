@@ -1085,8 +1085,11 @@ impl ReviewOptions {
 
     /// The same for a Reviewer that starts now and that nobody has chosen: the fallback, if the
     /// configured one is short of its quota. With a fallback in the settings this takes seconds.
-    pub fn for_next(config: &Config, board: &Board) -> Self {
-        let shortage = quota::shortage(&config.review_for(&board.slug));
+    ///
+    /// `recorded` is the latest shortage that a review recorded on any board; see
+    /// [`quota::shortage`].
+    pub fn for_next(config: &Config, board: &Board, recorded: Option<&Shortage>) -> Self {
+        let shortage = quota::shortage(&config.review_for(&board.slug), recorded, Timestamp::now());
         Self::with_shortage(config, board, shortage)
     }
 

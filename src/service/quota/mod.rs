@@ -5,6 +5,8 @@
 
 use std::time::Duration;
 
+use jiff::Timestamp;
+
 use crate::config::ReviewSettings;
 use crate::domain::{Quota, Shortage};
 
@@ -56,11 +58,30 @@ pub fn fallback_of(settings: &ReviewSettings) -> Option<&str> {
 /// Why the next Reviewer is the fallback. `None` if it is the configured one, also when nobody
 /// knows about its quota: an item is never left without a review because of that.
 ///
-/// Without a fallback, this asks nobody. Otherwise it takes seconds.
-pub fn shortage(settings: &ReviewSettings) -> Option<Shortage> {
+/// `recorded` is the last shortage that a review recorded on any board. It decides only when
+/// the quota cannot be looked up: while its renewal has not passed, the quota still counts as
+/// short. Without a fallback, this asks nobody. Otherwise it takes seconds.
+pub fn shortage(
+    settings: &ReviewSettings,
+    recorded: Option<&Shortage>,
+    now: Timestamp,
+) -> Option<Shortage> {
     fallback_of(settings)?;
-    let quota = read(&settings.agent)?.ok()?;
-    quota.shortage(&settings.agent)
+    match read(&settings.agent)? {
+        Ok(quota) => quota.shortage(&settings.agent),
+        Err(_) => recorded_shortage(recorded, &settings.agent, now),
+    }
+}
+
+/// The shortage that `recorded` says there still is for `kind` at `now`: it is about that agent
+/// and the renewal it names has not passed.
+pub fn recorded_shortage(
+    recorded: Option<&Shortage>,
+    kind: &str,
+    now: Timestamp,
+) -> Option<Shortage> {
+    let shortage = recorded?;
+    (shortage.agent_kind == kind && shortage.still_short(now)).then(|| shortage.clone())
 }
 
 #[cfg(test)]
@@ -71,6 +92,7 @@ mod tests {
 
     #[test]
     fn only_a_reviewer_that_can_tell_its_quota_has_a_fallback() {
+        let now = Timestamp::now();
         for (agent, fallback, expected) in [
             ("codex", Some("pi"), Some("pi")),
             ("codex", Some("codex"), None),
@@ -83,9 +105,43 @@ mod tests {
                 ..Config::default().review_for("any")
             };
             assert_eq!(fallback_of(&settings), expected, "{agent}, {fallback:?}");
-            assert_eq!(shortage(&settings), None, "nobody could be asked");
+            assert_eq!(
+                shortage(&settings, None, now),
+                None,
+                "nobody could be asked"
+            );
         }
         assert_eq!(read("claude"), None);
         assert!(matches!(read("codex"), Some(Err(_))));
+    }
+
+    #[test]
+    fn an_unknown_quota_uses_the_last_shortage_until_it_is_renewed() {
+        let settings = ReviewSettings {
+            agent: "codex".to_string(),
+            fallback_agent: Some("pi".to_string()),
+            ..Config::default().review_for("any")
+        };
+        let now: Timestamp = "2027-01-01T11:55:56Z".parse().expect("a time");
+        let recorded = Shortage {
+            agent_kind: "codex".to_string(),
+            used_up: false,
+            used_percent: Some(93),
+            window_minutes: Some(300),
+            resets_at: Some("2027-01-01T13:09:00Z".to_string()),
+        };
+        // A unit test cannot call Codex, so the quota is never known here.
+        assert_eq!(
+            shortage(&settings, Some(&recorded), now),
+            Some(recorded.clone())
+        );
+        let renewed: Timestamp = "2027-01-01T13:09:00Z".parse().expect("a time");
+        assert_eq!(shortage(&settings, Some(&recorded), renewed), None);
+        let another = Shortage {
+            agent_kind: "claude".to_string(),
+            ..recorded.clone()
+        };
+        assert_eq!(shortage(&settings, Some(&another), now), None);
+        assert_eq!(shortage(&settings, None, now), None);
     }
 }

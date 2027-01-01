@@ -103,6 +103,15 @@ impl Shortage {
         all.any(|known| *known == template)
     }
 
+    /// Whether this shortage still holds at `now`: it says when the quota is renewed, and that
+    /// moment is later. Without that time it is not known to last.
+    pub fn still_short(&self, now: Timestamp) -> bool {
+        self.resets_at
+            .as_deref()
+            .and_then(|at| at.parse::<Timestamp>().ok())
+            .is_some_and(|resets_at| resets_at > now)
+    }
+
     /// What is short, and until when.
     pub fn message(&self) -> Message {
         self.after(&Self::TEMPLATES, &[])
@@ -180,6 +189,28 @@ mod tests {
         let shortage = quota(false, 20.0, 30.0).shortage("codex").expect("short");
         assert!(shortage.used_up);
         assert_eq!((shortage.used_percent, shortage.resets_at), (None, None));
+    }
+
+    #[test]
+    fn a_shortage_lasts_until_its_renewal_time() {
+        let at: Timestamp = "2026-12-31T09:00:00Z".parse().expect("a time");
+        let before: Timestamp = "2026-12-31T08:59:59Z".parse().expect("a time");
+        let after: Timestamp = "2026-12-31T09:00:01Z".parse().expect("a time");
+        let shortage = Shortage {
+            agent_kind: "codex".to_string(),
+            used_up: false,
+            used_percent: Some(93),
+            window_minutes: Some(FIVE_HOURS),
+            resets_at: Some("2026-12-31T09:00:00Z".to_string()),
+        };
+        assert!(shortage.still_short(before));
+        assert!(!shortage.still_short(at));
+        assert!(!shortage.still_short(after));
+        let no_time = Shortage {
+            resets_at: None,
+            ..shortage
+        };
+        assert!(!no_time.still_short(before));
     }
 
     #[test]
