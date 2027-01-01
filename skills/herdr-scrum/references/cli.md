@@ -837,7 +837,8 @@ that; archiving is the way to merely hide a board.
 
 - `--status backlog|ready|in-progress|blocked|review|done|cancelled`; an item in Review whose
   agent [waits for the human](#an-agent-that-waits-in-review) is among the blocked ones
-- `--sprint all|current|backlog` (default `all`)
+- `--sprint all|current|backlog` (default `all`: without other filters it lists every item,
+  also all Done ones)
 - `--ready` only Ready items that are free to be claimed: no open blockers, not in the
   [start queue](#start-queue) and not assigned to another [machine](#machines) (overrides
   `--status`, `--sprint` and `--include-archived`). With `--machine NAME`, those of that
@@ -1086,7 +1087,7 @@ in one SQLite transaction.
 | `import markdown --from FILE\|- [--sprint S] [--dry-run] [--json]` | Import unchecked checklist bullets |
 | `import github --repo OWNER/REPO [--label L] [--state open\|all] [--limit N] [--sprint S] [--dry-run] [--json]` | Import issues via `gh` |
 | `backup [--out FILE] [--json]` | Versioned full-board backup, including sprint/event history and follow-ups (read-only) |
-| `restore --from FILE\|- --as-slug SLUG [--repo-root PATH] [--dry-run] [--json]` | Restore a backup into a new board; Herdr links are not restored |
+| `restore --from FILE\|- --as-slug SLUG [--repo-root PATH] [--dry-run] [--json]` | Restore a backup into a new board; the slug and item keys must be in the usual shape; Herdr links are not restored |
 | `sync [--watch] [--interval D] [--notify] [--capture] [--json]` | Map Herdr agent states onto linked items |
 | `watch install\|uninstall` | Set up or remove the background timer, with the live connection if there is a hub; a human decides that |
 | `watch status [--json]` | Whether the background timer and the live connection work, and when the timer last ran (read-only) |
@@ -1780,14 +1781,15 @@ a command. No command on this computer waits for that, so do not wait for a copy
 
 `boards join` runs in a clone of the repository on another machine and finds the board by the
 first commit. It fails in another repository, in a shallow clone (`git fetch --unshallow`
-helps) and if the repository already has items on this computer; what to do with those is for
+helps), if the hub reports a slug that is not lowercase letters, digits and single hyphens in
+between, and if the repository already has items on this computer; what to do with those is for
 the user to decide. It waits up to 75 seconds for the first copy, and succeeds with a warning if
 none comes. `--json` prints the fields of `joined_boards`; that of `boards leave` has `board` and
 `was_joined`.
 
 A joined board is read-only. Commands that read it, and `boards`, get the newest copy first, also
 with `--json`. Each waits until the main machine has confirmed that copy, about 2 seconds and never
-more than 3, so read several items with one `item list` rather than with many commands. On stderr
+more than 3, so read several items with one `item list --sprint current` rather than with many commands. On stderr
 they print a `note:` with one of these:
 
 - `up to date: nothing has changed there since TIME`: you see every change on the main machine from
@@ -1959,10 +1961,10 @@ TUI.
 | `plan` fails with `<sprint> is active` | Close it first; starting and closing are human decisions. |
 | Board appears empty in a worktree | The worktree resolved to its own board; use the main checkout or `--board <slug>`. |
 | `Error: ...` on stderr | The command failed; stdout stays clean for JSON consumers. |
-| `the command did its work, but its output is incomplete` | The output could not be written, for example because the disk is full. Do not run the command again; look at the result with `item show` or `item list`. |
+| `the command did its work, but its output is incomplete` | The output could not be written, for example because the disk is full. Do not run the command again; look at the result with `item show KEY` or `item list --sprint current`. |
 | `the database was not upgraded from schema ...` | The backup before the upgrade failed, so nothing was changed. Report the reason to the user; do not move or delete files in the state directory. |
 | `doctor` warns that nothing runs the Facilitator | Tell the user, who can run `herdr-scrum watch install`; do not start a `sync --watch` for it. |
-| `doctor` warns that the directory of a board no longer exists | If the repository was moved, run `item list` in its new place; otherwise tell the user, who may want to archive or delete the board. |
+| `doctor` warns that the directory of a board no longer exists | If the repository was moved, run `item list --sprint current` in its new place; otherwise tell the user, who may want to archive or delete the board. |
 | `doctor` warns that something in `[keys]` has no effect | The board ignores that entry, and everything else in the file counts. Tell the user; change their keys only when they ask. |
 | `doctor` warns that `fallback_agent` has no effect, or that the quota is not known | Tell the user. Reviews go on with the configured `agent`. |
 | `doctor` warns that Git is too old | Tell the user to update Git. Until then, the [Base Branch](#hub-follow) of a board from another machine may not follow. |

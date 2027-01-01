@@ -1055,6 +1055,19 @@ intends to follow [Semantic Versioning](https://semver.org/).
   acceptance criteria, the points or the difficulty have changed in that time and the proposal
   would replace them, it is refused and says so. The item and its split items are written together
   or not at all, so after a failure none of them are left over, and the next try creates none twice.
+- `boards join` refused a board whose slug the hub reported with anything but what herdr-scrum
+  makes (lowercase letters, digits and single hyphens in between). It stored that text and wrote
+  it into the commands that agents run. The join is now refused with the slug named, and nothing
+  of the board is left on this computer. Boards already in the database work as before.
+- `restore` and `restore --dry-run` now refuse an `--as-slug` that is not a slug of that shape,
+  and a backup whose item keys are not `S-` followed by digits, naming the value and writing
+  nothing. Item keys follow the same rule as dispatch messages. Backups and boards of the usual
+  shape restore and join as before.
+- Scope changes at sprint close are now counted by local date instead of the UTC date of the
+  event: an item added on the evening of the first day no longer counts as a change west of
+  UTC, and one added early on the second day no longer slips through east of UTC. Removals
+  follow the same rule. Sprints that are already closed keep the numbers recorded when they
+  closed.
 - The WIP limit `[wip_limits] in_progress` is counted the same way everywhere now: the items
   In Progress on a machine, plus those that will be in a moment. On this computer those are the
   items whose agent the start queue is starting; on another machine, the items dispatched there
