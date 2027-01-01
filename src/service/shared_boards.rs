@@ -529,6 +529,25 @@ pub(super) mod tests {
         }
     }
 
+    /// Have the last failure wait for its next try a minute from now, however long the test has
+    /// taken so far. `Failure::wait` takes a wait that is longer than the pause for a clock that
+    /// was set back, and tries again at once, so the pause is a minute too.
+    fn let_the_failure_wait_a_minute(computer: &Computer) {
+        let path = computer.dir.path().join("scrum.db");
+        let mut store = Store::open(&path).expect("open");
+        let now = Timestamp::now();
+        for board in store.shared_boards().expect("list") {
+            let Some(mut problem) = board.problem.clone() else {
+                continue;
+            };
+            problem.at = now;
+            problem.retry_at = now + Duration::from_secs(60);
+            store
+                .record_copy_problem(&board, Some(&problem))
+                .expect("record");
+        }
+    }
+
     fn uploads(hub: &TestHub) -> usize {
         let is_upload = |name: &&String| name.starts_with("blobs.") || *name == "boards.setCopy";
         hub.requests().iter().filter(is_upload).count()
@@ -846,7 +865,8 @@ pub(super) mod tests {
         assert_eq!(hub.copies("demo"), []);
         // It is not tried again at once.
         let sent = uploads(&hub);
-        assert_eq!(mac.check_in().expect("check in"), SOON);
+        let_the_failure_wait_a_minute(&mac);
+        assert!(mac.check_in().expect("check in") > SOON);
         assert_eq!(uploads(&hub), sent);
 
         hub.fail_after(0, "blobs.put", None);
@@ -995,6 +1015,7 @@ pub(super) mod tests {
         let (mut mac, _) = main_machine(&hub);
         hub.watch("demo", true);
         for _ in 0..3 {
+            let_a_minute_pass(&mac);
             assert_eq!(mac.check_in().expect("check in"), SOON);
         }
         assert_eq!(newest(&hub).0, None);
