@@ -5,14 +5,16 @@ use std::path::Path;
 use anyhow::{anyhow, bail};
 use jiff::civil::Date;
 
-use super::assign::{EditedItem, update_item};
+use super::assign::{EditedItem, update_item_since};
 use super::unsaved::{UnsavedText, editor_command};
 use crate::config::{Config, unsaved_dir};
 use crate::domain::{Board, Difficulty, Item, ItemKind, machine_name};
 use crate::store::{ItemEdit, Store};
 
-/// Let the human edit the item and save it. A text that cannot be saved is kept, and the
-/// error is an [`Unsaved`](super::Unsaved).
+/// Let the human edit the item, and save the fields that they have changed. The others keep what
+/// they have on the board by then, which may be new. A text that cannot be saved is kept, and the
+/// error is an [`Unsaved`](super::Unsaved). That includes one with a field that somebody else has
+/// changed in the meantime: the next edit says so, and then the human decides.
 pub fn edit_item_interactive(
     store: &mut Store,
     board: &Board,
@@ -39,7 +41,8 @@ fn edit_item(
     let changed = changed_fields(edit.before(), &current);
     let remark = (!changed.is_empty()).then(|| {
         format!(
-            "{key} has changed on the board since you started: {}. Saving replaces that.",
+            "{key} has changed on the board since you started: {}. Saving replaces that if you have \
+             changed the same field, and keeps it otherwise.",
             changed.join(", ")
         )
     });
@@ -50,15 +53,9 @@ fn edit_item(
             if text.trim().is_empty() {
                 bail!("the file is empty, so {key} stays as it is");
             }
-            let mut given = parse_template(&text)?;
-            // The line with the Machine is in every text. One that the human has left alone assigns
-            // nothing, unless it puts back what has changed since.
-            let now = store.get_item(board.id, key)?.map(|item| item.machine);
-            let is_same = |before: ItemEdit| before.machine == given.machine;
-            if now == given.machine && parse_template(edit.before()).is_ok_and(is_same) {
-                given.machine = None;
-            }
-            update_item(store, board, config, key, &given)
+            let given = parse_template(&text)?;
+            let before = parse_whole(edit.before()).unwrap_or_else(|_| ItemEdit::of(&item));
+            update_item_since(store, config, &item, &given.without(&before))
         });
     match saved {
         Ok(edited) => {
@@ -71,32 +68,17 @@ fn edit_item(
 
 /// The fields that differ between two templates.
 fn changed_fields(before: &str, now: &str) -> Vec<&'static str> {
-    // An item without a machine has no such line.
-    let assigned = |edit: &ItemEdit| edit.machine.clone().flatten();
-    let (Ok(before), Ok(now)) = (parse_template(before), parse_template(now)) else {
-        return Vec::new();
-    };
-    [
-        ("title", before.title != now.title),
-        ("kind", before.kind != now.kind),
-        ("priority", before.priority != now.priority),
-        ("points", before.points != now.points),
-        ("difficulty", before.difficulty != now.difficulty),
-        ("labels", before.labels != now.labels),
-        ("external_ref", before.external_ref != now.external_ref),
-        ("due_on", before.due_on != now.due_on),
-        (
-            "estimate_minutes",
-            before.estimate_minutes != now.estimate_minutes,
-        ),
-        ("spent_minutes", before.spent_minutes != now.spent_minutes),
-        ("machine", assigned(&before) != assigned(&now)),
-        ("description", before.description != now.description),
-        ("acceptance", before.acceptance != now.acceptance),
-    ]
-    .into_iter()
-    .filter_map(|(field, differs)| differs.then_some(field))
-    .collect()
+    match (parse_whole(before), parse_whole(now)) {
+        (Ok(before), Ok(now)) => now.without(&before).fields(),
+        _ => Vec::new(),
+    }
+}
+
+/// What a template says that nobody has edited: no line with a Machine means that there is none.
+fn parse_whole(text: &str) -> anyhow::Result<ItemEdit> {
+    let mut edit = parse_template(text)?;
+    edit.machine.get_or_insert(None);
+    Ok(edit)
 }
 
 pub fn render_template(item: &Item) -> String {
@@ -150,7 +132,8 @@ pub fn render_template(item: &Item) -> String {
     )
 }
 
-/// Read an edited template. The error names every field that is wrong.
+/// Read an edited template. It sets every field, except for the Machine if that has no line. The
+/// error names every field that is wrong.
 pub fn parse_template(text: &str) -> anyhow::Result<ItemEdit> {
     let mut title = "";
     let mut kind = ItemKind::Task;
@@ -264,15 +247,15 @@ pub fn parse_template(text: &str) -> anyhow::Result<ItemEdit> {
     }
 
     Ok(ItemEdit {
-        title: title.to_string(),
-        kind,
-        priority,
-        points,
-        difficulty,
-        description: section_text(&description),
-        acceptance: section_text(&acceptance),
-        labels,
-        external_ref,
+        title: Some(title.to_string()),
+        kind: Some(kind),
+        priority: Some(priority),
+        points: Some(points),
+        difficulty: Some(difficulty),
+        description: Some(section_text(&description)),
+        acceptance: Some(section_text(&acceptance)),
+        labels: Some(labels),
+        external_ref: Some(external_ref),
         due_on: Some(due_on),
         estimate_minutes: Some(estimate_minutes),
         spent_minutes: Some(spent_minutes),
@@ -342,14 +325,14 @@ mod tests {
     fn template_round_trips() {
         let item = item();
         let edit = parse_template(&render_template(&item)).expect("parse");
-        assert_eq!(edit.title, item.title);
-        assert_eq!(edit.kind, item.kind);
-        assert_eq!(edit.priority, item.priority);
-        assert_eq!(edit.points, item.points);
-        assert_eq!(edit.difficulty, item.difficulty);
-        assert_eq!(edit.description, item.description);
-        assert_eq!(edit.acceptance, item.acceptance);
-        assert_eq!(edit.labels, item.labels);
+        assert_eq!(edit.title, Some(item.title));
+        assert_eq!(edit.kind, Some(item.kind));
+        assert_eq!(edit.priority, Some(item.priority));
+        assert_eq!(edit.points, Some(item.points));
+        assert_eq!(edit.difficulty, Some(item.difficulty));
+        assert_eq!(edit.description, Some(item.description));
+        assert_eq!(edit.acceptance, Some(item.acceptance));
+        assert_eq!(edit.labels, Some(item.labels));
     }
 
     #[test]
@@ -384,20 +367,21 @@ mod tests {
     fn parses_edited_text() {
         let text = "title: New title\nkind: spike\npriority: 1\npoints: 5\nlabels: a, b\n\n# Description\nLine one.\n\nLine two.\n\n# Acceptance\nDone.\n";
         let edit = parse_template(text).expect("parse");
-        assert_eq!(edit.title, "New title");
-        assert_eq!(edit.kind, ItemKind::Spike);
-        assert_eq!(edit.priority, 1);
-        assert_eq!(edit.points, Some(5));
-        assert_eq!(edit.description.as_deref(), Some("Line one.\n\nLine two."));
-        assert_eq!(edit.acceptance.as_deref(), Some("Done."));
-        assert_eq!(edit.labels, vec!["a".to_string(), "b".to_string()]);
+        assert_eq!(edit.title.as_deref(), Some("New title"));
+        assert_eq!(edit.kind, Some(ItemKind::Spike));
+        assert_eq!(edit.priority, Some(1));
+        assert_eq!(edit.points, Some(Some(5)));
+        let description = "Line one.\n\nLine two.".to_string();
+        assert_eq!(edit.description, Some(Some(description)));
+        assert_eq!(edit.acceptance, Some(Some("Done.".to_string())));
+        assert_eq!(edit.labels, Some(vec!["a".to_string(), "b".to_string()]));
     }
 
     #[test]
     fn points_can_be_cleared() {
         let text = "title: t\npoints:\n";
         let edit = parse_template(text).expect("parse");
-        assert_eq!(edit.points, None);
+        assert_eq!(edit.points, Some(None));
     }
 
     #[test]
@@ -406,17 +390,19 @@ mod tests {
         let without = render_template(&item);
         // The human sees that there is such a field before anybody has filled it in.
         assert!(without.contains("\ndifficulty: \n"), "{without}");
-        assert_eq!(parse_template(&without).expect("parse").difficulty, None);
+        let parsed = parse_template(&without).expect("parse");
+        assert_eq!(parsed.difficulty, Some(None));
 
         item.difficulty = Some(Difficulty::Hard);
         let with = render_template(&item);
         assert!(with.contains("\ndifficulty: hard\n"), "{with}");
         let parsed = parse_template(&with).expect("parse");
-        assert_eq!(parsed.difficulty, Some(Difficulty::Hard));
+        assert_eq!(parsed.difficulty, Some(Some(Difficulty::Hard)));
         assert_eq!(changed_fields(&without, &with), ["difficulty"]);
         for none in ["", "-"] {
             let text = format!("title: t\ndifficulty: {none}\n");
-            assert_eq!(parse_template(&text).expect("parse").difficulty, None);
+            let parsed = parse_template(&text).expect("parse");
+            assert_eq!(parsed.difficulty, Some(None));
         }
         let error = parse_template("title: t\ndifficulty: tricky\n").expect_err("a name");
         assert_eq!(
@@ -432,7 +418,7 @@ mod tests {
         let rendered = render_template(&value);
         assert!(rendered.contains("external_ref: github:o/r#7"));
         let edit = parse_template(&rendered).expect("parse");
-        assert_eq!(edit.external_ref.as_deref(), Some("github:o/r#7"));
+        assert_eq!(edit.external_ref, Some(value.external_ref));
     }
 
     #[test]
@@ -555,9 +541,11 @@ mod tests {
         let editor = replacing("priority: 2", "priority: high");
         edit_item(&mut store, &board, &config, "S-1", &unsaved, &editor).unwrap_err();
 
-        let mut edit = parse_template(&render_template(&item())).unwrap();
-        edit.points = Some(8);
-        edit.acceptance = None;
+        let edit = ItemEdit {
+            points: Some(Some(8)),
+            acceptance: Some(None),
+            ..ItemEdit::default()
+        };
         store.update_item(board.id, "S-1", &edit).unwrap();
 
         // Only an intact notice gets through this editor.
@@ -571,6 +559,34 @@ mod tests {
         let item = store.get_item(board.id, "S-1").unwrap().unwrap();
         assert_eq!((item.priority, item.points), (2, Some(8)));
         assert_eq!(std::fs::read_dir(&unsaved).unwrap().count(), 0);
+    }
+
+    /// Nobody can tell which fields of a text that is wrong the human has changed, until it is
+    /// right.
+    #[test]
+    fn going_on_keeps_what_only_others_have_changed() {
+        let (root, mut store, board) = desk();
+        let config = Config::default();
+        let unsaved = root.path().join("unsaved");
+        let editor = replacing("priority: 2", "priority: high");
+        edit_item(&mut store, &board, &config, "S-1", &unsaved, &editor).unwrap_err();
+        let edit = ItemEdit {
+            points: Some(Some(8)),
+            labels: Some(vec!["web".to_string()]),
+            acceptance: Some(None),
+            ..ItemEdit::default()
+        };
+        store.update_item(board.id, "S-1", &edit).unwrap();
+
+        let editor = replacing("priority: high", "priority: 1");
+        let edited = edit_item(&mut store, &board, &config, "S-1", &unsaved, &editor).unwrap();
+        let item = edited.item;
+        assert_eq!((item.priority, item.points), (1, Some(8)));
+        assert_eq!(
+            (item.labels, item.acceptance),
+            (vec!["web".to_string()], None)
+        );
+        assert_eq!(item.description.as_deref(), Some("Session expires."));
     }
 
     /// The line with the Machine is in the text of every edit, also of one about something else.
