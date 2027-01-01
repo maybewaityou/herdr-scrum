@@ -2372,10 +2372,13 @@ fn worktree_target(
     let created = herdr
         .worktree_create(place.parent(repo), branch, base, label)
         .with_context(|| format!("create worktree {branch} for {}", item.key))?;
-    let target = target_from_worktree(herdr, created, None)?;
+    let mut target = target_from_worktree(herdr, created, None)?;
     // Herdr may not say where it is. Git does, and without symbolic links in the path.
     let path = item_worktree_path(board, item);
     if let Some(path) = path.or_else(|| target.worktree_path.as_ref().map(PathBuf::from)) {
+        if target.worktree_path.is_none() {
+            target.worktree_path = Some(path.display().to_string());
+        }
         store.record_worktree(item.id, &path)?;
     }
     Ok((target, warning))
@@ -4024,6 +4027,18 @@ esac
             git_in(&self.path(), args)
         }
 
+        /// Herdr does not say where it has created the worktree.
+        fn omit_worktree_path(&self) {
+            let herdr = self.dir.path().join("herdr");
+            let script = std::fs::read_to_string(&herdr).expect("fake herdr");
+            let without_path = script.replace(
+                r#"printf '{"result":{"workspace":{"workspace_id":"w8"},"root_pane":{"pane_id":"w8:p1"},"worktree":{"path":"%s"}}}' "$new" ;;"#,
+                r#"printf '{"result":{"workspace":{"workspace_id":"w8"},"root_pane":{"pane_id":"w8:p1"}}}' ;;"#,
+            );
+            assert_ne!(without_path, script, "the script says where the worktree is");
+            std::fs::write(&herdr, without_path).expect("write fake herdr");
+        }
+
         /// What Herdr was asked to create so far.
         fn created(&self) -> usize {
             let calls = std::fs::read_to_string(self.dir.path().join("calls"));
@@ -4230,6 +4245,33 @@ esac
             let item = store.get_item(board.id, "S-1").unwrap().unwrap();
             assert_eq!((item.status, item.base_branch), (Status::Ready, None));
         }
+    }
+
+    /// Herdr need not say where it created the worktree. Git does, and the Reviewer has to work
+    /// in it and judge its commit, not what the main checkout happens to be at.
+    #[test]
+    fn a_review_of_a_worktree_that_herdr_did_not_name_is_in_the_right_one() {
+        let repository = Repository::new();
+        repository.git(&["branch", "scrum/demo/s-1", &repository.commits[1]]);
+        let (mut store, board, _) = repository.item(true);
+        for status in [Status::InProgress, Status::Review] {
+            store.move_item(board.id, "S-1", status).expect("move");
+        }
+        let item = store.get_item(board.id, "S-1").unwrap().unwrap();
+        repository.omit_worktree_path();
+        let options = ReviewOptions {
+            workspace_mode: WorkspaceMode::Worktree,
+            ..ReviewOptions::default()
+        };
+
+        let started = request_review(&mut store, &board, &item, &options).expect("review");
+
+        let worktree = repository.worktree();
+        let worktree = worktree.to_str().expect("UTF-8");
+        assert_eq!(started.worktree_path.as_deref(), Some(worktree));
+        assert!(started.prompt.contains(worktree), "{}", started.prompt);
+        let round = store.current_review(item.id).unwrap().unwrap();
+        assert_eq!(round.commit.as_deref(), Some(repository.commits[1].as_str()));
     }
 
     #[test]
