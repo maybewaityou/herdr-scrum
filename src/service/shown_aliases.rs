@@ -20,6 +20,19 @@ pub fn aliases_in_copy(copy: &Store) -> Result<BTreeMap<String, String>, StoreEr
     Ok(valid_aliases(&copy.shown_machine_aliases()?))
 }
 
+/// What the Machines are called on the board that `store` holds: this computer's settings for its
+/// own board, and what the copy says for the board of another Machine.
+pub fn aliases_for_board(
+    store: &Store,
+    config: &Config,
+) -> Result<BTreeMap<String, String>, StoreError> {
+    if store.is_copy() {
+        aliases_in_copy(store)
+    } else {
+        Ok(config.machine_aliases())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

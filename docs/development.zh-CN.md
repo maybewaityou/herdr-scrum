@@ -85,6 +85,8 @@ schema v71 为止的步骤在 `src/store/migrations.rs` 里,保持不动。之�
 
 `scripts/slow-tests.sh` 运行测试并列出最慢的测试、各模块的用时和总和;`scripts/slow-tests.sh unit` 或 `scripts/slow-tests.sh integration` 只运行单元测试或只运行集成测试。
 
+测试通过 `HERDR_SCRUM_TEST_PID` 把自己进程的编号告诉它们启动的程序和替身。读到它的调试构建 `herdr-scrum` 会在那个进程不在以后自行结束,不管测试是怎么结束的,所以不会留下 `hub run`、`watch run` 或看板。发布版不读取这个变量。替身也在同一个进程不在以后结束,或者在测试删掉给它的目录时结束。
+
 ## 持续集成
 
 `.github/workflows/ci.yml` 在每次推送到 `main` 和每个 pull request 时运行。各任务同时运行:
