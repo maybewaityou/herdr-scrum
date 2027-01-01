@@ -16,6 +16,7 @@ use super::theme::{accent, muted_text, red, yellow};
 use super::wrap::{blanks, hanging, wrapped};
 use crate::domain::short_commit;
 use crate::service::push::PushPlan;
+use crate::service::push_apart::Outcome;
 use crate::tui::app::{PushDialog, PushShows};
 
 /// The text of a dialog in lines of one width.
@@ -254,6 +255,29 @@ fn part_lines(dialog: &PushDialog, part: u64, inner_width: usize) -> Vec<Line<'s
                 inner_width,
             )
         }
+        PushShows::Pushed(push) => {
+            let commits = commit_count(push.confirmed.commits);
+            let place = push.confirmed.place();
+            let what = fill("Pushed {} to {}", &[commits, place.clone()]);
+            let mut lines = vec![heading(&what, accent()), Line::from("")];
+            if let Some(Outcome::Pushed { left, warnings }) = &push.outcome {
+                if *left > 0 {
+                    let left = commit_count(*left);
+                    let text = fill("Merged meanwhile and not pushed yet: {}", &[left]);
+                    lines.push(Line::from(text));
+                } else if warnings.is_empty() {
+                    lines.push(Line::from(fill("{} has all that is merged", &[&place])));
+                }
+                if !warnings.is_empty() && lines.len() > 2 {
+                    lines.push(Line::from(""));
+                }
+                for warning in warnings {
+                    let style = Style::default().fg(muted_text());
+                    lines.push(Line::styled(warning.clone(), style));
+                }
+            }
+            wrapped(lines, inner_width)
+        }
         PushShows::Failed { push, why, said } => {
             let wrote = match said.part(part) {
                 // Blank lines at the end of all of it say nothing.
@@ -374,6 +398,36 @@ mod tests {
         let said = "\x1b[31mred\x1b[0m\ttext\r\nWriting 10%\rWriting 100%\n\x07bell";
         let lines: Vec<String> = plain(said).iter().map(ToString::to_string).collect();
         assert_eq!(lines, ["red    text", "Writing 100%", "bell"]);
+    }
+
+    #[test]
+    fn a_push_that_ended_well_says_where_it_went_and_what_is_left() {
+        use crate::service::push_apart::BoardPush;
+        use crate::tui::ui::modal_hints::tests::unpushed;
+        let mut plan = PushPlan::sample("/origin.git", unpushed(2));
+        plan.remote = "origin".to_string();
+        plan.remote_branch = "main".to_string();
+        let showed = |left, warnings: &[&str]| {
+            let warnings = warnings.iter().map(|it| it.to_string()).collect();
+            let push = BoardPush::sample(&plan, Some(Outcome::Pushed { left, warnings }));
+            let dialog = PushDialog::new(PushShows::Pushed(Box::new(push)));
+            let (lines, _) = PushText::of(&dialog, 60).show(20);
+            let lines: Vec<String> = lines.iter().map(ToString::to_string).collect();
+            lines.join("\n")
+        };
+
+        let all = showed(0, &[]);
+        assert!(all.contains("Pushed 4 commits to origin/main"), "{all}");
+        assert!(all.contains("origin/main has all that is merged"), "{all}");
+        let left = showed(2, &["注意"]);
+        assert!(
+            left.contains("Merged meanwhile and not pushed yet: 2 commits"),
+            "{left}"
+        );
+        assert!(left.contains("注意"), "{left}");
+        let unknown = showed(0, &["cannot tell whether anything was merged meanwhile"]);
+        assert!(!unknown.contains("has all that is merged"), "{unknown}");
+        assert!(unknown.contains("cannot tell"), "{unknown}");
     }
 
     fn failed(text: &str) -> PushDialog {

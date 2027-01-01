@@ -72,6 +72,8 @@ pub enum PushShows {
     Plan(Box<PushPlan>),
     /// The last push goes on.
     UnderWay(Box<BoardPush>),
+    /// A push that was under way has ended well.
+    Pushed(Box<BoardPush>),
     Failed {
         /// `None` if it did not even come to the question.
         push: Option<Box<BoardPush>>,
@@ -108,7 +110,10 @@ impl PushDialog {
     pub fn parts(&self) -> u64 {
         match &self.shows {
             PushShows::Failed { said, .. } => said.parts().max(1),
-            PushShows::Asking | PushShows::Plan(_) | PushShows::UnderWay(_) => 1,
+            PushShows::Asking
+            | PushShows::Plan(_)
+            | PushShows::UnderWay(_)
+            | PushShows::Pushed(_) => 1,
         }
     }
 
@@ -135,7 +140,7 @@ impl PushDialog {
         match &self.shows {
             PushShows::Plan(plan) => plan.unpushed.commits > 0,
             PushShows::Failed { .. } => true,
-            PushShows::Asking | PushShows::UnderWay(_) => false,
+            PushShows::Asking | PushShows::UnderWay(_) | PushShows::Pushed(_) => false,
         }
     }
 }
@@ -224,7 +229,8 @@ impl App {
         match &push.outcome {
             Some(Outcome::Pushed { left, warnings }) => {
                 if dialog.is_some() {
-                    self.view.push_dialog = None;
+                    let shows = PushShows::Pushed(Box::new(push.clone()));
+                    self.view.push_dialog = Some(PushDialog::new(shows));
                 }
                 // Until Git has looked again.
                 self.view.unpushed = Unpushed::default();
@@ -378,6 +384,7 @@ impl App {
             PushShows::Asking
             | PushShows::Plan(_)
             | PushShows::UnderWay(_)
+            | PushShows::Pushed(_)
             | PushShows::Failed { push: None, .. } => {}
         }
     }
@@ -1011,10 +1018,21 @@ mod tests {
         std::fs::write(&go, "").expect("let it go on");
         for app in [&mut app, &mut other] {
             wait_for_end(app);
-            assert_eq!(app.view.active_modal(), None);
-            assert_eq!(app.view.status, "pushed 2 commits to origin/main");
             assert_eq!(app.view.unpushed, Unpushed::default());
         }
+        // The window that still had it open shows the result; the other one had none.
+        assert_eq!(app.view.active_modal(), Some(Modal::Push));
+        let result = shown(&app);
+        assert!(
+            result.contains("Pushed 2 commits to origin/main"),
+            "{result}"
+        );
+        assert_eq!(other.view.active_modal(), None);
+        assert_eq!(other.view.status, "pushed 2 commits to origin/main");
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(app.view.active_modal(), None);
+        app.reload_if_changed();
+        assert_eq!(app.view.status, "pushed 2 commits to origin/main");
     }
 
     #[test]
@@ -1179,5 +1197,144 @@ mod tests {
             "the second tap does nothing"
         );
         assert_eq!(app.view.selected_col, 0, "the board behind was not clicked");
+    }
+
+    /// A `pre-push` hook that does nothing until the `go` file exists.
+    fn held_hook(desk: &Desk) -> std::path::PathBuf {
+        let hook = desk.repo().join(".git/hooks/pre-push");
+        let go = desk.dir.path().join("go");
+        let test_runs = crate::test_script::while_test_runs(desk.dir.path());
+        let waits = format!(
+            "until [ -e '{}' ]; do {test_runs} || break; sleep 0.01; done",
+            go.display()
+        );
+        write_fake(&hook, format!("#!/bin/sh\n{waits}\n"));
+        go
+    }
+
+    /// Tap the Close button of the push window on a screen of this size.
+    fn tap_close(app: &mut App, screen: Rect) {
+        let now = Instant::now();
+        // It draws the board first.
+        click_on(app, screen, (0, screen.height - 1), now);
+        let close = Target::Field(FormField::Push(PushField::Close));
+        let at = place_of(app, screen, close);
+        assert!(click_on(app, screen, at, now + Duration::from_millis(150)));
+    }
+
+    /// The push ends while its window is open: the window stays and says what has come of it.
+    #[test]
+    fn a_push_that_ends_while_its_window_is_open_shows_the_result() {
+        let desk = Desk::new(&["one", "two"]);
+        desk.merge("S-1", "--no-ff");
+        desk.merge("S-2", "--no-ff");
+        let go = held_hook(&desk);
+        let mut app = window(&desk);
+        ask(&mut app);
+        press(&mut app, KeyCode::Char('y'));
+        press(&mut app, KeyCode::Char('>'));
+        let waiting = shown(&app);
+        assert!(
+            waiting.contains("Pushing 4 commits to origin/main"),
+            "{waiting}"
+        );
+
+        std::fs::write(&go, "").expect("let it go on");
+        wait_for_end(&mut app);
+        assert_eq!(app.view.active_modal(), Some(Modal::Push));
+        let shown = shown(&app);
+        for text in [
+            "Pushed 4 commits to origin/main",
+            "origin/main has all that is merged",
+        ] {
+            assert!(shown.contains(text), "no {text}: {shown}");
+        }
+
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(app.view.active_modal(), None);
+        app.reload_if_changed();
+        assert_eq!(app.view.status, "pushed 4 commits to origin/main");
+        assert_eq!(app.view.unpushed, Unpushed::default());
+    }
+
+    /// What was merged during the push is still there to push, and a tap closes the result.
+    #[test]
+    fn a_push_that_ends_with_more_merged_says_what_is_left_and_closes_by_a_tap() {
+        let desk = Desk::new(&["one", "two"]);
+        desk.merge("S-1", "--no-ff");
+        let go = held_hook(&desk);
+        let mut app = window(&desk);
+        ask(&mut app);
+        desk.merge("S-2", "--no-ff");
+        press(&mut app, KeyCode::Char('y'));
+        press(&mut app, KeyCode::Char('>'));
+
+        std::fs::write(&go, "").expect("let it go on");
+        wait_for_end(&mut app);
+        assert_eq!(app.view.active_modal(), Some(Modal::Push));
+        let result = shown(&app);
+        for text in [
+            "Pushed 2 commits to origin/main",
+            "Merged meanwhile and not pushed yet: 2 commits",
+        ] {
+            assert!(result.contains(text), "no {text}: {result}");
+        }
+
+        tap_close(&mut app, Rect::new(0, 0, 60, 24));
+        assert_eq!(app.view.active_modal(), None);
+        assert_eq!(app.view.unpushed.items[0].key, "S-2");
+        let after = shown(&app);
+        assert!(after.contains("1 item not pushed (>)"), "{after}");
+    }
+
+    /// A failure that ends while its window is open shows the same reason as the header opens,
+    /// and a tap closes it.
+    #[test]
+    fn a_failure_that_ends_while_its_window_is_open_shows_the_reason_and_closes_by_a_tap() {
+        let desk = Desk::new(&["one"]);
+        let before = desk.at_origin();
+        desk.merge("S-1", "--no-ff");
+        let hook = desk.repo().join(".git/hooks/pre-push");
+        let go = desk.dir.path().join("go");
+        let test_runs = crate::test_script::while_test_runs(desk.dir.path());
+        let waits = format!(
+            "until [ -e '{}' ]; do {test_runs} || break; sleep 0.01; done",
+            go.display()
+        );
+        write_fake(
+            &hook,
+            format!("#!/bin/sh\n{waits}\necho 'error: no licence'\nexit 1\n"),
+        );
+
+        let mut app = window(&desk);
+        ask(&mut app);
+        press(&mut app, KeyCode::Char('y'));
+        press(&mut app, KeyCode::Char('>'));
+        std::fs::write(&go, "").expect("let it go on");
+        wait_for_end(&mut app);
+        assert_eq!(app.view.active_modal(), Some(Modal::Push));
+        assert_eq!(desk.at_origin(), before);
+
+        // A window that opens later shows the same when the header opens it.
+        let mut other = window(&desk);
+        press(&mut other, KeyCode::Char('>'));
+        for app in [&mut app, &mut other] {
+            let shown = shown(app);
+            for text in [
+                "The push to origin/main has failed",
+                "error: no licence",
+                "What Git and the `pre-push` hook wrote:",
+            ] {
+                assert!(shown.contains(text), "no {text}: {shown}");
+            }
+        }
+
+        tap_close(&mut app, Rect::new(0, 0, 60, 24));
+        assert_eq!(app.view.active_modal(), None);
+        let shown = shown(&app);
+        assert!(!shown.contains("push failed"), "{shown}");
+        assert!(shown.contains("1 item not pushed (>)"), "{shown}");
+        press(&mut other, KeyCode::Esc);
+        assert_eq!(other.view.active_modal(), None);
     }
 }

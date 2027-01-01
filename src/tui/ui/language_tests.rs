@@ -1391,6 +1391,26 @@ fn push_dialogs(screens: &mut Screens) {
             }),
         ),
         ("under way", PushShows::UnderWay(Box::new(began(&sample)))),
+        (
+            "pushed, nothing left",
+            PushShows::Pushed(Box::new(BoardPush::sample(
+                &sample,
+                Some(Outcome::Pushed {
+                    left: 0,
+                    warnings: Vec::new(),
+                }),
+            ))),
+        ),
+        (
+            "pushed, some left",
+            PushShows::Pushed(Box::new(BoardPush::sample(
+                &sample,
+                Some(Outcome::Pushed {
+                    left: 2,
+                    warnings: Vec::new(),
+                }),
+            ))),
+        ),
     ];
     let (branch, remote, place) = (text("主干"), text("远程"), text("远程/主干"));
     let (command, limit) = (text("/命令"), std::time::Duration::from_secs(60));

@@ -102,6 +102,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- When the push window (`>`) is open while a push ends, it no longer closes: it shows how many
+  commits were pushed and where, and whether anything merged meanwhile is not pushed yet (or that
+  the remote has all that is merged). On failure it shows the same reason that `>` opens from
+  `push failed`. It closes with `Esc` or `Enter`, or with **Close** by click or tap.
 - Every form of the board now shows why it was not submitted inside the form itself, in the
   error colour right above its buttons, also in a window of only a few rows where the status
   line is covered. A field that has to change takes the keys and comes into sight, a long
