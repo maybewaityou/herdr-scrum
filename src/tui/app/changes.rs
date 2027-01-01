@@ -137,9 +137,11 @@ mod tests {
         repo
     }
 
+    /// Automatic Review has nothing to begin with after that.
     fn move_to(app: &mut App, status: Status) {
         let moved = app.store.move_item(app.board.id, "S-1", status);
-        moved.expect("move");
+        let item = moved.expect("move");
+        app.store.settle_due_review(item.id).expect("settle");
     }
 
     /// S-1 in Review on such a repository.

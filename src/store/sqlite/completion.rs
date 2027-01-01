@@ -3,7 +3,7 @@
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 use super::agents::is_own_agent;
-use super::auto_review::accept_again;
+use super::auto_review::{accept_again, review_is_due};
 use super::error::StoreError;
 use super::finalize::report_during_merge;
 use super::follow_ups::record_follow_ups;
@@ -170,6 +170,8 @@ impl Store {
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
         let by_agent = is_own_agent(&item, caller_pane);
         record_report(&tx, &item, report.into(), by_agent)?;
+        // Together with the report: nobody would review it if this process was killed now.
+        review_is_due(&tx, item.id)?;
         tx.commit()?;
         self.get_item(board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))

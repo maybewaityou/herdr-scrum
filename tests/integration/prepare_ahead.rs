@@ -653,15 +653,9 @@ fn an_item_accepted_without_a_human_is_looked_at_again_when_its_turn_comes() {
     }
 }
 
-/// Nobody has seen what a Finalizer adds on its own, wherever it does that.
-#[test]
-fn a_finalizer_that_changes_an_item_accepted_without_a_human_has_failed() {
-    let queue = Queue::new(2, &format!("{ACCEPT}{AHEAD}"));
-    queue.accept(1);
-    queue.approve(2);
-    succeeded(queue.board.run_tab());
-    let ahead = Ahead { queue, items: 2 };
-    ahead.finalizers_are("working");
+/// Nobody has seen what a Finalizer adds on its own, wherever it does that and whoever has accepted
+/// the item.
+fn a_finalizer_that_adds_a_commit_has_failed(ahead: &Ahead) {
     ahead.test(1);
     ahead.start(2);
     ahead.merge_the_one_before(2);
@@ -671,11 +665,47 @@ fn a_finalizer_that_changes_an_item_accepted_without_a_human_has_failed() {
         &["commit", "--quiet", "--allow-empty", "-m", "sneaked in"],
     );
     let refused = ahead.refused(2, "finish");
-    assert!(refused.contains("not in the reviewed commit"), "{refused}");
+    for part in ["newer than the accepted commit", "sneaked in"] {
+        assert!(refused.contains(part), "{refused}");
+    }
     assert_eq!(ahead.state(2), "failed");
     ahead.finish(1);
     ahead.turn(2);
     assert_eq!(ahead.queue.states(), ["completed", "failed"]);
+    assert_eq!(ahead.files("main"), ["work-1"]);
+}
+
+#[test]
+fn a_finalizer_that_changes_an_item_accepted_by_a_human_has_failed() {
+    a_finalizer_that_adds_a_commit_has_failed(&Ahead::new(2, ""));
+}
+
+#[test]
+fn a_finalizer_that_changes_an_item_accepted_without_a_human_has_failed() {
+    let queue = Queue::new(2, &format!("{ACCEPT}{AHEAD}"));
+    queue.accept(1);
+    queue.approve(2);
+    succeeded(queue.board.run_tab());
+    let ahead = Ahead { queue, items: 2 };
+    ahead.finalizers_are("working");
+    a_finalizer_that_adds_a_commit_has_failed(&ahead);
+}
+
+/// It would be in vain: the item stays in Review when its turn comes.
+#[test]
+fn an_item_with_commits_that_nobody_has_accepted_is_not_prepared() {
+    let ahead = Ahead::new(2, "");
+    let later = ahead.queue.commit(2, "work-that-nobody-has-seen");
+    let tabs = ahead.queue.board.tab_commands().len();
+    ahead.test(1);
+    ahead.queue.board.ok(&["sync"]);
+    assert_eq!(ahead.queue.board.tab_commands().len(), tabs);
+    assert_eq!(ahead.places(2), Vec::<PathBuf>::new());
+    assert_eq!(ahead.tip("scrum/demo/s-2"), later);
+
+    ahead.finish(1);
+    succeeded(ahead.queue.board.run_tab());
+    assert_eq!(ahead.queue.status(2), "review");
     assert_eq!(ahead.files("main"), ["work-1"]);
 }
 

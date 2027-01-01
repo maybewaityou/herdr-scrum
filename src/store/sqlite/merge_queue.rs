@@ -5,7 +5,7 @@
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 use super::agents::{round_on_this_server, this_server};
-use super::auto_review::forget_acceptance;
+use super::auto_review::{forget_acceptance, review_is_not_due};
 use super::error::StoreError;
 use super::finalize::{
     FINALIZE_COLUMNS, MERGES, accept, acceptable_item, cancel_round, finalize_by_id, map_finalize,
@@ -72,6 +72,7 @@ pub(super) fn drop_from_queue(
 /// Take an item out of the Merge Queue that is archived. Should it come back, a human
 /// decides about it.
 pub(super) fn archive_queued(tx: &Transaction<'_>, item_id: i64) -> Result<(), StoreError> {
+    review_is_not_due(tx, item_id)?;
     if drop_from_queue(tx, item_id, None)? {
         forget_acceptance(tx, item_id)?;
     }

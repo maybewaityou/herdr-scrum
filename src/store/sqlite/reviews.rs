@@ -9,7 +9,7 @@ use serde::Serialize;
 use super::agents::{
     AgentStateUpdate, Agents, in_session, round_on_this_server, round_server, this_server,
 };
-use super::auto_review::{WITHOUT_VERDICT, accept_next, end_for_human};
+use super::auto_review::{WITHOUT_VERDICT, accept_next, end_for_human, review_is_not_due};
 use super::error::StoreError;
 use super::finalize::{blocking_finalize, pending_finalize};
 use super::follow_ups::record_follow_ups;
@@ -126,6 +126,7 @@ pub(super) fn end_review_visit(
          WHERE item_id = ?2 AND superseded_at IS NULL",
         params![now, item_id],
     )?;
+    review_is_not_due(tx, item_id)?;
     Ok(())
 }
 

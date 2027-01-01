@@ -609,6 +609,47 @@ fn an_item_accepted_without_a_human_is_not_merged_once_it_has_changed() {
     }
 }
 
+/// Nor is more than the human has accepted. Nobody tests it in vain, and they hear which commits are
+/// new.
+fn new_commits_keep_a_queued_item_from_being_merged(early: bool) {
+    let queue = Queue::accepted(3, "");
+    let change = || [queue.commit(2, "later"), queue.commit(2, "even-later")];
+    let early_change = early.then(change);
+    queue.finish(1);
+    assert_eq!(queue.turns(), ["S-2"]);
+    let new = early_change.unwrap_or_else(change);
+    queue.board.run_tab();
+
+    assert_eq!(queue.finalizers(), ["S-1"], "{early}");
+    assert_eq!(queue.status(2), "review");
+    assert_eq!(queue.turns(), ["S-2", "S-3"], "{early}");
+    let news = queue.board.notifications();
+    assert_eq!(news.lines().count(), 1, "{news}");
+    for part in ["S-2 needs you", &new[0][..7], &new[1][..7], "even-later"] {
+        assert!(news.contains(part), "{early}: {part} in {news}");
+    }
+    succeeded(queue.board.run_tab());
+    queue.finish(3);
+
+    // They have seen it by now.
+    queue.accept(2);
+    queue.finish(2);
+    assert_eq!(queue.status(2), "done");
+    let main = git(&queue.board.project, &["ls-tree", "--name-only", "main"]);
+    assert!(main.contains("even-later"), "{main}");
+}
+
+#[test]
+fn an_item_accepted_by_a_human_is_not_merged_with_commits_from_before_its_turn() {
+    new_commits_keep_a_queued_item_from_being_merged(true);
+}
+
+/// The tab opens at that moment.
+#[test]
+fn an_item_accepted_by_a_human_is_not_merged_with_commits_from_its_turn() {
+    new_commits_keep_a_queued_item_from_being_merged(false);
+}
+
 #[test]
 fn a_queued_item_says_so_and_needs_nobody() {
     let queue = Queue::accepted(3, "");

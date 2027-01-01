@@ -1,19 +1,22 @@
-//! A report that comes while the item is being merged: its Finalizer keeps the checkout for
-//! itself, and what is new gets its review afterwards instead of being merged.
+//! What comes after an item was accepted: a new commit is not merged, whoever has accepted the item
+//! and whether or not it was reported. The Finalizer keeps the checkout for itself meanwhile, and
+//! Automatic Review looks at what is new afterwards.
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
-use crate::auto_accept::{BOTH, FINALIZER, REVIEWER, approve, count, review, status};
+use crate::auto_accept::{ACCEPT, BOTH, FINALIZER, REVIEWER, approve, count, review, status};
 use crate::auto_review::{Board, succeeded};
-use crate::common::{git, list_agents};
+use crate::common::{git, list_agents, with_git};
 use crate::notifications::{everybody_syncs, finalize, finalize_command, finalizer, sent};
 use crate::unmerged::{InWorktree, NOTE, needs_rework};
 
 /// Automatic Review leaves the acceptance to the human.
 const BY_HUMAN: &str = "[review]\nauto = true\n";
+/// There is no Automatic Review, and the human accepts the item without one.
+const ALONE: &str = "";
 /// The Finalizer begins once a check has passed, and so does each Reviewer.
 const CHECK: &str = "[dod]\nitems = [{ text = \"tests pass\", check = \"true\" }]\n";
 
@@ -27,11 +30,18 @@ fn merging(acceptance: &str) -> InWorktree {
 
 /// From the report of the agent to the brief of the Finalizer.
 fn accept(item: &InWorktree, acceptance: &str) {
-    if acceptance == BOTH {
-        return item.accept();
+    match acceptance {
+        BOTH | ACCEPT => item.accept(),
+        ALONE => {
+            item.board.report();
+            item.board.ok(&["item", "move", "S-1", "done"]);
+            assert_eq!(finalizer(&item.board)["state"], "pending");
+        }
+        _ => {
+            review(&item.board, acceptance);
+            accept_by_hand(item);
+        }
     }
-    review(&item.board, acceptance);
-    accept_by_hand(item);
 }
 
 /// The Reviewer approves it, and then the human accepts it.
@@ -270,6 +280,51 @@ fn after_a_cancelled_merge_the_review_waits_until_the_finalizer_is_gone() {
     assert_eq!(told(board), [""; 0]);
 }
 
+/// The same if the report only comes once the merge is cancelled. The agent reports a new piece of
+/// work then, or once more the same one: the human has taken back that it is accepted.
+fn a_report_after_a_cancelled_merge_waits(acceptance: &str, is_new: bool) {
+    let item = merging(acceptance);
+    let board = &item.board;
+    finalizer_is(&item, Some("working"));
+    board.ok(&["item", "finalize", "cancel", "S-1"]);
+    let (step, tabs) = (board.step(), board.tab_commands().len());
+    if is_new {
+        item.commit("more");
+    }
+    let output = board.report();
+    let why = "S-1: Automatic Review begins once the Finalizer of its last merge is gone";
+    assert!(output.contains(why), "{output}");
+    everybody_syncs(board);
+    assert_eq!(board.step(), step, "{acceptance:?}, new: {is_new}");
+    assert_eq!(board.tab_commands().len(), tabs);
+    assert_eq!(told(board), [""; 0]);
+
+    finalizer_is(&item, None);
+    everybody_syncs(board);
+    // The checks have passed for that commit already, unless it is a new one.
+    let step = if is_new { "checking" } else { "asking" };
+    assert_eq!(board.step(), step, "{acceptance:?}");
+    succeeded(board.run_tab());
+    assert_eq!(board.step(), "reviewing", "{acceptance:?}, new: {is_new}");
+    assert_eq!(board.events("review_requested"), 2);
+    assert_eq!(told(board), [""; 0]);
+}
+
+#[test]
+fn a_report_after_a_cancelled_merge_waits_until_the_finalizer_is_gone() {
+    a_report_after_a_cancelled_merge_waits(BOTH, true);
+}
+
+#[test]
+fn a_report_after_a_human_cancelled_their_merge_waits_until_the_finalizer_is_gone() {
+    a_report_after_a_cancelled_merge_waits(BY_HUMAN, true);
+}
+
+#[test]
+fn the_same_report_after_a_cancelled_merge_waits_until_the_finalizer_is_gone() {
+    a_report_after_a_cancelled_merge_waits(BOTH, false);
+}
+
 /// Its agent has to hear why, and reports again after that.
 #[test]
 fn a_merge_that_needs_a_change_returns_the_item_all_the_same() {
@@ -385,18 +440,170 @@ fn an_item_is_not_done_if_something_new_comes_while_its_worktree_is_removed() {
     }
 }
 
-/// Nobody judges anything then, and the human has accepted whatever the Finalizer merges.
+/// Nothing that came after the acceptance is merged, and the item stays in Review with the reason.
+fn new_commits_are_not_merged(acceptance: &str) {
+    for reported in [true, false] {
+        let item = merging(acceptance);
+        let board = &item.board;
+        let main = git(&board.project, &["rev-parse", "main"]);
+        let new = [item.commit("more"), item.commit("even-more")];
+        if reported {
+            board.report();
+        }
+        let case = format!("{acceptance:?}, reported: {reported}");
+        let refused = finalize(board, "finish", "merged");
+        assert!(!refused.status.success(), "{case}: {refused:?}");
+        let why = String::from_utf8_lossy(&refused.stderr).into_owned();
+        for part in [&new[0][..7], "more", &new[1][..7], "even-more"] {
+            assert!(why.contains(part), "{case}: {part} in {why}");
+        }
+        assert_eq!(status(board), "review", "{case}");
+        assert_eq!(git(&board.project, &["rev-parse", "main"]), main, "{case}");
+        assert_eq!(finalizer(board)["state"], "failed", "{case}");
+
+        // Automatic Review looks at what was reported. Everything else is up to the human.
+        finalizer_is(&item, None);
+        everybody_syncs(board);
+        let is_reviewed = reported && acceptance.contains("auto = true");
+        assert_eq!(board.step() == "checking", is_reviewed, "{case}");
+        let told = told(board);
+        assert_eq!(told.len(), usize::from(!is_reviewed), "{case}: {told:?}");
+        for told in told {
+            assert!(
+                told.starts_with("S-1 needs you: the merge failed"),
+                "{told}"
+            );
+            assert!(told.contains(&new[0][..7]), "{case}: {told}");
+        }
+    }
+}
+
 #[test]
-fn without_automatic_review_the_merge_takes_what_is_there() {
-    let item = InWorktree::started("");
+fn new_commits_are_not_merged_after_an_automatic_review_and_acceptance() {
+    new_commits_are_not_merged(BOTH);
+}
+
+#[test]
+fn new_commits_are_not_merged_after_an_automatic_acceptance_alone() {
+    new_commits_are_not_merged(ACCEPT);
+}
+
+#[test]
+fn new_commits_are_not_merged_after_a_human_accepted_what_was_reviewed() {
+    new_commits_are_not_merged(BY_HUMAN);
+}
+
+#[test]
+fn new_commits_are_not_merged_after_a_human_accepted_without_automatic_review() {
+    new_commits_are_not_merged(ALONE);
+}
+
+/// The same while `finish` runs, and nobody has reported it. What was accepted may be merged by
+/// then.
+#[test]
+fn a_commit_that_comes_during_the_merge_is_named_without_automatic_review() {
+    for at in [During::Merge, During::End, During::Removal] {
+        let item = merging(ALONE);
+        let board = &item.board;
+        let work = item.head();
+        let branch = git(&item.checkout, &["branch", "--show-current"]);
+        let (finished, ran) = finish_during(&item, at, TO_COMMIT);
+        assert!(ran && !finished.status.success(), "{at:?}: {finished:?}");
+        let why = String::from_utf8_lossy(&finished.stderr).into_owned();
+        assert_eq!(status(board), "review", "{at:?}");
+        assert_eq!(on_main(board, &work), at != During::Merge, "{at:?}");
+        if at == During::Merge {
+            // The checkout is on no branch at that moment.
+            let (_, new) = why.split_once("somebody has made commit ").expect(&why);
+            let new = new.split(' ').next().expect("a commit");
+            let subject = git(&item.checkout, &["log", "-1", "--format=%s", new]);
+            assert_eq!((subject.as_str(), on_main(board, new)), ("more", false));
+            assert_eq!(item.head(), work);
+            continue;
+        }
+        let more = git(&board.project, &["rev-parse", &branch]);
+        assert_ne!(more, work, "{at:?}");
+        assert!(!on_main(board, &more), "{at:?}");
+        assert!(why.contains(&more[..7]), "{at:?}: {why}");
+        assert_eq!(item.checkout.exists(), at == During::End, "{at:?}");
+        if at == During::End {
+            board.ok(&["item", "move", "S-1", "done"]);
+            item.merge_main();
+            is_merged(board);
+            assert!(on_main(board, &more));
+        }
+    }
+}
+
+/// The Finalizer brings in the Base Branch, more than once if that moves on, and resolves the
+/// conflicts. All of these commits are newer than the acceptance.
+fn merges_do_not_count_as_new(acceptance: &str) {
+    let item = InWorktree::started(&format!("{acceptance}{CHECK}"));
     let board = &item.board;
-    item.commit("work");
-    board.report();
-    board.ok(&["item", "move", "S-1", "done"]);
-    let more = item.commit("more");
-    board.report();
+    let write = |checkout: &Path, text: &str| {
+        fs::write(checkout.join("shared"), text).expect("write");
+        git(checkout, &["add", "."]);
+    };
+    write(&item.checkout, "from the item\n");
+    let work = item.commit("work");
+    accept(&item, acceptance);
+    board.commit("elsewhere");
+    item.merge_main();
+    write(&board.project, "from main\n");
+    board.commit("conflict");
+    let again = finalize(board, "finish", "merged");
+    let why = String::from_utf8_lossy(&again.stderr).into_owned();
+    assert!(why.contains("then retry finish"), "{acceptance:?}: {why}");
+
+    let mut conflict = with_git("git");
+    conflict.arg("-C").arg(&item.checkout);
+    conflict.args(["merge", "--quiet", "--no-edit", "main"]);
+    assert!(!conflict.output().expect("git").status.success());
+    write(&item.checkout, "from both\n");
+    git(&item.checkout, &["commit", "--quiet", "--no-edit"]);
     is_merged(board);
-    assert!(on_main(board, &more));
+    assert!(on_main(board, &work), "{acceptance:?}");
+    let merged = git(&board.project, &["show", "main:shared"]);
+    assert_eq!(merged, "from both", "{acceptance:?}");
+}
+
+#[test]
+fn the_merges_of_the_finalizer_do_not_count_as_new_without_a_human() {
+    for acceptance in [BOTH, ACCEPT] {
+        merges_do_not_count_as_new(acceptance);
+    }
+}
+
+#[test]
+fn the_merges_of_the_finalizer_do_not_count_as_new_for_a_human() {
+    for acceptance in [BY_HUMAN, ALONE] {
+        merges_do_not_count_as_new(acceptance);
+    }
+}
+
+/// The checks of the Done gate can take minutes. What comes in the meantime is newer than what the
+/// human has accepted.
+#[test]
+fn a_commit_that_comes_during_the_checks_of_the_done_gate_is_not_accepted() {
+    let late = "test ! -e ../now || { rm ../now; git commit -q --allow-empty -m late; }";
+    let check = format!("[dod]\nitems = [{{ text = \"tests pass\", check = \"{late}\" }}]\n");
+    let item = InWorktree::started(&check);
+    let board = &item.board;
+    let work = item.commit("work");
+    board.report();
+    fs::write(item.checkout.join("../now"), "").expect("write");
+    let why = board.fails(&["item", "move", "S-1", "done"]);
+    let late = item.head();
+    assert_ne!(late, work);
+    assert!(why.contains(&late[..7]) && why.contains("late"), "{why}");
+    assert_eq!(status(board), "review");
+    assert_eq!(count(board, FINALIZER), 0, "nothing is tested in vain");
+    assert!(!on_main(board, &late));
+
+    // They have seen it by now.
+    board.ok(&["item", "move", "S-1", "done"]);
+    is_merged(board);
+    assert!(on_main(board, &late));
 }
 
 /// Nobody has reported it, so nothing reviews it, and they have not seen it.

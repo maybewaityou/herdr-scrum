@@ -156,11 +156,19 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - With Automatic Review on, a report that comes while the item is being merged no longer starts a
   review beside the finalizer, whose checkout the checks then ran in. The review follows once
   the finalizer has ended its turn. A report without new commits leaves the merge alone.
-- With Automatic Review on, `item finalize finish` only merges what was accepted, also if a human has
-  accepted the item, and whether or not the agent has reported what is new. If new commits come while
-  it runs, the item stays in Review for them instead of going to Done. The human accepts the item
-  again, or they are reviewed once the agent has reported them. Without Automatic Review nothing
-  changes. The database moves to schema v78.
+- `item finalize finish` only merges what was accepted, whether a human or the board has accepted the
+  item, with Automatic Review on or off, and whether or not the agent has reported what is new. If
+  there are newer commits, the item stays in Review, and the reason names them. The human accepts the
+  item again, or with Automatic Review on they are reviewed once the agent has reported them. The
+  merges that the finalizer makes do not count. A queued item with new commits no longer gets a
+  finalizer, and is not prepared ahead. What counts is the commit at the moment of the acceptance, not
+  the one after its checks. If new commits come while `finish` runs, the item stays in Review for them
+  instead of going to Done. Items that were queued to be merged before the update may have to be
+  accepted once more. The database moves to schema v78.
+- After `item finalize cancel`, a report no longer starts an Automatic Review beside the finalizer that
+  is still at work. The review begins once that one has ended its turn or is gone.
+- Automatic Review no longer misses an item if the process that reports it, or moves it to Review, is
+  killed right after that. The next sync begins with the review. The database moves to schema v80.
 - A verdict that comes after Automatic Review has stopped for the lack of one now also counts if the
   process that records it is killed right after that: the next sync goes on with it, and the item no
   longer waits for the human.

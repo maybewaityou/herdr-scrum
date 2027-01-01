@@ -480,48 +480,22 @@ fn a_reopened_item_starts_from_the_current_base_branch() {
 /// Done stands, because the work is merged. Only the branch stays.
 #[test]
 fn a_branch_that_cannot_be_deleted_is_only_a_warning() {
-    // It got a commit after the merge, but before the worktree was removed.
-    let late_commit = |item: &WorktreeItem| {
-        let hook = item.project.join(".git/hooks/post-merge");
-        let script = format!(
-            "#!/bin/sh\n\
-             [ \"$(git symbolic-ref --quiet --short HEAD)\" = main ] || exit 0\n\
-             late=$(git commit-tree -p {branch} -m late {branch}^{{tree}}) &&\n\
-             git update-ref refs/heads/{branch} \"$late\"\n",
-            branch = WorktreeItem::BRANCH
-        );
-        fs::create_dir_all(hook.parent().unwrap()).expect("hooks");
-        write_script(&hook, script);
-    };
-    for changed in [true, false] {
-        let item = WorktreeItem::in_review();
-        item.accept_and_merge();
-        let work = item.tip(WorktreeItem::BRANCH);
-        let reason = if changed {
-            late_commit(&item);
-            "it has changed since"
-        } else {
-            item.check_out_elsewhere();
-            "it is checked out in"
-        };
+    let item = WorktreeItem::in_review();
+    item.accept_and_merge();
+    let work = item.tip(WorktreeItem::BRANCH);
+    item.check_out_elsewhere();
 
-        let output = item.finish();
+    let output = item.finish();
 
-        assert_eq!(item.status(), "done", "{output:?}");
-        assert!(!item.checkout.exists());
-        let printed: Value = serde_json::from_slice(&output.stdout).expect("json");
-        let warning = printed["warnings"][0].as_str().expect("a warning");
-        assert!(warning.contains(reason), "{warning}");
-        assert!(item.branch_exists());
-        assert_eq!(item.tip("main^2"), work);
-        if changed {
-            let log = ["log", "-1", "--format=%s", WorktreeItem::BRANCH];
-            assert_eq!(git(&item.project, &log), "late");
-        } else {
-            let second = item.project.with_file_name("second");
-            assert!(second.join("work.txt").exists(), "not the item's checkout");
-        }
-    }
+    assert_eq!(item.status(), "done", "{output:?}");
+    assert!(!item.checkout.exists());
+    let printed: Value = serde_json::from_slice(&output.stdout).expect("json");
+    let warning = printed["warnings"][0].as_str().expect("a warning");
+    assert!(warning.contains("it is checked out in"), "{warning}");
+    assert!(item.branch_exists());
+    assert_eq!(item.tip("main^2"), work);
+    let second = item.project.with_file_name("second");
+    assert!(second.join("work.txt").exists(), "not the item's checkout");
 }
 
 #[test]

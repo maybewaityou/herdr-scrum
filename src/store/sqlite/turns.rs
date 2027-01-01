@@ -26,7 +26,8 @@ pub(super) const NEWS_FOR: SignedDuration = SignedDuration::from_hours(24);
 ///
 /// A Reviewer or Finalizer that has stopped without a result is not at work. An item in
 /// the Merge Queue is merged by itself once it is its turn, and one in the Start Queue is
-/// started. What was reported while it was being merged is looked at once that is over.
+/// started. What was reported while it was being merged is looked at once that is over, and what
+/// was reported otherwise in a moment.
 fn nobody_at_work() -> String {
     nobody_at_work_with("?3")
 }
@@ -49,7 +50,8 @@ fn nobody_at_work_with(review: &str) -> String {
                          WHERE a.item_id = i.id AND a.superseded_at IS NULL
                            AND (a.step = 'accepting'
                                 OR ({review} AND a.step IN ('checking', 'asking', 'reviewing',
-                                                            'checking_quota', 'returning'))))"
+                                                            'checking_quota', 'returning'))))
+         AND NOT ({review} AND i.review_due)"
     )
 }
 
@@ -131,8 +133,9 @@ impl Store {
                     EXISTS (SELECT 1 FROM auto_review a
                             WHERE a.item_id = i.id AND a.superseded_at IS NULL
                               AND a.step = 'returning') AS is_returning,
-                    EXISTS (SELECT 1 FROM item_finalize f
-                            WHERE f.item_id = i.id AND {REPORTED_MEANWHILE}) AS is_reported
+                    (i.review_due
+                     OR EXISTS (SELECT 1 FROM item_finalize f
+                                WHERE f.item_id = i.id AND {REPORTED_MEANWHILE})) AS is_reported
              FROM item i
              JOIN item_event e ON e.id = (
                SELECT MAX(last.id) FROM item_event last
@@ -447,9 +450,11 @@ mod tests {
         }
     }
 
+    /// The agent reports, and there is nothing that Automatic Review would begin with.
     fn report(store: &mut Store, board: &Board, caller: Option<&str>) {
         let reported = store.report_completion(board.id, "S-1", "done", caller);
-        reported.expect("report");
+        let item = reported.expect("report");
+        store.settle_due_review(item.id).expect("settle");
     }
 
     fn approve(store: &mut Store, board: &Board, auto_done: bool) {
@@ -823,7 +828,7 @@ mod tests {
 
         // It has something new to judge, which ends that.
         report(&mut store, &board, PANE);
-        assert!(is_your_turn(&store), "nobody has begun with it yet");
+        assert!(is_your_turn(&store), "nobody begins with it");
         store.start_auto_review(item.id, None, checking).unwrap();
         assert!(!is_your_turn(&store), "checking again");
         go_on(&mut store, NextStep::Asking);
@@ -857,6 +862,31 @@ mod tests {
         assert!(!is_your_turn(&store), "it is accepted next");
         go_on(&mut store, stopped(StopCause::NotAccepted));
         assert!(is_your_turn(&store), "it could not be accepted");
+    }
+
+    /// Whoever should begin may be gone. The next sync does it instead, so the human does not hear
+    /// of the report before it is reviewed.
+    #[test]
+    fn what_is_about_to_be_reviewed_is_not_the_humans_turn() {
+        let mut store = store();
+        let (board, item) = in_progress(&mut store);
+        let is_your_turn = |store: &Store, by| {
+            let keys = store.your_turns(board.id, by).expect("turns");
+            keys.contains(&item.key)
+        };
+        let is_reported = |store: &Store| {
+            let news = store.undecided_turns(board.id, NOBODY).expect("turns");
+            news.last().expect("the report").reported
+        };
+        let reported = store.report_completion(board.id, &item.key, "done", PANE);
+        reported.expect("report");
+        assert!(!is_your_turn(&store, EVERYBODY));
+        assert!(is_your_turn(&store, NOBODY), "Automatic Review is off");
+        assert!(is_reported(&store));
+
+        store.settle_due_review(item.id).expect("settle");
+        assert!(is_your_turn(&store, EVERYBODY));
+        assert!(!is_reported(&store));
     }
 
     /// Whoever accepts an item but does not get through with it still has it to do.

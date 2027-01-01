@@ -10,7 +10,7 @@ use rusqlite::Connection;
 use crate::auto_accept::{REVIEWER, count, status};
 use crate::auto_review::{AUTO, Board, succeeded};
 use crate::auto_rework::{under_review, without_verdict};
-use crate::common::wait_until;
+use crate::common::{wait_until, write_script};
 use crate::notifications::{everybody_syncs, sent};
 
 /// Change what the database says about the Automatic Review of S-1.
@@ -94,6 +94,51 @@ fn a_verdict_counts_although_the_start_of_its_reviewer_was_killed() {
             judge(&board, verdict);
             goes_on_after(&board, verdict);
         }
+    }
+}
+
+/// The process that reports is killed right after the report is on record: the first time that it
+/// runs `git` from then on. The report needs no second one.
+#[test]
+fn a_report_is_reviewed_although_its_process_was_killed() {
+    for checks in [
+        "",
+        "[dod]\nitems = [{ text = \"tests pass\", check = \"true\" }]\n",
+    ] {
+        let board = Board::new(&format!("{AUTO}{checks}"));
+        board.commit("work");
+        let state = board.temp.path().join("state");
+        fs::create_dir_all(board.bin()).expect("create the directory");
+        write_script(
+            board.bin().join("git"),
+            format!(
+                "#!/bin/sh\n\
+                 if [ ! -e '{state}/killed' ] && grep -q 'it works' '{state}'/scrum.db*; then\n\
+                 : > '{state}/killed'; kill -9 $PPID; exit 1; fi\n\
+                 PATH=${{PATH#*:}} exec git \"$@\"\n",
+                state = state.display()
+            ),
+        );
+        let report = ["item", "move", "S-1", "review", "--summary", "it works"];
+        let killed = board.run(&report);
+        assert!(killed.status.code().is_none(), "{killed:?}");
+        assert_eq!(status(&board), "review");
+        assert_eq!(board.events("completion_reported"), 1);
+        assert!(board.tab_commands().is_empty());
+
+        everybody_syncs(&board);
+        everybody_syncs(&board);
+        let step = if checks.is_empty() {
+            "asking"
+        } else {
+            "checking"
+        };
+        assert_eq!(board.step(), step);
+        assert_eq!(board.tab_commands().len(), 1, "one process begins");
+        succeeded(board.run_tab());
+        assert_eq!(board.step(), "reviewing");
+        assert_eq!(count(&board, REVIEWER), 1);
+        assert_eq!(sent(&board), [""; 0]);
     }
 }
 

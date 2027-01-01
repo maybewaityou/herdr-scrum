@@ -23,7 +23,7 @@ use super::auto_review::{self, Notice};
 use super::badges::{refresh_after_link_change, refresh_item_badges, refresh_workspace_summary};
 use super::check_queue::{self, Runner};
 use super::dod::{Checks, OnFailure, PassedChecks};
-use super::finalize::{FinalizeOptions, Merge, request_finalize};
+use super::finalize::{FinalizeOptions, Merge, request_finalize, tip_to_accept};
 use super::live_connection;
 use super::messages::name_of;
 use super::notify::{Undelivered, announce};
@@ -116,6 +116,11 @@ pub fn move_one(
         dor_gate(store, board, config, &before, options.force, &mut outcome)?;
     }
     if accepts_done(&before, target) {
+        // Before the checks. For an Automatic Review, `confirm` looks after them.
+        let accepted = match options.accepting {
+            Some(_) => None,
+            None => tip_to_accept(board, &before),
+        };
         if options.accepting.is_none() {
             if !options.force {
                 store.guard_decided_here(&before)?;
@@ -135,6 +140,7 @@ pub fn move_one(
         {
             let finalizer = FinalizeOptions {
                 auto_review: options.accepting,
+                accepted,
                 ..finalizer
             };
             match request_merge(store, board, config, &before, &finalizer, &mut outcome)? {
@@ -359,6 +365,7 @@ pub(super) fn report_incoming(
         }
         None => {
             auto_review::forget_not_prepared(store, &after)?;
+            store.review_is_due(after.id)?;
             request_auto_review(store, board, config, &after, &mut outcome);
             store.settle_incoming(after.id, report.message)?;
         }

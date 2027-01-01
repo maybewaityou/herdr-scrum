@@ -28,6 +28,7 @@
 //! | stopped without a verdict | the verdict, which came late | goes on with it |
 //! | checking quota | nothing | takes the quota for unknown |
 //! | returning, accepting | nothing; the item and the step change together | the human is told |
+//! | none yet | the move to Review or a report | begins the review, once no Finalizer is in the checkout ([`take_up`]) |
 //! | any, while a Finalizer merges the item | a report | looks at it once the merge is over ([`take_up`]) |
 
 use std::collections::HashMap;
@@ -111,6 +112,9 @@ pub enum Notice {
     },
     /// Its agent has reported while the item is being merged.
     AfterMerge { key: String },
+    /// Its agent has reported after a merge that is over, and the Finalizer of that may still be
+    /// in the checkout.
+    AfterFinalizer { key: String },
     /// It is the human's turn.
     Stopped { key: String, why: String },
 }
@@ -216,6 +220,10 @@ impl fmt::Display for Notice {
                 f,
                 "{key} is being merged; Automatic Review looks for new commits after that"
             ),
+            Notice::AfterFinalizer { key } => write!(
+                f,
+                "{key}: Automatic Review begins once the Finalizer of its last merge is gone"
+            ),
             Notice::Stopped { key, why } => write!(f, "{key} needs you: {why}"),
         }
     }
@@ -277,14 +285,53 @@ pub fn current(
 /// explicitly, or reported once more.
 ///
 /// This only writes to the database, so that it cannot get lost: the process may
-/// belong to an agent that stops at any moment. The notice says that it stops
-/// right here.
+/// belong to an agent that stops at any moment. Whoever has moved the item has taken down in the
+/// same step that its review is due ([`Store::due_reviews`]), so that even this may be cut short.
+/// The notice says that it stops right here.
 ///
 /// While the item is being merged, nothing starts: its Finalizer tests and merges what is in the
-/// checkout. The report is taken down, and [`take_up`] looks at it once the merge is over.
+/// checkout. The report is taken down, and [`take_up`] looks at it once the merge is over. The same
+/// holds after a merge that was cancelled or has failed, for as long as its Finalizer may still be
+/// at work: until its tab is closed. Only a sync knows whether it is.
 ///
 /// An item that was dispatched to this computer is judged on the Main Machine of its board.
 pub(super) fn request(
+    store: &mut Store,
+    board: &Board,
+    config: &Config,
+    item: &Item,
+) -> anyhow::Result<Option<Notice>> {
+    if is_on(config, board)
+        && !store.is_received(item.id)?
+        && let Some(merge) = last_merge(store, item.id)?
+        && merge.tab_id.is_some()
+    {
+        store.review_is_due(item.id)?;
+        let key = item.key.clone();
+        return Ok(Some(Notice::AfterFinalizer { key }));
+    }
+    begin_due(store, board, config, item)
+}
+
+/// The merge of an item that stayed in Review after it, if it is over.
+fn last_merge(store: &Store, item_id: i64) -> anyhow::Result<Option<ItemFinalize>> {
+    let merge = store.current_finalize(item_id)?;
+    Ok(merge.filter(|merge| !merge.is_open()))
+}
+
+/// Begin the Automatic Review of an item that is due, or find out that there is none to begin.
+fn begin_due(
+    store: &mut Store,
+    board: &Board,
+    config: &Config,
+    item: &Item,
+) -> anyhow::Result<Option<Notice>> {
+    let notice = try_begin_due(store, board, config, item)?;
+    store.settle_due_review(item.id)?;
+    Ok(notice)
+}
+
+fn try_begin_due(
     store: &mut Store,
     board: &Board,
     config: &Config,
@@ -342,8 +389,9 @@ fn has_left_review(error: &anyhow::Error) -> bool {
     matches!(error, Some(StoreError::ItemNotInReview(_)))
 }
 
-/// Have an item judged, unless that has been done or goes on already. If the agent has reported
-/// it during a `merge` that is over, one process does that for the report.
+/// Have an item judged whose review is due, unless that has been done or goes on already. If the
+/// agent has reported it during a `merge` that is over, this is for that report. Of all processes
+/// that come across either of them, one begins.
 fn judge(
     store: &mut Store,
     board: &Board,
@@ -354,7 +402,7 @@ fn judge(
     let current = store.current_auto_review(item.id)?;
     let start = |store: &mut Store, commit: Option<&str>, first: FirstStep<'_>| match merge {
         Some(merge) => store.start_reported_review(merge, commit, first),
-        None => store.start_auto_review(item.id, commit, first).map(Some),
+        None => store.start_due_review(item.id, commit, first),
     };
     let checkout = match Checkout::of(store, board, config, item) {
         Ok(checkout) => checkout,
@@ -395,8 +443,10 @@ fn judge(
     Ok(stopped.map(|review| Notice::stopped(&item.key, &review)))
 }
 
-/// Have judged what agents have reported while their items were being merged, now that these
-/// merges are over and nobody works in the checkouts. [`advance_at`] goes on from there.
+/// Have judged what is due, because the process that should have begun was killed or a Finalizer
+/// was in the way, and what agents have reported while their items were being merged, now that these
+/// merges are over. Both wait until no Finalizer works in the checkout. [`advance_at`] goes on from
+/// there.
 fn take_up(
     store: &mut Store,
     herdr: &Herdr,
@@ -406,13 +456,32 @@ fn take_up(
     progress: &mut Progress,
 ) -> anyhow::Result<()> {
     let sessions = OtherSessions::new(herdr);
-    for (key, merge, session) in store.reports_after_merge(board.id)? {
-        // If its merge was cancelled, nobody has told the Finalizer.
+    // If its merge was cancelled, nobody has told the Finalizer.
+    let is_gone = |merge: &ItemFinalize, session: Option<&str>| {
         let is_at_work = agents.iter().any(|agent| {
             let goes_on = [AgentStatus::Working, AgentStatus::Blocked].contains(&agent.status);
-            goes_on && agent.is_finalizer_of(&merge)
+            goes_on && agent.is_finalizer_of(merge)
         });
-        if !is_at_work && sessions.is_ours(session.as_deref()) {
+        !is_at_work && sessions.is_ours(session)
+    };
+    for (key, id) in store.due_reviews(board.id)? {
+        let is_free = match last_merge(store, id)? {
+            Some(merge) => {
+                let session = store.other_session_of_finalize(merge.id)?;
+                is_gone(&merge, session.as_deref())
+            }
+            None => true,
+        };
+        if is_free
+            && sessions.is_ours(store.other_session_of_item(id)?.as_deref())
+            && let Some(item) = store.get_item(board.id, &key)?
+        {
+            let begun = begin_due(store, board, config, &item);
+            progress.add(&key, begun);
+        }
+    }
+    for (key, merge, session) in store.reports_after_merge(board.id)? {
+        if is_gone(&merge, session.as_deref()) {
             let taken_up = take_up_report(store, board, config, &key, &merge);
             progress.add(&key, taken_up);
         }

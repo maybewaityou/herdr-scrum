@@ -26,7 +26,8 @@ use super::boot::Boot;
 use super::dod::{changes, is_clean};
 use super::finalize::{
     FinalizeFinish, FinalizeOptions, FinalizeTarget, MergeError, Plan, complete, covers, git,
-    guard_reviewed, has_become, merge_round, rev_parse, target_to_merge, worktree_registered,
+    guard_prepared, has_become, merge_round, not_accepted, rev_parse, target_to_merge,
+    worktree_registered,
 };
 use super::leftovers::Leftovers;
 use super::merge_queue::{self, go_on_from_tab};
@@ -383,6 +384,10 @@ pub(super) fn prepare_next(
     let Some((started_from, built_on)) = commits else {
         return Ok(None);
     };
+    // At its turn it stays in Review for that.
+    if not_accepted(board, round)?.is_some() {
+        return Ok(None);
+    }
     if let Some(review) = auto_review::accepted_by(store, &item)?
         && !auto_review::is_mergeable(store, board, config, &item, &review)?
     {
@@ -653,15 +658,12 @@ pub fn report_ready(
             changes.trim_end()
         ));
     }
-    if let Some(review) = auto_review::accepted_by(store, item)?
-        && let Some(reviewed) = &review.commit
+    if let Some(round) = store.finalize_by_id(ahead.finalize_id)?
+        && let Err(error) = guard_prepared(place, &round, &tested, &ahead.built_on)
     {
-        let seen = guard_reviewed(place, &item.key, &tested, reviewed, &ahead.built_on);
-        if let Err(error) = seen {
-            let why = format!("{error:#}");
-            store.ahead_has_failed(ahead.id, Some(&why), false)?;
-            return Err(error);
-        }
+        let why = format!("{error:#}");
+        store.ahead_has_failed(ahead.id, Some(&why), false)?;
+        return Err(error);
     }
     // Otherwise its turn has just come.
     Ok(store.ahead_is_ready(ahead.id, note)?.then_some(ahead))
@@ -775,9 +777,7 @@ pub(super) fn take_over(
             ..round.clone()
         };
         let merged = if ahead.state == AheadState::Ready {
-            let review = auto_review::accepted_by(store, item)?;
-            let reviewed = review.as_ref().and_then(|review| review.commit.as_deref());
-            match merge_round(store, board, config, &round, Some(&ahead), reviewed) {
+            match merge_round(store, board, config, &round, Some(&ahead)) {
                 Err(MergeError::Retry(error)) => {
                     // Nobody is there who could.
                     give_up(store, herdr, repo, &ahead, &format!("{error:#}"), out)?;

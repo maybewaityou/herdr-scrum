@@ -5,7 +5,8 @@
 //! checkout. It is NULL for a round from an older version and without Git. `reports` is how many
 //! such reports have come, and 0 again once somebody has dealt with them: a number, because whoever
 //! ends the merge has to notice each one that comes after they have looked. Like the rest of these
-//! rounds, neither is in a backup, and a restore or a copy for other Machines does not have them.
+//! rounds, neither is in a backup, and a restored item has none. Copies have both columns with
+//! their values, and nobody reads them there.
 
 use rusqlite::Connection;
 

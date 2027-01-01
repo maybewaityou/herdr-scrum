@@ -94,7 +94,7 @@ pub struct TurnEvent {
     pub accepting: bool,
     /// Whether Automatic Review is about to return the item for Rework.
     pub returning: bool,
-    /// Whether its agent has reported while it was being merged, and Automatic Review has not
+    /// Whether its agent has reported during the merge or after it, and Automatic Review has not
     /// looked yet whether that is about anything new.
     pub reported: bool,
 }
