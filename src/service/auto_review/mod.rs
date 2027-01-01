@@ -918,6 +918,21 @@ pub fn run_steps(
     let Some(_alive) = Alive::hold_in_turn(store, &lock_name(id))? else {
         return Err(anyhow!("another process is already at work on {key}"));
     };
+    if config.settings_unreadable {
+        if let Some(item) = store.get_item(board.id, key)?
+            && let Some(review) = store
+                .current_auto_review(item.id)?
+                .filter(|review| review.id == id)
+        {
+            store.unclaim_auto_review(&review)?;
+            let _ = writeln!(
+                out,
+                "{key} waits: config.toml cannot be read; Automatic Review goes on once the \
+                 file is corrected"
+            );
+        }
+        return Ok(());
+    }
     Conductor::new(store, board, config).run_steps(key, id, out)
 }
 

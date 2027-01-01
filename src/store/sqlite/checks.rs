@@ -264,6 +264,17 @@ impl Store {
         Ok(())
     }
 
+    /// Give a claimed round back to the next sync while `config.toml` cannot be read,
+    /// keeping the tab on record so that the next sync closes it.
+    pub fn unclaim_check(&self, id: i64) -> Result<(), StoreError> {
+        self.conn.execute(
+            "UPDATE item_check SET opened_at = NULL
+             WHERE id = ?1 AND state = 'pending' AND opened_at IS NOT NULL",
+            [id],
+        )?;
+        Ok(())
+    }
+
     pub fn set_check_tab(
         &self,
         id: i64,
@@ -449,7 +460,8 @@ impl Store {
             board_id,
             Some(this_server()),
             "c.tab_id IS NOT NULL
-             AND (c.state = 'passed' OR c.superseded_at IS NOT NULL OR i.archived_at IS NOT NULL)",
+             AND (c.state = 'passed' OR c.superseded_at IS NOT NULL OR i.archived_at IS NOT NULL
+                  OR (c.state = 'pending' AND c.opened_at IS NULL))",
         )?;
         Ok(rounds.into_iter().map(|(_, round)| round).collect())
     }

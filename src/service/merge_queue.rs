@@ -212,6 +212,22 @@ pub fn run_turn(
     let Some(_alive) = Alive::hold_in_turn(store, &lock_name(id))? else {
         return Err(anyhow!("another process already starts the merge of {key}"));
     };
+    if config.settings_unreadable {
+        let item = store.get_item(board.id, key)?;
+        if let Some(round) = store
+            .finalize_by_id(id)?
+            .filter(|round| round.is_starting())
+            && item.is_some_and(|item| item.id == round.item_id)
+        {
+            store.unclaim_merge(round.id)?;
+            let _ = writeln!(
+                out,
+                "{key} is not being merged: config.toml cannot be read; it stays in the Merge \
+                 Queue and merges once the file is corrected"
+            );
+            return Ok(());
+        }
+    }
     // What goes wrong is in the history; the transcript is for whoever watches.
     let finished = take_turn(store, board, config, key, id, out).unwrap_or_else(|error| {
         let why = Waiting::commands_in(&format!("{error:#}"), key);

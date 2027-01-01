@@ -1171,6 +1171,7 @@ fn check(args: ItemCheckArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             eprintln!("error: {error:#}");
             return auto_review::after_checks(&mut store, &board, config, key, &mut out);
         }
+        (Ok(CheckRun::Paused), _) => return Ok(()),
         (run, _) => run?,
     };
     let CheckRun::Finished {

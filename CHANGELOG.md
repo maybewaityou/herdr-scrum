@@ -133,6 +133,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
   Completion Reports that have arrived are still taken in, and the computer stays online; the next
   sync goes on once the file is corrected. The existing config error notices of the board,
   `hub status` and `watch status` say that dispatch is paused.
+- When `config.toml` cannot be read by the time a tab runs a command that the board had already
+  opened, that command no longer starts, merges, reviews, checks or prepares ahead with the
+  built-in defaults: `item start-queued`, `hub rework`, `item finalize continue`,
+  `item finalize prepare`, `item review continue` and `item check --round` say why, give back
+  their place, and leave the step to the next sync once the file is corrected. Commands that you
+  run yourself in a terminal still warn and use the built-in defaults.
 - The Facilitator's Sprint Review and Retrospective reminders write the sprint
   name as it is in their text and quote it in the commands they show only when
   the shell needs it: `--sprint S1` for an ordinary name, while a name with
