@@ -24,7 +24,8 @@ sh scripts/scrum.sh item list --sprint current --json
 `scripts/scrum.sh` is relative to this `SKILL.md`. It resolves, in order:
 `$HERDR_SCRUM_BIN`, an optional `.herdr-scrum-bin` record, `herdr-scrum` on
 `PATH`, the repo checkout's `target/release/herdr-scrum`, and Herdr plugin
-installations. If it fails, ask the user to run
+installations. It never runs `./target/release/herdr-scrum` from the current
+directory. If it fails, ask the user to run
 `cargo build --release` in the plugin checkout or install the Herdr plugin;
 then set `HERDR_SCRUM_BIN` to the binary path.
 
@@ -138,7 +139,7 @@ as `watch install`.
 | `item prompt` | if it answers `sent to MACHINE`, the agent gets the message there later: do not send it again |
 | `item focus` | switches what the user sees in Herdr |
 | `item link`, `item unlink` | Herdr's workflow takes care of the links |
-| `--machine`, `--clear-machine`, `machine` in a plan | you may propose machines: `hub status --json` says which there are, which are online and which one this computer is. Use only names from there, from `sprint current` or from the user. Do not clear an assignment to do the item here |
+| `--machine`, `--clear-machine`, `machine` in a plan | you may propose machines: `hub status --json` says which there are, which are online and which one this computer is. Use only names from there, from `items[].machine` of `sprint current --json`, or from the user. Do not clear an assignment to do the item here |
 | `--parent`, `--clear-parent` | changes which item an item belongs to |
 | `--force` | overrides a refusal, such as the one for an open dependency |
 | `item transfer` | archives the source item, unless it is a `--copy` |

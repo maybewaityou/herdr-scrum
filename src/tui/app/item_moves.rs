@@ -284,12 +284,22 @@ impl App {
         let mut restored = 0;
         let mut restored_from_closed = 0;
         let mut failures = Vec::new();
+        let mut unlink_failures = Vec::new();
         let mut failed = false;
         for result in results {
             match result {
-                ArchiveResult::Archived { item } => {
+                ArchiveResult::Archived { item, unlink_error } => {
                     self.view.marked.remove(&item.key);
                     archived += 1;
+                    if let Some(error) = unlink_error {
+                        let reason = self.explain(&anyhow::Error::new(error));
+                        unlink_failures.push(status_text!(
+                            "{} archived, but clearing its link failed: {}",
+                            item.key,
+                            reason
+                        ));
+                        failed = true;
+                    }
                 }
                 ArchiveResult::Restored {
                     item,
@@ -321,14 +331,22 @@ impl App {
                             }
                         }
                     };
-                    failures.push(failure);
+                    failures.push((key, failure));
                 }
             }
         }
         let mut message = StatusText::default();
         // Failures and tabs that stay open come first: the status line is cut at
         // its end, and a reason that is cut does not help.
-        for failure in failures {
+        match failures.as_slice() {
+            [(_, failure)] => message.push(failure.clone()),
+            [] => {}
+            _ => {
+                let keys: Vec<&str> = failures.iter().map(|(key, _)| key.as_str()).collect();
+                message.push(status_text!("failed: {}", keys.join(", ")));
+            }
+        }
+        for failure in unlink_failures {
             message.push(failure);
         }
         message.push_left_open(&left_open);
@@ -477,6 +495,7 @@ mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
+    use crate::config::Config;
     use crate::domain::Status;
     use crate::process;
     use crate::store::{ItemFilter, NewQueuedStart, SprintFilter, Store, connect_to_sample_hub};
@@ -939,6 +958,113 @@ mod tests {
         });
         assert!(status.contains("已归档 2 个工作项"), "{status}");
         assert!(status.contains("S-2 已派发给机器 mini"), "{status}");
+    }
+
+    /// Three items dispatched to `mini` and one here, all marked.
+    fn batch_with_three_dispatched() -> App {
+        let mut app = test_app();
+        let board = app.board.clone();
+        for _ in 0..3 {
+            crate::store::dispatched_to_mini(&mut app.store, &board);
+        }
+        app.store
+            .create_item(board.id, &sample_new_item("here"), None)
+            .expect("item");
+        load_all_items(&mut app);
+        app.view.sprint_view = SprintView::All;
+        for key in ["S-1", "S-2", "S-3", "S-4"] {
+            app.view.marked.insert(key.to_string());
+        }
+        app
+    }
+
+    #[test]
+    fn several_refused_items_in_a_batch_archive_are_named_by_key() {
+        let mut app = batch_with_three_dispatched();
+        app.handle_key(KeyCode::Char('A'), KeyModifiers::NONE);
+        app.handle_key(KeyCode::Char('y'), KeyModifiers::NONE);
+
+        assert!(is_archived(&app, "S-4"));
+        assert_eq!(
+            app.view.status,
+            "failed: S-1, S-2, S-3 · archived 1 item(s)"
+        );
+        let rendered = rendered_status(&app, 80);
+        for key in ["S-1", "S-2", "S-3"] {
+            assert!(rendered.contains(key), "{key}: {rendered}");
+        }
+    }
+
+    #[test]
+    fn several_refused_items_in_a_batch_archive_are_named_by_key_in_chinese() {
+        let status = in_chinese(|| {
+            let mut app = batch_with_three_dispatched();
+            app.handle_key(KeyCode::Char('A'), KeyModifiers::NONE);
+            app.handle_key(KeyCode::Char('y'), KeyModifiers::NONE);
+            app.view.status.to_string()
+        });
+        assert_eq!(status, "失败：S-1, S-2, S-3 · 已归档 1 个工作项");
+    }
+
+    /// An app whose database refuses to clear the link of the item S-1.
+    fn app_with_refused_unlink() -> (tempfile::TempDir, App) {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join("scrum.db");
+        let mut store = Store::open(&path).expect("store");
+        let board = store
+            .get_or_create_board("demo", "Demo", None)
+            .expect("board");
+        let mut new = sample_new_item("linked");
+        new.agent_name = Some("dev".to_string());
+        store.create_item(board.id, &new, None).expect("item");
+        rusqlite::Connection::open(&path)
+            .expect("database")
+            .execute_batch(
+                "CREATE TRIGGER refuse_unlink BEFORE UPDATE OF workspace_id ON item
+                 BEGIN SELECT RAISE(ABORT, 'unlink refused'); END",
+            )
+            .expect("trigger");
+        let mut app = App::for_board(store, board, Config::default());
+        load_all_items(&mut app);
+        app.view.sprint_view = SprintView::All;
+        app.view.marked.insert("S-1".to_string());
+        (dir, app)
+    }
+
+    #[test]
+    fn a_link_that_stays_after_archiving_is_reported() {
+        let (_dir, mut app) = app_with_refused_unlink();
+        app.handle_key(KeyCode::Char('A'), KeyModifiers::NONE);
+
+        assert!(is_archived(&app, "S-1"));
+        assert!(app.view.status_is_error, "{}", app.view.status);
+        assert!(
+            app.view
+                .status
+                .contains("S-1 archived, but clearing its link failed:"),
+            "{}",
+            app.view.status
+        );
+        assert!(
+            app.view.status.contains("unlink refused"),
+            "{}",
+            app.view.status
+        );
+        assert!(
+            app.view.status.contains("archived 1 item(s)"),
+            "{}",
+            app.view.status
+        );
+    }
+
+    #[test]
+    fn a_link_that_stays_after_archiving_is_reported_in_chinese() {
+        let status = in_chinese(|| {
+            let (_dir, mut app) = app_with_refused_unlink();
+            app.handle_key(KeyCode::Char('A'), KeyModifiers::NONE);
+            app.view.status.to_string()
+        });
+        assert!(status.contains("S-1 已归档，但清除关联失败："), "{status}");
     }
 
     /// Three items In Progress: S-1 with its tab in the Herdr session `work`, S-2

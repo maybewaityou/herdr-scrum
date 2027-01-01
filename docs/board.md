@@ -529,10 +529,12 @@ the [machine](machines.md#start-an-item-on-another-machine) that it is assigned 
 `m` to In Progress only changes the status. `A` archives all marked items and releases
 their managed tabs/badges; on an archived card it restores instead. If one item of the
 batch cannot be archived, for example because it has been dispatched to another machine,
-the others are still archived and the board refreshes; its mark stays and the status line
-says which item stayed and why, such as `S-2 dispatched to mini`, before the count and any
-hint that a tab stays open in another Herdr session, so both fit an 80-column window; pressing
-`A` again leaves the items that were just archived where they are. Archiving a card that
+the others are still archived and the board refreshes; its mark stays. When one item stayed,
+the status line says which and why, such as `S-2 dispatched to mini`; when several stayed, it
+lists only their keys, such as `failed: S-2, S-4`, before the count and any hint that a tab
+stays open in another Herdr session, so they fit an 80-column window. If clearing the link of
+an archived item fails, the status line says so as well. Pressing `A` again leaves the items
+that were just archived where they are. Archiving a card that
 already entered the flow (Ready, In Progress, Blocked or Review) asks for confirmation,
 because it removes the item from sprint accounting. `P` moves all marked items into the
 active sprint, or back to the backlog if they are all in it already. Items that are Done,

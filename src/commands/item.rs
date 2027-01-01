@@ -1853,7 +1853,7 @@ fn archive(args: ItemArchiveArgs, ctx: Ctx<'_>, archive: bool) -> anyhow::Result
         .next()
         .expect("one result for one key");
     let item = match result {
-        ArchiveResult::Archived { item } => {
+        ArchiveResult::Archived { item, unlink_error } => {
             if let Some(before) = before.filter(|item| item.archived_at.is_none())
                 && before.status.is_in_flight()
             {
@@ -1861,6 +1861,12 @@ fn archive(args: ItemArchiveArgs, ctx: Ctx<'_>, archive: bool) -> anyhow::Result
                     "warning: {} was {}; archiving removes it from sprint stats",
                     before.key,
                     before.column().as_str()
+                );
+            }
+            if let Some(error) = unlink_error {
+                eprintln!(
+                    "warning: {} archived, but clearing its link failed: {error}",
+                    item.key
                 );
             }
             item

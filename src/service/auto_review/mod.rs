@@ -1225,8 +1225,13 @@ impl<'a> Conductor<'a> {
         let tab = target.tab_id.as_deref();
         self.store
             .set_auto_review_tab(review.id, &target.workspace_id, tab)?;
-        let command = format!("item review continue {} --id {}", item.key, review.id);
-        tab::run(herdr, self.board, &target, &command)?;
+        let id = review.id.to_string();
+        tab::run(
+            herdr,
+            self.board,
+            &target,
+            &["item", "review", "continue", &item.key, "--id", &id],
+        )?;
         Ok(target.tab_id.unwrap_or(target.pane_id))
     }
 

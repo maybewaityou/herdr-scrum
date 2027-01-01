@@ -9,7 +9,7 @@ use std::time::Instant;
 use serde_json::{Value, json};
 
 use crate::auto_review::succeeded;
-use crate::common::{git_init, list_agent, wait_until};
+use crate::common::{git_init, list_agent, start, wait_until, with_git};
 use crate::joined_boards::{LiveConnection, json_of, open_board};
 use crate::live_connection::Process;
 use crate::reports_from_machines::{Machines, database};
@@ -67,7 +67,7 @@ impl Machines {
         let air = Home::new();
         let from = self.mac.path("demo");
         let from = from.to_str().expect("UTF-8");
-        let clone = Command::new("git")
+        let clone = with_git("git")
             .args(["clone", "-q", from, "."])
             .current_dir(air.path("demo"))
             .output();
@@ -141,7 +141,7 @@ fn steps_and_checks_of_an_agent_elsewhere_are_shown_as_if_it_was_here() {
     assert!(more as u64 <= 1 + begun.elapsed().as_secs() / 10, "{more}");
 
     let check = |command: &mut Command| {
-        let mut run = Command::new(command.get_program());
+        let mut run = start(command.get_program());
         run.args(command.get_args()).env_clear();
         let values = command.get_envs();
         run.envs(values.filter_map(|(name, value)| Some((name, value?))));

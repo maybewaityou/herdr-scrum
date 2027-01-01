@@ -461,8 +461,13 @@ fn open_tab(
     let mode = config.workspace_mode_for(&board.slug);
     let target = create_side_tab(store, herdr, board, item, mode, dir, &label)?;
     store.set_ahead_start_tab(id, target.tab_id.as_deref())?;
-    let command = format!("item finalize prepare {} --id {id}", item.key);
-    tab::run(herdr, board, &target, &command)?;
+    let id = id.to_string();
+    tab::run(
+        herdr,
+        board,
+        &target,
+        &["item", "finalize", "prepare", &item.key, "--id", &id],
+    )?;
     Ok(target.tab_id.unwrap_or(target.pane_id))
 }
 
