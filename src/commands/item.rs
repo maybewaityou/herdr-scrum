@@ -46,6 +46,7 @@ use crate::service::moves::readiness_problems;
 use crate::service::refine;
 use crate::service::saved_progress;
 use crate::service::take_back::{self, TakeBack};
+use crate::service::worktree::mode_of_the_work_in;
 use crate::service::{
     ArchiveAction, ArchiveResult, CopyHere, EditedItem, LeftOpen, MoveOptions, PassedOn, Prompted,
     StartOptions, StartOutcome, TakenIn, Undelivered, announce, archive_items, arrived_reports,
@@ -149,7 +150,7 @@ fn refine_item(args: ItemRefineArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         &Herdr::new(),
         &store,
         &updated,
-        ctx.config.workspace_mode_of(&board, &updated),
+        mode_of_the_work_in(&store, &board, ctx.config, &updated),
     );
     if args.json {
         println!(
@@ -1541,7 +1542,7 @@ fn link(args: ItemLinkArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         &Herdr::new(),
         &store,
         &item,
-        ctx.config.workspace_mode_of(&board, &item),
+        mode_of_the_work_in(&store, &board, ctx.config, &item),
     );
 
     if args.json {
@@ -1711,7 +1712,7 @@ fn edit(args: ItemEditArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         &Herdr::new(),
         &store,
         &updated,
-        ctx.config.workspace_mode_of(&board, &updated),
+        mode_of_the_work_in(&store, &board, ctx.config, &updated),
     );
 
     if args.json {

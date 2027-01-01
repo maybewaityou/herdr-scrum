@@ -56,11 +56,11 @@ pub fn run(config: &Config) -> anyhow::Result<()> {
                 let label = Some(board.slug.as_str());
                 let mode = config.workspace_mode_for(&board.slug);
                 print_changes(&changes, label);
-                for warning in review_warnings(&store, board, &changes.items, mode) {
+                for warning in review_warnings(&store, board, config, &changes.items) {
                     eprintln!("warning: [{}] {warning}", board.slug);
                 }
                 if !changes.items.is_empty() {
-                    refresh_changed_badges(&herdr, &store, board, &changes.items, mode);
+                    refresh_changed_badges(&herdr, &store, board, &changes.items, config);
                     refresh_workspace_summary(&herdr, &store, board, mode);
                 }
                 // The agent may have reported completion, or judged or merged an item, in a

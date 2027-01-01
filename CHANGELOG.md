@@ -118,8 +118,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
   sync goes on once the file is corrected. The existing config error notices of the board,
   `hub status` and `watch status` say that dispatch is paused.
 - The Facilitator's Sprint Review and Retrospective reminders write the sprint
-  name as it is in their text and quote it only in the commands they show,
-  including names with spaces or single quotes.
+  name as it is in their text and quote it in the commands they show only when
+  the shell needs it: `--sprint S1` for an ordinary name, while a name with
+  spaces or quotes still reaches the command as one word.
 - The Facilitator's reminder that no sprint is active names the key that `[keys]`
   binds to `planner` instead of always `G`, and gives only `herdr-scrum sprint
   start` when `planner` has no key.
@@ -213,6 +214,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   checks in the main checkout even though the item's branch still had commits that the Base
   Branch lacks. They now check the branch again and create the worktree again if it is gone;
   once the branch has no commits or its commits are merged, the new mode counts.
+- After `workspace_mode` was changed from `worktree` to `shared` or `per-item`, the changes,
+  progress and badges that the board showed for an item followed the new mode while its branch
+  still had commits that the Base Branch lacks, unlike its checks. They now use the same branch
+  as the checks, and a refresh asks Git for no more processes per item than before.
 - When Herdr had been told to create worktrees in another directory, a Reviewer or the new agent
   of a Rework that reopened a removed worktree created it where Herdr creates worktrees now
   instead of where the board recorded it. They now create it again at the recorded path, as the
