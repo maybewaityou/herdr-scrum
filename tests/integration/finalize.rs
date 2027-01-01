@@ -924,7 +924,10 @@ fn an_item_without_its_worktree_is_not_done_before_it_is_merged() {
     item.remove_worktree();
 
     let back = item.refused_to_merge();
-    let path = item.checkout.display().to_string().replace('\'', r"'\''");
+    let place = fs::canonicalize(item.checkout.parent().expect("its directory"))
+        .expect("its real directory")
+        .join(item.checkout.file_name().expect("its name"));
+    let path = place.display().to_string().replace('\'', r"'\''");
     assert!(
         back.starts_with("git -C '")
             && back.contains(&format!(" worktree add --force -- '{path}' ")),
