@@ -1072,6 +1072,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The item detail popup (`Enter`) now has every piece of information of the Details panel: the
+  dependencies, parent and children, due date, estimate and spent time, Sprint Goal, Definition
+  of Ready problems, archive state, operations in progress, and the summaries of the acceptance
+  criteria and the Definition of Done. The panel and the popup take them from one ordered list,
+  so a new field appears in both, and the panel looks as before.
 - If `item finalize finish` was interrupted after it had merged an item and removed its worktree,
   accepting the item again moved it to Done, but its branch stayed and the merge was missing in the
   history of the item. Now the branch is deleted and the merge recorded, and the finalizer is told
