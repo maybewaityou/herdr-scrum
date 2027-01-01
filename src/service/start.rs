@@ -3801,7 +3801,7 @@ mod tests {
             name(3, "cut-right-at-a-dash"),
             "finalize-cut-right-at-3-s-12"
         );
-        // `restore --as-slug` takes any text.
+        // An older version restored any text as a slug.
         assert_eq!(name(3, "Web"), "finalize-web-3-s-12");
         assert_eq!(name(3, "看板"), "finalize-item-3-s-12");
     }

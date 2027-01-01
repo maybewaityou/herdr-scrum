@@ -1083,7 +1083,7 @@ in one SQLite transaction.
 | `import markdown --from FILE\|- [--sprint S] [--dry-run] [--json]` | Import unchecked checklist bullets |
 | `import github --repo OWNER/REPO [--label L] [--state open\|all] [--limit N] [--sprint S] [--dry-run] [--json]` | Import issues via `gh` |
 | `backup [--out FILE] [--json]` | Versioned full-board backup, including sprint/event history and follow-ups (read-only) |
-| `restore --from FILE\|- --as-slug SLUG [--repo-root PATH] [--dry-run] [--json]` | Restore a backup into a new board; Herdr links are not restored |
+| `restore --from FILE\|- --as-slug SLUG [--repo-root PATH] [--dry-run] [--json]` | Restore a backup into a new board; the slug and item keys must be in the usual shape; Herdr links are not restored |
 | `sync [--watch] [--interval D] [--notify] [--capture] [--json]` | Map Herdr agent states onto linked items |
 | `watch install\|uninstall` | Set up or remove the background timer, with the live connection if there is a hub; a human decides that |
 | `watch status [--json]` | Whether the background timer and the live connection work, and when the timer last ran (read-only) |
@@ -1777,7 +1777,8 @@ a command. No command on this computer waits for that, so do not wait for a copy
 
 `boards join` runs in a clone of the repository on another machine and finds the board by the
 first commit. It fails in another repository, in a shallow clone (`git fetch --unshallow`
-helps) and if the repository already has items on this computer; what to do with those is for
+helps), if the hub reports a slug that is not lowercase letters, digits and single hyphens in
+between, and if the repository already has items on this computer; what to do with those is for
 the user to decide. It waits up to 75 seconds for the first copy, and succeeds with a warning if
 none comes. `--json` prints the fields of `joined_boards`; that of `boards leave` has `board` and
 `was_joined`.
