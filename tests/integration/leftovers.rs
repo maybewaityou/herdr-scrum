@@ -79,6 +79,16 @@ fn is_running(process: u32) -> bool {
     test_kill_process(pid(process)).is_ok()
 }
 
+/// Wait until the `programs` have ended for good. A program that has ended stays a zombie
+/// until its parent has taken it in, and `is_running` still sees it then; on a busy machine
+/// the parent may take a while. One that really goes on keeps the wait from ending.
+#[track_caller]
+fn wait_until_gone(programs: &[u32]) {
+    wait_until("the programs of the agent have ended", || {
+        !programs.iter().any(|it| is_running(*it))
+    });
+}
+
 impl Programs {
     fn new(socket: PathBuf, log: PathBuf) -> Self {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -294,6 +304,7 @@ fn a_cancelled_item_takes_along_what_its_agent_has_left_and_nothing_else() {
     wait_until("the human hears of the others", || {
         desk.0.events("leftovers_kept") == 1
     });
+    wait_until_gone(&left[1..]);
     assert_eq!(notes(&history(&desk), "leftovers_kept"), [others.note()]);
     let ended = THREE_ENDED.replace("(3)", "(4)");
     assert_eq!(notes(&history(&desk), "leftovers_ended"), [ended]);
@@ -323,7 +334,7 @@ fn a_merged_item_takes_along_what_its_agent_has_left_and_nothing_else() {
         desk.0.events("leftovers_kept") == 1
     });
     assert!(!place.exists());
-    assert!(!left[1..].iter().any(|it| is_running(*it)));
+    wait_until_gone(&left[1..]);
     others.go_on();
     assert_eq!(notes(&history(&desk), "leftovers_ended"), [THREE_ENDED]);
     assert_eq!(notes(&history(&desk), "leftovers_kept"), [others.note()]);
@@ -359,7 +370,7 @@ fn an_item_that_is_taken_back_leaves_nothing_running_on_the_other_machine() {
     wait_until("mini says what still runs", || {
         note("leftovers_kept").is_some()
     });
-    assert!(!left[1..].iter().any(|it| is_running(*it)));
+    wait_until_gone(&left[1..]);
     for process in [shell, in_terminal, own, other] {
         assert!(is_running(process));
     }
@@ -394,7 +405,7 @@ fn in_review_everything_goes_on_but_a_reviewer_takes_along_its_own() {
         desk.0.ok(&["sync"]);
         desk.0.events("leftovers_ended") == 1
     });
-    assert!(!is_running(child) && !is_running(its_own));
+    wait_until_gone(&[child, its_own]);
     assert!(left.iter().all(|it| is_running(*it)));
     assert_eq!(desk.item(1)["status"], "review");
     assert_eq!(
@@ -422,7 +433,7 @@ fn in_the_checkout_of_the_human_only_what_comes_from_the_agent_ends() {
     wait_until("the programs of the agent have ended", || {
         desk.0.events("leftovers_ended") == 1
     });
-    assert!(!left[1..].iter().any(|it| is_running(*it)));
+    wait_until_gone(&left[1..]);
     assert!(own.iter().all(|it| is_running(*it)));
     assert_eq!(notes(&history(&desk), "leftovers_ended"), [THREE_ENDED]);
     assert_eq!(desk.0.events("leftovers_kept"), 0);
