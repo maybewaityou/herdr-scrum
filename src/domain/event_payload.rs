@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::{AgentRole, DodCheckResult, EditedField, EventKind, ReworkKind};
 
@@ -26,13 +26,14 @@ pub struct EditPayload {
     pub before: BTreeMap<EditedField, Option<String>>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentLinkPayload {
+    #[serde(default)]
     pub herdr_socket: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_kind: Option<String>,
     /// What the agent calls its session, as Herdr said it when the link was made.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_session: Option<String>,
 }
 

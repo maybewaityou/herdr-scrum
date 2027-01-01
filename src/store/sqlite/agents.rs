@@ -675,20 +675,33 @@ impl Store {
     ) -> Result<(), StoreError> {
         let tx = self.write_tx()?;
         let here = on_this_server();
-        let update = format!(
-            "UPDATE item_event
-             SET payload_json = json_set(payload_json, '$.agent_session', ?1)
-             WHERE id = (
-               SELECT e.id FROM item_event e JOIN item i ON i.id = e.item_id
-               WHERE i.pane_id = ?3 AND e.kind IN ('created', 'started', 'linked')
-                 AND e.payload_json IS NOT NULL
-                 AND json_extract(e.payload_json, '$.agent_session') IS NULL
-                 AND {here}
-               ORDER BY e.id DESC LIMIT 1
-             )"
+        let find = format!(
+            "SELECT e.id, e.kind, e.payload_json
+             FROM item_event e JOIN item i ON i.id = e.item_id
+             WHERE i.pane_id = ?1 AND e.kind IN ('created', 'started', 'linked')
+               AND e.payload_json IS NOT NULL
+               AND json_extract(e.payload_json, '$.agent_session') IS NULL
+               AND {here}
+             ORDER BY e.id DESC LIMIT 1"
         );
         for (pane, session) in agents {
-            tx.execute(&update, params![session, socket, pane])?;
+            let found: Option<(i64, String, String)> = tx
+                .query_row(&find, params![pane, socket], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                })
+                .optional()?;
+            let Some((id, kind, payload)) = found else {
+                continue;
+            };
+            let Some(kind) = EventKind::parse(&kind) else {
+                continue;
+            };
+            let mut payload: AgentLinkPayload = serde_json::from_str(&payload)?;
+            payload.agent_session = Some(session.clone());
+            tx.execute(
+                "UPDATE item_event SET payload_json = ?1 WHERE id = ?2",
+                params![EventPayload::AgentLink(payload).to_json_for(kind), id],
+            )?;
         }
         tx.commit()?;
         Ok(())

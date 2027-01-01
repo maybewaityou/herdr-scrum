@@ -123,7 +123,7 @@ pub(super) fn running_agent(
         None => seen_session(before.as_ref(), item),
     };
     let item = recognize_link(store, herdr, item)?;
-    let agents = herdr.agents().context("read herdr agents")?.agents;
+    let agents = herdr.agents()?.agents;
     let pane = item
         .pane_id
         .as_deref()
