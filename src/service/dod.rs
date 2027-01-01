@@ -185,15 +185,18 @@ fn work_commit_in(tips: &Tips, board: &Board, item: &Item, mode: WorkspaceMode) 
 }
 
 /// [`work_commit`] of each of `items`, by its id, as far as this computer knows it. `tips` has
-/// to be about all of them.
+/// to be about all of them, and `otherwise` gives the mode that the work of an item is in when
+/// it is not on its branch: see [`super::worktree::modes_without_the_branch`].
 pub fn work_commits(
-    config: &Config,
     board: &Board,
     items: &[Item],
     tips: &Tips,
+    otherwise: impl Fn(&Item) -> WorkspaceMode,
 ) -> HashMap<i64, String> {
-    let commit =
-        |item: &Item| work_commit_in(tips, board, item, config.workspace_mode_of(board, item));
+    let commit = |item: &Item| {
+        let mode = tips.mode_of_the_work(board, item, otherwise(item));
+        work_commit_in(tips, board, item, mode)
+    };
     let commits = items
         .iter()
         .filter_map(|item| Some((item.id, commit(item)?)));

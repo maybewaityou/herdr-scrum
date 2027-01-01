@@ -9,7 +9,7 @@ use std::fs::File;
 use anyhow::Context;
 use jiff::Timestamp;
 
-use crate::config::{Config, WorkspaceMode};
+use crate::config::Config;
 use crate::domain::{
     AGENT_CHECKING, AGENT_QUEUED, AgentStatus, Board, Item, ItemFinalize, Message, OpenCheck,
     Status,
@@ -22,6 +22,7 @@ use crate::service::refresh_item_badges;
 use crate::service::sessions::gone_sessions;
 use crate::service::shown_agents;
 use crate::service::steps_back;
+use crate::service::worktree::mode_of_the_work_in;
 use crate::store::{AgentStateUpdate, AgentSyncChange, RecordedAgent, Store, StoreError};
 
 /// Herdr's agents at one moment, and what that changed on each board.
@@ -281,17 +282,18 @@ pub fn boards_of_agent(store: &Store, herdr: &Herdr, pane_id: &str) -> anyhow::R
     }
 }
 
-/// `mode` is that of the board.
+/// `config` is that of this computer.
 pub fn refresh_changed_badges(
     herdr: &Herdr,
     store: &Store,
     board: &Board,
     changes: &[AgentSyncChange],
-    mode: WorkspaceMode,
+    config: &Config,
 ) {
     for change in changes {
         if let Ok(Some(item)) = store.get_item(board.id, &change.key) {
-            refresh_item_badges(herdr, store, &item, mode.for_item(&item));
+            let mode = mode_of_the_work_in(store, board, config, &item);
+            refresh_item_badges(herdr, store, &item, mode);
         }
     }
 }

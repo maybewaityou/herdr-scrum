@@ -84,8 +84,9 @@ desktop notifications about its items.
   there is no reminder. From the day after a sprint closes, once a day
   until its Sprint Review (`sprint review`) and Retrospective (`retro write`)
   are held; a cancelled sprint only needs the Retro. These reminders keep the
-  sprint name as it is in their text and quote it only inside the commands
-  they show. They stop when
+  sprint name as it is in their text and quote `--sprint` inside the commands
+  they show only when the shell needs it: `--sprint S1`, while a name with
+  spaces or quotes still reaches the command as one word. They stop when
   the next sprint starts and never block starting it. Without an active sprint
   the board is reminded once a day, naming the key bound to `planner` under
   `[keys]` for planning the next one, or only `herdr-scrum sprint start` when

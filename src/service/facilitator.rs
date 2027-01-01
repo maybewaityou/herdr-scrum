@@ -672,13 +672,13 @@ fn reminder_text(reminder: &Reminder, keymap: &Keymap) -> String {
             review,
             retro,
         } => {
-            let quoted = super::finalize::shell_quote(sprint);
+            let word = super::finalize::shell_word(sprint);
             let mut missing = Vec::new();
             if *review {
-                missing.push(format!("`herdr-scrum sprint review --sprint {quoted}`"));
+                missing.push(format!("`herdr-scrum sprint review --sprint {word}`"));
             }
             if *retro {
-                missing.push(format!("`herdr-scrum retro write --sprint {quoted}`"));
+                missing.push(format!("`herdr-scrum retro write --sprint {word}`"));
             }
             let what = match (review, retro) {
                 (true, true) => "Sprint Review and Retrospective have",
@@ -1530,6 +1530,79 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("retro write"), "{text}");
+    }
+
+    #[test]
+    fn an_ordinary_sprint_name_is_not_quoted_in_the_reminder_commands() {
+        let text = reminder_text(
+            &Reminder::HoldSprintEvents {
+                sprint: "S1".to_string(),
+                review: true,
+                retro: true,
+            },
+            &Keymap::default(),
+        );
+        assert!(
+            text.contains("`herdr-scrum sprint review --sprint S1`"),
+            "{text}"
+        );
+        assert!(
+            text.contains("`herdr-scrum retro write --sprint S1`"),
+            "{text}"
+        );
+        assert!(!text.contains("'S1'"), "{text}");
+    }
+
+    #[test]
+    fn the_reminder_commands_run_as_they_are_shown() {
+        use std::process::Command;
+
+        use crate::process;
+        use crate::test_fake::write_fake;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let bin = dir.path().join("bin");
+        std::fs::create_dir(&bin).expect("bin");
+        let args = dir.path().join("args");
+        write_fake(
+            bin.join("herdr-scrum"),
+            format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\n", args.display()),
+        );
+        let path = format!(
+            "{}:{}",
+            bin.display(),
+            std::env::var_os("PATH").expect("PATH").to_string_lossy()
+        );
+        for sprint in ["S1", "Sprint One", "O'Brien", "a;echo no"] {
+            let text = reminder_text(
+                &Reminder::HoldSprintEvents {
+                    sprint: sprint.to_string(),
+                    review: true,
+                    retro: true,
+                },
+                &Keymap::default(),
+            );
+            let commands: Vec<&str> = text
+                .split('`')
+                .skip(1)
+                .step_by(2)
+                .filter(|part| part.contains("--sprint"))
+                .collect();
+            assert_eq!(commands.len(), 2, "{text}");
+            for command in commands {
+                let output =
+                    process::output(Command::new("sh").arg("-c").arg(command).env("PATH", &path))
+                        .expect("run");
+                assert!(output.status.success(), "{command}: {output:?}");
+                let shown = std::fs::read_to_string(&args).expect("args");
+                let shown: Vec<&str> = shown.lines().collect();
+                let at = shown
+                    .iter()
+                    .position(|arg| *arg == "--sprint")
+                    .expect("--sprint");
+                assert_eq!(shown.get(at + 1), Some(&sprint), "{command}: {shown:?}");
+            }
+        }
     }
 
     #[test]
