@@ -42,9 +42,11 @@ pub(super) fn draw_planner(frame: &mut Frame, view: &BoardView, asks: bool, area
     // conversation.
     let input_rows = u16::try_from(input.len()).unwrap_or(u16::MAX);
     let shown_rows = input_rows.min((inner.height / 3).max(1));
+    // The input keeps its rows and its frame; the conversation has what is left above it.
+    let input_height = shown_rows.saturating_add(2).min(inner.height);
     let chunks = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Min(5), Constraint::Length(shown_rows + 2)])
+        .constraints([Constraint::Min(0), Constraint::Length(input_height)])
         .split(inner);
 
     let width = usize::from(chunks[0].width);
@@ -381,5 +383,49 @@ mod tests {
         let screen = cells.concat().concat();
         assert!(screen.contains("id csv"), "{screen}");
         assert!(screen.contains("depends on csv, S-1"), "{screen}");
+    }
+
+    #[test]
+    fn the_planner_input_keeps_its_line_and_frame_in_a_short_window() {
+        for (width, height) in [(40, 8), (40, 12), (80, 9), (120, 12)] {
+            let mut view = sample_view();
+            view.planner_open = true;
+            view.planner.say(ChatRole::User, "Add a login page");
+            view.planner.input = "next message".to_string();
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("terminal");
+            terminal
+                .draw(|frame| draw(frame, &view))
+                .expect("draw should succeed");
+            let cursor = terminal.get_cursor_position().expect("cursor");
+            let cells = terminal_cells(&terminal);
+            let rows: Vec<String> = cells.iter().map(|row| row.concat()).collect();
+            let shown = rows.join("\n");
+            let input_row = rows
+                .iter()
+                .position(|row| row.contains("next message_"))
+                .unwrap_or_else(|| panic!("{width}x{height}: no input:\n{shown}"));
+            assert_eq!(
+                usize::from(cursor.y),
+                input_row,
+                "{width}x{height}:\n{shown}"
+            );
+            assert!(
+                rows[input_row - 1].contains("Message"),
+                "{width}x{height}: the input has no upper border:\n{shown}"
+            );
+            assert!(
+                rows[input_row + 1].contains('╰') && rows[input_row + 1].contains('╯'),
+                "{width}x{height}: the input has no lower border:\n{shown}"
+            );
+            let outer_bottom = usize::from(height) - 2;
+            assert!(
+                rows[outer_bottom].contains('╰') && rows[outer_bottom].contains('╯'),
+                "{width}x{height}: the outer frame is covered:\n{shown}"
+            );
+            assert!(
+                rows.iter().any(|row| row.contains("Add a login page")),
+                "{width}x{height}: the conversation is hidden:\n{shown}"
+            );
+        }
     }
 }
