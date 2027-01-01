@@ -1042,4 +1042,46 @@ mod tests {
             app.view.status
         );
     }
+
+    #[test]
+    fn a_second_tap_does_not_hit_what_the_first_has_opened_or_closed() {
+        let desk = Desk::new(&["one"]);
+        desk.merge("S-1", "--no-ff");
+        let hook = desk.repo().join(".git/hooks/pre-push");
+        let lines = "i=1; while [ $i -le 40 ]; do echo \"test $i has passed on this computer\"; i=$((i+1)); done";
+        write_fake(&hook, format!("#!/bin/sh\n{lines}\nexit 1\n"));
+        let mut app = window(&desk);
+        ask(&mut app);
+        press(&mut app, KeyCode::Char('y'));
+        wait_for_end(&mut app);
+        assert!(shown(&app).contains("push failed (>)"));
+        let screen = Rect::new(0, 0, 60, 12);
+        let now = Instant::now();
+        // The board is drawn before the tap.
+        click_on(&mut app, screen, (0, screen.height - 1), now);
+        let at = place_of(&app, screen, Target::Push);
+        assert!(click_on(&mut app, screen, at, now));
+        let dialog = app.view.push_dialog.as_ref().expect("the reason");
+        let before = (dialog.first.get(), dialog.scroll.get());
+        assert!(
+            !click_on(&mut app, screen, at, now + Duration::from_millis(100)),
+            "a double click on the header does nothing more"
+        );
+        let dialog = app.view.push_dialog.as_ref().expect("still open");
+        assert_eq!((dialog.first.get(), dialog.scroll.get()), before);
+
+        // The chosen Close button acts on the first tap; a second one does not select the
+        // board behind it.
+        app.view.select_column(0);
+        let close = Target::Field(FormField::Push(PushField::Close));
+        let at = place_of(&app, screen, close);
+        let now = now + Duration::from_secs(1);
+        assert!(click_on(&mut app, screen, at, now));
+        assert_eq!(app.view.active_modal(), None, "closed with one tap");
+        assert!(
+            !click_on(&mut app, screen, at, now + Duration::from_millis(100)),
+            "the second tap does nothing"
+        );
+        assert_eq!(app.view.selected_col, 0, "the board behind was not clicked");
+    }
 }

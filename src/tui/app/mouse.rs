@@ -80,6 +80,9 @@ pub(super) struct Click {
     /// does, because the click itself may have expanded the column.
     was_expanded: bool,
     selected: Selected,
+    /// Whether the first click already did what a button says, so that a second click
+    /// within the double-click time must not hit what it has just opened or left.
+    once: bool,
 }
 
 impl Click {
@@ -166,9 +169,15 @@ impl App {
         let last = self.last_click.take();
         if let Some(last) = last
             && last.is_repeated(x, y, came.after)
-            && last.selected == self.view.selected()
         {
-            return self.double_click(&last);
+            if last.once {
+                // It has already done what it says; the second tap must not hit what is
+                // under the pointer now.
+                return false;
+            }
+            if last.selected == self.view.selected() {
+                return self.double_click(&last);
+            }
         }
         let targets = self.view.targets.borrow().clone();
         let Some(target) = targets.at(x, y) else {
@@ -177,12 +186,14 @@ impl App {
         if target == Target::Push {
             // It only opens the question, so one tap is enough.
             self.handle_action(KeyAction::Push);
+            self.remember_once(x, y, came, target, targets);
             return true;
         }
         if self.view.is_chosen_button(target) {
             // Two taps do what a button says, however slow they are. The first one on the button to
             // begin with only closes the overlay, which needs no second one.
             self.handle_key(KeyCode::Enter, KeyModifiers::NONE);
+            self.remember_once(x, y, came, target, targets);
             return true;
         }
         let column = target.column();
@@ -202,8 +213,24 @@ impl App {
             targets,
             was_expanded,
             selected: self.view.selected(),
+            once: false,
         });
         changed
+    }
+
+    /// Note a click on a button that has already done what it says, so that a second tap
+    /// within the double-click time does not reach what it has opened or left.
+    fn remember_once(&mut self, x: u16, y: u16, came: Came, target: Target, targets: Targets) {
+        self.last_click = Some(Click {
+            x,
+            y,
+            at: came.read,
+            target,
+            targets,
+            was_expanded: false,
+            selected: self.view.selected(),
+            once: true,
+        });
     }
 
     /// The second click after `first`, whose target is selected already. Returns whether
@@ -1734,6 +1761,7 @@ mod tests {
         desk.click(at, 2100);
         assert_ne!(desk.app.view.status, "no item selected");
     }
+
     #[test]
     fn a_wheel_that_scrolls_nothing_makes_the_next_click_a_new_one() {
         // Over an empty column the wheel does nothing, but it is still a turn of the wheel.

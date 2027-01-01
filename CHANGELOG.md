@@ -88,6 +88,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - Turning the wheel between two clicks makes the second one a new click even where the wheel
   scrolled nothing, such as at the end of a list or over an empty column, so it no longer acts
   as a double click that expands a column or moves an item.
+- A second tap right after a button that acts at once, the push label of the header or the
+  chosen button of the push question, does nothing more instead of scrolling the reason,
+  closing the next question or selecting what is behind it.
 - In a low window, such as a tablet with the on-screen keyboard, the forms scroll their fields:
   the field with the keys is always in sight, the wheel, a touch scroll and the keys scroll the
   others, and the buttons stay visible at the bottom. The sprint planner keeps the line being
