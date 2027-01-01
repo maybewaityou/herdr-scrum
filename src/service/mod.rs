@@ -103,6 +103,7 @@ mod unmerged;
 mod unsaved;
 pub(crate) mod warnings;
 pub mod watch;
+mod whole_file;
 mod wip_limits;
 mod workspaces;
 pub mod worktree;

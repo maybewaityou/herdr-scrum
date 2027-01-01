@@ -47,6 +47,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - When `config.toml` on the main machine cannot be read for a moment, the background timer and the
   live connection keep the aliases and colours that the copies already have and send no new copy
   because of it. Once the file is readable again, a change arrives with the next copy.
+- A command that does a Hub step while `config.toml` cannot be read, for example a dispatch
+  without the live connection, still warns and goes on, but no longer replaces the aliases and
+  colours in the copies with the built-in defaults. Once the file is readable again, a change
+  arrives with the next copy.
 - Accepting an item no longer deletes a checkout of your own. If the item's worktree was gone or on a
   detached HEAD and you had its branch checked out in another directory, that directory was merged
   from and then removed, with the files in it that Git ignores. Now the item stays in Review, and the
@@ -60,6 +64,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - A temporary file that a killed `backup --out` left beside its target is deleted by the next
   write to the same target once it is ten minutes old; other files and newer temporary files
   stay.
+- A temporary file that a killed save of a requirements document left under `docs/requirements`
+  is deleted by the next save of the same document once it is ten minutes old; other files and
+  newer temporary files stay.
 - Accepting a plan whose requirements document cannot be saved removes the empty
   `docs/requirements` and `docs` directories that it had just made; directories that were there
   before stay.
