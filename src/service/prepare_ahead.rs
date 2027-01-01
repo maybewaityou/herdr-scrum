@@ -44,8 +44,8 @@ use crate::domain::event_note::{
     AHEAD_NOT_QUEUED, AHEAD_NOT_THE_SAME, AHEAD_TOO_SLOW,
 };
 use crate::domain::{
-    AheadState, Assignment, Board, Item, ItemFinalize, MergeAhead, Message, review_settle_grace,
-    short_commit,
+    AheadState, Assignment, Board, Item, ItemFinalize, MergeAhead, Message, Waiting,
+    review_settle_grace, short_commit,
 };
 use crate::herdr::Herdr;
 use crate::store::{AheadAgent, NewFinalize, NewMergeAhead, Store, StoreError};
@@ -488,7 +488,8 @@ pub fn run(
     let herdr = Herdr::new();
     if let Err(error) = start(store, &herdr, board, config, key, id, out) {
         let why = format!("{error:#}");
-        let _ = writeln!(out, "{key} is not prepared ahead: {why}");
+        let shown = Waiting::commands_in(&why, key);
+        let _ = writeln!(out, "{key} is not prepared ahead: {shown}");
         store.void_ahead(id, &why)?;
         if let (Some(ahead), Some(repo)) = (store.merge_ahead(id)?, repo_of(board)) {
             // Otherwise the next sync does it.
@@ -684,6 +685,7 @@ fn still_counts(
 ) -> anyhow::Result<Option<MergeAhead>> {
     let key = &item.key;
     let void = |why: &str| {
+        let why = Waiting::commands_in(why, key);
         anyhow!(
             "{key} is not prepared ahead any more: {why}. Nothing was changed, and there is \
              nothing left to do: stop here"

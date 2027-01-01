@@ -836,7 +836,7 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     if let Some(queued) = queued {
         println!("  finalize:    {}", queued.standing());
         if let Some(note) = queued.waits_prepared().and_then(|it| it.note.as_ref()) {
-            println!("               {note}");
+            println!("               {}", waiting_commands_in(note, &item.key));
         }
     }
     if let Some(finalize) = finalize.filter(ItemFinalize::has_stopped) {

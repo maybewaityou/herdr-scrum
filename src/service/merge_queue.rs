@@ -23,7 +23,7 @@ use super::removed_checkouts;
 use super::sessions::has_ended;
 use super::start::{create_side_tab, item_label};
 use crate::config::Config;
-use crate::domain::{AutoReview, Board, Item, ItemFinalize};
+use crate::domain::{AutoReview, Board, Item, ItemFinalize, Waiting};
 use crate::herdr::Herdr;
 use crate::store::Store;
 
@@ -213,7 +213,8 @@ pub fn run_turn(
     };
     // What goes wrong is in the history; the transcript is for whoever watches.
     let finished = take_turn(store, board, config, key, id, out).unwrap_or_else(|error| {
-        let _ = writeln!(out, "{key} is not being merged: {error:#}");
+        let why = Waiting::commands_in(&format!("{error:#}"), key);
+        let _ = writeln!(out, "{key} is not being merged: {why}");
         None
     });
     go_on_from_tab(store, board, config, out);
@@ -332,6 +333,7 @@ fn say_taken(
         }
         Taken::Failed(round) => {
             let why = round.note.unwrap_or_default();
+            let why = Waiting::commands_in(&why, key);
             let _ = writeln!(out, "{key} could not be merged: {why}");
             None
         }

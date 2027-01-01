@@ -12,7 +12,8 @@ use super::dialogs::{acceptance_lines, check_failure_lines, dod_entry_lines, scr
 use super::follow_ups::{item_follow_ups, item_origin};
 use super::i18n::{
     agent_status_label, cycle_label, edited_field_label, event_label, fill, history_status,
-    lasted_label, rework_header, tr, translate, waiting_message, with_waiting_keys,
+    lasted_label, rework_header, tr, translate, waiting_keys_in_text, waiting_message,
+    with_waiting_keys,
 };
 use super::joined::clock;
 use super::machines::{machine_color, machine_detail_state};
@@ -417,7 +418,7 @@ fn item_info(view: &BoardView, item: &Item, events: &[ItemEvent]) -> Vec<Info> {
         infos.push(Info::meta("changes", changes, plain));
     }
     if let Some((text, note)) = review_text(view, item.id) {
-        infos.push(Info::section("review", "Agent review", text, plain).with_note(note));
+        infos.push(Info::section("review", "Agent review", text, plain).with_note(note.as_deref()));
     }
     if let Some(follow_ups) = item_follow_ups(view, &item.key) {
         infos.push(Info::section("follow-ups", "Follow-ups", follow_ups, plain));
@@ -426,7 +427,7 @@ fn item_info(view: &BoardView, item: &Item, events: &[ItemEvent]) -> Vec<Info> {
         infos.push(Info::meta("accepted", accepted, plain));
     }
     if let Some((text, note)) = finalize_text(view, item.id) {
-        infos.push(Info::section("finalize", "Finalizer", text, plain).with_note(note));
+        infos.push(Info::section("finalize", "Finalizer", text, plain).with_note(note.as_deref()));
     }
     if let Some((checks, color)) = checks_text(view, item.id) {
         infos.push(Info::section(
@@ -807,7 +808,7 @@ fn changes_text(view: &BoardView, item: &Item) -> Option<String> {
 
 /// How the review of an item stands, who does it and why it is the fallback, and the Reviewer's
 /// note.
-fn review_text(view: &BoardView, item_id: i64) -> Option<(String, Option<&str>)> {
+fn review_text(view: &BoardView, item_id: i64) -> Option<(String, Option<String>)> {
     let cancelled = |review: &&ItemReview| review.state == ReviewState::Cancelled;
     let review = view.review(item_id).filter(|review| !cancelled(review))?;
     let state = tr(review.state.label());
@@ -815,11 +816,15 @@ fn review_text(view: &BoardView, item_id: i64) -> Option<(String, Option<&str>)>
     if let Some(shortage) = &review.instead_of {
         verdict = format!("{verdict} · {}", translate_in(view, &shortage.message()));
     }
-    Some((verdict, review.note.as_deref()))
+    let note = review
+        .note
+        .as_deref()
+        .map(|note| waiting_keys_in_text(note, &view.keymap));
+    Some((verdict, note))
 }
 
 /// How the merge of an item stands and who does it, and the Finalizer's note.
-fn finalize_text(view: &BoardView, item_id: i64) -> Option<(String, Option<&str>)> {
+fn finalize_text(view: &BoardView, item_id: i64) -> Option<(String, Option<String>)> {
     let cancelled = |finalize: &&ItemFinalize| finalize.state == FinalizeState::Cancelled;
     let finalize = view.finalize(item_id).filter(|it| !cancelled(it))?;
     let mut outcome = translate_in(view, &finalize.standing());
@@ -831,8 +836,11 @@ fn finalize_text(view: &BoardView, item_id: i64) -> Option<(String, Option<&str>
     if !agent.is_empty() {
         outcome.push_str(&format!(" · {agent}"));
     }
-    let note = prepared.map_or(&finalize.note, |prepared| &prepared.note);
-    Some((outcome, note.as_deref()))
+    let note = prepared.map_or(finalize.note.as_deref(), |prepared| {
+        prepared.note.as_deref()
+    });
+    let note = note.map(|note| waiting_keys_in_text(note, &view.keymap));
+    Some((outcome, note))
 }
 
 /// An outcome and its note as the text of one field.
@@ -1705,6 +1713,57 @@ mod tests {
             "{chinese}"
         );
         TEST_LOCALE.set(None);
+    }
+
+    #[test]
+    fn the_finalize_note_names_the_keys_from_the_config_for_old_waiting_notes() {
+        let old = "the Finalizer codex is Waiting for Approval in ~/work/demo; \
+                   answer it (`f` on the board), then accept the item again (`d`)";
+        let mut failed = pending_finalize(1);
+        failed.state = FinalizeState::Failed;
+        failed.note = Some(old.to_string());
+        let mut prepared = prepared_ahead(1, AheadState::Failed);
+        prepared.prepared_ahead.as_mut().expect("prepared").note = Some(old.to_string());
+        let mut view = sample_view();
+        view.selected_col = 1; // Ready column, where the sample item lives
+        view.show_details = true;
+        view.finalizes.insert(1, failed);
+        view.keymap = waiting_keymap();
+        let squeeze = |shown: &str| shown.replace([' ', '\n', '│'], "");
+        for shown in [panel(&view).join("\n"), render(&view, 60)] {
+            let shown = squeeze(&shown);
+            assert!(
+                shown.contains("answerit(`g`ontheboard),thenaccepttheitemagain(`l`)"),
+                "{shown}"
+            );
+        }
+
+        view.keymap = Keymap::default();
+        for shown in [panel(&view).join("\n"), render(&view, 60)] {
+            let shown = squeeze(&shown);
+            assert!(
+                shown.contains("answerit(`f`ontheboard),thenaccepttheitemagain(`d`)"),
+                "{shown}"
+            );
+        }
+
+        view.keymap = waiting_keymap();
+        TEST_LOCALE.set(Some(Locale::Zh));
+        let chinese = squeeze(&panel(&view).join("\n"));
+        assert!(
+            chinese.contains("请先回答它（看板上按`g`），再重新接受工作项（`l`）"),
+            "{chinese}"
+        );
+        TEST_LOCALE.set(None);
+
+        // The same note is shown for the Finalizer that prepares an item ahead.
+        view.finalizes.insert(1, prepared);
+        view.keymap = waiting_keymap();
+        let shown = squeeze(&panel(&view).join("\n"));
+        assert!(
+            shown.contains("answerit(`g`ontheboard),thenaccepttheitemagain(`l`)"),
+            "{shown}"
+        );
     }
 
     /// Both keep the English as their note.
