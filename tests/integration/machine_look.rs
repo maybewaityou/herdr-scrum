@@ -133,3 +133,23 @@ fn a_computer_that_has_joined_sends_the_human_to_the_main_machine() {
     machines.mac.ok(&set);
     assert!(text(&machines.mac).ends_with("[machines.mini]\nalias = \"M6\"\n"));
 }
+
+#[test]
+fn clearing_the_last_setting_of_a_machine_written_with_dots_succeeds() {
+    let home = Home::new();
+    fs::write(
+        config(&home),
+        "machines.mini.alias = \"M6\"\nmachines.mini.color = \"violet\"\n\
+         [ui]\nlocale = \"zh\"\n",
+    )
+    .expect("write");
+    let shown = home.ok(&[
+        "hub",
+        "machine",
+        "mini",
+        "--clear-alias",
+        "--clear-color",
+    ]);
+    assert_eq!(shown, "mini\n  alias: none\n  color: automatic\n");
+    assert_eq!(text(&home), "[ui]\nlocale = \"zh\"\n");
+}
