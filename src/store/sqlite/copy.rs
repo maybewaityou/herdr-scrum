@@ -32,8 +32,9 @@ const LEFT_OUT: [&str; 10] = [
 ];
 
 /// What belongs to the computer and not to a board, and is in every copy all the same: the other
-/// Machines show it with the board.
-const IN_EVERY_COPY: [&str; 2] = ["machine_alias", "machine_color"];
+/// Machines show it with the board: how they call each other, their colours, and which of them
+/// the human has sent away.
+const IN_EVERY_COPY: [&str; 3] = ["machine_alias", "machine_color", "away_machine"];
 
 /// A board as it was at one moment.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -207,8 +208,10 @@ mod tests {
     use std::path::Path;
 
     use crate::domain::shared_board::COPY_INTERVAL;
+    use crate::domain::MachineRules;
     use crate::store::sqlite::delete_board::tests::{OF_NO_BOARD, board_with_everything, contents};
     use crate::store::sqlite::test_support::*;
+    use crate::store::{NewQueuedStart, StartAt};
 
     fn open_copy(copy: &BoardCopy, dir: &Path) -> Store {
         let path = dir.join("copy.db");
@@ -232,6 +235,9 @@ mod tests {
         store.show_machine_aliases(&aliases).expect("show");
         let colors = [("air".to_string(), "violet".to_string())].into();
         store.show_machine_colors(&colors).expect("show");
+        store
+            .send_away("m_air", true, &[], "claude")
+            .expect("away");
         let other = board_with_everything(&mut store, "elsewhere");
         let board = board_with_everything(&mut store, "demo");
 
@@ -272,6 +278,52 @@ mod tests {
             let rows: Vec<String> = rows.iter().map(without_tokens).collect();
             assert_eq!(there[&table], rows, "{table}");
         }
+    }
+
+    /// The Start Queue on a copy says what the Main Machine says: here that the Machine that the
+    /// item waits for is away.
+    #[test]
+    fn a_copy_says_that_a_machine_is_away() {
+        let mut store = store();
+        connect_to_sample_hub(&mut store);
+        let board = board(&mut store);
+        store.share_board(board.id, "b_1").expect("share");
+        let key = ready_item(&mut store, board.id);
+        store
+            .send_away("m_air", true, &[], "claude")
+            .expect("away");
+        let request = NewQueuedStart {
+            agent: "claude",
+            agent_args: None,
+            limit: None,
+        };
+        let at = StartAt::Machine("air");
+        store
+            .queue_starts_at(
+                board.id,
+                std::slice::from_ref(&key),
+                at,
+                &MachineRules::default(),
+                request,
+            )
+            .expect("queue");
+        let standing = |store: &Store, board_id: i64| {
+            let queue = store.start_queue(board_id).expect("queue");
+            assert_eq!(queue.len(), 1);
+            queue[0].1.standing().to_string()
+        };
+        let on_main = standing(&store, board.id);
+        assert_eq!(
+            on_main,
+            "queued to start on air · waits until it is back"
+        );
+
+        let copy = store.copy_of_board(board.id).expect("copy");
+        let mut copied = Store::open_copy(&copy.database).expect("open the copy");
+        let link = store.hub().expect("hub").expect("a link");
+        copied.show_machines(&link).expect("machines");
+        let board = copied.list_boards().expect("boards").remove(0);
+        assert_eq!(standing(&copied, board.id), on_main);
     }
 
     #[test]
