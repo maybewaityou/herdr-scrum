@@ -6,6 +6,48 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.5.0] - 2027-01-01
+
+What is new since 0.4.0, in short:
+
+- **Push after one question.** `herdr-scrum push`, or `>` on the board, shows which commits and items
+  go where, asks once and pushes exactly those. The header says how many merged items are not pushed
+  yet; nothing is ever pushed by itself.
+- **Machines in the colours you like.** Give a machine a colour of its own, and set it together with
+  the alias on the board: press `M`, select the machine and press `Ctrl-E`. `herdr-scrum hub machine
+  NAME` does the same, and [the other
+  computers](https://github.com/maybewaityou/herdr-scrum/blob/main/docs/machines.md#machine-colours)
+  show both.
+- **Plans with dependencies.** With `id` and `depends_on`, a sprint plan says which item waits for
+  which. An unknown name or a cycle rejects the whole plan before anything is written.
+- **Where the time goes.** `report flow`, or `Q` on the board, shows how long the items of a sprint
+  took to develop, review and merge, compares your machines, and says how many merges an hour you get.
+- **Two more reminders.** Where the Facilitator is on, it tells you once when an item has been In
+  Progress or in Review for 48 hours, and once a day when fewer than three Ready items of the active
+  sprint can start. `aging_after_hours` and `refine_below` in `[facilitator]` change this or turn it
+  off.
+- **More without a keyboard.** With a hub, `M Machines` in the last line opens the machines with one
+  tap, and a push needs nothing but taps. In a low window, such as above the on-screen keyboard of a tablet,
+  forms scroll and keep their buttons in sight.
+- **Your own checkouts stay yours.** Accepting an item no longer deletes a directory in which you have
+  checked out its branch, and no agent works in there. You get the command that brings the branch back
+  into the item's worktree.
+- **Settings are not guessed.** While `config.toml` cannot be read, what runs by itself waits instead
+  of going on with the built-in defaults. And the Base Branch can be written as `origin/main`: what is
+  merged there counts as merged, but herdr-scrum itself still merges only into a local branch.
+- **When you update: the database changes.** The first command moves it from schema v73 to v80 and
+  backs it up before. [Updating and going
+  back](https://github.com/maybewaityou/herdr-scrum/blob/main/docs/updating.md) says how to return to
+  0.4.0 with that backup.
+- **When you update: close what is open, on every computer.** Quit every board and stop every
+  `sync --watch` before the update, and start them again after it. Update all computers that share a
+  board: 0.4.0 cannot open the copies that 0.5.0 makes, nor read a `config.toml` with a `color`.
+- **When you update: some things behave differently.** Commands refuse what they used to take without a
+  word: a field of `item edit` together with its `--clear-*` flag, an interval of `sync --watch` below
+  1s, `report aging --hours 0`, a negative or future `standup --since`, and a second sprint with the
+  same name. `item list --overdue` leaves out finished items, and `--not-ready` lists only Backlog and
+  Ready ones. An item that was waiting to be merged may have to be accepted once more.
+
 ### Added
 
 - `report flow [--sprint NAME] [--format md|json] [--out FILE]` breaks a sprint's Done items
