@@ -503,17 +503,25 @@ fn a_slow_hook_does_not_bring_back_an_outdated_status() {
     );
 }
 
-/// `idle` does not count within 20 seconds of the item's last change, and no
+/// `idle` does not count within the settle grace of the item's last change, and no
 /// other event follows.
 #[test]
 fn an_agent_that_stops_soon_after_a_change_reaches_review_later() {
     let board = Board::new();
-    // With an hour's grace and a change 3598 seconds ago there are only seconds left to
-    // wait, while a program that waited the whole grace from now would take an hour.
-    board.age_item(3598);
+    // With an hour's grace, a change just now keeps the item where it is.
+    board.age_item(0);
     list_agent(&board.log, AGENT, PANE, "idle");
+    let grace = "3600000";
+    let mut sync = board.command(&["sync".to_string()]);
+    sync.env("HERDR_SCRUM_TEST_SETTLE_GRACE_MS", grace);
+    stdout(sync.output().expect("run sync"));
+    assert_eq!(board.status(), "in_progress");
+
+    // With an hour's grace and a change 3599 seconds ago there is a second left to wait,
+    // while a program that waited the whole grace from now would take an hour.
+    board.age_item(3599);
     let mut hook = board.hook(PANE);
-    hook.env("HERDR_SCRUM_TEST_SETTLE_GRACE_MS", "3600000");
+    hook.env("HERDR_SCRUM_TEST_SETTLE_GRACE_MS", grace);
     let said = stdout(output_within(hook, "the hook after the settle grace"));
     assert!(said.contains("In Progress -> Review"), "{said}");
     assert_eq!(board.status(), "review");

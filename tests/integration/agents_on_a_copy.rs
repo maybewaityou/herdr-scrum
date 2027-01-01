@@ -144,7 +144,7 @@ fn a_joined_board_shows_the_agents_of_the_main_machine_as_they_are_there() {
     hold("first");
     hold("second");
     let check = |key: &str| Process::start(session.command(&["item", "check", key]));
-    let _other = check("S-2");
+    let mut other = check("S-2");
     wait_until("the checks of S-2", || mac.path("first").exists());
     let mut own = check("S-1");
     // The agent waits for the command itself.
@@ -160,7 +160,9 @@ fn a_joined_board_shows_the_agents_of_the_main_machine_as_they_are_there() {
     session.agent_is(Some("working"));
     both_say(json!("working"));
     let_go("second");
-    wait_until("the end of the checks", || own.has_ended());
+    wait_until("the end of the checks", || {
+        own.has_ended() && other.has_ended()
+    });
 
     session.agent_is(Some("blocked"));
     both_say(json!("blocked"));
@@ -172,6 +174,15 @@ fn a_joined_board_shows_the_agents_of_the_main_machine_as_they_are_there() {
     session.time_passes();
     wait_until("no state on mini", || state(mini) == Value::Null);
     board.wait_until("no state on the card", |shown| !shown.contains("working"));
+    // Let the board finish what it drew while the states came and went, so that the next frames
+    // are only the header. A glide draws every 25 ms and a light every 100 ms, ten times faster
+    // in the tests.
+    let quiet = |board: &Screen| {
+        let length = board.output().len();
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        board.output().len() == length
+    };
+    wait_until("the board to settle", || quiet(&board));
     // The light would draw the bar again ten times in a second. The header counts on meanwhile.
     let seconds = |shown: &str| shown.lines().next().unwrap_or_default().to_string();
     let header = seconds(&board.shown());

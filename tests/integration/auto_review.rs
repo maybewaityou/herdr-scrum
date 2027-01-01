@@ -10,8 +10,8 @@ use rusqlite::Connection;
 use serde_json::Value;
 
 use crate::common::{
-    PATIENCE, fake_herdr, for_at_most, git, git_init, herdr_scrum, link_script, list_agent,
-    path_with_git, with_git, write_config,
+    PATIENCE, fake_herdr, for_at_most, git, git_init, herdr_scrum, keep_settle_grace, link_script,
+    list_agent, path_with_git, with_git, write_config,
 };
 
 pub const AUTO: &str = "[review]\nauto = true\n";
@@ -44,6 +44,10 @@ printf '%s|%s\n' "$1" "$2" >> "${0%/*}/notifications"
 "#;
 
 /// A Git repository whose board has S-1 in progress, done by the agent `dev`.
+///
+/// Its commands keep the settle grace long, because the tests of Automatic Review rely on a
+/// freshly started Reviewer or Finalizer not being taken for stopped while they run; a test that
+/// wants a stop ages the time by a minute or more.
 pub struct Board {
     pub temp: tempfile::TempDir,
     pub project: PathBuf,
@@ -112,6 +116,7 @@ impl Board {
             .env("FAKE_HERDR_LOG", &self.log)
             .env_remove("HERDR_PANE_ID")
             .env_remove("HERDR_PLUGIN_CONTEXT_JSON");
+        keep_settle_grace(&mut command);
         command
     }
 

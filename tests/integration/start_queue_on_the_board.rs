@@ -9,7 +9,8 @@ use crate::screen::{Screen, Switch};
 /// S-1 and S-2, which depends on it, are Ready and marked. S-3 is Ready as well.
 /// S-2 is selected.
 fn board() -> Screen {
-    let mut board = Screen::open("");
+    // It looks for a stopped agent within a second, not ten.
+    let mut board = Screen::open("[ui]\nrefresh_secs = 1");
     for title in ["second", "third"] {
         board.scrum(&["item", "new", title, "--json"]);
     }

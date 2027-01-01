@@ -29,6 +29,13 @@ const LIMIT: Duration = Duration::from_secs(3);
 /// How often to look for a new copy meanwhile.
 const POLL: Duration = Duration::from_millis(250);
 
+/// How often to look for a new copy in this build. Tests of a debug build can look more often
+/// with `HERDR_SCRUM_TEST_POLL_MS`, so that a command gets the copy it waits for sooner; a release
+/// build ignores the setting.
+fn poll() -> Duration {
+    crate::domain::test_setting("HERDR_SCRUM_TEST_POLL_MS", POLL)
+}
+
 /// After the last question of a computer, the Hub has the Main Machine go on with new copies for
 /// this long.
 const WANTED_FOR: SignedDuration = SignedDuration::from_secs(150);
@@ -446,7 +453,7 @@ fn seek(limit: Duration, store: &mut Store, boards: &mut [Sought<'_>]) -> Result
             (Err(doubt), _) => return Err(doubt),
         };
         // Another round would take as long as this one.
-        let may_wait = !is_over && Instant::now() + POLL + begun.elapsed() < deadline;
+        let may_wait = !is_over && Instant::now() + poll() + begun.elapsed() < deadline;
         for board in boards.iter_mut().filter(|it| it.verdict.is_none()) {
             board.decide(&machines, &link.machine_id, at, may_wait);
         }
@@ -454,7 +461,7 @@ fn seek(limit: Duration, store: &mut Store, boards: &mut [Sought<'_>]) -> Result
             return Ok(());
         }
         known = Some((machines, at));
-        thread::sleep(POLL);
+        thread::sleep(poll());
     }
 }
 
