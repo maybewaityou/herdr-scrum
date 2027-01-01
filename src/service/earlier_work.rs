@@ -691,7 +691,7 @@ mod tests {
             "reference-transaction",
         ] {
             let note = format!("#!/bin/sh\necho {hook} >> '{}'\n", ran.display());
-            crate::test_fake::write_fake(&hooks.join(hook), &note);
+            crate::test_fake::write_fake(hooks.join(hook), &note);
         }
         let index = git_path(&here.worktree, "index").expect("the index");
         let before = fs::read(&index).expect("read");
