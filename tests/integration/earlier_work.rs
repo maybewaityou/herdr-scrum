@@ -153,6 +153,37 @@ fn saved_changes_come_back_into_the_worktree_if_they_belong_to_the_branch() {
     assert!(!brief.contains(SAVED), "{brief}");
 }
 
+/// The board works in the main checkout, and that is already on the branch of the item.
+#[test]
+fn earlier_work_comes_back_into_the_main_checkout_when_it_is_on_the_item_branch() {
+    let mac = Mac::new();
+    let branch = mac.worktree();
+    let one = commit(&branch, "one");
+    git_run(&mac.repo, &["worktree", "remove", "--force", utf8(&branch)]);
+    let saved = mac.save("half done\n", &one);
+    git(&mac.repo, &["checkout", "-q", BRANCH]);
+
+    let (started, brief) = mac.start();
+    assert_eq!(started["workspace_mode"], "shared", "{started}");
+    assert_eq!(started["worktree_path"], Value::Null);
+    assert_eq!(
+        started["earlier_work"],
+        "S-1 goes on with the commits and the uncommitted changes on scrum/demo/s-1"
+    );
+    assert_eq!(code(&mac.repo), "half done\n");
+    assert_eq!(git(&mac.repo, &["diff", "--name-only"]), "code");
+    assert_eq!(git(&mac.repo, &["diff", "--name-only", "--staged"]), "");
+    assert!(mac.repo.join("new").exists());
+    assert_eq!(git(&mac.repo, &["rev-parse", SAVED]), saved);
+    for part in [
+        "on this computer.",
+        "`git log main..HEAD`",
+        "still uncommitted",
+    ] {
+        assert!(brief.contains(part), "{part}: {brief}");
+    }
+}
+
 /// `mini` answers as a version does that has never heard of `continue`.
 #[test]
 fn a_machine_that_is_too_old_for_earlier_work_does_not_begin_from_scratch() {

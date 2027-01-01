@@ -181,6 +181,10 @@ fn has_hung_up(terminal: BorrowedFd<'_>, limit: Timespec) -> bool {
 /// If there was a SIGTSTP, give the terminal back, stop until a SIGCONT and take the terminal
 /// again. Returns whether that has happened; then [`take_resumed`] says so as well.
 ///
+/// A SIGCONT without a SIGTSTP of ours comes after a SIGSTOP, which cannot be caught, or from
+/// another program. The shell may have taken the terminal meanwhile, so this process takes it
+/// again in raw mode and draws once more, as after a SIGTSTP.
+///
 /// No SIGCONT gets lost, however soon it comes after the SIGTSTP. With it, the system drops a
 /// SIGTSTP that still waits, so this process either has not stopped yet and never does, or it has
 /// stopped already and goes on.
@@ -190,9 +194,15 @@ pub fn stop_if_asked() -> bool {
     };
     // Before it looks: a SIGCONT from before the SIGTSTP does not count, and none has come
     // since if that still waits.
-    CONTINUED.store(false, Ordering::Release);
+    let continued = CONTINUED.swap(false, Ordering::AcqRel);
     if !is_asked_to_stop() {
-        return false;
+        if !continued || is_gone() {
+            return false;
+        }
+        set_modes(RAW.get());
+        write(&screen.enter);
+        RESUMED.store(true, Ordering::Release);
+        return true;
     }
     set_modes(ORIGINAL.get());
     write(&screen.leave);
@@ -205,6 +215,8 @@ pub fn stop_if_asked() -> bool {
         // A signal ends this. One that comes right before it is noticed soon enough.
         has_hung_up(io::stdin().as_fd(), LOOK);
     }
+    // It has used that SIGCONT; the next one is for a stop of its own.
+    CONTINUED.store(false, Ordering::Release);
     if !is_gone() {
         set_modes(RAW.get());
         write(&screen.enter);

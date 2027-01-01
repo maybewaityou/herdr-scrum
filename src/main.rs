@@ -14,6 +14,7 @@ mod hub;
 mod process;
 mod process_list;
 mod service;
+mod signals;
 mod store;
 mod terminal;
 #[cfg(test)]
@@ -24,8 +25,6 @@ mod test_fake;
 mod test_hub;
 #[cfg(test)]
 mod test_script;
-#[cfg(test)]
-mod test_signals;
 #[cfg(test)]
 mod test_template;
 mod tui;

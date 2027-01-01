@@ -141,6 +141,7 @@ pub(super) fn auto_review(item_id: i64, step: AutoReviewStep) -> AutoReview {
         opened_at: None,
         workspace_id: None,
         tab_id: Some("w9:t1".to_string()),
+        quota_retried: false,
     }
 }
 

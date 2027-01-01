@@ -2209,6 +2209,7 @@ mod tests {
             opened_at: None,
             workspace_id: None,
             tab_id: None,
+            quota_retried: false,
         };
         for (language, only_merge, record) in [
             (
