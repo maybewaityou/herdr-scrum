@@ -85,6 +85,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- After Herdr has started again, the board no longer takes somebody else's workspace or agent for
+  that of an item. Herdr gives the ids of closed workspaces to new ones then, so the reason for a
+  Rework could go to another agent, an item could follow the state of that agent or refuse to start
+  because of it, and `item focus`, a start or a review could jump to another workspace, rename it or
+  open tabs in there. Now the board first makes sure that each workspace on record is still the
+  same. If it cannot tell, the workspace counts as closed and the item gets a new agent, see
+  [When Herdr starts again](docs/working-with-agents.md#when-herdr-starts-again). Workspaces and
+  agents that Herdr has restored, that you have renamed, or that were at work before this update go
+  on as before.
 - A Reviewer of an item whose worktree Herdr created without naming its path now gets the
   worktree and its commit in the brief, instead of the main checkout. The same path is named by
   `item start --dry-run` and `item review start --dry-run` when the item already has a worktree.

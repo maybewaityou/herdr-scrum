@@ -464,6 +464,9 @@ if needed.
   its tab, workspace or worktree. For every other item, including one in review or merge, it asks
   the main machine, never using the Herdr ids recorded in the copy.
 - It changes nothing on the board.
+- An id that starts with `gone:`, such as `"pane_id": "gone:w5:p1"` in `item show --json`, counts
+  as closed: Herdr has started again and may have given that id to somebody else. Never take the
+  `gone:` off to use it. `item rework` or `item start` brings the item a new agent.
 
 ### Cross-board transfer
 

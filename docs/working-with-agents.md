@@ -754,6 +754,28 @@ in this one. `item focus` opens the item's worktree; without one, it says why th
 nowhere to go. If nobody can tell whether the session has ended, as in a sandbox that hides
 the sockets of Herdr, it counts as one that still exists.
 
+### When Herdr starts again
+
+Herdr restores your workspaces with their ids, names and agents, and the items in them go on as
+before. But it gives the id of a workspace that you have closed to the next new one. So after
+Herdr has started again, or an update has handed its panes over to a new server, the board first
+makes sure for each workspace on record that it is still the same. One of these has to be so:
+
+- An agent in it has the name or the agent session that the board knows.
+- It is called as at the last sync, or as the board names it. A name that Herdr gives by itself,
+  such as that of the directory, does not count.
+- A shell in it is older than the record, as after an update of Herdr.
+
+A workspace that none of them shows to be the same counts as closed, with its tabs and agents,
+even if that is a mistake: a new agent is better than a message to the wrong one. An item whose
+agent was in there then goes on as if the agent had exited. `item rework` and `item start` bring
+it a new one, `item focus` opens its worktree, if it has one, and nothing goes to whoever has the
+id now. The ids on record stay, with `gone:` in front, such as `pane=gone:w5:p1` in the details of
+the item. To keep the agent after such a mistake, link it again with `item link`.
+
+If you have given a workspace or an agent another name, the board knows that from the next sync
+on. When you update from a version that did not look for this yet, it does the same once.
+
 ## Badges in the Herdr sidebar
 
 `sync` and `badges` publish `scrum_key`, `scrum_status`, `scrum_agent`,
