@@ -15,6 +15,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
   report both reasons and what stayed on the board; notes written on the board are kept. Long messages
   in the board's Sprint Review and Retrospective overlays wrap and scroll with the document, so both
   reasons and everything left on the board can be read in full.
+- The command in [Updating and going back](docs/updating.md#go-back-to-an-older-version)
+  that puts a backup in place of the database now moves only `scrum.db`, `scrum.db-wal`
+  and `scrum.db-shm`, and the last two only when they exist. A backup renamed to a name
+  that starts with `scrum.db`, such as `scrum.db.bak`, stays where it is and can be used
+  as the backup.
 
 ## [0.5.0] - 2027-01-01
 
