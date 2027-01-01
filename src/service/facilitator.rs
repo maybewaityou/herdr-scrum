@@ -6,22 +6,22 @@
 //! order, points or Sprint scope, and never messages an agent.
 
 use anyhow::Context;
-use jiff::Timestamp;
 use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Timestamp};
 use serde::Serialize;
 
 use crate::config::{Config, FacilitatorSettings};
 use crate::domain::facilitator::{
     CadenceInput, Escalation, EscalationKind, EscalationThresholds, OfflineStep, OfflineWork,
-    Reminder, STANDUP_MARK, approval_escalation_due, cadence_due, date_key, escalation_due,
-    format_lasted, offline_work, standup_due,
+    Reminder, STANDUP_MARK, aging_escalated, aging_note, aging_status, approval_escalation_due,
+    cadence_due, date_key, escalation_due, format_lasted, offline_work, standup_due,
 };
 use crate::domain::{AgentRole, Board, EventKind, Item, Sprint, Status};
 use crate::herdr::Agent;
 use crate::store::{ItemFilter, SprintFilter, Store};
 
 use super::away;
-use super::flow::overdue_message;
+use super::flow::{overdue_message, wip_aging};
 use super::standup::{StandupReport, attach_sprint_goal, build_standup_report, machines_elsewhere};
 use super::sync::agent_statuses;
 
@@ -99,6 +99,7 @@ pub fn facilitate(
     let _lock = super::sync::lock(store, "facilitator").context("lock the Facilitator")?;
     let mut notices = Vec::new();
     escalate(store, board, settings, config, now, &mut notices)?;
+    remind_aging(store, board, settings, config, now, &mut notices)?;
     report_offline_machines(store, board, config, now, &mut notices)?;
 
     let local = now.to_zoned_datetime(tz.clone());
@@ -220,6 +221,127 @@ fn escalate(
         notices.push(notice(board, NoticeKind::Escalation, text));
     }
     Ok(())
+}
+
+/// Remind the human once when an item has stayed In Progress or in Review for too long.
+///
+/// How long an item has stayed in its status is what `report aging` shows, with its own
+/// code. Blocked has its own Escalations, and an item on which a queued start, review,
+/// checks or merge is underway or waiting is left out: nobody is needed there now. Items
+/// of another Machine are left to its Main Machine.
+fn remind_aging(
+    store: &mut Store,
+    board: &Board,
+    settings: &FacilitatorSettings,
+    config: &Config,
+    now: Timestamp,
+    notices: &mut Vec<Notice>,
+) -> anyhow::Result<()> {
+    if !settings.enabled {
+        return Ok(());
+    }
+    let Some(aging_after) = settings
+        .aging_after
+        .filter(|aging_after| !aging_after.is_zero())
+    else {
+        return Ok(());
+    };
+    let threshold = aging_after.as_hours().max(1);
+    let items = store.list_items(
+        board.id,
+        ItemFilter {
+            status: None,
+            sprint: SprintFilter::All,
+            include_archived: false,
+        },
+    )?;
+    let candidates: Vec<Item> = items
+        .into_iter()
+        .filter(|item| matches!(item.status, Status::InProgress | Status::Review))
+        .collect();
+    if candidates.is_empty() {
+        return Ok(());
+    }
+    let mut events = std::collections::HashMap::new();
+    for item in &candidates {
+        events.insert(item.id, store.events_for_item(item.id)?);
+    }
+    let review_auto = config.review_for(&board.slug).auto;
+    let nobody_at_work = store.items_with_nobody_at_work(board.id, review_auto)?;
+    for aging in wip_aging(&candidates, &events, now, threshold) {
+        let Some(phrase) = aging_status(aging.status) else {
+            continue;
+        };
+        if !aging.stale {
+            continue;
+        }
+        let Some(item) = candidates.iter().find(|item| item.key == aging.key) else {
+            continue;
+        };
+        if store.is_received(item.id)? || !nobody_at_work.contains(&item.id) {
+            continue;
+        }
+        let Ok(since) = aging.since.parse::<Timestamp>() else {
+            continue;
+        };
+        let item_events = events.get(&item.id).map(Vec::as_slice).unwrap_or(&[]);
+        if aging_escalated(item_events, since, aging.status) {
+            continue;
+        }
+        let lasted = now.duration_since(since).max(SignedDuration::ZERO);
+        let note = aging_note(aging.status, lasted);
+        store.record_item_event(board.id, &aging.key, EventKind::Escalated, Some(&note))?;
+        let machine = item_machine(store, item)?;
+        notices.push(notice(
+            board,
+            NoticeKind::Reminder,
+            in_two_words(config, |display| {
+                aging_text(
+                    &aging.key,
+                    &aging.title,
+                    aging.status,
+                    phrase,
+                    &display(&machine),
+                    lasted,
+                )
+            }),
+        ));
+    }
+    Ok(())
+}
+
+/// The Machine on which the item is, as its name in commands: an open Dispatch first, then
+/// the Machine that it is assigned to or that started it, and this computer if the Hub
+/// knows its name.
+fn item_machine(store: &Store, item: &Item) -> anyhow::Result<String> {
+    if let Some(dispatch) = store.open_dispatch(item.id)? {
+        return Ok(dispatch.machine);
+    }
+    if let Some(machine) = item.machine.as_deref() {
+        return Ok(machine.to_string());
+    }
+    Ok(match store.hub()? {
+        Some(hub) => hub.name,
+        None => "this computer".to_string(),
+    })
+}
+
+fn aging_text(
+    key: &str,
+    title: &str,
+    status: Status,
+    phrase: &str,
+    machine: &str,
+    lasted: SignedDuration,
+) -> String {
+    let next = match status {
+        Status::Review => "check whether it needs you",
+        _ => "check whether it is stuck",
+    };
+    format!(
+        "{key} {title} has been {phrase} for {} (on {machine}); {next}",
+        format_lasted(lasted)
+    )
 }
 
 /// Tell the human of the Machines that have been Offline for too long while items of the board
@@ -460,10 +582,13 @@ mod tests {
     use super::*;
     use crate::config::Config;
     use crate::domain::agent_message::ToldStatus;
-    use crate::domain::{HubLink, ItemKind, NewItem};
+    use crate::domain::{HubLink, ItemKind, NewItem, ReviewVerdict};
     use crate::service::notify::your_turns;
     use crate::service::wip_limits::exceeded_limits;
-    use crate::store::{NewQueuedStart, dispatched_to_mini, received_from_mac};
+    use crate::store::{
+        EntryVerdicts, FirstStep, NewFinalize, NewMerge, NewQueuedStart, NewReview,
+        dispatched_to_mini, received_from_mac,
+    };
     use jiff::SignedDuration;
 
     fn settings() -> FacilitatorSettings {
@@ -472,6 +597,7 @@ mod tests {
             standup_at: Some(jiff::civil::time(9, 0, 0, 0)),
             approval_after: SignedDuration::from_mins(10),
             impediment_after: SignedDuration::from_hours(4),
+            aging_after: Some(SignedDuration::from_hours(48)),
         }
     }
 
@@ -521,6 +647,384 @@ mod tests {
 
     fn kinds(notices: &[Notice]) -> Vec<NoticeKind> {
         notices.iter().map(|notice| notice.kind).collect()
+    }
+
+    fn aging_notices(notices: &[Notice]) -> Vec<&Notice> {
+        notices
+            .iter()
+            .filter(|notice| notice.kind == NoticeKind::Reminder)
+            .filter(|notice| {
+                notice.body.contains(" has been in progress ")
+                    || notice.body.contains(" has been in review ")
+            })
+            .collect()
+    }
+
+    /// An item of the board that walked through `path` to its status.
+    fn item_in(store: &mut Store, board: &Board, title: &str, path: &[Status]) -> Item {
+        let item = store.create_item(board.id, &new_item(title), None).unwrap();
+        for status in path {
+            store.move_item(board.id, &item.key, *status).unwrap();
+        }
+        item
+    }
+
+    fn items_in_order(store: &Store, board: &Board) -> Vec<(String, Status, i64)> {
+        let filter = ItemFilter {
+            status: None,
+            sprint: SprintFilter::All,
+            include_archived: false,
+        };
+        let items = store.list_items(board.id, filter).expect("items");
+        let items = items.into_iter();
+        items
+            .map(|item| (item.key, item.status, item.rank))
+            .collect()
+    }
+
+    #[test]
+    fn an_item_that_stays_in_progress_too_long_is_reminded_once() {
+        let (mut store, board) = fixture();
+        let item = item_in(
+            &mut store,
+            &board,
+            "stuck work",
+            &[Status::Ready, Status::InProgress],
+        );
+        store
+            .create_item(board.id, &new_item("other work"), None)
+            .unwrap();
+        let before = items_in_order(&store, &board);
+
+        let now = Timestamp::now();
+        let early = run(&mut store, &board, now + SignedDuration::from_hours(47));
+        assert!(aging_notices(&early).is_empty(), "{early:?}");
+
+        let later = now + SignedDuration::from_hours(49);
+        let notices = run(&mut store, &board, later);
+        let aging = aging_notices(&notices);
+        assert_eq!(aging.len(), 1, "{notices:?}");
+        assert_eq!(
+            aging[0].body,
+            format!(
+                "{} stuck work has been in progress for 2d 1h (on this computer); \
+                 check whether it is stuck",
+                item.key
+            )
+        );
+        let events = store.events_for_item(item.id).unwrap();
+        let last = events.last().expect("an Escalation");
+        assert!(last.is(EventKind::Escalated), "{last:?}");
+        assert_eq!(last.note.as_deref(), Some("aging: in progress for 2d 1h"));
+
+        let again = run(&mut store, &board, later + SignedDuration::from_hours(1));
+        assert!(aging_notices(&again).is_empty(), "{again:?}");
+        assert_eq!(
+            items_in_order(&store, &board),
+            before,
+            "a reminder changes neither status nor order"
+        );
+    }
+
+    #[test]
+    fn an_item_that_stays_in_review_too_long_names_its_machine() {
+        let (mut store, board) = fixture();
+        let mut new = new_item("waiting work");
+        new.machine = Some("mini".to_string());
+        let item = store.create_item(board.id, &new, None).unwrap();
+        for status in [Status::Ready, Status::InProgress, Status::Review] {
+            store.move_item(board.id, &item.key, status).unwrap();
+        }
+
+        let later = Timestamp::now() + SignedDuration::from_hours(49);
+        let notices = run(&mut store, &board, later);
+        let aging = aging_notices(&notices);
+        assert_eq!(aging.len(), 1, "{notices:?}");
+        assert_eq!(
+            aging[0].body,
+            format!(
+                "{} waiting work has been in review for 2d 1h (on mini); \
+                 check whether it needs you",
+                item.key
+            )
+        );
+    }
+
+    #[test]
+    fn aging_reminders_are_off_when_zero_or_when_the_facilitator_is_off() {
+        let (mut store, board) = fixture();
+        item_in(
+            &mut store,
+            &board,
+            "stuck work",
+            &[Status::Ready, Status::InProgress],
+        );
+        let when = Timestamp::now() + SignedDuration::from_hours(49);
+        let config = Config::default();
+        let notices = |store: &mut Store, settings: FacilitatorSettings| {
+            facilitate(store, &board, &settings, &config, when, &TimeZone::UTC, &[])
+                .expect("facilitate")
+        };
+
+        let mut zero = settings();
+        zero.aging_after = Some(SignedDuration::ZERO);
+        assert!(aging_notices(&notices(&mut store, zero)).is_empty());
+        let mut off = settings();
+        off.aging_after = None;
+        assert!(aging_notices(&notices(&mut store, off)).is_empty());
+        let mut disabled = settings();
+        disabled.enabled = false;
+        assert!(aging_notices(&notices(&mut store, disabled)).is_empty());
+    }
+
+    #[test]
+    fn leaving_a_status_and_coming_back_restarts_the_aging_clock() {
+        let (mut store, board) = fixture();
+        let item = item_in(
+            &mut store,
+            &board,
+            "stuck work",
+            &[Status::Ready, Status::InProgress],
+        );
+        let later = Timestamp::now() + SignedDuration::from_hours(49);
+        assert_eq!(
+            aging_notices(&run(&mut store, &board, later)).len(),
+            1,
+            "once in the first visit"
+        );
+
+        for status in [Status::Review, Status::InProgress] {
+            store.move_item(board.id, &item.key, status).unwrap();
+        }
+        let again = Timestamp::now() + SignedDuration::from_hours(49);
+        let notices = run(&mut store, &board, again);
+        assert_eq!(
+            aging_notices(&notices).len(),
+            1,
+            "a new visit is reminded again: {notices:?}"
+        );
+    }
+
+    #[test]
+    fn a_pending_review_round_keeps_the_human_from_an_aging_reminder() {
+        let (mut store, board) = fixture();
+        let item = item_in(
+            &mut store,
+            &board,
+            "under review",
+            &[Status::Ready, Status::InProgress, Status::Review],
+        );
+        let review = NewReview {
+            board_id: board.id,
+            key: &item.key,
+            reviewer_agent: "reviewer",
+            agent_kind: "claude",
+            instead_of: None,
+            reviewer_pane: None,
+            reviewer_workspace: None,
+            reviewer_tab: None,
+            token: "t",
+            base_ref: None,
+            head_ref: None,
+            commit: None,
+            auto_review: None,
+            settled: &[],
+        };
+        store.start_review(review).expect("start review");
+
+        let later = Timestamp::now() + SignedDuration::from_hours(49);
+        let notices = run(&mut store, &board, later);
+        assert!(aging_notices(&notices).is_empty(), "{notices:?}");
+    }
+
+    #[test]
+    fn checks_underway_or_queued_keep_the_human_from_an_aging_reminder() {
+        let (mut store, board) = fixture();
+        let item = item_in(
+            &mut store,
+            &board,
+            "checked",
+            &[Status::Ready, Status::InProgress, Status::Review],
+        );
+        let round = store
+            .request_check(board.id, &item.key, None)
+            .expect("request checks");
+        let later = Timestamp::now() + SignedDuration::from_hours(49);
+        assert!(aging_notices(&run(&mut store, &board, later)).is_empty());
+
+        assert!(store.begin_check(round.id).expect("begin checks"));
+        let notices = run(&mut store, &board, later);
+        assert!(aging_notices(&notices).is_empty(), "{notices:?}");
+    }
+
+    #[test]
+    fn a_queued_or_pending_merge_keeps_the_human_from_an_aging_reminder() {
+        let (mut store, board) = fixture();
+        let queued = item_in(
+            &mut store,
+            &board,
+            "queued merge",
+            &[Status::Ready, Status::InProgress, Status::Review],
+        );
+        store
+            .queue_finalize(NewMerge {
+                board_id: board.id,
+                key: &queued.key,
+                base_ref: Some("main"),
+                head_ref: Some("scrum/demo/s-1"),
+                worktree_path: None,
+                source_checkout: None,
+                auto_review: None,
+                chosen_agent: None,
+            })
+            .expect("queue merge");
+        let merging = item_in(
+            &mut store,
+            &board,
+            "being merged",
+            &[Status::Ready, Status::InProgress, Status::Review],
+        );
+        store
+            .start_finalize(NewFinalize {
+                queued: None,
+                board_id: board.id,
+                key: &merging.key,
+                agent: "finalizer",
+                pane_id: None,
+                workspace_id: None,
+                tab_id: None,
+                token: "t",
+                base_ref: Some("main"),
+                head_ref: Some("scrum/demo/s-2"),
+                worktree_path: None,
+                source_checkout: None,
+                auto_review: None,
+                ahead: None,
+            })
+            .expect("start merge");
+
+        let later = Timestamp::now() + SignedDuration::from_hours(49);
+        let notices = run(&mut store, &board, later);
+        assert!(aging_notices(&notices).is_empty(), "{notices:?}");
+    }
+
+    #[test]
+    fn automatic_review_keeps_the_human_from_an_aging_reminder_until_it_stops() {
+        let (mut store, board) = fixture();
+        let asking = item_in(
+            &mut store,
+            &board,
+            "asking a reviewer",
+            &[Status::Ready, Status::InProgress, Status::Review],
+        );
+        store
+            .start_auto_review(asking.id, None, FirstStep::Asking)
+            .expect("automatic review");
+
+        let accepting = item_in(
+            &mut store,
+            &board,
+            "accepting",
+            &[Status::Ready, Status::InProgress, Status::Review],
+        );
+        let review = NewReview {
+            board_id: board.id,
+            key: &accepting.key,
+            reviewer_agent: "reviewer",
+            agent_kind: "claude",
+            instead_of: None,
+            reviewer_pane: None,
+            reviewer_workspace: None,
+            reviewer_tab: None,
+            token: "t",
+            base_ref: None,
+            head_ref: None,
+            commit: None,
+            auto_review: None,
+            settled: &[],
+        };
+        store.start_review(review).expect("start review");
+        store
+            .finish_review(
+                board.id,
+                &accepting.key,
+                ReviewVerdict::Approved,
+                None,
+                "t",
+                true,
+                EntryVerdicts::default(),
+            )
+            .expect("approve");
+
+        let stopped = item_in(
+            &mut store,
+            &board,
+            "stopped",
+            &[Status::Ready, Status::InProgress, Status::Review],
+        );
+        store
+            .start_auto_review(
+                stopped.id,
+                None,
+                FirstStep::Stopped {
+                    cause: crate::domain::StopCause::NoNewCommit,
+                    note: None,
+                },
+            )
+            .expect("stopped automatic review");
+
+        let auto: Config = toml::from_str("[review]\nauto = true\n").expect("config");
+        let later = Timestamp::now() + SignedDuration::from_hours(49);
+        let notices = facilitate(
+            &mut store,
+            &board,
+            &settings(),
+            &auto,
+            later,
+            &TimeZone::UTC,
+            &[],
+        )
+        .expect("facilitate");
+        let aging = aging_notices(&notices);
+        assert_eq!(aging.len(), 1, "{notices:?}");
+        assert!(
+            aging[0]
+                .body
+                .starts_with(&format!("{} stopped has been in review", stopped.key)),
+            "{}",
+            aging[0].body
+        );
+    }
+
+    #[test]
+    fn processes_that_sync_at_the_same_time_remind_of_aging_once() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let path = temp.path().join("scrum.db");
+        let mut store = Store::open(&path).expect("store");
+        let board = store.get_or_create_board("demo", "Demo", None).unwrap();
+        item_in(
+            &mut store,
+            &board,
+            "stuck work",
+            &[Status::Ready, Status::InProgress],
+        );
+        let later = Timestamp::now() + SignedDuration::from_hours(49);
+        let sync = |now| {
+            let mut store = Store::open(&path).expect("store");
+            let notices = run(&mut store, &board, now);
+            aging_notices(&notices).len()
+        };
+        let reminded: usize = std::thread::scope(|scope| {
+            let syncs: Vec<_> = (0..6).map(|_| scope.spawn(|| sync(later))).collect();
+            let counts = syncs.into_iter().map(|sync| sync.join().expect("sync"));
+            counts.sum()
+        });
+        assert_eq!(reminded, 1);
+        assert_eq!(
+            sync(later + SignedDuration::from_hours(1)),
+            0,
+            "a restarted process does not repeat it"
+        );
     }
 
     #[test]

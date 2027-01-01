@@ -164,8 +164,10 @@ herdr-scrum 是**个人 + Agent** 的 Scrum 看板:人承担 Product Owner 与 S
 一条 Escalation 且不重复;`item block --reason` 4 小时后收到 Escalation;到 `standup_at` 收到站会摘要;
 冲刺关闭次日未执行 `sprint review` 时收到提醒,执行后提醒停止。
 
-**第二批**:回顾草稿已在 M14 完成。尚未规划的有 Refinement 督促(对不满足 DoR 的项跑 `item refine`)和
-WIP 老化督促;需要 LLM 时复用 `[sprint_planner]` 的无头后端,仍受 ADR 0001 约束。
+**第二批**:回顾草稿已在 M14 完成,WIP 老化督促由 `[facilitator] aging_after_hours` 提供(默认 48 小时,
+0 关闭,见 [Facilitator 与通知](facilitator-and-notifications.zh-CN.md#facilitator推动者))。尚未规划的有
+Refinement 督促(对不满足 DoR 的项跑 `item refine`);需要 LLM 时复用 `[sprint_planner]` 的无头后端,仍受
+ADR 0001 约束。
 
 ### M13:Agent 闭环(一)——可靠的启动与合并
 

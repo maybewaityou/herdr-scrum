@@ -6,29 +6,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-### Fixed
-
-- Accepting an item no longer deletes a checkout of your own. If the item's worktree was gone or on a
-  detached HEAD and you had its branch checked out in another directory, that directory was merged
-  from and then removed, with the files in it that Git ignores. Now the item stays in Review, and the
-  refusal has the command that gets the branch back into the item's worktree and leaves your files
-  alone. The same goes for the main checkout, in which the Finalizer used to work if it was on the
-  item's branch, and for the clean-up of an item on another machine. The database records for this
-  which worktree the board has created (schema v77).
-- An item that was started on a branch is no longer Done without a check while the directory of its
-  repository is not there, for example because a disk is not mounted. It stays in Review, and the
-  refusal names the directory. `item move ... done --force` still skips both.
-- A temporary file that a killed `backup --out` left beside its target is deleted by the next
-  write to the same target once it is ten minutes old; other files and newer temporary files
-  stay.
-- Accepting a plan whose requirements document cannot be saved removes the empty
-  `docs/requirements` and `docs` directories that it had just made; directories that were there
-  before stay.
-- A backup keeps the commit that a Rework returned, so a restored board still knows that
-  Automatic Review does not judge that commit a second time. Older backups without it restore as
-  usual.
 ### Added
 
+- Facilitator: `[facilitator] aging_after_hours` (default 48, `0` turns it off, and a board can
+  override it) reminds the human once per visit when an item has stayed In Progress or in Review
+  for too long, with the same time in status as `report aging`. It stays quiet while a review,
+  checks or merge is underway or queued for the item, names the item, its status, how long it
+  has lasted and the machine (by alias in notifications), and changes neither status nor order.
 - A sprint plan can write what its items depend on. An item may have a short `id` that only
   the plan knows, and `depends_on` lists what it waits for: ids in the plan or keys of items
   already on the board, such as `["csv", "S-20"]`. An item reused with `existing_key` keeps
@@ -58,6 +42,25 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - When `config.toml` on the main machine cannot be read for a moment, the background timer and the
   live connection keep the aliases and colours that the copies already have and send no new copy
   because of it. Once the file is readable again, a change arrives with the next copy.
+- Accepting an item no longer deletes a checkout of your own. If the item's worktree was gone or on a
+  detached HEAD and you had its branch checked out in another directory, that directory was merged
+  from and then removed, with the files in it that Git ignores. Now the item stays in Review, and the
+  refusal has the command that gets the branch back into the item's worktree and leaves your files
+  alone. The same goes for the main checkout, in which the Finalizer used to work if it was on the
+  item's branch, and for the clean-up of an item on another machine. The database records for this
+  which worktree the board has created (schema v77).
+- An item that was started on a branch is no longer Done without a check while the directory of its
+  repository is not there, for example because a disk is not mounted. It stays in Review, and the
+  refusal names the directory. `item move ... done --force` still skips both.
+- A temporary file that a killed `backup --out` left beside its target is deleted by the next
+  write to the same target once it is ten minutes old; other files and newer temporary files
+  stay.
+- Accepting a plan whose requirements document cannot be saved removes the empty
+  `docs/requirements` and `docs` directories that it had just made; directories that were there
+  before stay.
+- A backup keeps the commit that a Rework returned, so a restored board still knows that
+  Automatic Review does not judge that commit a second time. Older backups without it restore as
+  usual.
 - A pane of another Herdr session with the id of the agent of a dispatched item counted as that
   agent there: `item check`, `item block`, `item unblock`, `item steps` and `item move KEY review`
   changed the item, although every session numbers its panes from `w1:p1`. The pane now counts only

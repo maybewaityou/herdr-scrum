@@ -140,6 +140,61 @@ fn last_escalation(events: &[ItemEvent], since: Timestamp) -> Option<Timestamp> 
         .max()
 }
 
+// ---------------------------------------------------------------------------
+// WIP aging reminders
+// ---------------------------------------------------------------------------
+
+/// The statuses whose aging is reminded about, in the words of a reminder: `in progress`
+/// and `in review`. `None` for others; Blocked has Impediments, and the rest are not
+/// work in flight.
+pub fn aging_status(status: Status) -> Option<&'static str> {
+    match status {
+        Status::InProgress => Some("in progress"),
+        Status::Review => Some("in review"),
+        _ => None,
+    }
+}
+
+/// The note of the `escalated` event that an aging reminder leaves: the status and how
+/// long it has lasted.
+pub fn aging_note(status: Status, lasted: SignedDuration) -> String {
+    match aging_status(status) {
+        Some(phrase) => format!("aging: {phrase} for {}", format_lasted(lasted)),
+        None => format!("aging for {}", format_lasted(lasted)),
+    }
+}
+
+/// Whether the human was already reminded that the item stayed too long in `status`
+/// during this visit, which began when it last entered the status, or at `since` when
+/// there is no such event. Other Escalations, such as one about an Impediment, are about
+/// something else.
+pub fn aging_escalated(events: &[ItemEvent], since: Timestamp, status: Status) -> bool {
+    let Some(phrase) = aging_status(status) else {
+        return false;
+    };
+    let prefix = format!("aging: {phrase} ");
+    let is_aging = |event: &ItemEvent| {
+        event.is(EventKind::Escalated)
+            && event
+                .note
+                .as_deref()
+                .is_some_and(|note| note.starts_with(&prefix))
+    };
+    let entry = events.iter().rposition(|event| {
+        event.to_status == Some(status) && event.from_status.is_some_and(|from| from != status)
+    });
+    match entry {
+        // The order of the events tells the visits apart, also when two are in the same
+        // second.
+        Some(index) => events[index + 1..].iter().any(is_aging),
+        None => events
+            .iter()
+            .filter(|event| is_aging(event))
+            .filter_map(|event| event.at.parse::<Timestamp>().ok())
+            .any(|at| at >= since),
+    }
+}
+
 /// `12m`, `4h`, `4h 30m`, `2d 3h`.
 pub fn format_lasted(lasted: SignedDuration) -> String {
     let mins = lasted.as_mins().max(0);
@@ -653,6 +708,56 @@ mod tests {
         assert_eq!(syncs(&never_back), [false, false, true, false]);
         let back = [&away[..], &[("12:20", "12:02"), ("12:31", "12:02")]].concat();
         assert_eq!(syncs(&back), [false, false, false, false]);
+    }
+
+    #[test]
+    fn an_aging_reminder_is_remembered_for_this_visit_only() {
+        let since = ts("2026-12-01T00:00:00Z");
+        let note = aging_note(Status::InProgress, SignedDuration::from_hours(50));
+        assert_eq!(note, "aging: in progress for 2d 2h");
+        assert_eq!(aging_status(Status::Review), Some("in review"));
+        assert_eq!(aging_status(Status::Blocked), None);
+
+        let entered = event(
+            "2026-12-01T00:00:00Z",
+            EventKind::Moved,
+            Some(Status::Ready),
+            Some(Status::InProgress),
+        );
+        let mut events = vec![entered.clone()];
+        assert!(!aging_escalated(&events, since, Status::InProgress));
+        events.push(ItemEvent {
+            note: Some(note),
+            ..event("2026-12-03T02:00:00Z", EventKind::Escalated, None, None)
+        });
+        assert!(aging_escalated(&events, since, Status::InProgress));
+        assert!(!aging_escalated(&events, since, Status::Review));
+        assert!(!aging_escalated(&events, since, Status::Blocked));
+        // An Escalation about something else does not count, nor one from an earlier visit.
+        let mut other = events.clone();
+        other[1].note = Some("impediment for 5h".to_string());
+        assert!(!aging_escalated(&other, since, Status::InProgress));
+        events.push(event(
+            "2026-12-03T03:00:00Z",
+            EventKind::Moved,
+            Some(Status::Review),
+            Some(Status::InProgress),
+        ));
+        assert!(
+            !aging_escalated(&events, since, Status::InProgress),
+            "the new visit begins at the later move"
+        );
+        // Without an event that moved it there, the time stands in.
+        let legacy = vec![ItemEvent {
+            note: Some(aging_note(Status::Review, SignedDuration::from_hours(2))),
+            ..event("2026-12-03T02:00:00Z", EventKind::Escalated, None, None)
+        }];
+        assert!(aging_escalated(&legacy, since, Status::Review));
+        assert!(!aging_escalated(
+            &legacy,
+            ts("2026-12-03T03:00:00Z"),
+            Status::Review
+        ));
     }
 
     #[test]
