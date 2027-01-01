@@ -106,13 +106,14 @@ view and the same item selected; a column that is at its top stays there and sho
 new. When you leave a column with `h` or `l` and return, the item you had selected there is
 selected again, or one near it if it has left the column.
 
-Press `z`, or double-click anywhere in a column, also on a card, to expand it; the same
-again restores all columns. The board then shows only that column and its two neighbours:
-the columns on each side of it, or the two nearest when it is the first or the last. The
-neighbours keep the width that a column has when none is expanded (the window divided by the
-number of columns, including Cancelled and Archived when they are shown); the expanded
-column takes the rest. For example, 120 columns with six columns give 20, 80 and 20. A board
-with two or three columns keeps all of them, and one with a single column cannot be
+Press `z`, or double-click anywhere in a column, also on a card, to expand it. When this
+column is the expanded one, a double click on a card opens its details, and one on the title,
+frame or blank part restores all columns. The board then shows only that column and its two
+neighbours: the columns on each side of it, or the two nearest when it is the first or the
+last. The neighbours keep the width that a column has when none is expanded (the window
+divided by the number of columns, including Cancelled and Archived when they are shown); the
+expanded column takes the rest. For example, 120 columns with six columns give 20, 80 and 20. A
+board with two or three columns keeps all of them, and one with a single column cannot be
 expanded. The line above the columns names the hidden columns and their number of items,
 such as `hidden: Backlog 3 · Ready 5 · Blocked 1`, after what the last action came to; where
 it does not fit it gets shorter, and keeps Blocked if it has items.
@@ -540,13 +541,14 @@ Mouse capture is enabled by default. Set `[ui] mouse = false` to restore termina
 selection.
 
 A left click selects what is under the pointer, and a double click expands the column there,
-see [Columns](#columns), or does what the key for it does in an overlay. Only `Enter` opens the
-details of a card:
+see [Columns](#columns), or does what the key for it does in an overlay. `Enter` opens the
+details of the selected card; in the column that was expanded before the first click, so does
+a double click on a card, while one on the title, frame or blank part restores all columns:
 
 | Place | Click | Double click |
 |---|---|---|
-| A card | selects it; if another column is expanded, expands this one instead | expands the column, or restores all columns if it was expanded before the first click |
-| The title of a column, its frame, or where it has no card | goes to the column, to the card you had selected there; the rest as on a card | as on a card |
+| A card | selects it; if another column is expanded, expands this one instead | expands the column; if it was this column that was expanded before the first click, opens the details of the card |
+| The title of a column, its frame, or where it has no card | goes to the column, to the card you had selected there; the rest as on a card | expands the column; if it was this column that was expanded before the first click, restores all columns |
 | A list in an overlay | selects the entry | moves the item, assigns it to the machine, switches to the board, shows the sprint or takes the option |
 | The list of dependencies | selects the item | adds or removes it, like `Space` |
 | The list of follow-ups | selects the follow-up | nothing more |
@@ -560,10 +562,11 @@ already. So a stray click never closes an overlay or loses what you have entered
 second click of a double click you have 0.4 seconds, and it belongs to what the first one
 selected, even if that has moved away from under the pointer. In a column it may be up to three
 cells to the side and two lines up or down, also on the next card, so that two taps with a
-finger are enough; in an overlay it has to be right next to the first one, on the same entry or
-field. A third click is a new one, and so is one after you have turned the wheel or pressed a
-key. While you type a filter, clicks and double clicks still do what the table above says, and
-neither interrupts the input.
+finger are enough; the first click decides whether it hit a card and which one; in an overlay
+it has to be right next to the first one, on the same entry or field. A third click is a new
+one, and so is one after you have turned the wheel or pressed a key. While you type a filter,
+clicks and double clicks still do what the table above says; only a double click on a card of
+the expanded column, which opens its details, ends the input and keeps the filter.
 
 The wheel or a trackpad scrolls what is under the pointer:
 
