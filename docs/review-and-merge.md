@@ -813,6 +813,10 @@ Push 5 commits to origin/main? [y/N]
 - If the remote has a `pushurl` of its own, it asks that address where the branch is, not the
   address it fetches from. Git pushes to all of its push addresses; with several, the first one is
   the one compared with, and the output says so.
+- If the remote branch has commits that the Base Branch lacks, the command that merges them uses
+  the address that was asked. The user name of an `ssh` address, as in `git@host:path` or
+  `ssh://git@host/path`, stays in the command because the remote needs it; user names and passwords
+  of other addresses, such as `https`, are never shown.
 - Your `pre-push` hook runs as always. You see its output, and it can refuse the push.
 - Without a terminal, as in a script, it pushes only with `--yes`. An agent may run it only if you
   have asked for the push.
@@ -839,10 +843,15 @@ hook of the push itself keeps the environment that you gave it.
 
 The lower border of the header says how much is not pushed yet, such as `3 items not pushed (>)`; it
 counts the commits if no item was merged with them. The number comes from what Git on this computer
-knows of the remote, without asking it. So if you have pushed from another computer, it is only right
-after the next question or `git fetch`. A question changes nothing but the branches of the remote
-below `refs/remotes/`: if you have set Git to fetch a branch to a tag or to another place, that stays
-as it is. The number is not there if Git does not say where to push, and on
+knows of the remote, without asking it, and counts against the same address that `herdr-scrum push`
+asks: the first push address when the remote has a `pushurl` of its own. So if you have pushed from
+another computer, it is only right after the next question or `git fetch`. A question changes nothing
+but the branches of the remote below `refs/remotes/`: if you have set Git to fetch a branch to a tag
+or to another place, that stays as it is. When pushes go to another address than fetches, what a
+question or a push learns of that address is kept below `refs/scrum/pushed/`, and a `git fetch` from
+the fetch address does not change it. Until a question or a push has learned where the branch is at
+that push address, the number is not shown instead of being counted from the fetch address. The
+number is also not there if Git does not say where to push, and on
 [the board of another machine](machines.md#open-a-board-on-another-machine).
 
 Press `>` or click it once. The board asks the remote what it lacks, and then shows the same as the

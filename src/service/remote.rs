@@ -60,14 +60,74 @@ fn push_settings(repo: &Path, branch: &str) -> anyhow::Result<Option<(String, St
     Ok(Some((name, target)))
 }
 
+/// Where a remote fetches from and pushes to, as the settings of Git name them.
+struct Addresses {
+    /// The address a fetch uses.
+    fetched: Vec<String>,
+    /// Every address a fetch uses, as the settings name them.
+    all: Vec<String>,
+    /// Every address a push goes to, as the settings name them. Empty if there is no `pushurl`.
+    pushed: Vec<String>,
+}
+
+impl Addresses {
+    fn of(repo: &Path, name: &str) -> Self {
+        let lines = |args: &[&str]| -> Vec<String> {
+            let output = git(repo, args).unwrap_or_default();
+            let output = String::from_utf8_lossy(&output);
+            output.lines().map(str::to_string).collect()
+        };
+        Self {
+            fetched: lines(&["ls-remote", "--get-url", "--", name]),
+            all: lines(&["remote", "get-url", "--all", "--", name]),
+            pushed: lines(&["remote", "get-url", "--push", "--all", "--", name]),
+        }
+    }
+
+    /// Whether a push goes to other addresses than a fetch from the remote does.
+    fn elsewhere(&self) -> bool {
+        !self.pushed.is_empty() && self.pushed != self.all
+    }
+
+    /// The push addresses as they may be shown.
+    fn shown_pushed(&self) -> Vec<String> {
+        self.pushed.iter().map(|it| without_user_info(it)).collect()
+    }
+}
+
+/// Where herdr-scrum keeps where a branch is at the first push address when that is not the
+/// address that Git fetches from. Only a hash of the address without user and password is part of
+/// it, so that another push address is not told by what was learned of the old one.
+fn pushed_place(name: &str, branch: &str, address: &str) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in address.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("refs/scrum/pushed/{name}/{hash:016x}/{branch}")
+}
+
 /// The branch here in which Git keeps where the one that `branch` is pushed to was when it last
 /// heard of it, such as `refs/remotes/origin/main`. That one need not be there yet. `None` if
-/// nothing says where to push, or if Git keeps nothing for that remote, such as one that is only
-/// an address. No remote is asked for this.
+/// nothing says where to push, if Git keeps nothing for that remote, such as one that is only an
+/// address, or if pushes go to another address than fetches and nothing is known of that address
+/// yet. No remote is asked for this.
 pub(super) fn tracking_branch(repo: &Path, branch: &str) -> anyhow::Result<Option<String>> {
     let Some((name, target)) = push_settings(repo, branch)? else {
         return Ok(None);
     };
+    let addresses = Addresses::of(repo, &name);
+    if addresses.elsewhere() {
+        let Some(remote_branch) = target.strip_prefix(HEADS) else {
+            return Ok(None);
+        };
+        let shown = addresses.shown_pushed();
+        let Some(address) = shown.first() else {
+            return Ok(None);
+        };
+        let place = pushed_place(&name, remote_branch, address);
+        return Ok(rev_parse(repo, &place).is_some().then_some(place));
+    }
     Ok(kept_in(repo, &name, &target).map(|kept| kept.place))
 }
 
@@ -184,24 +244,25 @@ impl Remote {
         };
 
         // Git only knows a remote by this command if it has a name.
-        let lines = |args: &[&str]| -> Vec<String> {
-            let output = git(repo, args).unwrap_or_default();
-            let output = String::from_utf8_lossy(&output);
-            output.lines().map(str::to_string).collect()
+        let addresses = Addresses::of(repo, &name);
+        let push_elsewhere = addresses.elsewhere();
+        let pushed_to = match addresses.pushed.is_empty() {
+            true => &addresses.fetched,
+            false => &addresses.pushed,
         };
-        let fetched_from = lines(&["ls-remote", "--get-url", "--", &name]);
-        let fetched_all = lines(&["remote", "get-url", "--all", "--", &name]);
-        let mut pushed_to = lines(&["remote", "get-url", "--push", "--all", "--", &name]);
-        // Without a `pushurl`, Git pushes to the addresses that it fetches from.
-        let push_elsewhere = !pushed_to.is_empty() && pushed_to != fetched_all;
-        if pushed_to.is_empty() {
-            pushed_to.clone_from(&fetched_from);
-        }
+        let shown = match addresses.pushed.is_empty() {
+            true => addresses
+                .fetched
+                .iter()
+                .map(|address| without_user_info(address))
+                .collect(),
+            false => addresses.shown_pushed(),
+        };
         let all = [&name]
             .into_iter()
-            .chain(&fetched_from)
-            .chain(&fetched_all)
-            .chain(&pushed_to);
+            .chain(&addresses.fetched)
+            .chain(&addresses.all)
+            .chain(pushed_to);
         let secrets = Secrets::of(all);
         let Some(target) = target.strip_prefix(HEADS) else {
             bail!(
@@ -213,10 +274,11 @@ impl Remote {
         Ok(Some(Self {
             repo: repo.to_path_buf(),
             branch: target.to_string(),
-            addresses: pushed_to.iter().map(|it| without_user_info(it)).collect(),
+            addresses: shown,
             ask_at: push_elsewhere.then(|| pushed_to[0].clone()),
             secrets,
-            has_own_ssh: !lines(&["config", "--get", "core.sshCommand"]).is_empty(),
+            has_own_ssh: git(repo, &["config", "--get", "core.sshCommand"])
+                .is_ok_and(|output| !output.is_empty()),
             is_apart: false,
             name,
         }))
@@ -241,12 +303,10 @@ impl Remote {
         self.ask_at.as_deref().unwrap_or(&self.name)
     }
 
-    /// Where the branch is asked, as a person may see and run it, without a user and a password.
-    pub fn asked(&self) -> String {
-        match &self.ask_at {
-            Some(address) => without_user_info(address),
-            None => self.name(),
-        }
+    /// Where the branch is asked, as a command can be run: without a password, and with the user
+    /// name that an `ssh` address needs. Other addresses are shown without their user and password.
+    pub fn command_address(&self) -> String {
+        address_for_command(self.asks())
     }
 
     pub fn branch(&self) -> &str {
@@ -269,15 +329,24 @@ impl Remote {
         Ok(found.map(|(commit, _)| commit.to_string()))
     }
 
-    /// Have Git keep that the branch there is at `commit`, which is here, as a fetch does.
+    /// Have Git keep that the branch there is at `commit`, which is here, as a fetch does. When
+    /// pushes go to another address than fetches, that is kept under `refs/scrum/pushed/`, see
+    /// [`pushed_place`].
     ///
     /// This is done for a human who only looks, so nothing but what Git knows of its remotes ever
     /// moves. The settings can also name a tag or anything else of the user. A fetch takes care of
     /// those, and of commits that only a `+` may take away, but `update-ref` does not.
     pub fn note(&self, commit: &str) -> anyhow::Result<()> {
         let target = format!("{HEADS}{}", self.branch);
-        let kept = kept_in(&self.repo, &self.name, &target);
-        let Some(kept) = kept.filter(|kept| kept.place.starts_with(REMOTES)) else {
+        let kept = match &self.ask_at {
+            Some(_) => self.addresses.first().map(|address| Kept {
+                place: pushed_place(&self.name, &self.branch, address),
+                is_forced: true,
+            }),
+            None => kept_in(&self.repo, &self.name, &target)
+                .filter(|kept| kept.place.starts_with(REMOTES)),
+        };
+        let Some(kept) = kept else {
             return Ok(());
         };
         let before = rev_parse(&self.repo, &kept.place);
@@ -632,6 +701,34 @@ fn without_word(text: &str, word: &str) -> String {
     clean + &text[done..]
 }
 
+/// An address as a command can run it: an `ssh` user name stays, because the remote needs it and
+/// it is no secret, while a password and the user information of other addresses stay hidden.
+fn address_for_command(address: &str) -> String {
+    let is_ssh = match address.split_once("://") {
+        Some((scheme, _)) => matches!(scheme, "ssh" | "git+ssh" | "ssh+git"),
+        // `user@host:path` is how Git names an `ssh` address.
+        None => user_info(address).is_some(),
+    };
+    if !is_ssh {
+        return without_user_info(address);
+    }
+    let Some((start, at)) = user_info(address) else {
+        return address.to_string();
+    };
+    let user_info = &address[start..at];
+    match user_info.split_once(':') {
+        // Without a password there is nothing to hide.
+        None => address.to_string(),
+        Some((user, _)) => {
+            let mut clean = String::with_capacity(address.len());
+            clean.push_str(&address[..start]);
+            clean.push_str(user);
+            clean.push_str(&address[at..]);
+            clean
+        }
+    }
+}
+
 /// `text` with every address in it as it is without a user and a password.
 fn without_user_info(text: &str) -> String {
     let mut clean = String::new();
@@ -882,7 +979,7 @@ mod tests {
         git(&repo, &["config", "branch.main.pushRemote", "origin"]);
         let target = Remote::of(&repo, "main").expect("settings").expect("set");
         assert_eq!(target.addresses(), [path(&push_target)]);
-        assert_eq!(target.asked(), path(&push_target));
+        assert_eq!(target.command_address(), path(&push_target));
         assert_eq!(target.commit(), Ok(Some(first)));
         // Without a push address of its own, the remote is asked at what it fetches from.
         git(&repo, &["config", "--unset", "remote.origin.pushurl"]);
@@ -906,7 +1003,7 @@ mod tests {
             target.addresses(),
             ["https://first/push", "https://second/push"]
         );
-        assert_eq!(target.asked(), "https://first/push");
+        assert_eq!(target.command_address(), "https://first/push");
         assert_eq!(
             target.secrets.hide("me s3cret you other"),
             "*** *** *** ***"
@@ -916,6 +1013,53 @@ mod tests {
             !shown.contains("s3cret") && !shown.contains("other@"),
             "{shown}"
         );
+    }
+
+    #[test]
+    fn a_command_address_keeps_the_user_that_an_ssh_address_needs_and_no_password() {
+        let addressed = |address: &str| Remote {
+            name: "origin".to_string(),
+            ask_at: Some(address.to_string()),
+            ..Remote::sample("origin")
+        };
+        let direct = |address: &str| Remote {
+            name: address.to_string(),
+            ..Remote::sample(address)
+        };
+        for (address, runnable) in [
+            ("git@host:team/b.git", "git@host:team/b.git"),
+            ("ssh://git@host/team/b.git", "ssh://git@host/team/b.git"),
+            (
+                "ssh://deploy@host:22/team/b.git",
+                "ssh://deploy@host:22/team/b.git",
+            ),
+            (
+                "[deploy@host:2222]:team/b.git",
+                "[deploy@host:2222]:team/b.git",
+            ),
+            (
+                "https://alice:s3cret@host/team/b.git",
+                "https://host/team/b.git",
+            ),
+            (
+                "ssh://alice:s3cret@host/team/b.git",
+                "ssh://alice@host/team/b.git",
+            ),
+        ] {
+            for target in [addressed(address), direct(address)] {
+                assert_eq!(target.command_address(), runnable, "{address}");
+                assert!(
+                    !target.command_address().contains("s3cret"),
+                    "{address}: {}",
+                    target.command_address()
+                );
+            }
+        }
+        let named = Remote {
+            ask_at: None,
+            ..Remote::sample("origin")
+        };
+        assert_eq!(named.command_address(), "origin");
     }
 
     #[test]
@@ -989,6 +1133,56 @@ mod tests {
         // Git keeps nothing for one without a name.
         set("branch.main.pushRemote", "https://host/fork");
         assert_eq!(kept(), None);
+    }
+
+    #[test]
+    fn a_push_address_of_its_own_is_where_the_branch_is_kept() {
+        let (dir, repo) = repository();
+        let set = |name: &str, value: &str| git(&repo, &["config", name, value]);
+        set("branch.main.remote", "origin");
+        set("branch.main.merge", "refs/heads/main");
+        assert_eq!(
+            tracking_branch(&repo, "main").expect("settings").as_deref(),
+            Some("refs/remotes/origin/main")
+        );
+        let push = dir.path().join("push.git");
+        git(
+            dir.path(),
+            &["init", "-q", "--bare", "-b", "main", path(&push)],
+        );
+        set("remote.origin.pushurl", path(&push));
+        assert_eq!(
+            tracking_branch(&repo, "main").expect("settings"),
+            None,
+            "nothing is known of the push address yet"
+        );
+        let target = Remote::of(&repo, "main")
+            .expect("settings")
+            .expect("a remote");
+        let commit = git(&repo, &["rev-parse", "HEAD"]);
+        target.note(&commit).expect("note where it is");
+        let place = tracking_branch(&repo, "main")
+            .expect("settings")
+            .expect("kept");
+        assert!(place.starts_with("refs/scrum/pushed/origin/"), "{place}");
+        assert_eq!(rev_parse(&repo, &place).as_deref(), Some(commit.as_str()));
+
+        // Another push address is not told by what was learned of this one.
+        let other = dir.path().join("other.git");
+        git(
+            dir.path(),
+            &["init", "-q", "--bare", "-b", "main", path(&other)],
+        );
+        set("remote.origin.pushurl", path(&other));
+        assert_eq!(tracking_branch(&repo, "main").expect("settings"), None);
+
+        // The fetch address itself needs no separate record.
+        let origin = dir.path().join("origin.git");
+        set("remote.origin.pushurl", path(&origin));
+        assert_eq!(
+            tracking_branch(&repo, "main").expect("settings").as_deref(),
+            Some("refs/remotes/origin/main")
+        );
     }
 
     #[test]

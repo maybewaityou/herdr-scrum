@@ -494,6 +494,9 @@ struct Turn<'a> {
     limit: Option<u32>,
     /// If the queue has chosen the Machine, what it did that by.
     chosen_by: Option<&'a MachineRules>,
+    /// What the queue needs to know to count places, also those kept for items that wait for
+    /// their last work.
+    rules: &'a MachineRules,
 }
 
 /// The item has to wait again, or somebody else was faster.
@@ -785,7 +788,7 @@ fn try_dispatch(
         let is_turn = match turn {
             Some(turn) => match turn.chosen_by {
                 Some(rules) => handling.is_chosen(board.id, turn.id, machine, rules)?,
-                None => handling.is_turn_to_dispatch(board.id, turn.id, turn.limit)?,
+                None => handling.is_turn_to_dispatch(board.id, turn.id, turn.limit, turn.rules)?,
             },
             None => true,
         };
