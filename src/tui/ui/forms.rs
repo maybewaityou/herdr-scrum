@@ -373,7 +373,11 @@ pub(super) fn draw_link_form(
     asks: bool,
     area: Rect,
 ) {
-    let width = area.width.saturating_sub(30).min(76);
+    let width = area
+        .width
+        .saturating_sub(30)
+        .min(76)
+        .max(area.width.min(44));
     let popup = centered_rect_fixed(width, 9, area);
     let block = Block::default()
         .borders(Borders::ALL)
@@ -1338,6 +1342,32 @@ mod tests {
                 cells.iter().any(|row| row.concat().contains('╭')),
                 "{width} columns: the form has no frame"
             );
+        }
+        TEST_LOCALE.set(None);
+    }
+    #[test]
+    fn the_link_form_fits_in_a_narrow_window() {
+        TEST_LOCALE.set(Some(Locale::En));
+        let mut view = sample_view();
+        let mut form = LinkForm::new("S-1".to_string(), [None, None, None, None]);
+        form.workspace = "w1_".to_string();
+        form.tab = "w1:t2".to_string();
+        form.pane = "w1:p1".to_string();
+        form.agent = "claude".to_string();
+        view.link_form = Some(form);
+        for width in [40, 50, 80] {
+            let cells = screen_cells(width, 12, |frame| draw(frame, &view));
+            let shown: String = cells
+                .iter()
+                .map(|row| row.concat())
+                .collect::<Vec<_>>()
+                .join("\n");
+            for text in ["Link S-1", "w1_", "w1:t2", "w1:p1", "claude", "[ Link ]"] {
+                assert!(
+                    shown.contains(text),
+                    "{width} columns: {text} missing:\n{shown}"
+                );
+            }
         }
         TEST_LOCALE.set(None);
     }
