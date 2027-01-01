@@ -313,8 +313,11 @@ when it was changed and whether a human or an agent did it. Your changes count a
 by an agent needs a reason that the reviewer can verify. If it made a requirement weaker without
 one, the reviewer judges the work by the earlier text. The work begins when the item is started or
 moved to In Progress, or dispatched to another machine. An item that comes back from Blocked or is
-returned for Rework goes on with the same work, so the change stays in the brief. A text that is
-again as it was at the start is left out.
+returned for Rework goes on with the same work, so the change stays in the brief. A change by an
+agent stays until the item is accepted, also if the item goes back to Ready and is started again. A
+change by you stays while the work goes on: beginning it anew after Ready drops it, as does an
+acceptance. Once the item has been accepted, what was changed before no longer counts when it is
+opened again. A text that is again as it was when the work began is left out.
 
 ### Review rounds
 

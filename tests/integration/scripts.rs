@@ -1,9 +1,9 @@
 //! Shell scripts that Herdr runs for the plugin.
 
 use std::fs;
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{Output, Stdio};
 
 use crate::common::{start, with_git};
 
@@ -92,6 +92,89 @@ fn an_update_leaves_every_other_cli_alone() {
     fs::write(&link, "a copy").expect("a real file");
     build(&new, &root);
     assert_eq!(fs::read_to_string(&link).expect("file"), "a copy");
+}
+
+/// `skills/herdr-scrum/scripts/scrum.sh` in a checkout of its own under `root`.
+fn skill_script(root: &Path) -> PathBuf {
+    let script = root.join("skills/herdr-scrum/scripts/scrum.sh");
+    fs::create_dir_all(script.parent().unwrap()).expect("skill dir");
+    fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("skills/herdr-scrum/scripts/scrum.sh"),
+        &script,
+    )
+    .expect("copy the script");
+    script
+}
+
+/// A program at `path` that prints `marker` and its arguments.
+fn fake_binary(path: &Path, marker: &str) {
+    fs::create_dir_all(path.parent().unwrap()).expect("binary dir");
+    fs::write(
+        path,
+        format!("#!/bin/sh\nprintf '%s %s\\n' '{marker}' \"$*\"\n"),
+    )
+    .expect("binary");
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("executable");
+}
+
+/// Run `scrum.sh` in `cwd` with a clean environment and no `herdr-scrum` on `PATH`.
+fn run_wrapper(script: &Path, home: &Path, cwd: &Path) -> Output {
+    start("/bin/sh")
+        .arg(script)
+        .args(["item", "list", "--sprint", "current", "--json"])
+        .current_dir(cwd)
+        .env_clear()
+        .env("HOME", home)
+        .env("PATH", "/usr/bin:/bin")
+        .output()
+        .expect("run scrum.sh")
+}
+
+#[test]
+fn the_wrapper_finds_an_installed_plugin_off_the_path() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let root = fs::canonicalize(temp.path()).expect("root");
+    let home = root.join("home");
+    let script = skill_script(&root.join("skill"));
+    let plugin = home.join(
+        ".config/herdr/plugins/github-installations/maybewaityou.scrum/100-0/checkout/\
+         target/release/herdr-scrum",
+    );
+    fake_binary(&plugin, "plugin");
+    let project = root.join("project");
+    fake_binary(&project.join("target/release/herdr-scrum"), "cwd");
+
+    let output = run_wrapper(&script, &home, &project);
+    assert!(output.status.success(), "{output:?}");
+    assert!(
+        output.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "plugin item list --sprint current --json\n"
+    );
+}
+
+#[test]
+fn the_wrapper_does_not_run_a_binary_from_the_current_directory() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let root = fs::canonicalize(temp.path()).expect("root");
+    let home = root.join("home");
+    fs::create_dir_all(&home).expect("home");
+    let script = skill_script(&root.join("skill"));
+    let project = root.join("project");
+    fake_binary(&project.join("target/release/herdr-scrum"), "cwd");
+
+    let output = run_wrapper(&script, &home, &project);
+    assert_eq!(output.status.code(), Some(127), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("cannot find the herdr-scrum binary"),
+        "{stderr}"
+    );
 }
 
 /// What `scripts/show-diff.sh` prints around `command`, when nobody presses a key.
