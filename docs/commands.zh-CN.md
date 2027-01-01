@@ -340,9 +340,19 @@ herdr-scrum doctor
 
 ## 备份与恢复
 
-`backup` 写入带版本号的 JSON 备份格式,包含所有冲刺及其工作项事件和遗留事项;`--out` 写入文件。`restore` 将备份插入以 `--as-slug` 指定的全新看板;该 slug 必须尚不存在。`--repo-root` 可覆盖备份中的仓库路径,`--dry-run` 只校验并打印数量而不写入。Herdr 的工作区/窗格/标签页/Agent 链接**不会**被恢复——恢复后需重新运行 `item start`。在 Agent 于 Review 里[等待确认](working-with-agents.zh-CN.md#agent-在-review-里等你)时生成的备份不会保留这份等待:恢复会在那时结束它,所以 `report impediments` 不会留下一条未结束的阻塞。旧版本的备份仍可照常恢复。
+`backup` 写入带版本号的 JSON 备份格式,内容是看板在同一时刻的样子:工作项及其事件、依赖和遗留事项,所有冲刺及其[燃尽图](reports.zh-CN.md#燃尽图)和[范围变更](sprints.zh-CN.md#时间盒范围与流动),以及 Product Goal;`--out` 写入文件。`restore` 将备份插入以 `--as-slug` 指定的全新看板;该 slug 必须尚不存在。`--repo-root` 可覆盖备份中的仓库路径,`--dry-run` 只校验并打印数量而不写入。
 
-配置 `[backup] dir` 且间隔已到时,`sync`(含 `--watch`)与 TUI 启动会写入自动备份。文件名为 `board-<slug>-<YYYYMMDD-HHMMSS>.json`,格式与 `backup` 相同,并保留最新的 `keep` 份。升级 schema 之前的备份是另一种,见[退回旧版本](updating.zh-CN.md#退回旧版本)。
+恢复后的看板没有以下内容:
+
+- **Agent**:Herdr 的工作区/窗格/标签页/Agent 链接,以及 Agent 做到了第几步。恢复后需重新运行 `item start`。在 Agent 于 Review 里[等待确认](working-with-agents.zh-CN.md#agent-在-review-里等你)时生成的备份不会保留这份等待:恢复会在那时结束它,所以 `report impediments` 不会留下一条未结束的阻塞。
+- **队列、校验、审核与合并**:在启动队列或[合并队列](review-and-merge.zh-CN.md#一次只合并一项)里等待的工作项,以及校验、审核和合并的结果。历史里仍写着它们是怎样结束的。
+- **其他机器**:看板是否[共享](machines.zh-CN.md#共享看板)、派发给它们的工作项和从它们收到的内容。工作项仍分配给原来的机器。
+- **看板自身的状态**:恢复后的看板不是已归档的,也不知道你已经收到过哪些[提醒](facilitator-and-notifications.zh-CN.md)。
+- **不在数据库里的内容**:配置、你没有保存的内容,以及仓库里的文件,例如需求文档。
+
+旧版本的备份仍可恢复。如果备份里还没有燃尽图,恢复后的冲刺也没有;其中进行中的冲刺关闭时,备份之前加入或移出的工作项不计入范围变更。
+
+配置 `[backup] dir` 且间隔已到时,`sync`(含 `--watch`)与 TUI 启动会写入自动备份。文件名为 `board-<slug>-<YYYYMMDD-HHMMSS>.json`,格式与 `backup` 相同,并保留最新的 `keep` 份。文件写完整之后才会有这个名字,在那之前以 `.tmp` 结尾;没能写完的(例如进程被杀)会由之后的 `sync` 删除。升级 schema 之前的备份是另一种,见[退回旧版本](updating.zh-CN.md#退回旧版本)。
 
 ```toml
 [backup]

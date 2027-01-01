@@ -57,7 +57,7 @@ pub enum Command {
     Export(ExportArgs),
     /// Import items from GitHub issues or a Markdown checklist
     Import(ImportArgs),
-    /// Write a complete, versioned board backup as JSON
+    /// Write a versioned board backup as JSON
     Backup(BackupArgs),
     /// Restore a backup into a fresh board
     Restore(RestoreArgs),
