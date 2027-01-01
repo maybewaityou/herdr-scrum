@@ -569,7 +569,7 @@ herdr-scrum --board my-repo item move S-12 review --summary "加了重试;测试
 - 即使看板的 `workspace_mode` 是 `shared` 或 `per-item`,这样的工作项也有自己的 worktree,也会合并。
 - 在那台机器上已经通过的校验,[在这里同样算数](review-and-merge.zh-CN.md#其他机器上的校验)。
 
-**需要等待时。** 例如主机上没有运行 Herdr,或者那里的 worktree 有未提交的改动,工作项就保持原样。详情和 `item show` 会说明原因,并[通知你一次](facilitator-and-notifications.zh-CN.md#通知)。主机会自己再试,至少每一两分钟一次。想马上再试,就运行:
+**需要等待时。** 例如主机上没有运行 Herdr,或者那里的 worktree 有未提交的改动,或者分支检出在[你自己的目录](working-with-agents.zh-CN.md#checkout-of-your-own)里,工作项就保持原样。详情和 `item show` 会说明原因,并[通知你一次](facilitator-and-notifications.zh-CN.md#通知)。主机会自己再试,至少每一两分钟一次。想马上再试,就运行:
 
 ```bash
 herdr-scrum item take-in S-12

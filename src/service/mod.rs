@@ -63,6 +63,7 @@ pub mod progress_back;
 #[cfg(test)]
 mod progress_tests;
 pub mod prompt;
+pub mod push;
 pub mod queue;
 pub mod quota;
 pub mod received;
@@ -71,6 +72,7 @@ pub mod received_rework;
 pub mod refine;
 mod refusal;
 pub mod release;
+mod remote;
 pub mod removed_checkouts;
 mod replaced_texts;
 mod repo_board;

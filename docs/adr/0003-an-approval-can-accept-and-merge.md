@@ -35,7 +35,7 @@ The price is that work enters the Base Branch before anyone has looked at it. A 
 - **It is not retroactive.** What was approved while `auto_done` was off waits for the human, also after it is turned on.
 - **A failure ends it, unless the item has to change.** The item stays in Review, and the human is told once and why. Nothing is tried again. The exception is an item that cannot be merged without a change to its code: the tests fail on it together with the Base Branch, or a conflict has no obvious resolution. The Finalizer declares that, and with `review.auto` on the item goes back to its agent for **Rework**. It comes to Done only through new checks, another review and another merge.
 - **It leaves a trace.** The history, `item show` and the TUI say that the item was accepted automatically, on which commit and by which Reviewer's approval.
-- **Pushing stays with the human.** The merge is local and can be undone until then.
+- **Pushing stays with the human.** The merge is local and can be undone until then. [ADR 0007](0007-a-human-confirms-every-push.md) says how they push.
 
 Both settings are off by default, and a board can turn either off for itself.
 

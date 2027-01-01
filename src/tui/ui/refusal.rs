@@ -637,6 +637,33 @@ fn refused(view: &BoardView, refusal: &Refusal, cause: &str, keymap: &Keymap) ->
             place,
             restore
         ),
+        Refusal::NotStartedByBoard {
+            key,
+            branch,
+            base,
+            merge,
+        } => status_text!(
+            "{} is not merged: {} has commits that {} lacks, but the board has no record of \
+             starting the item, so it does not know whose work that is and neither merges nor \
+             removes it; merge it yourself with `{}`, then accept the item again",
+            key,
+            branch,
+            base,
+            merge
+        ),
+        Refusal::InCheckoutOfOthers {
+            key,
+            branch,
+            place,
+            free,
+        } => status_text!(
+            "{}: its branch {} is checked out in {}, which the board has not created and does not \
+             work in; take the branch out of there with `{}`, then try again",
+            key,
+            branch,
+            place,
+            free
+        ),
         Refusal::RepositoryAway { key, repo } => status_text!(
             "{} stays in Review: its repository {} is not there, so nobody can tell whether its \
              work is merged; bring that directory back, for example by mounting its disk, then \
@@ -670,6 +697,14 @@ fn refused(view: &BoardView, refusal: &Refusal, cause: &str, keymap: &Keymap) ->
             "base branch {} does not exist or has no commit yet; create it, \
              or set [worktree] base_branch to another local branch: {}",
             base,
+            repo
+        ),
+        Refusal::OwnBaseBranch { key, branch, repo } => status_text!(
+            "the base branch of {} is not known: {} is its own branch, and the main checkout is \
+             on that; switch the main checkout to the base branch, or set `[worktree] \
+             base_branch`: {}",
+            key,
+            branch,
             repo
         ),
         Refusal::BaseBranchGone { key, base, branch } => status_text!(
@@ -1017,6 +1052,47 @@ mod tests {
                 "S-1 还没有合并：scrum/demo/s-1 有 develop 没有的提交，但它检出在 /mine，\
                  那里不是看板建的 worktree，看板不会动它；用这条命令把分支换回工作项的 worktree，\
                  再重新接受该工作项：`git -C '/mine' switch --detach`",
+            ),
+            (
+                Refusal::NotStartedByBoard {
+                    key: key(),
+                    branch: branch(),
+                    base: base(),
+                    merge: "git -C '/demo' merge 'scrum/demo/s-1'".to_string(),
+                },
+                "S-1 is not merged: scrum/demo/s-1 has commits that develop lacks, but the board \
+                 has no record of starting the item, so it does not know whose work that is and \
+                 neither merges nor removes it; merge it yourself with \
+                 `git -C '/demo' merge 'scrum/demo/s-1'`, then accept the item again",
+                "S-1 还没有合并：scrum/demo/s-1 有 develop 没有的提交，但看板没有启动过该工作项的\
+                 记录，不知道这是谁的内容，不会合并也不会删除；请用这条命令自行合并，\
+                 再重新接受该工作项：`git -C '/demo' merge 'scrum/demo/s-1'`",
+            ),
+            (
+                Refusal::InCheckoutOfOthers {
+                    key: key(),
+                    branch: branch(),
+                    place: "/mine".to_string(),
+                    free: "git -C '/mine' switch --detach".to_string(),
+                },
+                "S-1: its branch scrum/demo/s-1 is checked out in /mine, which the board has not \
+                 created and does not work in; take the branch out of there with \
+                 `git -C '/mine' switch --detach`, then try again",
+                "S-1：它的分支 scrum/demo/s-1 检出在 /mine，那里不是看板建的 worktree，\
+                 看板不会在里面工作；用这条命令把分支移出来，再试一次：\
+                 `git -C '/mine' switch --detach`",
+            ),
+            (
+                Refusal::OwnBaseBranch {
+                    key: key(),
+                    branch: branch(),
+                    repo: repo(),
+                },
+                "the base branch of S-1 is not known: scrum/demo/s-1 is its own branch, and the \
+                 main checkout is on that; switch the main checkout to the base branch, or set \
+                 `[worktree] base_branch`: /demo",
+                "不知道 S-1 的基础分支：scrum/demo/s-1 是它自己的分支，而主检出正在这个分支上；\
+                 请把主检出切到基础分支，或在 `[worktree]` 里设置 `base_branch`：/demo",
             ),
             (
                 Refusal::RepositoryAway {

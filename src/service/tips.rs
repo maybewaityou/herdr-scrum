@@ -55,7 +55,7 @@ impl Tips {
         let mut names = BTreeSet::from(["HEAD".to_string()]);
         for item in items {
             let branch = worktree_branch(board, item);
-            names.extend(tips.base_branch(item).ok());
+            names.extend(tips.base_branch(item, &branch).ok());
             names.insert(full_name(&branch));
             names.insert(branch);
         }
@@ -80,15 +80,15 @@ impl Tips {
     /// See [`super::worktree::branch_checkout`].
     pub(super) fn checkout(&self, branch: &str) -> BranchCheckout {
         let listing = self.listing().unwrap_or_default();
-        checkout_in(listing, &self.repo, branch, || {
+        checkout_in(listing, &self.repo, branch, None, || {
             self.branch(branch).is_some()
         })
     }
 
     /// See [`super::worktree::started_base_branch`].
-    pub(super) fn base_branch(&self, item: &Item) -> anyhow::Result<String> {
+    pub(super) fn base_branch(&self, item: &Item, branch: &str) -> anyhow::Result<String> {
         let configured = self.configured.as_deref();
-        started_base_branch_or(&self.repo, item, configured, || {
+        started_base_branch_or(&self.repo, item, branch, configured, || {
             main_checkout_branch(self.listing()?)
         })
     }
@@ -156,6 +156,7 @@ mod tests {
     /// with one more commit.
     struct Desk {
         root: tempfile::TempDir,
+        store: Store,
         board: Board,
         items: Vec<Item>,
         config: Config,
@@ -184,6 +185,7 @@ mod tests {
             let items: Vec<Item> = items.collect();
             let desk = Self {
                 root,
+                store,
                 board,
                 items,
                 config: toml::from_str("workspace_mode = \"worktree\"").expect("config"),
@@ -234,7 +236,7 @@ mod tests {
             let mut found = self.refresh(&Counted::default());
             let commit = found.commits.remove(&item.id);
             // The results of its checks are about the commit of the checkout they run in.
-            let checked = match check_dir(&self.board, item, WorkspaceMode::Worktree) {
+            let checked = match check_dir(&self.store, &self.board, item, WorkspaceMode::Worktree) {
                 Ok(dir) => head(&dir.expect("a repository")),
                 Err(_) => branch_tip(&self.board, item),
             };
