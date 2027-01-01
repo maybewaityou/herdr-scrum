@@ -286,7 +286,7 @@ herdr-scrum --board demo item test S-1 -- ./measure.sh
 
 - 命令结束之前,看板写的是 `working`。结束后有一分钟接着做,以及进程被杀、Agent 退出、等待审批时怎么算,都和校验相同。
 - 输出和退出码就是那条命令的。命令无论如何都会运行:看板记录不了时(例如工作项已经在 Review),Agent 结束这一轮就算停下,和不用 `item test` 时一样。
-- 命令超过一小时,就不再让工作项留在 In Progress,命令本身继续运行。窗格里的其他进程(例如 Agent 忘了关的服务器)从来不算:看板分不清 Agent 是不是在等它。
+- 命令算多久由 `[agent_tests] max_mins` 决定(默认 60 分钟,可以设 1 到 1440),审核者和收尾 Agent 的测试也一样。超过之后,就不再让工作项留在 In Progress,命令本身继续运行。按运行这条命令的那台机器自己的设置算;已经在跑的命令按读到的当前设置算,不用重启。窗格里的其他进程(例如 Agent 忘了关的服务器)从来不算:看板分不清 Agent 是不是在等它。
 
 用 `item move KEY in-progress`、`item unblock` 或 `item rework` 把工作项交回给它的 Agent 后,工作项会留在 In Progress,直到 Agent 处理过它并停下,即使 Agent 在交回之前就已经停下。如果 Agent 这时正在等待审批(Waiting for Approval),工作项会变为 Blocked,命令也会说明。
 

@@ -80,8 +80,8 @@ fn waits_of_item(
     let mut longest: Option<SettlesIn> = None;
     for pane in panes_of_item(store, item, live)? {
         for wait in [
-            store.agent_settles_in(board.id, &pane, live, now)?,
-            store.finalizer_settles_in(board.id, &pane, live, now)?,
+            store.agent_settles_in(board.id, &pane, live, now, config.agent_test_limit())?,
+            store.finalizer_settles_in(board.id, &pane, live, now, config.agent_test_limit())?,
             auto_review::reviewer_settles_in(store, config, board, &pane, live, now)?,
         ]
         .into_iter()

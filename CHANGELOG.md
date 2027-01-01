@@ -6,6 +6,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `[agent_tests] max_mins` sets how many minutes the board waits for a command that an agent runs
+  in the background with `item test`, `item review test` or `item finalize test` (default 60,
+  from 1 to 1440). The setting of the machine that runs the command counts, and a command that
+  already runs follows the setting as it is read now, without a restart. Other values are refused
+  with the allowed range. `doctor` shows a value other than the default, and the task briefs name
+  it when it is not the default.
+
 ### Fixed
 
 - The notes of a GitHub release, printed by `scripts/release-notes.sh`, link to the files

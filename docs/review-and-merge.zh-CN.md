@@ -282,7 +282,7 @@ herdr-scrum --board demo item finalize test S-1 --token ... -- cargo test
 
 - 测试结束后,收尾 Agent 有一分钟接着做;到那时仍然停着,才算停下。测试的进程被杀,或者随电脑重启而中断,也算测试结束。
 - 收尾 Agent 停在审批上或者已经不在时,即使测试还在运行,也马上让出位置。它只是在标签页里写了一个问题时,要等测试结束才会发现。
-- 只有这样运行的测试,以及这个工作项的 [`item check`](#item-check) 才算。收尾 Agent 或测试留在后台的服务器不会让队列等下去。一条测试超过一小时也不再算:看板像上面说的那样通知你,测试本身继续运行。
+- 只有这样运行的测试,以及这个工作项的 [`item check`](#item-check) 才算。收尾 Agent 或测试留在后台的服务器不会让队列等下去。一条测试超过 `[agent_tests] max_mins`(默认 60 分钟,见[Agent 在后台等的命令](working-with-agents.zh-CN.md#item-test))也不再算:看板像上面说的那样通知你,测试本身继续运行。
 
 ## 自动审核(Automatic Review)
 
@@ -304,7 +304,7 @@ herdr-scrum --board demo item finalize test S-1 --token ... -- cargo test
 其他细节:
 
 - Agent 没有报告、只是停下的工作项不会自动处理,因为它可能只是有问题要问。
-- <a id="reviewer-tests"></a>审核者在后台启动测试,结束这一轮、等测试跑完,不算停下,工作项仍然在审核中。为此,任务简报要求它用 `item review test S-1 --token ... -- cargo test` 运行每一条测试。规则和[收尾 Agent 的测试](#finalizer-tests)相同:测试结束后有一分钟接着做,一条测试最多算一小时,停在审批上或者已经不在的审核者马上需要你处理。
+- <a id="reviewer-tests"></a>审核者在后台启动测试,结束这一轮、等测试跑完,不算停下,工作项仍然在审核中。为此,任务简报要求它用 `item review test S-1 --token ... -- cargo test` 运行每一条测试。规则和[收尾 Agent 的测试](#finalizer-tests)相同:测试结束后有一分钟接着做,一条测试最多算 `[agent_tests] max_mins`(默认 60 分钟),停在审批上或者已经不在的审核者马上需要你处理。
 - Agent 或审核者所在的沙箱可能访问不到 Herdr。这时由下一次同步接着做,事件钩子、TUI 和 `sync` 都会同步。
 - 中途有进程被杀或电脑重启时,下一次同步从已经做到的地方接着做;Agent 的报告已经记下、后面还什么都没有开始时也一样。已经在工作的审核者继续审核,它的结论照样有效,所以同一个提交不会审两次。只有无法确定有没有审核者时,才需要你处理。
 - <a id="reported-during-a-merge"></a>工作项正在合并时,它的 Agent 可能会再报告一次。这时不会开始审核,因为检出由收尾 Agent 独用;Agent 会得到提示:自动审核在合并之后再查看有没有新提交。

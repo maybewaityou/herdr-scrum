@@ -75,8 +75,20 @@ pub fn run(config: &Config) -> anyhow::Result<()> {
                 }
                 let mut waits = SettlesIn::default();
                 for one in [
-                    store.agent_settles_in(board.id, &pane_id, &sync.updates, at)?,
-                    store.finalizer_settles_in(board.id, &pane_id, &sync.updates, at)?,
+                    store.agent_settles_in(
+                        board.id,
+                        &pane_id,
+                        &sync.updates,
+                        at,
+                        config.agent_test_limit(),
+                    )?,
+                    store.finalizer_settles_in(
+                        board.id,
+                        &pane_id,
+                        &sync.updates,
+                        at,
+                        config.agent_test_limit(),
+                    )?,
                     auto_review::reviewer_settles_in(
                         &store,
                         config,
