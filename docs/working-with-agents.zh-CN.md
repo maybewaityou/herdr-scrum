@@ -48,7 +48,7 @@ herdr-scrum item start S-1 S-2 S-3 --queue
 - 工作项[依赖](commands.zh-CN.md#依赖)的各项全部 Done,而且这台电脑上[在途的工作项](sprints.zh-CN.md#容量与-wip-上限)少于 `[wip_limits] in_progress` 时启动:In Progress 的,加上启动队列正在启动 Agent 的。其他机器上的工作项不占这里的名额,它们等的是[那里的空位](machines.zh-CN.md#给其他机器的工作项排队)。有几台机器时,也可以[由队列选](machines.zh-CN.md#由队列选机器)在哪台上启动。没有设置这个上限时只等依赖。要超出上限启动,运行不加 `--queue` 的 `item start`;超出那台机器的上限时它会提醒一句。
 - 所依赖的各项还必须已经合并,这样工作项的 worktree 里才有它们的改动。[收尾 Agent](review-and-merge.zh-CN.md#接受与合并) 会先合并,再把工作项移到 Done。没有配置它时,你一接受就是 Done,分支由你自己合并;在那之前,后面的工作项留在队列里:「排队等待启动 · 等 scrum/demo/s-1(S-1)合并进 main」。合并以后(包括 fast-forward),下一次同步就会启动它。以你本地仓库里、等待的那一项的[基础分支](#基础分支)为准,所以在 GitHub 上合并以后要先拉取。没有自己分支的工作项不会让别的项等待:它不是在 `worktree` 模式下做的,或者你已经删除了它的分支。
 - 用 squash 或 cherry-pick 合并时,Git 看不出分支已经合并。这时用 `herdr-scrum item start S-2` 启动等待的那一项,或者删除 S-1 的分支,等它的各项就都会继续。详情、`item show` 和排队的命令也会这样提示。不加 `--queue` 的 `item start` 从不等待合并,只在还没合并时提醒一次。
-- 先排队的先启动:在命令行按 key 的顺序,在看板上从上到下。还在等依赖的工作项不挡住后面的。
+- 先排队的先启动:在命令行按 key 的顺序,在看板上从上到下。还在等依赖的工作项不挡住后面的。[转交](machines.zh-CN.md#带走一台机器)过来、还在等最后一份进度的工作项,等待期间保留自己的位置。
 - 详情和 `item show` 显示「排队等待启动 · 等 S-1」、「排队等待启动 · 等空位,前面 2 项」或「排队等待启动 · “进行中”有空位时是下一项」(命令行里是 `queued to start · waits for S-1` 等)。卡片上地方小,显示「排队启动 · 等 S-1」、「等 S-1 合并」、「排队启动 · 前面 2 项」或「排队启动 · 下一项」。`item show --json` 里是 `queued_start`。工作项留在 Ready,不算[轮到你](board.zh-CN.md#轮到你)。
 - 标记的工作项里有已经在队列里的,不影响其他项:对话框列出它们各在等什么,确认后它们的位置和 Agent 都不变。`item start --queue` 则会全部拒绝,并列出这些项。
 - 要取消排队,在工作项上按 `s`,再按 `c` 和 `y`,或者运行 `item unqueue S-2`;正在启动它的 Agent 时也可以。有标记时 `s` 针对的是标记的项,所以先按 `Esc` 或 `q` 清除标记。工作项离开 Ready 或被归档时,自动离开队列。不加 `--queue` 的 `item start` 会不等待,直接启动它。
@@ -92,6 +92,8 @@ workspace_mode = "shared"   # shared | per-item | worktree
 设置 `workspace_mode = "worktree"` 可让每个工作项拥有独立的 Git 检出。首次启动会创建(或检出)名为 `scrum/<board-slug>/<item-key>` 的分支,把该 worktree 作为[它自己的 Herdr 工作区](#每个工作项一个工作区)打开,并在其中运行 Agent;任务简报里的 `{repo_root}` 会指向 worktree 路径。重复启动同一工作项时按分支复用已有 worktree,不会堆积新检出,新的 Agent [接着里面的内容做](#已有的进度);启动失败时只回滚 Herdr 标签页/工作区,检出和未提交的改动都会保留。该模式**不会自动删除** worktree 和分支:配置 `[finalize] agent` 后,Review → Done 门禁会在合并后自动移除两者;否则合并后请用 `herdr worktree remove --workspace <id>`(或 `git worktree remove <path>`)和 `git branch -d <分支>` 清理。
 
 如果只删掉了 worktree 的目录,Git 仍登记着它:重新启动工作项、用新 Agent 返工、开审核 Agent(看板没有校验命令时 Automatic Review 开审核 Agent 也一样),以及运行校验(包括接受和 Automatic Review)时,会在原来的位置按工作项的分支重新开出 worktree,并提醒其中没有提交的改动已经没有了。只清除这一个 worktree 的登记,不动别的;被锁住的(`git worktree lock`,例如所在磁盘没有插上)不会清除,命令会拒绝并说明原因。目录还在、里面却检出了别的分支或处于 detached HEAD 时,什么都不改动:命令会拒绝,并给出在那个目录里切回工作项分支的 `git -C ... switch ...` 命令;请自己运行,因为那里可能有人正在工作。
+
+把 `workspace_mode` 从 `worktree` 改成 `shared` 或 `per-item` 以后,只要工作项的分支上还有基础分支没有的提交,审核者和返工的新 Agent 仍按 worktree 处理工作项:worktree 已经移除时,会先重新开出它。分支上没有提交或提交都已合并时,按新的模式走。
 
 <a id="checkout-of-your-own"></a>Agent 不会在你自己的检出里工作。工作项的分支检出在别的目录里,而不是在[看板为它建的 worktree](review-and-merge.zh-CN.md#own-worktree) 里时,启动或重新启动工作项、用新 Agent 返工、开审核 Agent 和运行校验都会被拒绝,那个目录里什么都不会改变。拒绝给出的命令把分支换回工作项的 worktree:你的目录保留全部文件,停在同一个提交上(detached HEAD)。运行之后再试一次即可。看板没有启动过的工作项不同,因为那是你自己在做:校验和审核 Agent 就看你的目录,只有启动和用新 Agent 返工会被拒绝。
 
@@ -218,6 +220,8 @@ finalize = ["--effort", "medium"]
 
 各种任务简报里,`herdr-scrum` 能找到当前运行的版本时只写命令名,否则写完整路径。
 
+任务简报的命令在需要时会为分支名和引用名加 shell 引号:普通的名字保持原样,含引号、`$` 或 `;` 的名字仍然作为一个词传给 Git。
+
 ### 语言
 
 ```toml
@@ -232,8 +236,10 @@ Agent 接手工作之前,可能先有自己的问题要问。例如 Codex 第一
 
 > S-1 needs you: the Reviewer codex is Waiting for Approval in ~/work/demo; answer it (`f` on the board), then start the review again (`v`)
 
-1. 在工作项上按 `f`,或运行 `herdr-scrum item focus S-1`,跳到这个 Agent(它的标签页一直开着),在那里回答。
-2. 按提示里的键重新启动。原来的标签页随即关闭,新启动的 Agent 会收到任务简报:
+看板上显示这类消息时,会按 `[keys]` 的设置写出 `focus` 和对应动作的按键,没有绑定时把动作写明为`未绑定`;详情、历史备注和状态行也一样。命令行里没有按键,所以那里写的是命令,例如 `item focus S-1` 和 `item review start S-1`。
+
+1. 在工作项上按 `f`(或绑定给 `focus` 的键),或运行 `herdr-scrum item focus S-1`,跳到这个 Agent(它的标签页一直开着),在那里回答。
+2. 按提示里的键(或命令)重新启动。原来的标签页随即关闭,新启动的 Agent 会收到任务简报:
 
 | 谁在问 | 工作项停在 | 重新启动 |
 |---|---|---|

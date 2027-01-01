@@ -13,7 +13,7 @@ use anyhow::{Context, anyhow};
 
 use super::dod::is_clean;
 use super::file_lock::FileLock;
-use super::finalize::{git, rev_parse, same_path, shell_quote};
+use super::finalize::{branch_is_merged, git, rev_parse, same_path, shell_quote};
 use super::refusal::Refusal;
 use crate::config::{WorkspaceMode, herdr_worktrees};
 use crate::domain::{Board, Item, Message, Status};
@@ -108,6 +108,39 @@ pub fn item_worktree_path(board: &Board, item: &Item) -> Option<PathBuf> {
     find_worktree_path(&worktree_listing(repo)?, &branch)
 }
 
+/// Whether the item's branch exists and holds commits that its Base Branch lacks. The work is
+/// still on the branch, so it is not in the main checkout, even when the board's
+/// `workspace_mode` has changed since the item was started.
+pub(super) fn branch_has_unmerged_commits(
+    board: &Board,
+    item: &Item,
+    configured_base: Option<&str>,
+) -> bool {
+    let Some(repo) = board.repo_root.as_deref().map(Path::new) else {
+        return false;
+    };
+    if !repo.is_dir() {
+        return false;
+    }
+    let branch = super::start::worktree_branch(board, item);
+    if !local_branch_exists(repo, &branch) {
+        return false;
+    }
+    let Ok(base) = started_base_branch(repo, item, &branch, configured_base) else {
+        // Without a Base Branch nobody can tell that the commits are merged; keep them in view.
+        return true;
+    };
+    if base == branch {
+        return true;
+    }
+    let head = format!("refs/heads/{branch}");
+    let into = format!("refs/heads/{base}");
+    match branch_is_merged(repo, &head, &into) {
+        Ok(merged) => !merged,
+        Err(_) => true,
+    }
+}
+
 /// Where the branch of an item is checked out, or what stands in the way.
 pub(super) enum BranchCheckout {
     Worktree(PathBuf),
@@ -174,7 +207,12 @@ pub(super) fn checkout_in(
         return BranchCheckout::Elsewhere { switch };
     }
     BranchCheckout::Missing {
-        reopen: reopen_command(repo, branch),
+        reopen: match own {
+            // Herdr may create worktrees somewhere else by now than where the board recorded
+            // this one, so the worktree of the board goes back to the place on record.
+            Some(own) if own.recorded => own.restore(repo),
+            _ => reopen_command(repo, branch),
+        },
     }
 }
 
@@ -185,6 +223,8 @@ pub(super) struct OwnWorktree {
     branch: String,
     /// Where it is, or where Herdr creates it.
     place: PathBuf,
+    /// Whether `place` is where the board has created it, not where Herdr creates it now.
+    recorded: bool,
     /// Whether that it was created there is on record, or at least that the board has started the
     /// item. Otherwise somebody else has made what is there.
     is_known: bool,
@@ -193,15 +233,17 @@ pub(super) struct OwnWorktree {
 impl OwnWorktree {
     pub fn of(store: &Store, repo: &Path, item: &Item, branch: &str) -> Result<Self, StoreError> {
         let recorded = store.recorded_worktree(item.id)?;
+        let is_recorded = recorded.is_some();
         // Older versions have only recorded these. A start that failed has the Base Branch, and an
         // item that came from its Main Machine has the branch.
-        let is_known = recorded.is_some()
+        let is_known = is_recorded
             || item.base_branch.is_some()
             || item.branch.is_some()
             || store.was_started(item.id)?;
         Ok(Self {
             branch: branch.to_string(),
             place: recorded.unwrap_or_else(|| herdr_worktree(repo, branch)),
+            recorded: is_recorded,
             is_known,
         })
     }
@@ -523,8 +565,9 @@ pub(super) fn guard_worktree_place(
     Ok(OwnWorktree::of(store, repo, item, branch)?.guard(repo, &item.key)?)
 }
 
-/// Herdr creates the worktree of a branch in a directory that is named after it. Git refuses
-/// to do that in a place that exists already.
+/// The command that opens the worktree of `branch` again with Herdr, when the board has no place
+/// of its own on record for it. Herdr creates the worktree in a directory that is named after
+/// the branch; Git refuses to do that in a place that exists already.
 fn reopen_command(repo: &Path, branch: &str) -> String {
     let (repo, branch) = (shell_quote(&repo.to_string_lossy()), shell_quote(branch));
     format!("herdr worktree create --cwd {repo} --branch {branch} --no-focus")
@@ -1161,6 +1204,13 @@ locked
             unlock_command(Path::new("/tmp/it's odd"), path),
             format!("git -C '/tmp/it'\\''s odd' worktree unlock '{quoted}'")
         );
+        let repo = Path::new("/tmp/仓库 \"a\"");
+        let place = Path::new("/tmp/it's \"旧\" 目录/scrum-demo-s-1");
+        assert_eq!(
+            recreate_command(repo, place, "scrum/demo/s-1"),
+            "git -C '/tmp/仓库 \"a\"' worktree add --force -- \
+             '/tmp/it'\\''s \"旧\" 目录/scrum-demo-s-1' 'scrum/demo/s-1'"
+        );
     }
 
     /// The worktree of the item whose branch is `branch`, created by the board at `place`.
@@ -1168,6 +1218,7 @@ locked
         OwnWorktree {
             branch: branch.to_string(),
             place: place.to_path_buf(),
+            recorded: true,
             is_known: true,
         }
     }
@@ -1304,6 +1355,7 @@ locked
         );
         std::fs::write(place.join("draft"), "mine").expect("write");
         let own = OwnWorktree {
+            recorded: false,
             is_known: false,
             ..own(branch, &place)
         };

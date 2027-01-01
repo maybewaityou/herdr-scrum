@@ -38,6 +38,9 @@ pub fn announce(
     config: &Config,
     undelivered: Undelivered,
 ) -> Vec<Message> {
+    if board.archived_at.is_some() {
+        return Vec::new();
+    }
     let mut warnings = Vec::new();
     if config.notifications.enabled
         && let Err(error) = try_announce(store, board, config, undelivered, &mut warnings)
@@ -86,7 +89,10 @@ fn try_announce(
         if !store.claim_announcement(event.id)? {
             continue;
         }
-        let body = format!("{} needs you: {reason}", event.key);
+        let body = crate::domain::Waiting::commands_in(
+            &format!("{} needs you: {reason}", event.key),
+            &event.key,
+        );
         if let Err(error) = notify(&config.notifications, &title, &body) {
             warnings.push(own_warnings::notification_failed(&error));
             if undelivered == Undelivered::LeaveToSync {
@@ -108,7 +114,10 @@ fn try_announce(
         let reason = waiting
             .wait
             .reason_with(|name| config.display_name(name).to_string());
-        let body = format!("{} needs you: {}", waiting.key, reason);
+        let body = crate::domain::Waiting::commands_in(
+            &format!("{} needs you: {}", waiting.key, reason),
+            &waiting.key,
+        );
         if let Err(error) = notify(&config.notifications, &title, &body) {
             warnings.push(own_warnings::notification_failed(&error));
             if undelivered == Undelivered::LeaveToSync {
@@ -305,6 +314,20 @@ mod tests {
             fs::read_to_string(&log).expect("read log"),
             "herdr-scrum · demo|S-1 needs you: blocked · which key?\n"
         );
+    }
+
+    #[test]
+    fn an_archived_board_is_not_announced() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let log = temp.path().join("calls");
+        let body = format!(
+            "#!/bin/sh\nprintf '%s|%s\\n' \"$1\" \"$2\" >> '{}'\n",
+            log.display()
+        );
+        let (mut store, board, config) = blocked(&body, temp.path());
+        let archived = store.archive_board(board.id).expect("archive");
+        assert!(announce(&store, &archived, &config, Undelivered::Drop).is_empty());
+        assert!(!log.exists());
     }
 
     #[test]

@@ -12,7 +12,8 @@ use super::dialogs::{acceptance_lines, check_failure_lines, dod_entry_lines, scr
 use super::follow_ups::{item_follow_ups, item_origin};
 use super::i18n::{
     agent_status_label, cycle_label, edited_field_label, event_label, fill, history_status,
-    lasted_label, rework_header, tr, translate,
+    lasted_label, rework_header, tr, translate, waiting_keys_in_text, waiting_message,
+    with_waiting_keys,
 };
 use super::joined::clock;
 use super::machines::{machine_color, machine_detail_state};
@@ -26,9 +27,9 @@ use super::{
 };
 use super::{translate_in, translate_in_full};
 use crate::domain::{
-    Acceptance, AutoReview, CheckRound, Completion, CurrentRework, DodStatus, EditedField,
-    EventKind, FinalizeState, Item, ItemEvent, ItemFinalize, ItemReview, Message, OpenCheck,
-    ReviewState, Status, Value, automatic_acceptance, reworks_since_acceptance,
+    Acceptance, Assignment, AutoReview, CheckRound, Completion, CurrentRework, DodStatus,
+    EditedField, EventKind, FinalizeState, Item, ItemEvent, ItemFinalize, ItemReview, Message,
+    OpenCheck, ReviewState, Status, Value, Waiting, automatic_acceptance, reworks_since_acceptance,
 };
 use crate::service::saved_progress::standing;
 use crate::store::ProgressElsewhere;
@@ -324,7 +325,7 @@ fn item_info(view: &BoardView, item: &Item, events: &[ItemEvent]) -> Vec<Info> {
         infos.push(Info::section(
             "auto review",
             "Automatic Review",
-            auto_review_text(review),
+            auto_review_text(view, review),
             warning,
         ));
     }
@@ -417,16 +418,16 @@ fn item_info(view: &BoardView, item: &Item, events: &[ItemEvent]) -> Vec<Info> {
         infos.push(Info::meta("changes", changes, plain));
     }
     if let Some((text, note)) = review_text(view, item.id) {
-        infos.push(Info::section("review", "Agent review", text, plain).with_note(note));
+        infos.push(Info::section("review", "Agent review", text, plain).with_note(note.as_deref()));
     }
     if let Some(follow_ups) = item_follow_ups(view, &item.key) {
         infos.push(Info::section("follow-ups", "Follow-ups", follow_ups, plain));
     }
-    if let Some(accepted) = accepted_text(events) {
+    if let Some(accepted) = accepted_text(view, events) {
         infos.push(Info::meta("accepted", accepted, plain));
     }
     if let Some((text, note)) = finalize_text(view, item.id) {
-        infos.push(Info::section("finalize", "Finalizer", text, plain).with_note(note));
+        infos.push(Info::section("finalize", "Finalizer", text, plain).with_note(note.as_deref()));
     }
     if let Some((checks, color)) = checks_text(view, item.id) {
         infos.push(Info::section(
@@ -687,13 +688,38 @@ fn unsaved_text(view: &BoardView, item: &Item) -> Option<String> {
     })
 }
 
-fn auto_review_text(review: &AutoReview) -> String {
-    let detail = review.detail().map(|(template, value)| {
-        let note = review.note_template();
-        let note = note.map(|(note, values)| fill(note, &values));
-        (template, note.unwrap_or(value))
-    });
+fn auto_review_text(view: &BoardView, review: &AutoReview) -> String {
+    let detail = review
+        .detail()
+        .map(|(template, value)| (template, auto_review_note(view, review, &value)));
     with_detail(review.step.label(), detail)
+}
+
+/// The note of a stopped Automatic Review, with the keys that the board binds for a
+/// waiting agent.
+fn auto_review_note(view: &BoardView, review: &AutoReview, value: &str) -> String {
+    if let Some((note, values)) = review.note_template() {
+        if Assignment::ALL
+            .into_iter()
+            .any(|assignment| assignment.waiting() == note)
+        {
+            let values = values.into_iter().map(Value::Text).collect();
+            let mut message = Message::parts(note, values);
+            with_waiting_keys(&mut message, &view.keymap);
+            return translate(&message);
+        }
+        return fill(note, &values);
+    }
+    if let Some(waiting) = Waiting::parse(value) {
+        let message = waiting_message(
+            &view.keymap,
+            waiting.assignment,
+            &waiting.agent,
+            &waiting.repo,
+        );
+        return translate(&message);
+    }
+    value.to_string()
 }
 
 fn stopped_finalize_text(finalize: &ItemFinalize) -> String {
@@ -782,7 +808,7 @@ fn changes_text(view: &BoardView, item: &Item) -> Option<String> {
 
 /// How the review of an item stands, who does it and why it is the fallback, and the Reviewer's
 /// note.
-fn review_text(view: &BoardView, item_id: i64) -> Option<(String, Option<&str>)> {
+fn review_text(view: &BoardView, item_id: i64) -> Option<(String, Option<String>)> {
     let cancelled = |review: &&ItemReview| review.state == ReviewState::Cancelled;
     let review = view.review(item_id).filter(|review| !cancelled(review))?;
     let state = tr(review.state.label());
@@ -790,11 +816,15 @@ fn review_text(view: &BoardView, item_id: i64) -> Option<(String, Option<&str>)>
     if let Some(shortage) = &review.instead_of {
         verdict = format!("{verdict} · {}", translate_in(view, &shortage.message()));
     }
-    Some((verdict, review.note.as_deref()))
+    let note = review
+        .note
+        .as_deref()
+        .map(|note| waiting_keys_in_text(note, &view.keymap));
+    Some((verdict, note))
 }
 
 /// How the merge of an item stands and who does it, and the Finalizer's note.
-fn finalize_text(view: &BoardView, item_id: i64) -> Option<(String, Option<&str>)> {
+fn finalize_text(view: &BoardView, item_id: i64) -> Option<(String, Option<String>)> {
     let cancelled = |finalize: &&ItemFinalize| finalize.state == FinalizeState::Cancelled;
     let finalize = view.finalize(item_id).filter(|it| !cancelled(it))?;
     let mut outcome = translate_in(view, &finalize.standing());
@@ -806,8 +836,11 @@ fn finalize_text(view: &BoardView, item_id: i64) -> Option<(String, Option<&str>
     if !agent.is_empty() {
         outcome.push_str(&format!(" · {agent}"));
     }
-    let note = prepared.map_or(&finalize.note, |prepared| &prepared.note);
-    Some((outcome, note.as_deref()))
+    let note = prepared.map_or(finalize.note.as_deref(), |prepared| {
+        prepared.note.as_deref()
+    });
+    let note = note.map(|note| waiting_keys_in_text(note, &view.keymap));
+    Some((outcome, note))
 }
 
 /// An outcome and its note as the text of one field.
@@ -817,10 +850,10 @@ fn with_note(outcome: &str, note: Option<&str>) -> String {
 }
 
 /// For an item that was accepted without the human.
-fn accepted_text(events: &[ItemEvent]) -> Option<String> {
+fn accepted_text(view: &BoardView, events: &[ItemEvent]) -> Option<String> {
     let event = automatic_acceptance(events)?;
     let grounds = event.note.as_deref();
-    let grounds = grounds.map(|note| format!(" · {}", note_text(event, note)));
+    let grounds = grounds.map(|note| format!(" · {}", note_text(view, event, note)));
     Some(format!(
         "{}{}",
         tr("automatically"),
@@ -959,13 +992,13 @@ fn push_event(lines: &mut Vec<Line<'static>>, view: &BoardView, event: &ItemEven
     if let Some(note) = view.history_note(event) {
         let blank = Span::raw("    ");
         let yellow = Style::default().fg(yellow());
-        let note = note_text(event, note);
+        let note = note_text(view, event, note);
         lines.extend(hanging(blank.clone(), blank, &note, yellow, width));
     }
 }
 
 /// The note of an event. What the program wrote itself is in the language of the TUI.
-fn note_text(event: &ItemEvent, note: &str) -> String {
+fn note_text(view: &BoardView, event: &ItemEvent, note: &str) -> String {
     let message = event.event_kind().and_then(|kind| kind.read_note(note));
     let Some(mut message) = message else {
         return note.to_string();
@@ -989,6 +1022,7 @@ fn note_text(event: &ItemEvent, note: &str) -> String {
             }
         }
     }
+    with_waiting_keys(&mut message, &view.keymap);
     translate(&message)
 }
 
@@ -1039,9 +1073,11 @@ mod tests {
     };
     use crate::service::{ArrivedReport, KeptText};
     use crate::store::ProgressElsewhere;
-    use crate::tui::app::{BoardColumn, BoardView, ItemDetailView, PendingOperation, SpawnKind};
+    use crate::tui::app::{
+        BoardColumn, BoardView, ItemDetailView, Keymap, PendingOperation, SpawnKind,
+    };
     use crate::tui::ui::draw;
-    use crate::tui::ui::i18n::{Locale, TEST_LOCALE, fill, in_chinese, tr};
+    use crate::tui::ui::i18n::{Locale, TEST_LOCALE, in_chinese, tr, translate, waiting_message};
     use crate::tui::ui::test_support::*;
 
     /// Everything in the panel, as if it were high enough.
@@ -1477,18 +1513,257 @@ mod tests {
             };
             review.stop_cause = Some(cause);
             review.note = Some(waiting.to_string());
-            assert_eq!(auto_review_text(&review), format!("{before}{waiting}"));
+            assert_eq!(
+                auto_review_text(&view, &review),
+                format!("{before}{waiting}")
+            );
         }
         view.auto_reviews.insert(1, review);
         assert!(panel(&view)[2].starts_with("auto review: needs you · "));
 
         TEST_LOCALE.set(Some(Locale::Zh));
         for assignment in Assignment::ALL {
-            let text = fill(assignment.waiting(), &["codex", "~/demo"]);
+            let message = waiting_message(&Keymap::default(), assignment, "codex", "~/demo");
+            let text = translate(&message);
             assert!(text.contains("codex 正在 ~/demo 等待你确认"), "{text}");
             let key = format!("（`{}`）", assignment.key());
             assert!(text.ends_with(&key), "{text}");
         }
+        TEST_LOCALE.set(None);
+    }
+
+    /// The keys that the user has changed under `[keys]`, and the actions that they start.
+    fn waiting_keymap() -> Keymap {
+        let keys = [
+            ("focus", "g"),
+            ("start", "h"),
+            ("rework", "k"),
+            ("review", "x"),
+            ("done", "l"),
+        ]
+        .map(|(name, key)| (name.to_string(), key.to_string()));
+        Keymap::from_config(&keys.into())
+    }
+
+    #[test]
+    fn the_details_name_the_keys_from_the_config_for_a_waiting_agent() {
+        for (assignment, then, zh_then) in [
+            (Assignment::Start, "h", "h"),
+            (Assignment::Rework, "k", "k"),
+            (Assignment::Review, "x", "x"),
+            (Assignment::Finalize, "l", "l"),
+        ] {
+            let mut view = sample_view();
+            view.selected_col = 1; // Ready column, where the sample item lives
+            view.keymap = waiting_keymap();
+            let mut review = auto_review(1, AutoReviewStep::Stopped);
+            review.stop_cause = Some(StopCause::Failed);
+            let waiting = Waiting {
+                assignment,
+                agent: "codex".to_string(),
+                repo: "~/demo".to_string(),
+            };
+            // A note as it was stored before the keys of `[keys]` could change them.
+            review.note = Some(waiting.to_string());
+            view.auto_reviews.insert(1, review);
+
+            let text = panel(&view).join("\n");
+            let answer = "answer it (`g` on the board)".to_string();
+            let again = format!("(`{then}`)");
+            assert!(text.contains(&answer), "{assignment:?}: {text}");
+            assert!(text.contains(&again), "{assignment:?}: {text}");
+
+            let item = view.items[0].clone();
+            view.item_detail = Some(ItemDetailView {
+                item,
+                events: Vec::new(),
+                scroll: Default::default(),
+            });
+            let overlay = render(&view, 60).replace([' ', '\n', '│'], "");
+            let answer = answer.replace(' ', "");
+            let again = again.replace(' ', "");
+            assert!(overlay.contains(&answer), "{assignment:?}: {overlay}");
+            assert!(overlay.contains(&again), "{assignment:?}: {overlay}");
+
+            TEST_LOCALE.set(Some(Locale::Zh));
+            view.item_detail = None;
+            let chinese = panel(&view).join("\n");
+            assert!(
+                chinese.contains("看板上按 `g`"),
+                "{assignment:?}: {chinese}"
+            );
+            assert!(
+                chinese.contains(&format!("（`{zh_then}`）")),
+                "{assignment:?}: {chinese}"
+            );
+            TEST_LOCALE.set(None);
+        }
+    }
+
+    #[test]
+    fn a_waiting_agent_without_a_key_says_that_the_action_has_none() {
+        let mut view = sample_view();
+        view.selected_col = 1;
+        let unbound = [
+            ("focus", "\t"),
+            ("start", "h"),
+            ("rework", "k"),
+            ("review", "x"),
+            ("done", "l"),
+        ]
+        .map(|(name, key)| (name.to_string(), key.to_string()));
+        view.keymap = Keymap::from_config(&unbound.into());
+        let mut review = auto_review(1, AutoReviewStep::Stopped);
+        review.stop_cause = Some(StopCause::Failed);
+        let waiting = Waiting {
+            assignment: Assignment::Review,
+            agent: "codex".to_string(),
+            repo: "~/demo".to_string(),
+        };
+        review.note = Some(waiting.to_string());
+        view.auto_reviews.insert(1, review);
+
+        let text = panel(&view).join("\n");
+        assert!(text.contains("`focus` (no key)"), "{text}");
+        TEST_LOCALE.set(Some(Locale::Zh));
+        let chinese = panel(&view).join("\n");
+        assert!(chinese.contains("`focus`（未绑定）"), "{chinese}");
+        TEST_LOCALE.set(None);
+    }
+
+    #[test]
+    fn the_history_names_the_keys_from_the_config_for_notes_already_stored() {
+        let old_review = "the Reviewer codex is Waiting for Approval in ~/work/demo; \
+                           answer it (`f` on the board), then start the review again (`v`)";
+        let old_start = "the Developer Agent codex is Waiting for Approval in ~/work/demo; \
+                         answer it (`f` on the board), then start the item again (`s`)";
+        let old_rework = "the Developer Agent codex is Waiting for Approval in ~/work/demo; \
+                          answer it (`f` on the board), then return the item again (`w`)";
+        let old_finalize = "the Finalizer codex is Waiting for Approval in ~/work/demo; \
+                            answer it (`f` on the board), then accept the item again (`d`)";
+        let events = [
+            (EventKind::QueuedStartFailed, old_start),
+            (EventKind::ReviewCancelled, old_review),
+            (EventKind::AutoReviewStopped, old_rework),
+            (EventKind::FinalizeFailed, old_finalize),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, (kind, note))| ItemEvent {
+            id: index as i64 + 1,
+            item_id: 1,
+            at: String::new(),
+            kind: kind.to_string(),
+            from_status: None,
+            to_status: None,
+            note: Some(note.to_string()),
+            edit: None,
+            rework: None,
+        })
+        .collect::<Vec<_>>();
+        let mut view = sample_view();
+        view.keymap = waiting_keymap();
+        view.item_detail = Some(ItemDetailView {
+            item: view.items[0].clone(),
+            events: events.clone(),
+            scroll: Default::default(),
+        });
+        let show = |view: &BoardView| render(view, 80).replace([' ', '\n', '│'], "");
+        let overlay = show(&view);
+        assert!(
+            overlay.contains("answerit(`g`ontheboard),thenstarttheitemagain(`h`)"),
+            "{overlay}"
+        );
+        assert!(
+            overlay.contains("answerit(`g`ontheboard),thenstartthereviewagain(`x`)"),
+            "{overlay}"
+        );
+        assert!(
+            overlay.contains("answerit(`g`ontheboard),thenaccepttheitemagain(`l`)"),
+            "{overlay}"
+        );
+
+        // Without changed keys, the old notes read as they always did.
+        view.keymap = Keymap::default();
+        let unchanged = show(&view);
+        assert!(
+            unchanged.contains("answerit(`f`ontheboard),thenstarttheitemagain(`s`)"),
+            "{unchanged}"
+        );
+        assert!(
+            unchanged.contains("answerit(`f`ontheboard),thenstartthereviewagain(`v`)"),
+            "{unchanged}"
+        );
+        assert!(
+            unchanged.contains("answerit(`f`ontheboard),thenaccepttheitemagain(`d`)"),
+            "{unchanged}"
+        );
+
+        // The note itself is not changed.
+        assert_eq!(events[1].note.as_deref(), Some(old_review));
+        view.keymap = waiting_keymap();
+        TEST_LOCALE.set(Some(Locale::Zh));
+        let chinese = show(&view);
+        assert!(
+            chinese.contains("请先回答它（看板上按`g`），再重新开始审核（`x`）"),
+            "{chinese}"
+        );
+        assert!(
+            chinese.contains("请先回答它（看板上按`g`），再重新接受工作项（`l`）"),
+            "{chinese}"
+        );
+        TEST_LOCALE.set(None);
+    }
+
+    #[test]
+    fn the_finalize_note_names_the_keys_from_the_config_for_old_waiting_notes() {
+        let old = "the Finalizer codex is Waiting for Approval in ~/work/demo; \
+                   answer it (`f` on the board), then accept the item again (`d`)";
+        let mut failed = pending_finalize(1);
+        failed.state = FinalizeState::Failed;
+        failed.note = Some(old.to_string());
+        let mut prepared = prepared_ahead(1, AheadState::Failed);
+        prepared.prepared_ahead.as_mut().expect("prepared").note = Some(old.to_string());
+        let mut view = sample_view();
+        view.selected_col = 1; // Ready column, where the sample item lives
+        view.show_details = true;
+        view.finalizes.insert(1, failed);
+        view.keymap = waiting_keymap();
+        let squeeze = |shown: &str| shown.replace([' ', '\n', '│'], "");
+        for shown in [panel(&view).join("\n"), render(&view, 60)] {
+            let shown = squeeze(&shown);
+            assert!(
+                shown.contains("answerit(`g`ontheboard),thenaccepttheitemagain(`l`)"),
+                "{shown}"
+            );
+        }
+
+        view.keymap = Keymap::default();
+        for shown in [panel(&view).join("\n"), render(&view, 60)] {
+            let shown = squeeze(&shown);
+            assert!(
+                shown.contains("answerit(`f`ontheboard),thenaccepttheitemagain(`d`)"),
+                "{shown}"
+            );
+        }
+
+        view.keymap = waiting_keymap();
+        TEST_LOCALE.set(Some(Locale::Zh));
+        let chinese = squeeze(&panel(&view).join("\n"));
+        assert!(
+            chinese.contains("请先回答它（看板上按`g`），再重新接受工作项（`l`）"),
+            "{chinese}"
+        );
+        TEST_LOCALE.set(None);
+
+        // The same note is shown for the Finalizer that prepares an item ahead.
+        view.finalizes.insert(1, prepared);
+        view.keymap = waiting_keymap();
+        let shown = squeeze(&panel(&view).join("\n"));
+        assert!(
+            shown.contains("answerit(`g`ontheboard),thenaccepttheitemagain(`l`)"),
+            "{shown}"
+        );
     }
 
     /// Both keep the English as their note.
@@ -1499,6 +1774,7 @@ mod tests {
         let note = Message::new(CheckRound::WORKTREE_GONE, values).to_string();
         let chinese =
             format!("无法校验 S-1：它的分支在这里没有 worktree；用这条命令开回来：`{reopen}`");
+        let view = sample_view();
         let mut review = auto_review(1, AutoReviewStep::Stopped);
         review.note = Some(note.clone());
         let event = |kind: EventKind, note: &str| {
@@ -1513,7 +1789,7 @@ mod tests {
                 edit: None,
                 rework: None,
             };
-            note_text(&event, note)
+            note_text(&view, &event, note)
         };
         for (cause, before, in_history) in [
             (StopCause::Failed, "需要你处理 · ", ""),
@@ -1530,7 +1806,10 @@ mod tests {
         ] {
             review.stop_cause = Some(cause);
             in_chinese(|| {
-                assert_eq!(auto_review_text(&review), format!("{before}{chinese}"));
+                assert_eq!(
+                    auto_review_text(&view, &review),
+                    format!("{before}{chinese}")
+                );
                 let told = event(EventKind::AutoReviewStopped, &review.stopped_because());
                 assert_eq!(told, format!("{in_history}{chinese}"));
             });
@@ -2430,7 +2709,7 @@ mod tests {
             assert!(overlay.contains(part), "{part}: {overlay}");
         }
         assert_eq!(
-            note_text(&requested, &note),
+            note_text(&view, &requested, &note),
             format!("reviewer review-1 is pi, because {why}")
         );
         in_chinese(|| {
@@ -2438,7 +2717,7 @@ mod tests {
             let (text, _) = review_text(&view, 1).expect("a review");
             assert_eq!(text, format!("审核中 · reviewer (pi) · {why}"));
             assert_eq!(
-                note_text(&requested, &note),
+                note_text(&view, &requested, &note),
                 format!("审核者 review-1 用的是 pi，因为 {why}")
             );
         });
@@ -2548,7 +2827,7 @@ mod tests {
             let view = sample_view();
             let shown = || {
                 let note = view.history_note(&event);
-                note.map(|note| note_text(&event, note))
+                note.map(|note| note_text(&view, &event, note))
             };
             assert_eq!(shown().as_deref(), english);
             assert_eq!(in_chinese(shown).as_deref(), chinese);
@@ -2588,7 +2867,12 @@ mod tests {
             ),
         ] {
             let event = event(note);
-            assert_eq!(in_chinese(|| note_text(&event, note)), chinese, "{note}");
+            let view = sample_view();
+            assert_eq!(
+                in_chinese(|| note_text(&view, &event, note)),
+                chinese,
+                "{note}"
+            );
         }
     }
 

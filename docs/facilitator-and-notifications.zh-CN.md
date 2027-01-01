@@ -29,7 +29,7 @@ standup_at = "off"
 它们可以同时运行,不会重复提醒。如果某个看板开启了 Facilitator,却既没有定时任务也没有
 `sync --watch` 在运行它,`doctor` 会给出警告。
 
-不管 `[notifications] enabled` 是否开启,它都会发出自己的[通知](#通知)。
+不管 `[notifications] enabled` 是否开启,它都会发出自己的[通知](#通知)。归档的看板不再收到 Facilitator 的提醒,也不再收到关于其工作项的桌面通知。
 
 - **Escalation(障碍升级)**:Agent 处于 Waiting for Approval 满 10 分钟时升级,每段等待只通知一次
   (Agent 恢复后重新计时)。它可以是 Developer Agent、审核者或 Finalizer,工作项这时
@@ -42,7 +42,7 @@ standup_at = "off"
   因为那时不需要人。提醒写明工作项、状态、已停留多久和所在机器,桌面通知里机器名用别名,
   并记为一条 `escalated` 工作项事件。它从不移动工作项,也不给 Agent 发消息。
 - **Backlog 细化**:有进行中的冲刺时,可以开始的 Ready 工作项少于 `refine_below`(默认 3,`0` 关闭)
-  而 Backlog 里还有工作项时,每天提醒一次。「可以开始」和 `item list --ready` 一样:依赖都已完成或取消,
+  而 Backlog 里还有工作项时,每天提醒一次。「可以开始」和 `item list --ready` 一样:依赖都已完成、取消或归档,
   且不在启动队列里、不在去另一台机器的路上、也没有分配给其他机器。提醒写明有几项 Ready 可以开始、
   Backlog 里有几项;设置了 Definition of Ready 时,还写明其中几项不满足,以及优先级最高的三项
   各缺什么,并写出编号、标题和 `herdr-scrum item refine` 命令。它只发给最近 7 天有工作项活动的看板,

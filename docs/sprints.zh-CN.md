@@ -21,9 +21,9 @@
 - `y` / Enter 开始冲刺,并在**同一个 SQLite 事务**中写入新工作项、复用的工作项、冲刺目标项以及需求文档的关联;任何一项写入失败时什么都不留下,规划器会说明原因,因此坏计划不会留下空冲刺
 - `n` / Esc 返回对话继续完善
 - `Ctrl+L` 清空整个对话并开始一个全新的无头会话
-- Esc 关闭规划器但保留对话;`G` 可重新打开。还没发送的消息会被放弃,所以 Esc 会[先提示](board.zh-CN.md#在表单里按-esc)
+- Esc 关闭规划器但保留对话;`G` 可重新打开。还没发送的消息会被放弃,所以 Esc 会[先提示](board.zh-CN.md#在表单里按-esc)。接受计划时也会关闭规划器;还没发送的消息会保留为草稿,下次打开时仍在
 
-当已有活跃冲刺时,规划器会拒绝生成;请先用 `X` 关闭。它不会启动 Herdr Agent:每一轮都会用所选的无头规划器运行对话、看板元数据、未进入冲刺的 Backlog,以及(在已安装时)所选工作流技能的内容,并禁用具备写入能力的工具。若计划中的工作项设置了 `existing_key`,接受预览时会把对应 Backlog 项移入新冲刺,而不是重复创建。预览也会显示计划会给出的[警告](machines.zh-CN.md#哪些机器接新的工作项),例如复用的工作项改难度后超过了它那台机器的上限;接受后状态栏也会保留这条提醒。
+当已有活跃冲刺时,规划器会拒绝生成;请先用 `X` 关闭。它不会启动 Herdr Agent:每一轮都会用所选的无头规划器运行对话、看板元数据、未进入冲刺的 Backlog,以及(在已安装时)所选工作流技能的内容,并禁用具备写入能力的工具。若计划中的工作项设置了 `existing_key`,接受预览时会把对应 Backlog 项移入新冲刺,而不是重复创建。规划器只会被提供未完成、未进入冲刺的工作项;计划如果复用了不存在或已完成、已取消的工作项,会在计划到达时就被拒绝。预览也会显示计划会给出的[警告](machines.zh-CN.md#哪些机器接新的工作项),例如复用的工作项改难度后超过了它那台机器的上限;接受后状态栏也会保留这条提醒。
 
 ### 需求工作流技能
 
@@ -125,7 +125,7 @@ herdr-scrum boards goal achieve --note "v1 已发布"   # 或:abandon
 require_acceptance = true
 require_points = true
 # require_description = true
-# require_dependencies_done = true   # 所有依赖已 Done/Cancelled
+# require_dependencies_done = true   # 所有依赖已 Done、Cancelled 或归档
 # max_points = 8                     # 更大的项必须先拆分
 enforce = "warn"                     # off | warn(默认)| block
 ```

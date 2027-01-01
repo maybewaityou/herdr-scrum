@@ -758,7 +758,7 @@ pub(super) fn draw_flow(frame: &mut Frame, flow_view: &FlowView, area: Rect) -> 
                 "Machine: {} · Done: {}",
                 &[name, summary.completed.to_string()],
             );
-            lines.push(fit_line(Line::from(heading), usize::from(body.width)));
+            lines.push(Line::from(heading));
             lines.push(stage_header());
             lines.extend(stage_rows(summary));
         }
@@ -792,6 +792,7 @@ pub(super) fn draw_flow(frame: &mut Frame, flow_view: &FlowView, area: Rect) -> 
             .unwrap_or_else(|| "-".to_string())],
     )));
 
+    let lines = wrapped(lines, usize::from(body.width));
     let max_scroll = max_scroll(&lines, body.height);
     let offset = keep_in_range(&flow_view.scroll, max_scroll);
     frame.render_widget(Paragraph::new(lines).scroll((offset, 0)), body);
@@ -1794,6 +1795,33 @@ mod tests {
             screen_cells(width, height, |frame| {
                 draw_flow(frame, &flow, frame.area());
             });
+        }
+    }
+
+    /// A narrow window has no room for the four columns side by side. Nothing is cut off:
+    /// what does not fit continues below, where scrolling reaches it.
+    #[test]
+    fn the_flow_window_keeps_every_column_in_a_narrow_window() {
+        let flow = flow_sample();
+        let cells = screen_cells(60, 60, |frame| {
+            draw_flow(frame, &flow, frame.area());
+        });
+        let text: String = cells
+            .iter()
+            .map(|row| row.concat())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let compact: String = text
+            .chars()
+            .filter(|c| !c.is_whitespace() && !"│╭╮╰╯─".contains(*c))
+            .collect();
+        for expected in [
+            "Longest",
+            "1h0m(S-1)",
+            "35m(S-2)",
+            "Averagegap(1gap(s)):30m",
+        ] {
+            assert!(compact.contains(expected), "no {expected}: {text}");
         }
     }
 

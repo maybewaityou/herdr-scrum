@@ -563,9 +563,9 @@ mod tests {
     use serde_json::{Value, json};
 
     use crate::domain::dispatch::{NewDispatch, STOP, StartPayload};
-    use crate::domain::{Board, Incoming, MachineRules, Status};
+    use crate::domain::{Board, Incoming, MachineRule, MachineRules, Status};
     use crate::store::sqlite::test_support::*;
-    use crate::store::{NewQueuedStart, StartAt};
+    use crate::store::{NewAgentLink, NewQueuedStart, StartAt, connect_to_sample_hub};
     use crate::test_dispatch::{self, TestDispatch};
 
     const MINI: &str = "m_mini";
@@ -711,6 +711,34 @@ mod tests {
             .expect("queued");
     }
 
+    /// The rules of the board in these tests: only this computer, with `limit` places.
+    fn rules_here(limit: u32) -> MachineRules {
+        MachineRules {
+            machines: vec![MachineRule {
+                name: "mac".to_string(),
+                rank: 1,
+                limit: Some(limit),
+                max_difficulty: None,
+            }],
+            ..MachineRules::default()
+        }
+    }
+
+    /// Queue an item at this computer, as `item start --queue` does when the queue chooses no
+    /// Machine, with `limit` items allowed In Progress here.
+    fn queue_here(store: &mut Store, board: &Board, key: &str, limit: u32) {
+        let rules = rules_here(limit);
+        let request = NewQueuedStart {
+            agent: "claude",
+            agent_args: None,
+            limit: Some(limit),
+        };
+        let keys = [key.to_string()];
+        store
+            .queue_starts_at(board.id, &keys, StartAt::Assigned, &rules, request)
+            .expect("queued");
+    }
+
     #[test]
     fn what_is_not_finished_at_a_machine_that_goes_away_is_first_in_the_queue() {
         for status in [Status::InProgress, Status::Blocked] {
@@ -748,6 +776,200 @@ mod tests {
             // Nothing is left to hand over.
             assert_eq!(away(&mut store), [""; 0]);
         }
+    }
+
+    /// S-1 was handed over from `mini` and waits for its last work. A newcomer queued at
+    /// this computer with only one place free does not take that place from S-1.
+    #[test]
+    fn a_newcomer_does_not_take_the_place_kept_for_handed_over_work() {
+        let (mut store, board, dispatch) = mac();
+        away(&mut store);
+        let s2 = ready_item(&mut store, board.id);
+        queue_here(&mut store, &board, &s2, 1);
+
+        let s1 = queued(&store, &board, &dispatch.key);
+        assert!(s1.awaits_work(), "it waits for mini's last work");
+        assert!(!s1.is_starting());
+        let s2_queued = queued(&store, &board, &s2);
+        assert!(
+            !s2_queued.is_starting(),
+            "the only place stays kept for S-1: {}",
+            s2_queued.standing()
+        );
+        assert_eq!(queue(&store, &board), [dispatch.key.clone(), s2]);
+    }
+
+    /// S-1 keeps the only place while it waits for mini's last work. When that wait has timed
+    /// out, the queue goes on as usual: S-1 starts with what was saved, and the others follow.
+    #[test]
+    fn the_place_kept_for_handed_over_work_is_released_once_the_wait_is_over() {
+        let (mut store, board, dispatch) = mac();
+        away(&mut store);
+        let s2 = ready_item(&mut store, board.id);
+        queue_here(&mut store, &board, &s2, 1);
+        assert!(
+            !queued(&store, &board, &s2).is_starting(),
+            "the place is kept for S-1"
+        );
+
+        // No last work comes, and the time that it is waited for is over.
+        let ago = rfc3339(Timestamp::now() - SignedDuration::from_secs(1));
+        set(
+            &store,
+            &format!("UPDATE hand_over SET waits_until = '{ago}'"),
+        );
+        let s1 = queued(&store, &board, &dispatch.key);
+        assert!(!s1.awaits_work());
+        assert!(!s1.is_starting());
+
+        // The queue goes on as usual: S-1, first in the queue, takes the only place with
+        // what was saved, and S-2 still waits behind it.
+        let rules = rules_here(1);
+        assert!(store.claim_chosen(board.id, s1.id, &rules).expect("claim"));
+        let s1 = queued(&store, &board, &dispatch.key);
+        assert!(s1.is_starting());
+        assert!(!queued(&store, &board, &s2).is_starting());
+
+        // Once S-1 works, S-2 can start as usual.
+        let agent = NewAgentLink {
+            workspace_id: "w9",
+            tab_id: None,
+            pane_id: "w9:p1",
+            agent_name: "scrum-s-1",
+            kind: "claude",
+        };
+        store
+            .start_queued_item(board.id, &dispatch.key, agent, s1.id)
+            .expect("started");
+        store
+            .move_item(board.id, &dispatch.key, Status::Review)
+            .expect("review");
+        let s2_entry = queued(&store, &board, &s2);
+        assert!(!s2_entry.is_starting());
+        assert!(
+            store
+                .claim_start(board.id, s2_entry.id, Some(1), 0)
+                .expect("claim"),
+            "other items start as usual"
+        );
+        assert!(queued(&store, &board, &s2).is_starting());
+    }
+
+    /// With room for two, the place that S-1 keeps leaves the other one free: S-2 starts at
+    /// once, and S-1 as soon as its last work has come.
+    #[test]
+    fn two_items_start_when_there_is_room_for_both() {
+        let (mut store, board, dispatch) = mac();
+        away(&mut store);
+        let s2 = ready_item(&mut store, board.id);
+        queue_here(&mut store, &board, &s2, 2);
+        let s1 = queued(&store, &board, &dispatch.key);
+        assert!(s1.awaits_work() && !s1.is_starting());
+        let s2_queued = queued(&store, &board, &s2);
+        assert!(s2_queued.is_starting(), "the second place is free");
+
+        // The last work comes, and S-1 starts in the place that was kept for it.
+        progress(&mut store, &dispatch, true);
+        settle(&mut store);
+        let s1 = queued(&store, &board, &dispatch.key);
+        assert!(!s1.awaits_work());
+        assert!(
+            store
+                .claim_chosen(board.id, s1.id, &rules_here(2))
+                .expect("claim")
+        );
+        assert!(queued(&store, &board, &dispatch.key).is_starting());
+        assert!(queued(&store, &board, &s2).is_starting());
+    }
+
+    /// S-1 was handed over from `air`, and the queue chose `studio` for it, where it still
+    /// waits for its last work. S-2, assigned to `studio`, is not its turn there yet.
+    #[test]
+    fn handed_over_work_keeps_its_place_at_another_machine_too() {
+        let mut store = store();
+        connect_to_sample_hub(&mut store);
+        let board = board(&mut store);
+        store.share_board(board.id, "b_1").expect("share");
+        let joined = ["m_air", "m_mini", "m_studio"].map(str::to_string);
+        store.keep_machines("b_1", &joined).expect("joined");
+        let now = now_rfc3339();
+        let online =
+            format!("UPDATE machine SET online = 1, last_seen_at = '{now}' WHERE name = 'studio'");
+        set(&store, &online);
+        let s1 = ready_item(&mut store, board.id);
+        test_dispatch::dispatched(&store.conn, &s1, "air");
+        let taken = store
+            .send_away("m_air", false, &[], "claude")
+            .expect("away");
+        assert_eq!(taken.len(), 1);
+
+        let rules = MachineRules {
+            machines: vec![
+                MachineRule {
+                    name: "studio".to_string(),
+                    rank: 1,
+                    limit: Some(1),
+                    max_difficulty: None,
+                },
+                MachineRule {
+                    name: "mini".to_string(),
+                    rank: 2,
+                    limit: Some(1),
+                    max_difficulty: None,
+                },
+            ],
+            ..MachineRules::default()
+        };
+        let chosen = store.chosen_queue(board.id, &rules).expect("chosen");
+        let handed = chosen
+            .iter()
+            .find(|(key, _)| *key == s1)
+            .expect("S-1 is queued")
+            .1
+            .clone();
+        assert!(handed.awaits_work());
+        assert_eq!(
+            handed
+                .choice
+                .as_ref()
+                .and_then(|choice| choice.now.as_deref()),
+            Some("studio"),
+            "the queue chose studio for S-1"
+        );
+
+        let s2 = ready_item(&mut store, board.id);
+        let one = [s2.clone()];
+        store
+            .assign_items(board.id, &one, Some("studio"))
+            .expect("assign");
+        let request = NewQueuedStart {
+            agent: "claude",
+            agent_args: None,
+            limit: Some(1),
+        };
+        store
+            .queue_starts_at(board.id, &one, StartAt::Assigned, &rules, request)
+            .expect("queue");
+        let s2_entry = queued(&store, &board, &s2);
+        assert!(
+            !store
+                .is_turn_to_dispatch(board.id, s2_entry.id, Some(1), &rules)
+                .expect("look up"),
+            "S-1 keeps the place at studio until its wait is over"
+        );
+
+        // The time limit is up, and no last work came: the place is free for S-2.
+        let ago = rfc3339(Timestamp::now() - SignedDuration::from_secs(1));
+        set(
+            &store,
+            &format!("UPDATE hand_over SET waits_until = '{ago}'"),
+        );
+        assert!(
+            store
+                .is_turn_to_dispatch(board.id, s2_entry.id, Some(1), &rules)
+                .expect("look up"),
+            "S-1 no longer keeps the place forever"
+        );
     }
 
     #[test]

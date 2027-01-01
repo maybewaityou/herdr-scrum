@@ -126,6 +126,18 @@ impl Notice {
             _ => self.to_string(),
         }
     }
+
+    /// The notice where there are no keys, as in a tab transcript or on the command line:
+    /// a waiting agent is named with the commands that answer it and start it again.
+    pub fn command_text(&self) -> String {
+        match self {
+            Notice::Stopped { key, why } => format!(
+                "{key} needs you: {}",
+                crate::domain::Waiting::commands_in(why, key)
+            ),
+            _ => self.to_string(),
+        }
+    }
 }
 
 impl fmt::Display for Notice {
@@ -1268,7 +1280,8 @@ impl<'a> Conductor<'a> {
                 AutoReviewStep::Accepting => self.accept(&item, &review, out)?,
                 AutoReviewStep::Stopped if moved => {
                     // The transcript is a service to whoever watches.
-                    let _ = writeln!(out, "{}", Notice::stopped(key, &review));
+                    let notice = Notice::stopped(key, &review);
+                    let _ = writeln!(out, "{}", notice.command_text());
                     let (store, board, config) = (&*self.store, self.board, self.config);
                     for warning in announce(store, board, config, Undelivered::Drop) {
                         let _ = writeln!(out, "warning: {warning}");
@@ -1544,7 +1557,7 @@ impl<'a> Conductor<'a> {
             (None, None) => writeln!(out, "{key} is Done"),
         };
         for notice in &outcome.review_notices {
-            let _ = writeln!(out, "{notice}");
+            let _ = writeln!(out, "{}", notice.command_text());
         }
         self.say_left_open(key, &outcome.left_open, out)?;
         Ok(false)

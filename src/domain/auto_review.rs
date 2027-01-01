@@ -192,6 +192,7 @@ impl AutoReview {
     pub const NOT_MERGED: &str = "the merge failed: {}";
     /// Without its length, like [`EventKind::ALL`].
     pub const NOTES: &[&str] = &[
+        Assignment::Start.waiting(),
         Assignment::Review.waiting(),
         Assignment::Rework.waiting(),
         Assignment::Finalize.waiting(),
@@ -353,7 +354,7 @@ mod tests {
             (
                 "the Reviewer codex is Waiting for Approval in ~/demo; \
                  answer it (`f` on the board), then start the review again (`v`)",
-                Some(vec!["codex", "~/demo"]),
+                Some(vec!["codex", "~/demo", "`f`", "`v`"]),
             ),
             (CheckRound::NEVER_RAN, Some(vec![])),
             (

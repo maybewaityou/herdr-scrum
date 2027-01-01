@@ -274,6 +274,32 @@ fn the_help_names_the_other_words_for_a_kind() {
     }
 }
 
+/// The help of `--ready` says what makes a Ready item claimable here: archived blockers do
+/// not hold it up, and only another machine's assignment does.
+#[test]
+fn the_help_of_item_list_names_archived_blockers_and_another_machine() {
+    let output = herdr_scrum()
+        .args(["item", "list", "--help"])
+        .output()
+        .expect("run");
+    let help = String::from_utf8(output.stdout).expect("utf-8");
+    assert!(help.contains("Done, Cancelled or archived"), "{help}");
+    assert!(help.contains("assigned to another machine"), "{help}");
+}
+
+#[test]
+fn the_help_of_item_list_says_text_matches_labels_too() {
+    let output = herdr_scrum()
+        .args(["item", "list", "--help"])
+        .output()
+        .expect("run");
+    let help = String::from_utf8(output.stdout).expect("utf-8");
+    assert!(
+        help.contains("acceptance, external ref or labels"),
+        "{help}"
+    );
+}
+
 #[test]
 fn external_ref_round_trips_through_new_and_edit() {
     let temp = tempfile::tempdir().expect("tempdir");

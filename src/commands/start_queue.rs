@@ -7,7 +7,7 @@ use serde::Serialize;
 
 use super::context::{Ctx, open_board, resolve_board, resolve_own_board};
 use super::item::{print_start, warn_left_open};
-use super::refusal::with_advice;
+use super::refusal::{waiting_command, with_advice};
 use super::start::{guard_agent_args, print_dispatch};
 use super::sync::print_notices;
 use crate::cli::{ItemStartArgs, ItemStartQueuedArgs, ItemUnqueueArgs};
@@ -152,7 +152,9 @@ pub fn queue(args: ItemStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
                 }
                 lines.push(line);
             }
-            Some(Err(error)) => failed.push((&item.key, with_advice(error))),
+            Some(Err(error)) => {
+                failed.push((&item.key, with_advice(waiting_command(error, &item.key))));
+            }
             None => lines.push(Queued::Waits {
                 key: &item.key,
                 queued_start: match queue.remove(&queued.id) {

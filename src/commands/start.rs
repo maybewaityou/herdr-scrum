@@ -7,7 +7,7 @@ use serde::Serialize;
 
 use super::context::{Ctx, open_board};
 use super::item::{print_start, warn_left_open};
-use super::refusal::{with_advice, with_start_advice};
+use super::refusal::{waiting_command, with_advice, with_start_advice};
 use crate::cli::ItemStartArgs;
 use crate::domain::short_commit;
 use crate::service::{
@@ -80,7 +80,9 @@ pub fn start(args: ItemStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     for (key, _) in plan.places() {
         match results.remove(key) {
             Some(Ok(outcome)) => started.push(outcome),
-            Some(Err(error)) => failed.push((key, with_advice(error))),
+            Some(Err(error)) => {
+                failed.push((key, with_advice(waiting_command(error, key))));
+            }
             None => {}
         }
     }

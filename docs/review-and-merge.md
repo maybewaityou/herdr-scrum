@@ -139,9 +139,11 @@ enforce = "block"
   stored as a `dod_checked` event with the commit it ran on.
 - <a id="gone-worktree"></a>In `worktree` mode, nothing is checked in the main checkout while
   it lacks the work: if the item's branch exists, but has no worktree, `item check` and
-  accepting are refused and give you the command that opens the worktree again. If only the
-  directory was deleted and Git still has the worktree on record, it is created again at its
-  old path first, with a warning that uncommitted changes that were in it are gone. Only
+  accepting are refused and give you the command that opens the worktree again. The command
+  creates it again at the path that the board recorded, even if Herdr has been told since to
+  create worktrees in another directory. If only the directory was deleted and Git still has
+  the worktree on record, it is created again at its old path first, with a warning that
+  uncommitted changes that were in it are gone. Only
   that one registration is cleared; a [locked](working-with-agents.md#worktree) worktree is
   not, and the refusal says why. If the directory exists, but another branch or a detached
   HEAD is checked out in it, nothing is changed: the refusal gives the `git -C ... switch
@@ -655,7 +657,8 @@ you`, `item show` and the top of the details say why, and with
   over.
 - The Reviewer
   [has a question at its start](working-with-agents.md#when-an-agent-asks-something-at-its-start).
-  The card then says so instead: `⚠ codex waits for you in demo: f, then v`.
+  The card then says so instead: `⚠ codex waits for you in demo: f, then v` (with the default
+  keys; `[keys]` bindings show instead, and an action without a key is named as `no key`).
 
 Good to know:
 
@@ -811,6 +814,10 @@ Push 5 commits to origin/main? [y/N]
 - If the remote has a `pushurl` of its own, it asks that address where the branch is, not the
   address it fetches from. Git pushes to all of its push addresses; with several, the first one is
   the one compared with, and the output says so.
+- If the remote branch has commits that the Base Branch lacks, the command that merges them uses
+  the address that was asked. The user name of an `ssh` address, as in `git@host:path` or
+  `ssh://git@host/path`, stays in the command because the remote needs it; user names and passwords
+  of other addresses, such as `https`, are never shown.
 - Your `pre-push` hook runs as always. You see its output, and it can refuse the push.
 - Without a terminal, as in a script, it pushes only with `--yes`. An agent may run it only if you
   have asked for the push.
@@ -837,10 +844,19 @@ hook of the push itself keeps the environment that you gave it.
 
 The lower border of the header says how much is not pushed yet, such as `3 items not pushed (>)`; it
 counts the commits if no item was merged with them. The number comes from what Git on this computer
-knows of the remote, without asking it. So if you have pushed from another computer, it is only right
-after the next question or `git fetch`. A question changes nothing but the branches of the remote
-below `refs/remotes/`: if you have set Git to fetch a branch to a tag or to another place, that stays
-as it is. The number is not there if Git does not say where to push, and on
+knows of the remote, without asking it, and counts against the same address that `herdr-scrum push`
+asks: the first push address when the remote has a `pushurl` of its own. So if you have pushed from
+another computer, it is only right after the next question or `git fetch`. A question changes nothing
+but the branches of the remote below `refs/remotes/`: if you have set Git to fetch a branch to a tag
+or to another place, that stays as it is. When pushes go to another address than fetches, what a
+question or a push learns of that address is kept below `refs/scrum/pushed/`, and a `git fetch` from
+the fetch address does not change it. A question that finds no branch at the push address records
+that as well; every commit merged into the Base Branch then counts as unpushed. Nothing kept there
+holds a password, and the record belongs to the address as a command names it: the user name of an
+`ssh` address counts as part of it, so changing only that user name hides the old number until the
+new address is asked. Until a question or a push has learned where the branch is at that push
+address, the number is not shown instead of being counted from the fetch address. The number is
+also not there if Git does not say where to push, and on
 [the board of another machine](machines.md#open-a-board-on-another-machine).
 
 Press `>` or click it once. The board asks the remote what it lacks, and then shows the same as the
