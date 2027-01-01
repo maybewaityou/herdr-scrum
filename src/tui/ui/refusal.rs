@@ -303,6 +303,7 @@ fn refused_by_store(view: &BoardView, error: &StoreError, keymap: &Keymap) -> Op
         | StoreError::InvalidSprintDates(_)
         | StoreError::SprintNotFound(_)
         | StoreError::SprintClosed(_)
+        | StoreError::SprintCancelled(_)
         | StoreError::SprintNotPlanned(..)
         | StoreError::SprintNameExists(_)
         | StoreError::EmptySprintName

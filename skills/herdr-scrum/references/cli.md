@@ -985,8 +985,8 @@ Every item has the same fields as in `item list --json`, with its
 [`queued_start`](#start-queue).
 
 When no sprint is active, `sprint` is `null`, `last_sprint` and `next_sprint`
-may be populated, and `items` is omitted. `sprint edit` rejects closed
-sprints and duplicate names.
+may be populated, and `items` is omitted. `sprint edit` rejects closed and
+cancelled sprints, saying which one it is, and duplicate names.
 
 `sprint close --json` returns the closed sprint (including `goal_met`,
 `goal_note` and the frozen `goal_progress`) plus `done_points`,

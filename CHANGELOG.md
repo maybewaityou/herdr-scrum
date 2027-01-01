@@ -73,6 +73,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `sprint edit` on a cancelled sprint now says that it is cancelled and cannot be edited,
+  instead of calling it closed.
 - `standup --since` now refuses negative durations such as `-5h` and timestamps in the
   future, and names the accepted forms (`24h`, `7d`, `90m` or RFC3339) instead of setting
   the window start in the future or leaving the report empty without a word.

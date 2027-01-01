@@ -264,7 +264,8 @@ points; you pick the number with `item edit KEY --points N`.
 - **Cancel**: `sprint cancel --reason "..."` ends the active sprint early when
   its goal became obsolete. Unfinished work returns to the backlog (with a
   `sprint_cancelled` event), Done work stays with the sprint, and the sprint
-  records no velocity, so forecasts and `report velocity` ignore it.
+  records no velocity, so forecasts and `report velocity` ignore it. A closed or
+  cancelled sprint cannot be edited; `sprint edit` says which one it is.
 - **Scope changes**: joining or leaving a sprint is logged as
   `added_to_sprint` / `removed_from_sprint` events. Closing a sprint freezes
   the points added or removed after its first day, counted by local date
