@@ -956,7 +956,7 @@ has an answer, has stopped or has exited:
 
 | Command | Purpose |
 |---|---|
-| `boards goal set TEXT \| show \| achieve [--note] \| abandon [--note]` | Product Goal of the board (one active, history kept) |
+| `boards goal set TEXT \| show \| achieve [--note] \| abandon [--note]` | Product Goal of the board (one active, history kept); its text must not be blank |
 | `sprint current [--json]` | Active sprint, its items, the last closed sprint, and the next planned sprint |
 | `sprint start [--name N] [--days N] [--goal G] [--capacity P] [--json]` | Start a sprint |
 | `sprint start --from-planned NAME [--capacity P] [--json]` | Activate a planned sprint (cannot be combined with name/days/goal) |
@@ -985,8 +985,8 @@ Every item has the same fields as in `item list --json`, with its
 [`queued_start`](#start-queue).
 
 When no sprint is active, `sprint` is `null`, `last_sprint` and `next_sprint`
-may be populated, and `items` is omitted. `sprint edit` rejects closed
-sprints and duplicate names.
+may be populated, and `items` is omitted. `sprint edit` rejects closed and
+cancelled sprints, saying which one it is, and duplicate names.
 
 `sprint close --json` returns the closed sprint (including `goal_met`,
 `goal_note` and the frozen `goal_progress`) plus `done_points`,
@@ -1067,7 +1067,8 @@ in one SQLite transaction.
   `--mode append`.
 - `--mode new` (default) starts a new sprint; `--mode append` adds items to the
   active sprint without creating another one.
-- `--dry-run` validates and prints the preview; it writes nothing.
+- `--dry-run` validates and prints the preview; it writes nothing. It checks
+  `--name` as applying would: trimmed, not empty and not already used.
 - `--json` prints machine-readable output.
 
 ### Behaviour
@@ -1124,7 +1125,7 @@ in one SQLite transaction.
 | `report velocity [--last N] [--format md\|json] [--out FILE]` | Recent closed sprints: committed, done, completion |
 | `report cycle [--format md\|json] [--out FILE]` | Lead/cycle time for Done items |
 | `report flow [--sprint NAME] [--json] [--out FILE]` | Stage times of Done items by machine, rework counts and merge capacity |
-| `report aging [--hours N] [--stale] [--format md\|json] [--out FILE]` | In-flight items by time in their status |
+| `report aging [--hours N] [--stale] [--format md\|json] [--out FILE]` | In-flight items by time in their status; `--hours` is a whole number of at least 1 |
 | `report impediments [--sprint NAME] [--format md\|json] [--out FILE]` | Blocked periods with reason, raiser, duration, resolution |
 | `retro write [--sprint NAME] [--draft\|--from FILE] [--out FILE] [--force] [--edit] [--json]` | Write a sprint's Retrospective; `--draft` lets the planner draft the notes |
 | `retro add-action [--sprint NAME] TEXT [--priority N] [--points N] [--accept TEXT] [--json]` | Record a retrospective action as an `improvement` backlog item |
@@ -1132,7 +1133,7 @@ in one SQLite transaction.
 | `sprint review [--sprint NAME] [--feedback TEXT ...] [--out FILE\|--print] [--force] [--json]` | Sprint Review: write the Increment summary and add feedback to the backlog |
 | `requirements list [--json]` | List saved requirements documents (read-only) |
 | `requirements show <stem\|file> [--json]` | Print one saved requirements document (read-only) |
-| `export --format md\|json\|csv\|html [--out FILE] [--include-events]` | Whole-board snapshot (read-only; events are JSON-only) |
+| `export --format md\|json\|csv\|html [--out FILE] [--include-events]` | Whole-board snapshot (read-only; events are JSON-only); Markdown ends with a `## Cancelled` section when there are cancelled items |
 | `import markdown --from FILE\|- [--sprint S] [--dry-run] [--json]` | Import unchecked checklist bullets |
 | `import github --repo OWNER/REPO [--label L] [--state open\|all] [--limit N] [--sprint S] [--dry-run] [--json]` | Import issues via `gh` |
 | `backup [--out FILE] [--json]` | Versioned full-board backup, including sprint/event history, burndowns and follow-ups; `--out` replaces a regular file as a whole or not at all and writes a symbolic link, pipe or device through (read-only) |
@@ -1216,7 +1217,8 @@ names such as `../secret` fail rather than escaping the directory:
 `retro write` writes `docs/retro/<sprint-name>.md` (or `--out`) with sprint
 dates, goal, capacity, committed points, velocity, remaining points at close,
 completed and returned items, every Rework and Impediment, the time in each
-stage, and sections for the human's notes. Defaults to the active sprint,
+stage, and sections for the human's notes. A cancelled sprint records no
+velocity, so its document has no Velocity line. Defaults to the active sprint,
 then the most recently closed one; `--sprint NAME` selects explicitly.
 If the file exists it fails unless `--force`; `--edit` opens `$VISUAL`/`$EDITOR`
 and requires a terminal. The file is written even if `--edit` is rejected for
@@ -1381,8 +1383,9 @@ belongs to another Herdr session. For a board of another Machine it is what that
 has written down, up to ten seconds ago or more. `machine` is the name of the Machine that works on
 the item when that is another one, and `null` when it is worked on here; the
 Markdown and the board's standup say `(on NAME)` after the status, as the daily
-standup digest does. `--since` accepts `24h`, `7d`, `90m`, or an RFC3339
-timestamp.
+standup digest does. `--since` accepts a positive duration such as `24h`, `7d`
+or `90m`, or an RFC3339 timestamp in the past; negative and future values are
+refused with those examples.
 
 ### Automatic Review
 

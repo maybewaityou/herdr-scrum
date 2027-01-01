@@ -82,6 +82,24 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `plan --dry-run` now checks `--name` as applying does: a blank name or one already used
+  by another sprint is refused instead of printing a preview. A dry run shows the trimmed
+  name that applying would write.
+- `sprint edit` on a cancelled sprint now says that it is cancelled and cannot be edited,
+  instead of calling it closed.
+- `standup --since` now refuses negative durations such as `-5h` and timestamps in the
+  future, and names the accepted forms (`24h`, `7d`, `90m` or RFC3339) instead of setting
+  the window start in the future or leaving the report empty without a word.
+- `report aging --hours` now accepts only a whole number of at least 1 and refuses other
+  values with a message; `0` and negative numbers no longer show a threshold that differs
+  from the one the report uses.
+- `boards goal set` with a blank text now says the Product Goal must not be empty, instead
+  of speaking of an item title.
+- `export --format md` now includes cancelled items in a `## Cancelled` section at the end,
+  when there are any, as JSON, CSV and HTML already had them.
+- `retro write` no longer shows the done points of a cancelled sprint as its velocity: a
+  cancelled sprint records no velocity, so its Retrospective leaves the Velocity line out, as
+  `report velocity` leaves the sprint out.
 - The form for starting one item no longer disappears in a window of 40 columns or narrower:
   it keeps the room for its fields, the agent and the button. The form for linking an item is
   also wide enough for its values there, instead of shrinking to a column of labels.

@@ -363,6 +363,7 @@ fn refused_by_store(view: &BoardView, error: &StoreError, keymap: &Keymap) -> Op
         | StoreError::BoardArchived(_)
         | StoreError::EmptyBoardName
         | StoreError::ActiveProductGoalExists(_)
+        | StoreError::EmptyProductGoal
         | StoreError::NoActiveProductGoal => return None,
         // Backups.
         StoreError::UnsupportedBackupVersion(_)
@@ -407,6 +408,7 @@ fn refused_by_store(view: &BoardView, error: &StoreError, keymap: &Keymap) -> Op
         | StoreError::InvalidSprintDates(_)
         | StoreError::SprintNotFound(_)
         | StoreError::SprintClosed(_)
+        | StoreError::SprintCancelled(_)
         | StoreError::SprintNotPlanned(..)
         | StoreError::SprintNameExists(_)
         | StoreError::EmptySprintName
