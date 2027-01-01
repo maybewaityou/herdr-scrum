@@ -62,6 +62,9 @@ and what it is now:
 - In parentheses is where the value is from: the default, `config.toml`, or the section for the
   board that you have named with `--board`. Without `--board`, these are the values for all boards,
   and `[boards.<slug>]` lists what single boards have instead.
+- It knows the settings of this computer only, also for the board of another machine. An item that
+  comes from there [brings some of its settings
+  along](machines.md#how-an-item-starts-there).
 - If something else counts than what is written, both are there:
   `Now: 300 (config.toml; written there: 1000)`.
 - Where you choose the name, as in `[machines.<name>]`, it lists what can be set, and below that

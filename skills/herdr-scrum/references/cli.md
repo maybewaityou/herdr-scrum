@@ -2124,7 +2124,8 @@ board but nothing runs it.
 ### `config list`
 
 It only reads, creates neither a file nor a database, and opens the database only for `--board`.
-Without `--board`, the values are those for all boards. The text is in the language of the user's
+Without `--board`, the values are those for all boards. They are the settings of this computer, also
+for a board of another machine: what an item brings along from there is in its task brief. The text is in the language of the user's
 board, so use `--json`, whose fields are the same in every language:
 
 - `config`: the path of `config.toml`; `exists`: whether it is there; `board`: the slug of `--board`,

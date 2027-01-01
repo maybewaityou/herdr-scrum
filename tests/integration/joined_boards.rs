@@ -507,6 +507,8 @@ const OTHERS: &[&str] = &[
     "boards share",
     "boards unarchive",
     "boards unshare",
+    "config list",
+    "config template",
     "doctor",
     "hub away",
     "hub back",
@@ -596,6 +598,21 @@ fn every_command_that_changes_the_board_names_the_main_machine_instead() {
     assert!(wrong.is_empty(), "{wrong:#?}");
     assert_eq!(mac.ok(&["export"]), before);
     assert_eq!(mini.ok(&["export"]), before, "it reads the copy");
+}
+
+/// Nobody here knows those of `mac`.
+#[test]
+fn config_list_has_the_settings_of_this_computer_for_a_joined_board() {
+    let (machines, _live) = Machines::joined();
+    let Machines { mac, mini, .. } = &machines;
+    mac.configure("[boards.demo.review]\nmax_rework = 7\n");
+    mini.configure("[boards.demo.review]\nmax_rework = 1\n");
+    let args = ["config", "list", "review.max_rework", "--json"];
+    let listed = json_of(mini, &[&["--board", "demo"], &args[..]].concat());
+    assert_eq!(listed["board"], "demo");
+    let setting = &listed["settings"][0];
+    assert_eq!(setting["value"], 1);
+    assert_eq!(setting["source"], "[boards.demo]");
 }
 
 /// The settings and the commits of `mini` say nothing about the board of `mac`.
