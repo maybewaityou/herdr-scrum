@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::fs::File;
 
 use anyhow::Context;
+use jiff::Timestamp;
 
 use crate::config::{Config, WorkspaceMode};
 use crate::domain::{
@@ -29,6 +30,9 @@ pub struct AgentSync {
     pub updates: Vec<AgentStateUpdate>,
     /// In the order the boards were given.
     pub boards: Vec<anyhow::Result<AgentChanges>>,
+    /// The moment as of which the states were judged, for what a caller does next with them,
+    /// such as waiting for the next look.
+    pub at: Timestamp,
 }
 
 #[derive(Debug, Default)]
@@ -104,15 +108,20 @@ pub fn sync_agents(
     boards: &[Board],
 ) -> anyhow::Result<AgentSync> {
     let seen = Observation::new(store, herdr)?;
+    // One moment for what the age of a link and a check means and for how long the board
+    // waits until it looks again. Both happen after this; if they were told apart, a grace
+    // that ends between them would be missed.
+    let at = Timestamp::now();
     let gone = gone_sessions(store).context("look for other herdr sessions")?;
     let boards = boards
         .iter()
-        .map(|board| apply(store, board, config, &seen.updates, &gone))
+        .map(|board| apply(store, board, config, &seen.updates, &gone, at))
         .collect();
     Ok(AgentSync {
         agents: seen.agents,
         updates: seen.updates,
         boards,
+        at,
     })
 }
 
@@ -219,12 +228,13 @@ fn apply(
     config: &Config,
     updates: &[AgentStateUpdate],
     gone: &[String],
+    at: Timestamp,
 ) -> anyhow::Result<AgentChanges> {
     let mut items = store.record_waiting_agents(board.id, updates)?;
     // After the agents were read: one that has ended its turn has started its checks before.
     auto_review::end_abandoned(store, board)?;
     agent_tests::end_abandoned(store, board)?;
-    items.extend(store.apply_agent_states(board.id, updates)?);
+    items.extend(store.apply_agent_states_at(board.id, updates, at)?);
     let mut changes = AgentChanges {
         items,
         // A reviewer that exits without a verdict must not lock the item out of
@@ -232,7 +242,7 @@ fn apply(
         // link.
         aborted_reviews: store.abort_stale_reviews(board.id, updates)?,
         aborted_finalizes: store.abort_stale_finalizes(board.id, updates)?,
-        stopped_finalizes: store.record_stopped_finalizers(board.id, updates)?,
+        stopped_finalizes: store.record_stopped_finalizers_at(board.id, updates, at)?,
     };
     let checks = steps_back::open_checks(store, config)?;
     let mut is_news = store.tell_agent_states(board.id, updates, &checks)?;

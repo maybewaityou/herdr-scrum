@@ -147,13 +147,14 @@ impl Store {
         Ok(tests.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// What the Reviewer of a pending round may wait for, if it has ended its turn.
+    /// What the Reviewer of a pending round may wait for if it has ended its turn, as of `now`.
     pub fn tests_of_reviewer(
         &self,
         board_id: i64,
         review: &ItemReview,
+        now: Timestamp,
     ) -> Result<ItemChecks, StoreError> {
-        let tests = AgentTests::load(&self.conn, board_id, Timestamp::now())?;
+        let tests = AgentTests::load(&self.conn, board_id, now)?;
         Ok(tests.of_review(review))
     }
 }
@@ -199,7 +200,7 @@ mod tests {
             agent_name: None,
             status,
         }];
-        let wait = store.finalizer_settles_in(board_id, PANE, &live);
+        let wait = store.finalizer_settles_in(board_id, PANE, &live, Timestamp::now());
         wait.expect("wait").map(|wait| wait.as_secs())
     }
 
@@ -208,7 +209,8 @@ mod tests {
     fn whoever_waits_for_the_finalizer_waits_for_its_test_as_well() {
         let mut store = store();
         let (board_id, _) = merging(&mut store);
-        assert_eq!(waits(&store, board_id, AgentStatus::Idle), None);
+        // Nothing holds it back, so the hook looks again at once, not never.
+        assert_eq!(waits(&store, board_id, AgentStatus::Idle), Some(0));
 
         let test = begin(&mut store, board_id);
         let least = Some(CHECKS_GRACE_SECS);
@@ -227,9 +229,9 @@ mod tests {
             [],
         );
         assert_eq!(aged.expect("age"), 1);
-        // The end only counts once.
+        // The end only counts once: no test holds it back any more.
         store.end_agent_test(test).expect("end again");
-        assert_eq!(waits(&store, board_id, AgentStatus::Idle), None);
+        assert_eq!(waits(&store, board_id, AgentStatus::Idle), Some(0));
     }
 
     /// Until then, nobody can tell its process from one that is gone.
@@ -299,7 +301,7 @@ mod tests {
             test
         };
         let of = |store: &Store, review| {
-            let tests = store.tests_of_reviewer(board.id, review);
+            let tests = store.tests_of_reviewer(board.id, review, Timestamp::now());
             tests.expect("load")
         };
         assert_eq!(of(&store, &review), ItemChecks::None);

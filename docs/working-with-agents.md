@@ -548,7 +548,9 @@ human-set block is never cleared automatically.
 An agent's status reaches the board as soon as it changes, whether or not the
 board is open: Herdr then runs the plugin's event hook. Agents that do not work
 on any board cause no write. If an agent goes idle within the grace period, the
-hook waits until it is over. Herdr reports no change when the pane of a working
+hook waits until it is over. It does the same for a Reviewer or a Finalizer that
+stops soon after it has started, and looks again as soon as the grace is over.
+Herdr reports no change when the pane of a working
 agent is closed; the next sync or TUI refresh notices that.
 
 An agent that starts [`item check`](review-and-merge.md#item-check) in the background and ends

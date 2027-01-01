@@ -1018,6 +1018,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- When the short grace period after a Reviewer, a Finalizer or an agent began to run out, the
+  board could miss the stop if it ended while the event hook was at work: the hook judged it
+  once more before the end and worked out how long to wait afterwards, and then it expected no
+  event any more. The reminder that a Reviewer ended without a verdict, that a Finalizer waits
+  for you, or the move of an item to Review with its agent then waited for the next sync. The
+  board now judges and waits from the same moment and looks again at once when the grace has
+  ended in between.
 - When the file that came with a message from another machine arrived damaged, it was downloaded
   again every minute until the message was 30 days old, which for a file of 64 MB could be tens
   of gigabytes a day. It is now tried again after 1 minute, then with a pause that doubles each

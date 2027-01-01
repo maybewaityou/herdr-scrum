@@ -731,12 +731,24 @@ impl Store {
     ///
     /// An agent that waits for the checks of its item counts as at work for as long as their
     /// round is running, so the caller has to end those before whose process is gone.
+    #[cfg(test)]
     pub fn apply_agent_states(
         &mut self,
         board_id: i64,
         updates: &[AgentStateUpdate],
     ) -> Result<Vec<AgentSyncChange>, StoreError> {
-        self.apply_agent_states_where(board_id, Agents::Here(updates), |_| true)
+        self.apply_agent_states_at(board_id, updates, Timestamp::now())
+    }
+
+    /// The same, with what the agents mean judged as of `now`. The event hook passes the same
+    /// moment to [`Self::agent_settles_in`], so that a stop it has to wait for is not missed.
+    pub fn apply_agent_states_at(
+        &mut self,
+        board_id: i64,
+        updates: &[AgentStateUpdate],
+        now: Timestamp,
+    ) -> Result<Vec<AgentSyncChange>, StoreError> {
+        self.apply_agent_states_where(board_id, Agents::Here(updates), |_| true, now)
     }
 
     /// The same for the items whose agents were in the Herdr session `socket`, which is
@@ -746,7 +758,7 @@ impl Store {
         board_id: i64,
         socket: &str,
     ) -> Result<Vec<AgentSyncChange>, StoreError> {
-        self.apply_agent_states_where(board_id, Agents::Gone(socket), |_| true)
+        self.apply_agent_states_where(board_id, Agents::Gone(socket), |_| true, Timestamp::now())
     }
 
     /// Like `apply_agent_states`, but only for those of the items `keys` that
@@ -757,9 +769,12 @@ impl Store {
         keys: &[&str],
         updates: &[AgentStateUpdate],
     ) -> Result<Vec<AgentSyncChange>, StoreError> {
-        self.apply_agent_states_where(board_id, Agents::Here(updates), |item| {
-            item.awaiting_agent_work && keys.contains(&item.key.as_str())
-        })
+        self.apply_agent_states_where(
+            board_id,
+            Agents::Here(updates),
+            |item| item.awaiting_agent_work && keys.contains(&item.key.as_str()),
+            Timestamp::now(),
+        )
     }
 
     fn apply_agent_states_where(
@@ -767,10 +782,10 @@ impl Store {
         board_id: i64,
         agents: Agents<'_>,
         included: impl Fn(&Item) -> bool,
+        now: Timestamp,
     ) -> Result<Vec<AgentSyncChange>, StoreError> {
         let tx = self.write_tx()?;
         let checks = item_checks(&tx, board_id)?;
-        let now = Timestamp::now();
         let mut changes = Vec::new();
         for item in linked_items(&tx, board_id, agents)? {
             if !included(&item) {
@@ -895,16 +910,18 @@ impl Store {
         Ok(waiting.collect())
     }
 
-    /// How long until `apply_agent_states` accepts that the agent in `pane_id`
-    /// has stopped, if it has (see [`agent_settles_in`]).
+    /// How long until `apply_agent_states_at` accepts that the agent in `pane_id`
+    /// has stopped, if it has (see [`agent_settles_in`]). It is worked out as of `now`, the
+    /// same moment at which the agents were judged. A stop that is due already is looked at
+    /// again at once, not never, should the sync have judged it a moment before.
     pub fn agent_settles_in(
         &self,
         board_id: i64,
         pane_id: &str,
         updates: &[AgentStateUpdate],
+        now: Timestamp,
     ) -> Result<Option<SignedDuration>, StoreError> {
         let checks = item_checks(&self.conn, board_id)?;
-        let now = Timestamp::now();
         let pane_id = Some(pane_id);
         Ok(linked_items(&self.conn, board_id, Agents::Here(updates))?
             .iter()
@@ -912,9 +929,19 @@ impl Store {
                 let agent = find_agent_update(item, updates);
                 let in_pane = item.pane_id.as_deref() == pane_id
                     || agent.is_some_and(|agent| agent.pane_id.as_deref() == pane_id);
+                if !in_pane {
+                    return None;
+                }
                 let checks = checks.get(&item.id).copied().unwrap_or_default();
                 let agent = agent.map(|agent| &agent.status);
-                in_pane.then(|| agent_settles_in(item, agent, checks, now))?
+                let wait = agent_settles_in(item, agent, checks, now);
+                if wait.is_some() {
+                    return wait;
+                }
+                let due = agent_sync_transition(item, agent, checks, now)
+                    .transition
+                    .is_some();
+                due.then_some(SignedDuration::ZERO)
             })
             .max())
     }
@@ -1472,6 +1499,55 @@ mod tests {
         assert_eq!(reopened.workspace_id, None);
         assert_eq!(reopened.pane_id, None);
         assert_eq!(reopened.agent_name, None);
+    }
+
+    /// The hook judges the agent and works out how long to wait from the same moment, and a
+    /// grace that ends in between is looked at again at once.
+    #[test]
+    fn a_grace_that_ends_between_the_judgment_and_the_wait_is_looked_at_again_at_once() {
+        let mut store = store();
+        let board = board(&mut store);
+        let item = store
+            .create_item(board.id, &new_item("idle task", Some(3)), None)
+            .expect("item");
+        store
+            .move_item(board.id, &item.key, Status::Ready)
+            .expect("ready");
+        let started = store
+            .start_item_link(board.id, &item.key, "w9", "w9:p1", None, "scrum-s-1")
+            .expect("start link");
+        let update = AgentStateUpdate {
+            pane_id: Some("w9:p1".to_string()),
+            agent_name: Some("scrum-s-1".to_string()),
+            status: AgentStatus::Idle,
+        };
+        let updated: Timestamp = started.updated_at.parse().expect("updated at");
+        let deadline = updated + crate::domain::review_settle_grace();
+        let before = deadline - SignedDuration::from_secs(1);
+        let after = deadline + SignedDuration::from_secs(1);
+
+        // The decision still sees the grace: the agent has not stopped.
+        let changes = store
+            .apply_agent_states_at(board.id, std::slice::from_ref(&update), before)
+            .expect("fresh idle sync");
+        assert!(changes.is_empty());
+
+        // The grace ends before the wait is worked out: look again at once, not never.
+        let wait = store
+            .agent_settles_in(board.id, "w9:p1", std::slice::from_ref(&update), after)
+            .expect("settle time");
+        assert_eq!(wait, Some(SignedDuration::ZERO));
+
+        // That next look moves the item, and afterwards there is nothing to wait for.
+        let changes = store
+            .apply_agent_states_at(board.id, std::slice::from_ref(&update), after)
+            .expect("settled idle sync");
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].to, Status::Review);
+        let wait = store
+            .agent_settles_in(board.id, "w9:p1", std::slice::from_ref(&update), after)
+            .expect("settle time");
+        assert_eq!(wait, None);
     }
 
     #[test]

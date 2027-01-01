@@ -166,10 +166,11 @@ pub(super) fn blocking_finalize(
     Ok(pending_finalize(conn, item_id)?.filter(|finalize| !finalize.has_stopped()))
 }
 
-/// How long the state of a Finalizer says nothing yet: a new one is idle until it
+/// How long the state of a Finalizer says nothing yet, as of `now`: a new one is idle until it
 /// has read its brief, and what a sync knows about the agents may be a moment old.
-/// Whoever was to brief it may be gone, so that does not take forever either.
-fn settles_in(finalize: &ItemFinalize) -> Option<SignedDuration> {
+/// Whoever was to brief it may be gone, so that does not take forever either. A negative
+/// duration means that the time is over already.
+fn settles_in(finalize: &ItemFinalize, now: Timestamp) -> Option<SignedDuration> {
     let (since, wait) = match &finalize.briefed_at {
         Some(briefed_at) => (briefed_at, review_settle_grace()),
         None => (
@@ -178,7 +179,7 @@ fn settles_in(finalize: &ItemFinalize) -> Option<SignedDuration> {
         ),
     };
     let settled = since.parse::<Timestamp>().ok()? + wait;
-    Some(Timestamp::now().duration_until(settled)).filter(SignedDuration::is_positive)
+    Some(now.duration_until(settled))
 }
 
 /// The pending round of an item, for whoever shows with the `token` that they are its Finalizer.
@@ -773,13 +774,24 @@ impl Store {
     /// The round stays pending, because the result can still come. Once the Finalizer
     /// goes on, it does not need the human until it stops again. This writes only if
     /// one has stopped or gone on.
+    #[cfg(test)]
     pub fn record_stopped_finalizers(
         &mut self,
         board_id: i64,
         live: &[AgentStateUpdate],
     ) -> Result<Vec<(String, ItemFinalize)>, StoreError> {
+        self.record_stopped_finalizers_at(board_id, live, Timestamp::now())
+    }
+
+    /// The same, judged as of `now`. The event hook passes the same moment to
+    /// [`Self::finalizer_settles_in`], so that a stop it has to wait for is not missed.
+    pub fn record_stopped_finalizers_at(
+        &mut self,
+        board_id: i64,
+        live: &[AgentStateUpdate],
+        now: Timestamp,
+    ) -> Result<Vec<(String, ItemFinalize)>, StoreError> {
         let mut stopped = Vec::new();
-        let now = Timestamp::now();
         let tests = AgentTests::load(&self.conn, board_id, now)?;
         for (key, finalize) in self.pending_finalizes(board_id, Agents::Here(live))? {
             let Some(agent) = live.iter().find(|agent| agent.is_finalizer_of(&finalize)) else {
@@ -793,7 +805,7 @@ impl Store {
                     self.finalizer_goes_on(&finalize)?;
                 }
             } else if agent.status.is_at_rest()
-                && settles_in(&finalize).is_none()
+                && settles_in(&finalize, now).is_none_or(|wait| !wait.is_positive())
                 && tests.excuse_for(now).is_none()
                 && self.finalizer_stops(&finalize)?
             {
@@ -842,11 +854,15 @@ impl Store {
 
     /// How long to wait before looking again whether the Finalizer in `pane_id` has
     /// stopped, if it seems to have: no event will follow then, nor when its tests are through.
+    /// It is worked out as of `now`, the same moment at which
+    /// [`Self::record_stopped_finalizers_at`] judged it. One whose grace is over is looked at
+    /// again at once, not never, unless it has stopped already.
     pub fn finalizer_settles_in(
         &self,
         board_id: i64,
         pane_id: &str,
         live: &[AgentStateUpdate],
+        now: Timestamp,
     ) -> Result<Option<SignedDuration>, StoreError> {
         let rests = |finalize: &ItemFinalize| {
             live.iter().any(|agent| {
@@ -857,14 +873,14 @@ impl Store {
         };
         // One that is still being started normally gets its brief long before the limit.
         let grace = review_settle_grace();
-        let now = Timestamp::now();
         let tests = AgentTests::load(&self.conn, board_id, now)?;
         let longest = self
             .pending_finalizes(board_id, Agents::Here(live))?
             .iter()
             .filter(|(_, finalize)| !finalize.has_stopped() && rests(finalize))
             .filter_map(|(_, finalize)| {
-                let settles = settles_in(finalize).map(|wait| wait.min(grace));
+                let settles =
+                    settles_in(finalize, now).map(|wait| wait.max(SignedDuration::ZERO).min(grace));
                 settles.max(tests.of_merge(finalize).excuse_for(now))
             })
             .max();
@@ -1409,31 +1425,89 @@ mod tests {
 
     #[test]
     fn the_hook_waits_only_for_the_finalizer_it_was_told_of() {
-        let mut store = store();
-        let board = board(&mut store);
-        finalizing(&mut store, board.id);
-        let wait = |store: &Store, pane: &str, status: &str| {
+        let mut first_store = store();
+        let first_board = board(&mut first_store);
+        finalizing(&mut first_store, first_board.id);
+        let wait = |store: &Store, board_id: i64, pane: &str, status: &str| {
             let live = finalizer(status);
-            let wait = store.finalizer_settles_in(board.id, pane, &live).unwrap();
+            let wait = store
+                .finalizer_settles_in(board_id, pane, &live, Timestamp::now())
+                .unwrap();
             wait.map(|wait| wait.as_secs())
         };
-        assert_eq!(wait(&store, "w20:p1", "done"), None, "it has settled");
+        let stopped = first_store
+            .record_stopped_finalizers(first_board.id, &finalizer("done"))
+            .unwrap();
+        assert_eq!(stopped.len(), 1);
+        assert_eq!(
+            wait(&first_store, first_board.id, "w20:p1", "done"),
+            None,
+            "it has settled"
+        );
 
-        age(&store, "briefed_at", 5);
-        let left = wait(&store, "w20:p1", "done").expect("a while");
+        // A finalizer whose grace has only just begun is waited for.
+        let mut fresh = store();
+        let fresh_board = board(&mut fresh);
+        finalizing(&mut fresh, fresh_board.id);
+        age(&fresh, "briefed_at", 5);
+        let left = wait(&fresh, fresh_board.id, "w20:p1", "done").expect("a while");
         assert!((13..=15).contains(&left), "{left}");
-        assert_eq!(wait(&store, "w20:p1", "working"), None);
-        assert_eq!(wait(&store, "w1:p1", "done"), None);
+        assert_eq!(wait(&fresh, fresh_board.id, "w20:p1", "working"), None);
+        assert_eq!(wait(&fresh, fresh_board.id, "w1:p1", "done"), None);
 
         // Without a brief it looks again after a while, not after the whole limit.
-        store
+        fresh
             .conn
             .execute("UPDATE item_finalize SET briefed_at = NULL", [])
             .expect("take back the brief");
-        let left = wait(&store, "w20:p1", "idle").expect("a while");
+        let left = wait(&fresh, fresh_board.id, "w20:p1", "idle").expect("a while");
         assert!(
             left <= crate::domain::agent_sync::REVIEW_SETTLE_GRACE_SECS,
             "{left}"
         );
+    }
+
+    /// The hook judges a Finalizer and works out how long to wait from the same moment, and a
+    /// grace that ends in between is looked at again at once.
+    #[test]
+    fn a_grace_that_ends_between_the_judgment_and_the_wait_is_looked_at_again_at_once() {
+        let mut store = store();
+        let board = board(&mut store);
+        finalizing(&mut store, board.id);
+        let live = finalizer("idle");
+        let briefed = "2026-01-01T00:00:00Z";
+        store
+            .conn
+            .execute(
+                "UPDATE item_finalize SET requested_at = ?1, briefed_at = ?1 WHERE state = 'pending'",
+                [briefed],
+            )
+            .expect("set the brief time");
+        let briefed: Timestamp = briefed.parse().expect("time");
+        let deadline = briefed + review_settle_grace();
+        let before = deadline - SignedDuration::from_secs(1);
+        let after = deadline + SignedDuration::from_secs(1);
+
+        // The decision still sees the grace: the Finalizer has not stopped.
+        let stopped = store
+            .record_stopped_finalizers_at(board.id, &live, before)
+            .expect("record stopped");
+        assert!(stopped.is_empty());
+
+        // The grace ends before the wait is worked out: look again at once, not never.
+        let wait = store
+            .finalizer_settles_in(board.id, "w20:p1", &live, after)
+            .expect("settle time");
+        assert_eq!(wait, Some(SignedDuration::ZERO));
+
+        // That next look stops it, and afterwards there is nothing to wait for.
+        let stopped = store
+            .record_stopped_finalizers_at(board.id, &live, after)
+            .expect("record stopped");
+        assert_eq!(stopped.len(), 1);
+        let wait = store
+            .finalizer_settles_in(board.id, "w20:p1", &live, after)
+            .expect("settle time");
+        assert_eq!(wait, None);
     }
 }
