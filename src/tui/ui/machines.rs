@@ -15,6 +15,7 @@ use super::theme::{gray, machine_colors, muted_text, red, yellow};
 use super::wrap::wrapped;
 use super::{
     centered_rect_fixed, clear_popup, discard_question, draw_popup_list, keep_in_range, max_scroll,
+    translate_in,
 };
 use crate::domain::facilitator::{OfflineWork, offline_work};
 use crate::domain::{HubLink, Item, Presence, QueuedStart};
@@ -58,9 +59,19 @@ fn hash(name: &str) -> u64 {
 
 /// The name of a Machine and, with a connection to the Hub, where it is.
 pub(super) fn machine_state(view: &BoardView, name: &str) -> String {
+    let shown = view.display_name(name);
     match presence_label(view, name) {
-        Some(presence) => format!("{name} · {presence}"),
-        None => name.to_string(),
+        Some(presence) => format!("{shown} · {presence}"),
+        None => shown.to_string(),
+    }
+}
+
+/// The same for the details: an alias, and the real name next to it for the commands.
+pub(super) fn machine_detail_state(view: &BoardView, name: &str) -> String {
+    let shown = view.display_name_with_name(name);
+    match presence_label(view, name) {
+        Some(presence) => format!("{shown} · {presence}"),
+        None => shown,
     }
 }
 
@@ -83,7 +94,7 @@ pub(super) fn machine_on_card(view: &BoardView, item: &Item, name: &str) -> Stri
     let machine = if is_wrong {
         machine_state(view, name)
     } else {
-        name.to_string()
+        view.display_name(name).to_string()
     };
     if is_starting {
         format!("{machine} · {}", tr("starting"))
@@ -98,10 +109,11 @@ pub(super) fn chosen_on_card(view: &BoardView, queued: &QueuedStart) -> Option<(
     let choice = queued.choice.as_ref()?;
     Some(match &choice.now {
         Some(name) => {
+            let shown = view.display_name(name);
             let text = if queued.is_starting() {
-                name.clone()
+                shown.to_string()
             } else {
-                fill("any → {}", &[name])
+                fill("any → {}", &[shown])
             };
             (text, machine_color(view, name))
         }
@@ -122,7 +134,8 @@ pub(super) fn offline_machines(view: &BoardView) -> String {
     let offline = offline.filter(OfflineWork::is_too_long).map(|offline| {
         let lasted = lasted_label(Lasted::of(offline.lasted));
         let keys = [offline.keys, offline.waiting].concat().join(", ");
-        fill("{} offline {}: {}", &[offline.machine, &lasted, &keys])
+        let shown = view.display_name(offline.machine);
+        fill("{} offline {}: {}", &[shown, &lasted, &keys])
     });
     offline.collect::<Vec<_>>().join(" · ")
 }
@@ -216,7 +229,7 @@ pub(super) fn draw_machines(
     let mut rules = vec![Line::styled(rule, Style::default().fg(color))];
     let names = picker.known.iter().map(String::as_str);
     let settling = names.filter(|name| settling_since(view, picker, name).is_some());
-    let settling: Vec<&str> = settling.collect();
+    let settling: Vec<&str> = settling.map(|name| view.display_name(name)).collect();
     if !settling.is_empty() {
         let text = "the queue chooses {} again after 5 minutes online";
         let text = fill(text, &[settling.join(", ")]);
@@ -224,7 +237,7 @@ pub(super) fn draw_machines(
     }
     for (name, trouble) in &picker.branches {
         if let Some(report) = not_followed_report(&trouble.place, name, &trouble.branch) {
-            let text = translate(&report);
+            let text = translate_in(view, &report);
             rules.push(Line::styled(text, Style::default().fg(yellow())));
         }
     }
@@ -267,12 +280,23 @@ pub(super) fn draw_machines(
         let cursor = Span::styled(if is_selected { "▸ " } else { "  " }, style);
         let named = |name: &str| {
             let style = style.fg(machine_color(view, name));
-            Span::styled(format!("{}{name}", MACHINE.symbol), style)
+            let shown = Span::styled(
+                format!("{}{}", MACHINE.symbol, view.display_name(name)),
+                style,
+            );
+            let real = view
+                .machine_alias(name)
+                .map(|_| Span::styled(format!(" ({name})"), style.fg(muted_text())));
+            (shown, real)
         };
         let mut line = Line::from(cursor);
         match choice {
             MachineChoice::Known(name) => {
-                line.push_span(named(name));
+                let (shown, real) = named(name);
+                line.push_span(shown);
+                if let Some(real) = real {
+                    line.push_span(real);
+                }
                 if let Some(presence) = listed_label(view, name) {
                     let presence = format!("  {presence}");
                     line.push_span(Span::styled(presence, style.fg(muted_text())));
@@ -304,7 +328,7 @@ pub(super) fn draw_machines(
             }
             MachineChoice::New(name) => {
                 line.push_span(Span::styled(format!("{} ", tr("new:")), style));
-                line.push_span(named(name));
+                line.push_span(named(name).0);
             }
             MachineChoice::Nobody => {
                 line.push_span(Span::styled(tr("cancel the assignment"), style));
@@ -325,14 +349,20 @@ pub(super) fn draw_machines(
 }
 
 /// Ask whether an item is to be taken back, and say what that comes to.
-pub(super) fn draw_take_back(frame: &mut Frame, dialog: &TakeBackDialog, area: Rect) {
+pub(super) fn draw_take_back(
+    frame: &mut Frame,
+    view: &BoardView,
+    dialog: &TakeBackDialog,
+    area: Rect,
+) {
     let width = area.width.saturating_sub(4).min(72);
     let inner_width = usize::from(width.saturating_sub(2));
     let key = &dialog.item_key;
     let mut lines = Vec::new();
     match &dialog.there {
         Some(there) => {
-            let question = fill("Take back {} from {}?", &[key, &there.machine]);
+            let shown = view.display_name(&there.machine);
+            let question = fill("Take back {} from {}?", &[key, shown]);
             lines.push(Line::styled(
                 question,
                 Style::default().fg(yellow()).add_modifier(Modifier::BOLD),
@@ -341,7 +371,7 @@ pub(super) fn draw_take_back(frame: &mut Frame, dialog: &TakeBackDialog, area: R
             let local = |at| clock(at, Timestamp::now());
             for point in there.consequences(lasted, local) {
                 lines.push(Line::from(""));
-                lines.push(Line::from(translate(&point)));
+                lines.push(Line::from(translate_in(view, &point)));
             }
         }
         None => lines.push(Line::from(fill(
@@ -362,20 +392,26 @@ pub(super) fn draw_take_back(frame: &mut Frame, dialog: &TakeBackDialog, area: R
 
 /// Ask whether a Machine is to be sent away, and list the items that this is about. Returns
 /// whether there is more text than room.
-pub(super) fn draw_away(frame: &mut Frame, dialog: &AwayDialog, area: Rect) -> bool {
+pub(super) fn draw_away(
+    frame: &mut Frame,
+    view: &BoardView,
+    dialog: &AwayDialog,
+    area: Rect,
+) -> bool {
     let width = area.width.saturating_sub(4).min(72);
     let inner_width = usize::from(width.saturating_sub(2));
     let plan = &dialog.plan;
-    let question = fill("Send {} away?", &[&plan.machine]);
+    let shown = view.display_name(&plan.machine);
+    let question = fill("Send {} away?", &[shown]);
     let bold = Style::default().fg(yellow()).add_modifier(Modifier::BOLD);
     let mut lines = vec![Line::styled(question, bold)];
     for (text, items) in plan.groups(false, |at| clock(at, Timestamp::now())) {
-        lines.extend([Line::from(""), Line::from(translate(&text))]);
+        lines.extend([Line::from(""), Line::from(translate_in(view, &text))]);
         let items = items.iter().map(translate);
         lines.extend(items.map(|item| Line::from(format!("- {item}"))));
     }
     for text in plan.rest(false) {
-        lines.extend([Line::from(""), Line::from(translate(&text))]);
+        lines.extend([Line::from(""), Line::from(translate_in(view, &text))]);
     }
     let lines = wrapped(lines, inner_width);
     let height = u16::try_from(lines.len() + 2).unwrap_or(u16::MAX);
@@ -489,6 +525,49 @@ mod tests {
                 "a name has 1 to 32 lowercase letters, digits or hyphens",
             ],
             "without a hub as ever"
+        );
+    }
+
+    #[test]
+    fn the_list_shows_the_alias_with_the_real_name_beside_it() {
+        let mut view = picking("air", Some(HubLink::sample(now())));
+        view.machine_aliases
+            .insert("mini".to_string(), "M6 主机".to_string());
+        let config: crate::config::Config =
+            toml::from_str("[machines.mini]\nalias = \"M6 主机\"\n").expect("config");
+        view.machine_picker.as_mut().expect("the list").settings = config.machines;
+        assert_eq!(
+            list(&view)[..4],
+            [
+                "▸ ▣ air  online  (now)",
+                "▣ M6 主机 (mini)  this computer",
+                "▣ studio  offline 12m",
+                "▣ vps  not connected yet",
+            ]
+        );
+        let buffer = frame_buffer(Rect::new(0, 0, 120, 30), |frame| draw(frame, &view));
+        let row = (0..buffer.area.height)
+            .find(|y| {
+                (0..buffer.area.width.saturating_sub(1))
+                    .any(|x| buffer[(x, *y)].symbol() == "M" && buffer[(x + 1, *y)].symbol() == "6")
+            })
+            .expect("the machine row");
+        let at = |symbol: &str| {
+            (0..buffer.area.width)
+                .find(|x| buffer[(*x, row)].symbol() == symbol)
+                .unwrap_or_else(|| panic!("no {symbol} in row {row}"))
+        };
+        let alias = at("M");
+        let real = at("(");
+        assert_eq!(
+            buffer[(alias, row)].fg,
+            machine_color(&view, "mini"),
+            "the alias has the colour of the machine"
+        );
+        assert_eq!(
+            buffer[(real, row)].fg,
+            muted_text(),
+            "the real name is in the secondary colour"
         );
     }
 

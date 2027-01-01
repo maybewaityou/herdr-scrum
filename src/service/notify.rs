@@ -9,7 +9,7 @@ use jiff::{Timestamp, ZonedDateTime};
 use super::arrived_reports;
 use super::warnings as own_warnings;
 use crate::config::{Config, NotificationsConfig};
-use crate::domain::{Automation, Board, Message};
+use crate::domain::{Automation, Board, EventKind, Message, Value};
 use crate::process;
 use crate::store::{Store, StoreError};
 
@@ -79,7 +79,8 @@ fn try_announce(
     let by = automation(board, config);
     let title = notification_title(Some(&board.slug));
     for event in store.undecided_turns(board.id, by)? {
-        let Some(reason) = event.reason(by) else {
+        let Some(reason) = event.reason_with(by, |name| config.display_name(name).to_string())
+        else {
             continue;
         };
         if !store.claim_announcement(event.id)? {
@@ -104,7 +105,10 @@ fn try_announce(
         if !store.claim_announcement(event_id)? {
             continue;
         }
-        let body = format!("{} needs you: {}", waiting.key, waiting.wait.reason());
+        let reason = waiting
+            .wait
+            .reason_with(|name| config.display_name(name).to_string());
+        let body = format!("{} needs you: {}", waiting.key, reason);
         if let Err(error) = notify(&config.notifications, &title, &body) {
             warnings.push(own_warnings::notification_failed(&error));
             if undelivered == Undelivered::LeaveToSync {
@@ -117,7 +121,7 @@ fn try_announce(
         if !store.claim_announcement(prompt.event_id)? {
             continue;
         }
-        let body = format!("{}: {}", prompt.key, prompt.note);
+        let body = format!("{}: {}", prompt.key, prompt_note(&prompt.note, config));
         if let Err(error) = notify(&config.notifications, &title, &body) {
             warnings.push(own_warnings::notification_failed(&error));
             if undelivered == Undelivered::LeaveToSync {
@@ -127,6 +131,63 @@ fn try_announce(
         }
     }
     Ok(())
+}
+
+/// `text` with the aliases of the Machines for the places where their name stands as a word of
+/// its own, outside of backticked commands. The CLI and the history keep the real names.
+pub fn with_aliases(text: &str, config: &Config) -> String {
+    let aliases = config.machine_aliases();
+    if aliases.is_empty() {
+        return text.to_string();
+    }
+    let is_name_char = |c: char| c.is_ascii_alphanumeric() || c == '-';
+    let mut output = String::with_capacity(text.len());
+    let mut at = 0;
+    let mut in_code = false;
+    let mut before = None;
+    while at < text.len() {
+        let rest = &text[at..];
+        let here = rest.chars().next().expect("a character");
+        if here == '`' {
+            in_code = !in_code;
+            output.push(here);
+            before = Some(here);
+            at += here.len_utf8();
+            continue;
+        }
+        if !in_code
+            && !before.is_some_and(is_name_char)
+            && before != Some('.')
+            && before != Some('[')
+        {
+            let found = aliases.iter().find(|(name, _)| {
+                rest.starts_with(name.as_str())
+                    && !rest[name.len()..].chars().next().is_some_and(is_name_char)
+            });
+            if let Some((name, alias)) = found {
+                output.push_str(alias);
+                before = alias.chars().last();
+                at += name.len();
+                continue;
+            }
+        }
+        output.push(here);
+        before = Some(here);
+        at += here.len_utf8();
+    }
+    output
+}
+
+/// The note of a prompt that did not arrive, with the alias of the Machine that did not deliver
+/// it.
+fn prompt_note(note: &str, config: &Config) -> String {
+    let Some(mut message) = EventKind::PromptNotDelivered.read_note(note) else {
+        return note.to_string();
+    };
+    if let Some(Value::Text(machine)) = message.values.first_mut() {
+        *machine = config.display_name(machine).to_string();
+    }
+    message.to_string()
 }
 
 /// The local time, with the day unless it is today.
@@ -252,6 +313,33 @@ mod tests {
             ..Config::default()
         };
         (store, board, config)
+    }
+
+    #[test]
+    fn aliases_replace_machines_outside_commands_and_keep_names_in_messages() {
+        let config: Config = toml::from_str(
+            "[machines.mini]\nalias = \"M6 主机\"\n[machines.next-m6]\nalias = \"M4\"\n",
+        )
+        .expect("config");
+        assert_eq!(
+            with_aliases(
+                "blocked (on mini) · mini-2 · next-m6: `hub away mini`",
+                &config
+            ),
+            "blocked (on M6 主机) · mini-2 · M4: `hub away mini`"
+        );
+        assert_eq!(
+            with_aliases("no machine named mint is registered", &config),
+            "no machine named mint is registered"
+        );
+        // The note of a prompt that did not arrive names the machine that did not deliver it.
+        let note = crate::domain::Undeliverable::Exited
+            .note("mini", "please retry")
+            .to_string();
+        assert_eq!(
+            prompt_note(&note, &config),
+            "not delivered by M6 主机, the agent has exited: please retry"
+        );
     }
 
     #[test]

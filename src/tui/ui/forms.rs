@@ -8,12 +8,12 @@ use ratatui::widgets::{
     Block, BorderType, Borders, Cell, ListItem, Padding, Paragraph, Row, Table,
 };
 
-use super::i18n::{fill, tr, translate};
+use super::i18n::{fill, tr};
 use super::theme::{cyan, gray, green, muted_text, priority_color};
 use super::wrap::wrapped;
 use super::{
     active_style, active_text, centered_rect_fixed, clear_popup, discard_question, draw_popup_list,
-    fit_line, keep_in_range, max_scroll, padded,
+    fit_line, keep_in_range, max_scroll, padded, translate_in,
 };
 use crate::service::Recipient;
 use crate::tui::app::{
@@ -242,6 +242,7 @@ pub(super) fn draw_start_form(frame: &mut Frame, view: &BoardView, form: &StartF
     };
     let width = area.width.saturating_sub(margin).min(70);
     let plan = start_plan_lines(
+        view,
         form,
         usize::from(width.saturating_sub(2)),
         // With the frame, the button and a blank line.
@@ -324,7 +325,12 @@ pub(super) fn draw_start_form(frame: &mut Frame, view: &BoardView, form: &StartF
 
 /// Which items start now and what the others wait for, in at most `room` lines. A single
 /// item that just starts on this computer needs no explanation.
-fn start_plan_lines(form: &StartForm, width: usize, room: usize) -> Vec<Line<'static>> {
+fn start_plan_lines(
+    view: &BoardView,
+    form: &StartForm,
+    width: usize,
+    room: usize,
+) -> Vec<Line<'static>> {
     if let [only] = &form.plan[..]
         && only.starts_now()
         && !only.has_machine()
@@ -340,9 +346,9 @@ fn start_plan_lines(form: &StartForm, width: usize, room: usize) -> Vec<Line<'st
         } else {
             gray()
         };
-        let mut outlook = translate(&planned.outlook());
+        let mut outlook = translate_in(view, &planned.outlook());
         if let Some(chosen) = planned.chosen() {
-            outlook = format!("{outlook} · {}", translate(&chosen));
+            outlook = format!("{outlook} · {}", translate_in(view, &chosen));
         }
         let outlook = Span::styled(outlook, Style::default().fg(color));
         let line = Line::from(vec![Span::raw(format!("{key}  ")), outlook]);
@@ -581,10 +587,10 @@ pub(super) fn draw_rework_form(
     let recipient = match &form.recipient {
         Recipient::Linked(agent) => fill("To: {} (still running)", &[agent]),
         Recipient::New => tr("To: a new agent, with all earlier reasons").to_string(),
-        Recipient::Elsewhere(machine) => fill("To: the agent on {}", &[machine]),
+        Recipient::Elsewhere(machine) => fill("To: the agent on {}", &[view.display_name(machine)]),
         Recipient::InsteadOf(machine) => fill(
             "To: a new agent on another machine, because {} is away",
-            &[machine],
+            &[view.display_name(machine)],
         ),
     };
     frame.render_widget(Paragraph::new(recipient), chunks[0]);

@@ -555,4 +555,8 @@ fn a_missing_repository_is_pointed_out() {
     assert_eq!(doctor.matches("no longer exists").count(), 1, "{doctor}");
     let line = format!("board gone: WARNING {} no longer exists", gone.display());
     assert!(doctor.contains(&line), "{doctor}");
+    assert!(
+        doctor.contains("run `herdr-scrum item list --sprint current` where it is now"),
+        "{doctor}"
+    );
 }

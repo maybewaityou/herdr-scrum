@@ -132,7 +132,7 @@ fn accept(app: &mut App) {
     let options = MoveOptions::default();
     let done = Status::Done;
     let moved = move_one(&mut app.store, &board, &config, "S-1", done, options);
-    let update = accepted("S-1".to_string(), moved, &app.view.keymap);
+    let update = accepted("S-1".to_string(), moved, &app.config, &app.view.keymap);
     app.start_tx.send(update).expect("send");
     app.poll_start_results();
 }
@@ -236,7 +236,7 @@ fn an_item_that_always_has_a_worktree_shows_on_its_workspace() {
         // Only what the board does once the worker has accepted it.
         ("accept", &|app| {
             let moved = Ok(MoveOutcome::default());
-            let update = accepted("S-1".to_string(), moved, &app.view.keymap);
+            let update = accepted("S-1".to_string(), moved, &app.config, &app.view.keymap);
             app.start_tx.send(update).expect("send");
             app.poll_start_results();
         }),

@@ -362,7 +362,7 @@ npx skills add maybewaityou/herdr-scrum --skill herdr-scrum
 
 `skills add` 默认安装到项目中;加 `-g` 用于用户级目录。它默认建立链接而非复制(`--copy` 可复制)。支持的 Agent 包括 Claude Code、Codex、pi、oh-my-pi(omp)和 Antigravity。
 
-该技能附带一个小型 `scripts/scrum.sh` 包装脚本。它会依次通过 `HERDR_SCRUM_BIN`、`PATH`、检出目录的 `target/release/`、Herdr 插件安装位置,或可选的 `.herdr-scrum-bin` 文件来查找 `herdr-scrum` 二进制,因此 Agent 无需把二进制放在 `PATH` 上。
+该技能附带一个小型 `scripts/scrum.sh` 包装脚本。它会依次通过 `HERDR_SCRUM_BIN`、可选的 `.herdr-scrum-bin` 文件、`PATH`、检出目录的 `target/release/`,或已安装的 Herdr 插件(`~/.config/herdr/plugins/github-installations/<插件>/<安装>/checkout/target/release/herdr-scrum`)来查找 `herdr-scrum` 二进制,因此 Agent 无需把二进制放在 `PATH` 上。它从不运行当前目录下的 `./target/release/herdr-scrum`。
 
 [agent-skills]: https://agentskills.io
 [skills-cli]: https://skills.sh

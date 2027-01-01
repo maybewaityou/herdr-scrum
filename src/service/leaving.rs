@@ -667,8 +667,9 @@ fn come_back_at(store: &mut Store, config: &Config, pace: Pace) -> anyhow::Resul
 pub(super) fn tell_too_old(store: &mut Store, config: &Config) {
     while let Ok(Some(machine)) = store.claim_too_old() {
         if config.notifications.enabled {
+            let shown = config.display_name(&machine);
             let text = format!(
-                "{machine} hands nothing over and gives this computer items as before: \
+                "{shown} hands nothing over and gives this computer items as before: \
                  herdr-scrum there is too old to know that a machine can be away; update it there"
             );
             // `hub status` has it as well.

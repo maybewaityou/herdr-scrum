@@ -122,6 +122,78 @@ fn the_settings_of_the_machines_are_shown_where_they_are_listed() {
 }
 
 #[test]
+fn an_alias_is_shown_in_hub_status_and_kept_out_of_commands() {
+    let machines = Machines::new();
+    let mac = &machines.mac;
+    mac.configure("enabled = true\n[machines.mini]\nalias = \"M6 主机\"\n");
+    let shown = mac.ok(&["hub", "status"]);
+    assert!(
+        shown.contains("mini (M6 主机)  "),
+        "the alias comes after the real name: {shown}"
+    );
+    // The real name is still the column that the machines line up on.
+    let platform = shown
+        .lines()
+        .find_map(|line| line.strip_prefix("    mac   "))
+        .expect("this computer")
+        .split_whitespace()
+        .next()
+        .expect("a platform");
+    let mac_line = shown
+        .lines()
+        .find(|line| line.starts_with("    mac "))
+        .expect("mac");
+    let column = mac_line.find(platform).expect("the platform column");
+    for (name, at) in [
+        ("mac", mac_line.find(platform).expect("mac platform")),
+        (
+            "mini (M6 主机)",
+            shown
+                .lines()
+                .find(|line| line.starts_with("    mini (M6 主机)  -"))
+                .and_then(|line| line.find("  -"))
+                .map(|at| at + 2)
+                .expect("the mini platform column"),
+        ),
+    ] {
+        let line = shown
+            .lines()
+            .find(|line| line.starts_with(&format!("    {name}")))
+            .unwrap_or_else(|| panic!("{name}: {shown}"));
+        let width: usize = line[..at]
+            .chars()
+            .map(|c| if c.is_ascii() { 1 } else { 2 })
+            .sum();
+        assert_eq!(width, column, "{name}: {line}");
+    }
+
+    let status: Value = serde_json::from_str(&mac.ok(&["hub", "status", "--json"])).expect("json");
+    let machines = status["machines"].as_array().expect("machines");
+    let mini = machines
+        .iter()
+        .find(|machine| machine["name"] == "mini")
+        .expect("mini");
+    assert_eq!(mini["alias"], "M6 主机");
+    let mac_entry = machines
+        .iter()
+        .find(|machine| machine["name"] == "mac")
+        .expect("mac");
+    assert_eq!(mac_entry["alias"], Value::Null);
+    assert_eq!(status["machine"], "mac");
+
+    // Commands keep the real name, and do not accept the alias.
+    mac.ok(&["item", "edit", "S-1", "--machine", "mini"]);
+    let item: Value =
+        serde_json::from_str(&mac.ok(&["item", "show", "S-1", "--json"])).expect("json");
+    assert_eq!(item["item"]["machine"], "mini");
+    let shown = mac.ok(&["item", "show", "S-1"]);
+    assert!(shown.contains("mini"), "{shown}");
+    assert!(!shown.contains("M6 主机"), "{shown}");
+    let refused = mac.run(&["item", "edit", "S-2", "--machine", "M6 主机"]);
+    assert!(!refused.status.success(), "{refused:?}");
+}
+
+#[test]
 fn an_excluded_machine_gets_no_new_items() {
     let machines = Machines::new();
     let mac = &machines.mac;
