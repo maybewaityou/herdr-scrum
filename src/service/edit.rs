@@ -50,7 +50,15 @@ fn edit_item(
             if text.trim().is_empty() {
                 bail!("the file is empty, so {key} stays as it is");
             }
-            update_item(store, board, config, key, &parse_template(&text)?)
+            let mut given = parse_template(&text)?;
+            // The line with the Machine is in every text. One that the human has left alone assigns
+            // nothing, unless it puts back what has changed since.
+            let now = store.get_item(board.id, key)?.map(|item| item.machine);
+            let is_same = |before: ItemEdit| before.machine == given.machine;
+            if now == given.machine && parse_template(edit.before()).is_ok_and(is_same) {
+                given.machine = None;
+            }
+            update_item(store, board, config, key, &given)
         });
     match saved {
         Ok(edited) => {
@@ -288,6 +296,7 @@ mod tests {
     use super::*;
     use crate::domain::{Item, NewItem, Status};
     use crate::service::Unsaved;
+    use crate::store::connect_to_sample_hub;
 
     fn item() -> Item {
         Item {
@@ -587,5 +596,40 @@ mod tests {
         let edited = edit_item(&mut store, &board, &config, "S-1", &unsaved, &editor).unwrap();
         let item = edited.item;
         assert_eq!((item.priority, item.machine.as_deref()), (1, Some("vps")));
+    }
+
+    #[test]
+    fn only_a_machine_that_the_human_writes_assigns_an_item_that_was_started_here() {
+        let (root, mut store, board) = desk();
+        let unsaved = root.path().join("unsaved");
+        let config = Config::default();
+        connect_to_sample_hub(&mut store);
+        store.share_board(board.id, "b_1").unwrap();
+        let start = |store: &mut Store| {
+            store.move_item(board.id, "S-1", Status::Ready).unwrap();
+            let started = store.move_item(board.id, "S-1", Status::InProgress);
+            assert_eq!(started.unwrap().machine.as_deref(), Some("mini"));
+        };
+        let edit = |store: &mut Store, editor: &str| {
+            edit_item(store, &board, &config, "S-1", &unsaved, editor).map(|edited| edited.item)
+        };
+
+        // The editor is still open when the item starts, and the text has no machine.
+        let written = replacing("priority: 2", "priority: high\\nmachine: mini");
+        edit(&mut store, &written).unwrap_err();
+        start(&mut store);
+        let assigned = edit(&mut store, &replacing("priority: high", "priority: 1")).unwrap();
+        assert_eq!(assigned.machine.as_deref(), Some("mini"));
+        assert!(!store.is_started_here(&assigned).unwrap());
+
+        let keys = ["S-1".to_string()];
+        store.assign_items(board.id, &keys, None).unwrap();
+        start(&mut store);
+        let other = edit(&mut store, &replacing("priority: 1", "priority: 3")).unwrap();
+        assert_eq!(
+            (other.priority, other.machine.as_deref()),
+            (3, Some("mini"))
+        );
+        assert!(store.is_started_here(&other).unwrap());
     }
 }

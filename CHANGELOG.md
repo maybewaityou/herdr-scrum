@@ -1015,7 +1015,7 @@ intends to follow [Semantic Versioning](https://semver.org/).
   again. The history says `started on next-m6`, or that the queue chose it. Until now only assigned
   items and those of other machines had a name. An item whose agent does not start has none. Back
   in Ready, the item starts on the main machine again, unless you cancel that with
-  `--clear-machine` or `--anywhere`. Without a hub, and on a board that is not shared, nothing
+  `--clear-machine` or `--anywhere`. It counts as assigned only once you assign it yourself. Without a hub, and on a board that is not shared, nothing
   changes. Earlier items stay as they are.
 - When an untracked file name with a line break stopped a Base Branch from following, `hub status`
   and `hub follow` printed the reason over several lines. Both now show it on one line, as

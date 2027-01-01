@@ -2,6 +2,8 @@
 //! settings, the queue chooses one. The hub is a stand-in, and the tests say how the other
 //! machines are.
 
+use std::fs;
+
 use jiff::SignedDuration;
 use serde_json::{Value, json};
 
@@ -360,6 +362,80 @@ fn what_starts_on_the_main_machine_has_its_name_until_it_is_done() {
     mac.ok(&["item", "move", "S-2", "ready"]);
     machines.start_here(&["item", "start", "S-2"]);
     assert_eq!(machine("S-2").0, Value::Null);
+}
+
+/// The queue has chosen this computer before, where the agent did not start. That says nothing about
+/// the start after it.
+#[test]
+fn a_start_after_a_choice_that_failed_says_so_in_the_history() {
+    let machines = three_machines(3, "");
+    let mac = &machines.mac;
+    let broken = mac.path("herdr.log.state").join("agents_broken");
+    fs::create_dir_all(broken.parent().expect("a directory")).expect("create");
+    fs::write(&broken, "").expect("break agents");
+    for key in ["S-1", "S-2"] {
+        let mut start = mac.command(&["item", "start", key, "--queue", "--anywhere"]);
+        let failed = start.env("FAKE_HERDR_LOG", mac.path("herdr.log")).output();
+        let said = String::from_utf8(failed.expect("run").stderr).expect("UTF-8");
+        assert!(said.contains("agent did not boot"), "{said}");
+        assert_eq!(machines.status(key), "ready");
+        assert_eq!(machines.show(key)["item"]["machine"], Value::Null);
+    }
+    fs::remove_file(&broken).expect("repair agents");
+    machines.start_here(&["item", "start", "S-1"]);
+    mac.ok(&["item", "move", "S-2", "in-progress"]);
+    for key in ["S-1", "S-2"] {
+        assert_eq!(machines.show(key)["item"]["machine"], "mac");
+        assert_eq!(
+            machines.history(key, "machine_changed"),
+            ["the start queue chose mac", "started on mac"]
+        );
+    }
+}
+
+/// S-1 was assigned before it started, S-2 after that, and S-3 never.
+#[test]
+fn an_item_that_was_started_here_can_be_assigned_to_this_computer() {
+    let machines = three_machines(3, "");
+    let mac = &machines.mac;
+    let assign = |key: &str| mac.ok(&["item", "edit", key, "--machine", "mac"]);
+    assign("S-1");
+    for key in ["S-1", "S-2", "S-3"] {
+        mac.ok(&["item", "move", key, "in-progress"]);
+        mac.ok(&["item", "move", key, "ready"]);
+    }
+    assign("S-2");
+    mac.ok(&["item", "edit", "S-3", "--title", "other work"]);
+    let history = |key: &str| machines.history(key, "machine_changed");
+    assert_eq!(history("S-2"), ["started on mac", "assigned to mac"]);
+    assert_eq!(history("S-3"), ["started on mac"]);
+
+    let given = [
+        ("S-1", json!("mac")),
+        ("S-2", json!("mac")),
+        ("S-3", Value::Null),
+    ];
+    let backup = mac.path("backup.json");
+    let backup = backup.to_str().expect("UTF-8");
+    mac.ok(&["backup", "--out", backup]);
+    mac.ok(&["restore", "--from", backup, "--as-slug", "other"]);
+    for (key, machine) in &given {
+        let copy = [
+            "item",
+            "transfer",
+            key,
+            "--to-board",
+            "other",
+            "--copy",
+            "--json",
+        ];
+        let copy: Value = serde_json::from_str(&mac.ok(&copy)).expect("json");
+        assert_eq!(&copy["item"]["machine"], machine, "{key}");
+    }
+    mac.ok(&["hub", "disconnect"]);
+    for (key, machine) in &given {
+        assert_eq!(&machines.show(key)["item"]["machine"], machine, "{key}");
+    }
 }
 
 #[test]

@@ -125,7 +125,7 @@ pub(super) fn apply_transition(
     let event_id = tx.last_insert_rowid();
 
     if to == Status::InProgress {
-        record_start_here(tx, item, &now)?;
+        record_start_here(tx, item, None, &now)?;
     }
     if is_terminal(item.status) && !is_terminal(to) {
         rehome_from_closed_sprint(tx, item, to, &now)?;

@@ -2,7 +2,8 @@
 //! Main Machine puts down its own name, so that every board shows who has done the item.
 //!
 //! Such an item is not assigned. Wherever the name would not stand for this computer any more, it
-//! is an item without a Machine again, which starts here as before.
+//! is an item without a Machine again, which starts here as before. Once a human has assigned it to
+//! that same name, it is an assigned item like any other.
 
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
@@ -31,13 +32,15 @@ fn started_here() -> String {
 }
 
 /// Put down this computer as the Machine of `item`, which goes to In Progress in this
-/// transaction. Whatever takes an item there has to call this.
+/// transaction. Whatever takes an item there has to call this, a start from the queue with its
+/// `turn`.
 ///
 /// It does nothing for an item that has a Machine, as every one that was dispatched, nor on a
 /// board that is not shared: nobody asks there which computer it was.
 pub(super) fn record_start_here(
     tx: &Transaction<'_>,
     item: &Item,
+    turn: Option<i64>,
     now: &str,
 ) -> Result<(), StoreError> {
     if item.machine.is_some() || shared_board(tx, item.board_id)?.is_none() {
@@ -48,16 +51,30 @@ pub(super) fn record_start_here(
     };
     let set = "UPDATE item SET machine = ?2 WHERE id = ?1";
     tx.execute(set, params![item.id, here])?;
-    // The queue has said so before the agent started.
-    let chosen = Message::new(event_note::CHOSEN, [here.clone()]).to_string();
-    let last = "SELECT note FROM item_event WHERE item_id = ?1 AND kind = 'machine_changed'
-                ORDER BY id DESC LIMIT 1";
-    let last = tx.query_row(last, [item.id], |row| row.get::<_, Option<String>>(0));
-    if last.optional()?.flatten() != Some(chosen) {
+    if !has_chosen(tx, item.id, turn, &here)? {
         let note = Message::new(event_note::STARTED_HERE, [here]).to_string();
         record_machine(tx, item.id, &note, now)?;
     }
     Ok(())
+}
+
+/// Whether the Start Queue has chosen `here` for this very `turn`, and the history says so. What it
+/// says about an earlier one, whose agent did not start, is not about this start.
+fn has_chosen(
+    tx: &Transaction<'_>,
+    item: i64,
+    turn: Option<i64>,
+    here: &str,
+) -> Result<bool, StoreError> {
+    let Some(turn) = turn else {
+        return Ok(false);
+    };
+    let chosen = Message::new(event_note::CHOSEN, [here.to_string()]).to_string();
+    let last = "SELECT e.note IS ?3 FROM item_event e JOIN queued_start q ON q.item_id = e.item_id
+                WHERE e.item_id = ?1 AND e.kind = 'machine_changed' AND q.id = ?2 AND q.anywhere
+                ORDER BY e.id DESC LIMIT 1";
+    let last = tx.query_row(last, params![item, turn, chosen], |row| row.get(0));
+    Ok(last.optional()?.unwrap_or(false))
 }
 
 /// Once this computer has another name or none, have the items that are not finished go on here
@@ -111,7 +128,8 @@ mod tests {
     };
     use crate::store::sqlite::test_support::*;
     use crate::store::{
-        AgentStateUpdate, NewAgentLink, NewQueuedStart, NewRework, RestorePayload, StartAt,
+        AgentStateUpdate, ItemEdit, NewAgentLink, NewQueuedStart, NewRework, RestorePayload,
+        ReusedItem, StartAt,
     };
     use crate::test_dispatch;
 
@@ -205,10 +223,11 @@ mod tests {
         queued[0].1.id
     }
 
+    type Step = fn(&mut Store, &Board, &str);
+
     /// Each has the item as it was before the board was shared, and takes it to In Progress.
     #[test]
     fn however_an_item_gets_to_in_progress_it_has_this_computer() {
-        type Step = fn(&mut Store, &Board, &str);
         let to_review: Step = |store, board, key| {
             start(store, board, key);
             move_to(store, board, key, Status::Review);
@@ -337,6 +356,34 @@ mod tests {
         let both = [chosen[0]; 2];
         assert_eq!(machine(&store, &board, &key), known("mini", &both));
         assert!(store.is_started_here(&item(&store, &board, &key)).unwrap());
+    }
+
+    /// What it says about an agent that did not start is not about the next one.
+    #[test]
+    fn the_history_says_it_after_a_choice_whose_agent_did_not_start() {
+        let ways: [(&str, Step); 3] = [
+            ("a start", start),
+            ("a move", |store, board, key| {
+                move_to(store, board, key, Status::InProgress)
+            }),
+            ("a queued start", |store, board, key| {
+                start_queued(store, board, key, false)
+            }),
+        ];
+        for (way, goes_on) in ways {
+            let (mut store, board) = main_machine();
+            let key = ready_item(&mut store, board.id);
+            let turn = queue(&mut store, &board, &key, true);
+            store.fail_queued_start(turn, "no disk").expect("fail");
+            goes_on(&mut store, &board, &key);
+            let notes = ["the start queue chose mini", "started on mini"];
+            assert_eq!(
+                machine(&store, &board, &key),
+                known("mini", &notes),
+                "{way}"
+            );
+            assert!(store.is_started_here(&item(&store, &board, &key)).unwrap());
+        }
     }
 
     #[test]
@@ -521,5 +568,107 @@ mod tests {
         start(&mut store, &board, &key);
         let again = [&notes[..], &notes[..1]].concat();
         assert_eq!(machine(&store, &board, &key), known("mini", &again));
+    }
+
+    fn edit_machine(store: &mut Store, board: &Board, key: &str, machine: Option<Option<String>>) {
+        let item = item(store, board, key);
+        let edit = ItemEdit {
+            title: "another title".to_string(),
+            kind: item.kind,
+            priority: item.priority,
+            points: item.points,
+            difficulty: item.difficulty,
+            description: item.description,
+            acceptance: item.acceptance,
+            labels: item.labels,
+            external_ref: item.external_ref,
+            due_on: None,
+            estimate_minutes: None,
+            spent_minutes: None,
+            machine,
+        };
+        store.update_item(board.id, key, &edit).expect("edit");
+    }
+
+    fn queue_at(store: &mut Store, board: &Board, key: &str, at: StartAt<'_>) {
+        let (keys, rules) = ([key.to_string()], MachineRules::default());
+        let queued = store.queue_starts_at(board.id, &keys, at, &rules, CLAUDE);
+        let turn = queued.expect("queue")[0].1.id;
+        store.fail_queued_start(turn, "no disk").expect("fail");
+    }
+
+    /// The name stays, and from then on the item is one that a human has assigned.
+    #[test]
+    fn a_human_can_assign_it_to_the_machine_that_it_has() {
+        let ways: [(&str, Step); 4] = [
+            ("an assignment", |store, board, key| {
+                let keys = [key.to_string()];
+                let assigned = store.assign_items(board.id, &keys, Some("mini"));
+                assigned.expect("assign");
+            }),
+            ("an edit", |store, board, key| {
+                edit_machine(store, board, key, Some(Some("mini".to_string())));
+            }),
+            ("a plan", |store, board, key| {
+                let reused = ReusedItem {
+                    key: key.to_string(),
+                    machine: Some("mini".to_string()),
+                    difficulty: None,
+                };
+                let plan = store.start_sprint_with_plan(board.id, "S", 14, None, &[], &[reused]);
+                plan.expect("plan");
+            }),
+            ("a queued start there", |store, board, key| {
+                queue_at(store, board, key, StartAt::Machine("mini"));
+            }),
+        ];
+        for (way, assign) in ways {
+            for by_queue in [false, true] {
+                let (mut store, board) = main_machine();
+                let other = store.get_or_create_board("other", "Other", None).unwrap();
+                let key = ready_item(&mut store, board.id);
+                start_queued(&mut store, &board, &key, by_queue);
+                move_to(&mut store, &board, &key, Status::Ready);
+                assign(&mut store, &board, &key);
+                let first =
+                    ["started on mini", "the start queue chose mini"][usize::from(by_queue)];
+                let assigned = known("mini", &[first, "assigned to mini"]);
+                assert_eq!(machine(&store, &board, &key), assigned, "{way}");
+                assert!(!store.is_started_here(&item(&store, &board, &key)).unwrap());
+
+                // It is the same as for an item that was assigned first.
+                let again = store.assign_items(board.id, slice::from_ref(&key), Some("mini"));
+                again.expect("again");
+                let copy = store.transfer_item(board.id, other.id, &key, true);
+                assert_eq!(
+                    copy.expect("copy").machine.as_deref(),
+                    Some("mini"),
+                    "{way}"
+                );
+                store.forget_hub().expect("disconnect");
+                assert_eq!(machine(&store, &board, &key), assigned, "{way}");
+                let moved = store.transfer_item(board.id, other.id, &key, false);
+                assert_eq!(
+                    moved.expect("move").machine.as_deref(),
+                    Some("mini"),
+                    "{way}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn nobody_assigns_it_by_something_else() {
+        let (mut store, board) = main_machine();
+        let key = ready_item(&mut store, board.id);
+        start(&mut store, &board, &key);
+        move_to(&mut store, &board, &key, Status::Ready);
+        for at in [StartAt::Assigned, StartAt::AssignedOrChosen] {
+            queue_at(&mut store, &board, &key, at);
+        }
+        edit_machine(&mut store, &board, &key, None);
+        let started = known("mini", &["started on mini"]);
+        assert_eq!(machine(&store, &board, &key), started);
+        assert!(store.is_started_here(&item(&store, &board, &key)).unwrap());
     }
 }

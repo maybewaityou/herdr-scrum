@@ -479,7 +479,9 @@ machine](#start-on-another-machine).
   Review and Done. The event is `machine_changed` with the note `started on mac`: no human has
   assigned it. Back in Ready, it starts on that machine again, unless `--clear-machine` or
   `--anywhere` cancels that. If its agent does not start, `machine` stays `null`, as it does without
-  a hub and on a board that is not shared.
+  a hub and on a board that is not shared. If the queue chose this computer for that very start, its
+  note is the only one; after a choice whose agent did not start, the next start adds `started on
+  mac`.
 - An item of another machine never starts here, also not with `--force`. Without a hub or on a
   board that is not shared, `item start` fails: `S-1 is assigned to the machine mini, so it
   cannot be started here`. The same goes for the [start queue](#start-queue). An item
@@ -577,6 +579,8 @@ machine](#start-on-another-machine).
   has a warning then. A machine that the item only has because it was started there (`started on
   mac`) does not go along to another board. An unfinished item also loses it when the main machine
   runs `hub disconnect`, and by a `restore` on a computer with another name: it can go on there.
+  `item edit KEY --machine mac` assigns it to that same machine: the history then says `assigned to
+  mac`, and it keeps the machine like any other assigned item.
 
 ### Parent / subtask hierarchy
 

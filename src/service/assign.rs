@@ -28,7 +28,8 @@ pub fn guard_new_item(store: &Store, config: &Config, new: &NewItem) -> anyhow::
 }
 
 /// Refuse to assign the `item`, which has this `difficulty` from then on, to a Machine that does
-/// not take it. If it is assigned to that already, nothing changes.
+/// not take it. If it is assigned to that already, nothing changes; if it only was
+/// [started there](Store::is_started_here), it is not.
 fn guard_assignable(
     store: &Store,
     config: &Config,
@@ -37,7 +38,9 @@ fn guard_assignable(
     to: Option<&str>,
 ) -> anyhow::Result<()> {
     match to.map(str::trim) {
-        Some(machine) if item.machine.as_deref() != Some(machine) => {
+        Some(machine)
+            if item.machine.as_deref() != Some(machine) || store.is_started_here(item)? =>
+        {
             guard_takes(store, config, &item.key, difficulty, machine)
         }
         _ => Ok(()),
@@ -628,5 +631,29 @@ mod tests {
         let copied = copy_item(&mut store, &excluded, &board, &other, "S-2");
         let (copy, refusal) = copied.expect("copy");
         assert_eq!((copy.machine, refusal), (None, None));
+    }
+
+    /// Nobody has assigned it to `mini`, so that this is a new item for it.
+    #[test]
+    fn an_item_that_was_started_here_is_assigned_to_this_computer_as_any_other() {
+        let (mut store, board, _) = demo();
+        store.share_board(board.id, "b_1").expect("share");
+        for status in [Status::Ready, Status::InProgress] {
+            store.move_item(board.id, "S-2", status).expect("move");
+        }
+        let keys = ["S-2".to_string()];
+        let excluded = toml::from_str("[machines.mini]\nassign = false\n").expect("config");
+        let refused = assign_items(&mut store, &board, &excluded, &keys, Some("mini"));
+        assert_eq!(
+            refused.expect_err("excluded").to_string(),
+            WHY.replace("vps", "mini")
+        );
+
+        let config = Config::default();
+        assign_items(&mut store, &board, &config, &keys, Some("mini")).expect("assign");
+        assign_items(&mut store, &board, &excluded, &keys, Some("mini")).expect("it has it");
+        let other = store.get_or_create_board("other", "Other", None);
+        let copied = copy_item(&mut store, &config, &board, &other.expect("board"), "S-2");
+        assert_eq!(copied.expect("copy").0.machine.as_deref(), Some("mini"));
     }
 }

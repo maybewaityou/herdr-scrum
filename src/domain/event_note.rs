@@ -97,7 +97,8 @@ pub const ASSIGNED: &str = "assigned to {}";
 pub const REASSIGNED: &str = "reassigned from {} to {}";
 pub const UNASSIGNED: &str = "no longer assigned to {}";
 /// The item is assigned to it with that. If it is the Main Machine itself, the item only has it once
-/// its agent has started, and then the history does not say that a second time.
+/// its agent has started, and then the history does not say that a second time. Another start, after
+/// one that failed, does.
 pub const CHOSEN: &str = "the start queue chose {}";
 /// The same for an item without a Machine that is worked on at the Main Machine from now on. No
 /// human has assigned it.

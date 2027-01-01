@@ -556,7 +556,7 @@ impl Store {
                 link_payload(Some(kind))
             ],
         )?;
-        record_start_here(&tx, &item, &now)?;
+        record_start_here(&tx, &item, turn, &now)?;
         is_started(&tx, &item, agent_name)?;
 
         tx.commit()?;
