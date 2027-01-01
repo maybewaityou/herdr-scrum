@@ -234,8 +234,9 @@ points; you pick the number with `item edit KEY --points N`.
   records no velocity, so forecasts and `report velocity` ignore it.
 - **Scope changes**: joining or leaving a sprint is logged as
   `added_to_sprint` / `removed_from_sprint` events. Closing a sprint freezes
-  the points added or removed after its first day (`scope_added_points`,
-  `scope_removed_points`); `sprint close` prints them and `report velocity`
+  the points added or removed after its first day, counted by local date
+  (`scope_added_points`, `scope_removed_points`); sprints already closed keep
+  the numbers recorded then. `sprint close` prints them and `report velocity`
   shows a *Scope change* column next to *Committed* (the final scope).
   Burndowns gain a scope column and a burnup chart (`report burndown`; the TUI
   `B` chart adds a scope line), so added work is not mistaken for slow work.
