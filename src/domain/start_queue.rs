@@ -198,6 +198,37 @@ impl QueuedStart {
         !self.is_starting() && has_all && can_take_it
     }
 
+    /// Whether the next place on this computer is for this item: it is next in turn here, or it
+    /// waits for the last work of another Machine and keeps that place in the meantime. One that
+    /// still waits for a dependency lets later ones pass. `here` is the name of this computer.
+    pub fn holds_place_here(&self, here: Option<&str>) -> bool {
+        let has_all = !self.has_open_dependencies();
+        if !self.is_open() || self.is_starting() || !has_all {
+            return false;
+        }
+        match &self.choice {
+            Some(choice) => here.is_some() && choice.now.as_deref() == here,
+            None => self.destination.is_none() && (self.waits_for_room() || self.awaits_work()),
+        }
+    }
+
+    /// Whether it keeps the next place on the other Machine called `machine` while it waits for
+    /// the last work. Unlike [`Self::holds_place_here`], this is only about a place that is kept
+    /// and not one that it could take now.
+    pub fn keeps_place_at(&self, machine: &str) -> bool {
+        let keeps = self.is_open()
+            && !self.is_starting()
+            && !self.has_open_dependencies()
+            && self.awaits_work();
+        if !keeps {
+            return false;
+        }
+        match &self.choice {
+            Some(choice) => choice.now.as_deref() == Some(machine),
+            None => self.machine() == Some(machine),
+        }
+    }
+
     /// Whether it may be dispatched one day: it is for another Machine, or the queue may choose
     /// one. This is over once somebody is starting its agent on this computer.
     pub fn may_start_elsewhere(&self) -> bool {
@@ -664,6 +695,54 @@ mod tests {
         expected["machine"] = "mini".into();
         expected["waits_until_online"] = false.into();
         assert_eq!(json(&queued), expected);
+    }
+
+    /// One that waits for its work keeps its place, but is not started yet.
+    #[test]
+    fn one_that_waits_for_its_work_keeps_the_place_but_is_not_started() {
+        let mut queued = QueuedStart {
+            id: 1,
+            item_id: 1,
+            state: StartState::Queued,
+            agent: "claude".to_string(),
+            agent_args: None,
+            herdr_socket: String::new(),
+            queued_at: String::new(),
+            starting_since: None,
+            due_at: None,
+            waits_for: Vec::new(),
+            waits_for_merge: Vec::new(),
+            ahead: 0,
+            destination: None,
+            choice: Some(QueueChoice {
+                now: Some("mini".to_string()),
+                ..QueueChoice::default()
+            }),
+            awaits_work_from: Some("air".to_string()),
+        };
+        assert!(queued.holds_place_here(Some("mini")));
+        assert!(!queued.holds_place_here(Some("air")));
+        assert_eq!(queued.next_machine(), None, "dispatch waits for the work");
+        assert_eq!(
+            queued.standing().to_string(),
+            "queued to start · waits for the last work from air"
+        );
+        assert!(queued.keeps_place_at("mini"));
+        assert!(!queued.keeps_place_at("air"));
+
+        // Once its work is there, it is next as usual.
+        queued.awaits_work_from = None;
+        assert_eq!(queued.next_machine(), Some("mini"));
+        assert!(queued.holds_place_here(Some("mini")));
+        assert!(
+            !queued.keeps_place_at("mini"),
+            "it goes on, it does not wait"
+        );
+
+        // What waits for a dependency lets later items pass.
+        queued.waits_for = vec!["S-9".to_string()];
+        assert!(!queued.holds_place_here(Some("mini")));
+        assert_eq!(queued.next_machine(), None);
     }
 
     #[test]

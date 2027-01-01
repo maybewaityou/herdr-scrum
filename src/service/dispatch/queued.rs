@@ -406,8 +406,11 @@ fn next<'a>(
             id: queued.id,
             limit: config.wip_limits.in_progress_on(Some(&machine)),
             chosen_by: queued.choice.is_some().then_some(rules),
+            rules,
         };
-        if turn.chosen_by.is_some() || store.is_turn_to_dispatch(board.id, turn.id, turn.limit)? {
+        if turn.chosen_by.is_some()
+            || store.is_turn_to_dispatch(board.id, turn.id, turn.limit, rules)?
+        {
             return Ok(Some(Next {
                 key,
                 queued,
