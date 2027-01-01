@@ -82,7 +82,7 @@ fn config_for_worker(
     key: &str,
 ) -> anyhow::Result<Option<Config>> {
     match store.get_item(board.id, key)? {
-        Some(item) if received::is_worked_on_by_caller(board, &item) => {
+        Some(item) if received::is_worked_on_by_caller(store, board, &item)? => {
             received::config_of(store, ctx.config, board, key)
         }
         _ => Ok(None),

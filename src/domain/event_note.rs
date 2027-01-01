@@ -283,6 +283,8 @@ impl EventKind {
                 Assignment::Finalize.waiting(),
                 ItemFinalize::NOT_STARTED,
                 ItemFinalize::NOTHING_TO_MERGE_FROM,
+                ItemFinalize::CHECKED_OUT_BY_OTHERS,
+                ItemFinalize::REPOSITORY_AWAY,
             ],
             Self::DodChecked => vec![
                 CHECKED_COMMIT_WITH_FAILURES_NOT_RUN,

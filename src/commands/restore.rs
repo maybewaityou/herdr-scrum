@@ -179,6 +179,8 @@ mod tests {
         "board.workspace_id",
         "board_workspace",
         "facilitator_mark",
+        // Its branch is another one, so its worktree is as well.
+        "item.worktree_path",
         // Where agents work in Herdr, how they are and how far they have come. None of them
         // works on the restored items.
         "item.workspace_id",
