@@ -139,6 +139,7 @@ impl App {
             KeyAction::Cfd => self.open_cfd(),
             KeyAction::Swimlane => self.open_swimlane(),
             KeyAction::FollowUps => self.open_follow_ups(),
+            KeyAction::Push => self.open_push(),
             KeyAction::SprintReview => match self.sprint_for_event() {
                 Ok(sprint) => self.open_sprint_review(&sprint, false),
                 Err(error) => self
@@ -162,6 +163,17 @@ impl App {
         if self.view.active_modal() != before {
             self.let_go_of_scroll();
         }
+    }
+
+    /// Do on the board what the key of this `action` does, whichever that is.
+    pub(super) fn handle_action(&mut self, action: KeyAction) {
+        self.last_click = None;
+        if self.notice_deleted_boards() {
+            return;
+        }
+        self.view.clear_status();
+        self.run_key_action(action);
+        self.let_go_of_scroll();
     }
 
     fn dispatch_key(&mut self, code: KeyCode, modifiers: KeyModifiers) {
@@ -221,6 +233,7 @@ impl App {
             Some(Modal::PendingCloseSprint) => self.key_pending_close_sprint(code),
             Some(Modal::SprintHistory) => self.key_sprint_history(code),
             Some(Modal::Boards) => self.key_boards(code),
+            Some(Modal::Push) => self.key_push(code),
             Some(Modal::EventPrompt) => self.key_event_prompt(code),
             Some(Modal::Deleted) => self.key_deleted(code),
             None => self.key_board(code, modifiers),

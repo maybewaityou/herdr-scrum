@@ -320,9 +320,9 @@ const BOARD_HELP: &[(&str, &[HelpEntry])] = {
                     "return Review item for rework, with the reason",
                 ),
                 (
-                    "{}",
-                    &[Done],
-                    "mark Done (human confirm; runs finalize when configured)",
+                    "{} / {}",
+                    &[Done, Push],
+                    "mark Done (you confirm; may merge) / push what is merged",
                 ),
                 (
                     "{} / {} / {}",

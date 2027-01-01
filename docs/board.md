@@ -68,6 +68,10 @@ its latest state. `read-only · main machine mac · 3s ago` means that the board
 another machine](machines.md#open-a-board-on-another-machine), here `mac`, and how old is what
 you see.
 
+`3 items not pushed (>)` in the lower border, at the right, says how much is merged and not on the
+remote yet. `>`, or one click there, asks whether to
+[push it](review-and-merge.md#push-from-the-board). In a narrow window it is `↑3 (>)`.
+
 ### Columns
 
 The Backlog column has the items that are not in a sprint yet. An item in the
@@ -491,6 +495,7 @@ TUI item actions mirror the CLI:
 | `item rework` | `w` on a Review item (form with the Reviewer's opinion, the failed checks or the merge failure) |
 | Review → Done | `d` (confirmation; merge/cleanup runs when `[finalize]` is set) |
 | `item finalize cancel` | `d` while the merge goes on or the item waits for it, then `c` |
+| `push` | `>` ([asks first](review-and-merge.md#push-from-the-board)) |
 | `item prompt` | `p` (send a message to the linked agent) |
 | `item focus` | `f` (jump to the agent working on the item, or to its tab, workspace or worktree) |
 | `item link` | `L` |
@@ -566,9 +571,11 @@ a double click on a card, while one on the title, frame or blank part restores a
 | An action in the Retrospective that is not a work item yet | selects the action | marks it for the Product Backlog or takes the mark away, like `Space` |
 | A field of a form | goes to it | opens its options or `$EDITOR`, or changes a switch; nothing more where you type right into the field |
 | A button of a form | goes to it | submits the form |
+| `not pushed`, `pushing…` or `push failed` in the header, in any of its rows at the right end | opens the [question whether to push](review-and-merge.md#push-from-the-board) | nothing more |
+| A button of that question | goes to it; if it is the chosen one already, does what it says | does what it says |
 
-Clicks anywhere else change nothing: outside an overlay, on a question, a chart or a text. Nor
-do those on the actions of the Retrospective while it asks about a document that exists
+Clicks anywhere else change nothing: outside an overlay, on any other question, a chart or a
+text. Nor do those on the actions of the Retrospective while it asks about a document that exists
 already. So a stray click never closes an overlay or loses what you have entered. For the
 second click of a double click you have 0.4 seconds, and it belongs to what the first one
 selected, even if that has moved away from under the pointer. In a column it may be up to three
@@ -727,7 +734,8 @@ workers. After you confirm, the card immediately shows `starting…`, `reviewing
 the agent or delivered the message; a second such action for the same item is rejected
 while it runs. Quitting the board does not wait for them: a message that was being sent
 may have arrived without being in the item's history. The planner is stopped, because nobody
-would read its answer.
+would read its answer. A [push](review-and-merge.md#push-from-the-board) that you have confirmed is
+done to its end, also without the board.
 
 When its terminal is gone, the board quits by itself within seconds, in the same way: after
 you close the window, SSH loses the connection or the pane disappears. A SIGTERM, for example

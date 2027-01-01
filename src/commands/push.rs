@@ -11,10 +11,15 @@ use crate::cli::PushArgs;
 use crate::domain::{Board, Status, short_commit};
 use crate::herdr::own_pane_id;
 use crate::output;
-use crate::service::push::{PushPlan, Unpushed, plan_push, push};
+use crate::service::push::{PushPlan, plan_push, push};
+use crate::service::push_apart;
+use crate::service::unpushed::Unpushed;
 
 pub fn run(args: PushArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let (mut store, board) = open_board(ctx, args.dry_run)?;
+    if args.confirmed {
+        return push_apart::run(&mut store, &board, own_pane_id().as_deref());
+    }
     let plan = plan_push(&store, ctx.config, &board)?;
     let has_news = plan.unpushed.commits > 0;
     if !args.json {

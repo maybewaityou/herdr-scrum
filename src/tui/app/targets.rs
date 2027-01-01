@@ -9,6 +9,7 @@ use ratatui::layout::{Position, Rect};
 use super::forms::{
     LinkField, NewItemField, ReworkField, SprintEditField, SprintField, StartField,
 };
+use super::push::PushField;
 
 /// A field or button of a form.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,6 +20,7 @@ pub enum FormField {
     NewItem(NewItemField),
     Sprint(SprintField),
     SprintEdit(SprintEditField),
+    Push(PushField),
 }
 
 impl FormField {
@@ -36,6 +38,7 @@ impl FormField {
             ),
             Self::Sprint(field) => matches!(field, SprintField::Days | SprintField::Goal),
             Self::SprintEdit(field) => field != SprintEditField::Save,
+            Self::Push(_) => false,
         }
     }
 }
@@ -49,6 +52,8 @@ pub enum Target {
     /// An entry in the list of an overlay, by its row there.
     Entry(usize),
     Field(FormField),
+    /// What the header says about the work that is not pushed.
+    Push,
 }
 
 impl Target {
@@ -56,7 +61,7 @@ impl Target {
     pub(super) fn column(self) -> Option<usize> {
         match self {
             Self::Card(column, _) | Self::Column(column) => Some(column),
-            Self::Entry(_) | Self::Field(_) => None,
+            Self::Entry(_) | Self::Field(_) | Self::Push => None,
         }
     }
 }

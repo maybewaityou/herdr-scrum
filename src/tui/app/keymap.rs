@@ -55,6 +55,7 @@ pub enum KeyAction {
     FollowUps,
     Assign,
     EditConfig,
+    Push,
 }
 
 impl KeyAction {
@@ -107,7 +108,8 @@ impl KeyAction {
             | Self::SprintStart
             | Self::SprintEdit
             | Self::SprintClose
-            | Self::Planner => false,
+            | Self::Planner
+            | Self::Push => false,
         }
     }
 }
@@ -160,6 +162,7 @@ pub struct Keymap {
     follow_ups: char,
     assign: char,
     edit_config: char,
+    push: char,
 }
 
 /// No key sends this, so an action that is bound to it has none.
@@ -214,6 +217,7 @@ impl Default for Keymap {
             follow_ups: 'O',
             assign: 'M',
             edit_config: ',',
+            push: '>',
         }
     }
 }
@@ -221,6 +225,7 @@ impl Default for Keymap {
 /// The actions that came after version 0.3.0, whose users may have bound something else to these
 /// keys; see [`Keymap::give_way`]. Every new action belongs here.
 const LATER_ACTIONS: &[KeyAction] = &[
+    KeyAction::Push,
     KeyAction::EditConfig,
     KeyAction::Assign,
     KeyAction::Boards,
@@ -237,6 +242,7 @@ const LATER_ACTIONS: &[KeyAction] = &[
 /// If two actions are bound to the same key, this order decides which one gets it, see
 /// [`Keymap::bind`]. So a change of the order changes the keys of users.
 const KEY_NAMES: &[(&str, KeyAction)] = &[
+    ("push", KeyAction::Push),
     ("edit_config", KeyAction::EditConfig),
     ("assign", KeyAction::Assign),
     ("boards", KeyAction::Boards),
@@ -463,6 +469,7 @@ impl Keymap {
             KeyAction::FollowUps => self.follow_ups,
             KeyAction::Assign => self.assign,
             KeyAction::EditConfig => self.edit_config,
+            KeyAction::Push => self.push,
         }
     }
 
@@ -530,6 +537,7 @@ impl Keymap {
             KeyAction::FollowUps => self.follow_ups = character,
             KeyAction::Assign => self.assign = character,
             KeyAction::EditConfig => self.edit_config = character,
+            KeyAction::Push => self.push = character,
         }
     }
 }
@@ -585,7 +593,7 @@ mod tests {
 
     #[test]
     fn an_action_that_came_later_leaves_its_key_to_what_the_user_has_there() {
-        for key in [',', 'M', 'o', 'O', 'a', 'y', 'i', 'w', 'T', 'D'] {
+        for key in ['>', ',', 'M', 'o', 'O', 'a', 'y', 'i', 'w', 'T', 'D'] {
             let later = Keymap::default().action_for(key).expect("an action");
             assert!(LATER_ACTIONS.contains(&later), "{key}");
         }

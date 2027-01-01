@@ -772,7 +772,7 @@ shows for which boards it is on.
 
 Merged work is only in the Base Branch of this computer. Nothing pushes it by itself, neither the
 board nor an agent; [ADR 0007](adr/0007-a-human-confirms-every-push.md) says why. When you want
-it on GitHub or another remote, run:
+it on GitHub or another remote, press `>` [on the board](#push-from-the-board), or run:
 
 ```bash
 herdr-scrum push             # show what is missing there, ask once, push
@@ -818,6 +818,30 @@ run `GIT_TERMINAL_PROMPT=1 herdr-scrum push` in a terminal. If you have set `GIT
 `GIT_SSH` or `core.sshCommand`, that is used as it is. The remote gets a minute to answer, and the
 push with your hook 30 minutes. If it fails, you see what Git says, but without the user name and
 the password if the address has them.
+
+### Push from the board
+
+The lower border of the header says how much is not pushed yet, such as `3 items not pushed (>)`; it
+counts the commits if no item was merged with them. The number comes from what Git on this computer
+knows of the remote, without asking it. So if you have pushed from another computer, it is only right
+after the next question or `git fetch`. It is not there if Git does not say where to push, and on
+[the board of another machine](machines.md#open-a-board-on-another-machine).
+
+Press `>` or click it once. The board asks the remote what it lacks, and then shows the same as the
+command: where it goes, how many commits, and which items. `↑`/`↓` or the wheel scrolls a long list.
+**Cancel** is chosen, so `Enter` pushes nothing. To push, press `y`, or choose **Push** with `Tab`
+and press `Enter`. Without a keyboard, tap **Push** twice: the first tap chooses it, and there is no
+hurry with the second one.
+
+The push goes on in the background while you use the board, and is done to its end if you close the
+board or its pane. The header says `pushing…` meanwhile, and the line above the columns what has come
+of it. After a failure, the header says `push failed`: `>` or a click there shows the whole reason,
+with the last 20,000 characters of what Git and your `pre-push` hook have written. **Try again** asks
+the remote again, and you confirm what it lacks now. Once you close the reason, the header has the
+number again.
+
+Everything above counts here as well, and nobody can be asked for a password while the board is on
+the screen: if Git needs one, [have it kept](#push-password) or use the command.
 
 ## Follow-ups
 

@@ -6,8 +6,8 @@ use crate::domain::ScrumEvent;
 use crate::service::Round;
 use crate::service::away::SendAway;
 use crate::tui::app::{
-    BoardView, KeyAction, LinkField, MachinePicker, Modal, NewItemField, NoteAction, ReworkField,
-    SprintEditField, SprintField, SprintMode, StartField, TakeBackDialog,
+    BoardView, KeyAction, LinkField, MachinePicker, Modal, NewItemField, NoteAction, PushField,
+    PushShows, ReworkField, SprintEditField, SprintField, SprintMode, StartField, TakeBackDialog,
 };
 
 type Key<'a> = (&'a str, &'static str);
@@ -201,6 +201,7 @@ pub(super) fn modal_hints(view: &BoardView, modal: Modal, scrolls: bool) -> (Vec
         ),
         Modal::SprintHistory => (vec![CHOOSE, ("⏎", "View")], close_q),
         Modal::Boards => (vec![CHOOSE, ("⏎", "Switch")], close_q),
+        Modal::Push => push_keys(view, &quit_esc, &no_esc),
         Modal::EventPrompt => {
             let event = view.event_prompt.as_ref().map(|prompt| prompt.event);
             let keys = if event == Some(ScrumEvent::SprintReview) {
@@ -272,6 +273,23 @@ fn round_keys<'a>(view: &BoardView, quit_esc: &'a str, no_esc: &'a str) -> (Vec<
         keys.push(("f", "Focus"));
     }
     (keys, (quit_esc, "Close"))
+}
+
+fn push_keys<'a>(view: &BoardView, quit_esc: &'a str, no_esc: &'a str) -> (Vec<Key<'a>>, Key<'a>) {
+    let dialog = view.push_dialog.as_ref();
+    let Some(dialog) = dialog.filter(|dialog| dialog.has_choice()) else {
+        return (vec![SCROLL], (quit_esc, "Close"));
+    };
+    let (key, go, close, closing) = match dialog.shows {
+        PushShows::Failed { .. } => ("r", "Try again", "Close", quit_esc),
+        _ => ("y", "Push", "Cancel", no_esc),
+    };
+    let enter = match dialog.field {
+        PushField::Close => close,
+        PushField::Go => go,
+    };
+    let keys = vec![(key, go), ("⏎", enter), ("Tab", "Other button"), SCROLL];
+    (keys, (closing, close))
 }
 
 /// While the human decides about a document that exists already.
@@ -354,25 +372,27 @@ pub(super) mod tests {
     use crate::service::Recipient;
     use crate::service::away::SendAway;
     use crate::service::increment::SprintReview;
+    use crate::service::push::PushPlan;
     use crate::service::retro::ProposedAction;
     use crate::service::take_back::TakeBack;
+    use crate::service::unpushed::{MergedItem, Unpushed};
     use crate::service::{ScopeChange, StandupReport};
     use crate::tui::app::test_support::test_app;
     use crate::tui::app::{
         App, AwayDialog, BatchMovePicker, BoardList, BurndownView, CfdView, ChatRole,
         CloseSprintPreview, DependencyPicker, FollowUpsView, ItemDetailView, Keymap, LinkField,
         LinkForm, MachinePicker, MovePicker, NewItemField, NewItemForm, NoteForm, PendingArchive,
-        PendingUnplan, PlannerPreview, PromptForm, PromptPreview, RenameForm, ReworkField,
-        ReworkForm, RoundDialog, SprintEditField, SprintEditForm, SprintEventPrompt, SprintField,
-        SprintForm, SprintHistory, SprintMode, SprintReviewView, SprintView, StandupView,
-        StartField, StartForm, StartMode, SwimlaneGroup, SwimlaneView,
+        PendingUnplan, PlannerPreview, PromptForm, PromptPreview, PushDialog, RenameForm,
+        ReworkField, ReworkForm, RoundDialog, SprintEditField, SprintEditForm, SprintEventPrompt,
+        SprintField, SprintForm, SprintHistory, SprintMode, SprintReviewView, SprintView,
+        StandupView, StartField, StartForm, StartMode, SwimlaneGroup, SwimlaneView,
     };
     use crate::tui::ui::i18n::{Locale, TEST_LOCALE, tr};
     use crate::tui::ui::test_support::*;
     use crate::tui::ui::{StatusText, draw};
 
     /// All of them, in the order of the enum.
-    pub(in crate::tui::ui) const MODALS: [Modal; 38] = [
+    pub(in crate::tui::ui) const MODALS: [Modal; 39] = [
         Modal::PlannerPreview,
         Modal::Planner,
         Modal::Help,
@@ -409,6 +429,7 @@ pub(super) mod tests {
         Modal::PendingCloseSprint,
         Modal::SprintHistory,
         Modal::Boards,
+        Modal::Push,
         Modal::EventPrompt,
         Modal::Deleted,
     ];
@@ -713,6 +734,12 @@ pub(super) mod tests {
                 view.board_list = Some(BoardList { selected: 1 });
                 "↑/↓ Choose  • ⏎ Switch  • q/Esc Close"
             }
+            Modal::Push => {
+                let plan = PushPlan::sample("/远程/演示", unpushed(3));
+                let shows = PushShows::Plan(Box::new(plan));
+                view.push_dialog = Some(PushDialog::new(shows));
+                "y Push  • ⏎ Cancel  • Tab Other button  • n/q/Esc Cancel"
+            }
             Modal::EventPrompt => {
                 view.event_prompt = Some(SprintEventPrompt {
                     sprint,
@@ -726,6 +753,20 @@ pub(super) mod tests {
                 view.boards = vec![listed_board(2, "记账")];
                 "o/⏎ Other boards  • q/Esc Quit"
             }
+        }
+    }
+
+    /// So many items that are merged and not pushed, with two commits each.
+    pub(in crate::tui::ui) fn unpushed(items: usize) -> Unpushed {
+        let item = |id| MergedItem {
+            id,
+            key: format!("S-{id}"),
+            title: "上传可靠".to_string(),
+            status: Status::Done,
+        };
+        Unpushed {
+            commits: 2 * items,
+            items: (1..=items as i64).map(item).collect(),
         }
     }
 
@@ -993,6 +1034,42 @@ pub(super) mod tests {
             "y Send away  • n/q/Esc No",
         );
         check(Modal::Deleted, &|view| view.boards.clear(), "q/Esc Quit");
+        let push = |shows: PushShows, field| {
+            move |view: &mut BoardView| {
+                let dialog = view.push_dialog.as_mut().unwrap();
+                (dialog.shows, dialog.field) = (shows.clone(), field);
+            }
+        };
+        let plan = |items| {
+            let plan = PushPlan::sample("/origin.git", unpushed(items));
+            PushShows::Plan(Box::new(plan))
+        };
+        let failed = || PushShows::Failed {
+            place: None,
+            why: "no answer".to_string(),
+            said: String::new(),
+        };
+        for (shows, field, expected) in [
+            (PushShows::Asking, PushField::Close, "q/Esc Close"),
+            (plan(0), PushField::Close, "q/Esc Close"),
+            (
+                plan(1),
+                PushField::Go,
+                "y Push  • ⏎ Push  • Tab Other button  • n/q/Esc Cancel",
+            ),
+            (
+                failed(),
+                PushField::Close,
+                "r Try again  • ⏎ Close  • Tab Other button  • q/Esc Close",
+            ),
+            (
+                failed(),
+                PushField::Go,
+                "r Try again  • ⏎ Try again  • Tab Other button  • q/Esc Close",
+            ),
+        ] {
+            check(Modal::Push, &push(shows, field), expected);
+        }
         let round = |round: Round, confirms| {
             move |view: &mut BoardView| {
                 let dialog = view.round_dialog.as_mut().unwrap();
@@ -1177,6 +1254,7 @@ pub(super) mod tests {
             | Modal::Away
             | Modal::TakeBack
             | Modal::PendingCloseSprint
+            | Modal::Push
             | Modal::EventPrompt => Declines,
             Modal::Deleted => Quits,
             Modal::Help
@@ -1312,6 +1390,10 @@ pub(super) mod tests {
             Modal::PendingCloseSprint => {
                 assert!(app.view.pending_close_sprint.is_none());
                 assert_eq!(app.view.status, "close sprint cancelled");
+            }
+            Modal::Push => {
+                assert!(app.view.push_dialog.is_none());
+                assert_eq!(app.view.status, "nothing was pushed");
             }
             Modal::EventPrompt => {
                 assert!(app.view.event_prompt.is_none());

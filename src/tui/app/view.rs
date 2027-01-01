@@ -19,7 +19,7 @@ use super::machines::MachinePicker;
 use super::motion::Motion;
 use super::take_back::TakeBackDialog;
 use super::targets::Targets;
-use super::{PendingOperation, SpawnKind};
+use super::{PendingOperation, PushDialog, SpawnKind};
 use crate::domain::dispatch::Dispatch;
 use crate::domain::{
     Acceptance, AutoReview, AutoReviewStep, CfdPoint, CheckRound, CheckState, Completion,
@@ -30,7 +30,9 @@ use crate::domain::{
 };
 use crate::service::joined_boards::CopyTrouble;
 use crate::service::live_connection::LiveStatus;
+use crate::service::push_apart::BoardPush;
 use crate::service::retro::{Retro, RetroNotes};
+use crate::service::unpushed::Unpushed;
 use crate::service::{
     AgentKinds, ArrivedReport, BoardOverview, Changes, KeptText, SprintPlan, StandupReport,
 };
@@ -742,6 +744,11 @@ pub struct BoardView {
     pub machine_picker: Option<MachinePicker>,
     pub away: Option<AwayDialog>,
     pub take_back: Option<TakeBackDialog>,
+    /// What is merged and not pushed yet, as far as this computer knows it.
+    pub unpushed: Unpushed,
+    /// The last push that was confirmed here, while it goes on or if it has failed.
+    pub push: Option<BoardPush>,
+    pub push_dialog: Option<PushDialog>,
     /// Item keys marked with Space for batch actions.
     pub marked: HashSet<String>,
     pub start_form: Option<StartForm>,
@@ -843,6 +850,7 @@ pub enum Modal {
     PendingCloseSprint,
     SprintHistory,
     Boards,
+    Push,
     EventPrompt,
     /// In place of a board that has been deleted. It cannot be closed.
     Deleted,
@@ -930,6 +938,7 @@ impl BoardView {
             ),
             (self.sprint_history.is_some(), Modal::SprintHistory),
             (self.board_list.is_some(), Modal::Boards),
+            (self.push_dialog.is_some(), Modal::Push),
             // A sprint can also close by itself, so this waits below whatever
             // the human is doing.
             (self.event_prompt.is_some(), Modal::EventPrompt),

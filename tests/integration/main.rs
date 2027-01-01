@@ -74,6 +74,7 @@ mod prompt;
 mod prompt_elsewhere;
 mod prompt_on_the_board;
 mod push;
+mod push_on_the_board;
 mod received;
 mod refusals;
 mod release_notes;

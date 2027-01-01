@@ -1,0 +1,390 @@
+//! A push that the human has confirmed on the board on the screen, in a process of its own: the
+//! board goes on meanwhile, and the push goes on when the board or its pane closes.
+//!
+//! What was confirmed and what has become of it are in a file next to the database, one for each
+//! board. So another window sees the push as well, and one that opens later still learns why it has
+//! failed.
+
+use std::fs;
+use std::path::PathBuf;
+
+use anyhow::{Context, anyhow, bail};
+use jiff::{SignedDuration, Timestamp};
+use serde::{Deserialize, Serialize};
+
+use super::auto_review::tab::Alive;
+use super::push::{Confirmed, NotPushed, PushPlan, push};
+use super::shell::tail;
+use super::whole_file::write_whole_file;
+use crate::domain::Board;
+use crate::store::Store;
+
+/// How long the process may take to begin. A computer on which many agents work needs seconds.
+const BEGINS_WITHIN: SignedDuration = SignedDuration::from_secs(60);
+
+/// How much of what Git and the hook have written is kept: its end, where the reason is.
+const KEPT_CHARS: usize = 20_000;
+
+/// The last push that was confirmed on a board on the screen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoardPush {
+    pub confirmed: Confirmed,
+    pub began_at: Timestamp,
+    /// `None` while it goes on.
+    pub outcome: Option<Outcome>,
+}
+
+/// What has become of a push.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Outcome {
+    Pushed {
+        /// How many commits were merged after the human had looked at it.
+        left: usize,
+        /// What went wrong afterwards.
+        warnings: Vec<String>,
+    },
+    Failed {
+        why: Why,
+        /// What Git and the `pre-push` hook have written.
+        said: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Why {
+    NotPushed(NotPushed),
+    Other(String),
+}
+
+impl Why {
+    fn of(error: anyhow::Error) -> Self {
+        match error.downcast() {
+            Ok(why) => Self::NotPushed(why),
+            Err(error) => Self::Other(format!("{error:#}")),
+        }
+    }
+
+    pub fn error(&self) -> anyhow::Error {
+        match self {
+            Self::NotPushed(why) => why.clone().into(),
+            Self::Other(why) => anyhow!("{why}"),
+        }
+    }
+}
+
+/// What is in the file.
+#[derive(Debug, Serialize, Deserialize)]
+struct Record {
+    /// A new board can get the id of a deleted one.
+    board: String,
+    board_created_at: String,
+    confirmed: Confirmed,
+    began_at: String,
+    /// The process for it has the lock.
+    is_at_work: bool,
+    outcome: Option<Outcome>,
+}
+
+impl Record {
+    fn path(store: &Store, board: &Board) -> Option<PathBuf> {
+        Some(
+            store
+                .path()?
+                .with_extension(format!("{}.json", lock(board))),
+        )
+    }
+
+    fn read(store: &Store, board: &Board) -> Option<Self> {
+        let text = fs::read_to_string(Self::path(store, board)?).ok()?;
+        // One that another version has written says nothing here.
+        let record: Self = serde_json::from_str(&text).ok()?;
+        let is_same = record.board == board.slug && record.board_created_at == board.created_at;
+        is_same.then_some(record)
+    }
+
+    fn write(&self, store: &Store, board: &Board) -> anyhow::Result<()> {
+        let path = Self::path(store, board).context("the database has no file")?;
+        let text = serde_json::to_string(self)?;
+        write_whole_file(&path, &text, None).with_context(|| format!("write {}", path.display()))
+    }
+
+    fn remove(&self, store: &Store, board: &Board) {
+        if let Some(path) = Self::path(store, board) {
+            let _ = fs::remove_file(path);
+        }
+    }
+
+    /// Whether its process may still be about to begin.
+    fn may_begin(&self) -> bool {
+        let began_at = self.began_at.parse::<Timestamp>();
+        !self.is_at_work
+            && began_at.is_ok_and(|at| Timestamp::now().duration_since(at) < BEGINS_WITHIN)
+    }
+}
+
+/// The lock of the process that pushes for `board`, and the name of the file.
+fn lock(board: &Board) -> String {
+    format!("push-{}", board.id)
+}
+
+/// Push what the `plan` says, which the human has confirmed, in a process of its own. [`last`]
+/// tells how that goes on.
+pub fn begin(store: &Store, board: &Board, plan: &PushPlan) -> anyhow::Result<()> {
+    if let Some(last) = last(store, board).filter(|last| last.outcome.is_none()) {
+        let place = last.confirmed.place();
+        return Err(NotPushed::UnderWay { place }.into());
+    }
+    let record = Record {
+        board: board.slug.clone(),
+        board_created_at: board.created_at.clone(),
+        confirmed: Confirmed::of(plan),
+        began_at: Timestamp::now().to_string(),
+        is_at_work: false,
+        outcome: None,
+    };
+    record.write(store, board)?;
+    start(store, board).inspect_err(|_| record.remove(store, board))
+}
+
+#[cfg(not(test))]
+fn start(_store: &Store, board: &Board) -> anyhow::Result<()> {
+    let args = ["--board", &board.slug, "push", "--confirmed"];
+    crate::process::begin_apart(&args).context("start the push")
+}
+
+/// The test binary would run all tests once more.
+#[cfg(test)]
+fn start(store: &Store, board: &Board) -> anyhow::Result<()> {
+    let mut store = Store::open(store.path().context("the database has no file")?)?;
+    let board = board.clone();
+    std::thread::spawn(move || run(&mut store, &board, None).expect("the push"));
+    Ok(())
+}
+
+/// Do what was confirmed with [`begin`]. `caller_pane` is that of the board on the screen.
+pub fn run(store: &mut Store, board: &Board, caller_pane: Option<&str>) -> anyhow::Result<()> {
+    let alive = Alive::hold_in_turn(store, &lock(board)).context("lock the push")?;
+    let record = Record::read(store, board).filter(|record| record.outcome.is_none());
+    let (Some(_alive), Some(mut record)) = (alive, record) else {
+        bail!("nothing was confirmed on the board that is not pushed yet or under way");
+    };
+    record.is_at_work = true;
+    record.write(store, board)?;
+
+    let mut said = String::new();
+    let plan = record.confirmed.plan(store, board);
+    let pushed = plan.and_then(|plan| {
+        push(store, board, &plan, caller_pane, &mut |text| {
+            said.push_str(text);
+            // A hook can write for half an hour.
+            if said.len() > 16 * KEPT_CHARS {
+                said = tail(&said, KEPT_CHARS);
+            }
+        })
+    });
+    record.outcome = Some(match pushed {
+        Ok(pushed) => Outcome::Pushed {
+            left: pushed.left.commits,
+            warnings: pushed.warnings,
+        },
+        Err(error) => Outcome::Failed {
+            why: Why::of(error),
+            said: tail(&said, KEPT_CHARS),
+        },
+    });
+    record.write(store, board)
+}
+
+/// The last push that was confirmed on this board, unless it is [forgotten](forget).
+pub fn last(store: &Store, board: &Board) -> Option<BoardPush> {
+    if !Record::path(store, board)?.exists() {
+        return None;
+    }
+    // The lock comes first: the process writes what has become of the push, and then lets go of it.
+    let look = || {
+        Some((
+            Alive::is_held(store, &lock(board)),
+            Record::read(store, board)?,
+        ))
+    };
+    let (mut goes_on, mut record) = look()?;
+    if !goes_on && record.is_at_work {
+        // It may only have begun between the two.
+        (goes_on, record) = look()?;
+    }
+    let was_ended = !goes_on && !record.may_begin();
+    let ended = was_ended.then(|| Outcome::Failed {
+        why: Why::NotPushed(NotPushed::Interrupted {
+            place: record.confirmed.place(),
+        }),
+        said: String::new(),
+    });
+    Some(BoardPush {
+        began_at: record.began_at.parse().ok()?,
+        outcome: record.outcome.or(ended),
+        confirmed: record.confirmed,
+    })
+}
+
+/// The human knows what has become of the last push. One that goes on is not forgotten.
+pub fn forget(store: &Store, board: &Board) {
+    if last(store, board).is_some_and(|last| last.outcome.is_some())
+        && let Some(record) = Record::read(store, board)
+    {
+        record.remove(store, board);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use std::thread::sleep;
+    use std::time::{Duration, Instant};
+
+    use crate::service::bundle::tests::{commit, git};
+    use crate::service::push::tests::Desk;
+    use crate::test_fake::write_fake;
+
+    /// Push what the plan says, and wait for what becomes of it.
+    fn pushed(desk: &Desk, plan: &PushPlan) -> Outcome {
+        begin(&desk.store, &desk.board, plan).expect("begin");
+        let began = Instant::now();
+        loop {
+            let last = last(&desk.store, &desk.board).expect("the push");
+            assert_eq!(last.confirmed.place(), "origin/main");
+            if let Some(outcome) = last.outcome {
+                return outcome;
+            }
+            // Only a push that never ends waits this long.
+            assert!(began.elapsed() < Duration::from_secs(60), "it goes on");
+            sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn why(outcome: &Outcome) -> NotPushed {
+        let Outcome::Failed { why, .. } = outcome else {
+            panic!("{outcome:?}");
+        };
+        why.error().downcast().expect("a reason")
+    }
+
+    #[test]
+    fn exactly_what_was_confirmed_is_pushed() {
+        let desk = Desk::new(&["one", "two"]);
+        let shown = desk.merge("S-1", "--no-ff");
+        let plan = desk.plan().expect("a plan");
+        desk.merge("S-2", "--no-ff");
+        assert_eq!(last(&desk.store, &desk.board), None);
+        let (left, warnings) = (2, Vec::new());
+        assert_eq!(pushed(&desk, &plan), Outcome::Pushed { left, warnings });
+        assert_eq!(desk.at_origin(), shown);
+        let note = format!("Test pushed it to origin/main at {}", &shown[..7]);
+        assert_eq!(desk.history("S-1"), [note]);
+
+        let (store, board) = (&desk.store, &desk.board);
+        assert!(last(store, board).is_some(), "until somebody has seen it");
+        forget(store, board);
+        assert_eq!(last(store, board), None);
+    }
+
+    /// Two windows can have the same question open.
+    #[test]
+    fn nothing_is_pushed_that_was_not_confirmed() {
+        let mut desk = Desk::new(&[]);
+        let before = desk.at_origin();
+        commit(&desk.repo(), "ours");
+        let board = desk.board.clone();
+        run(&mut desk.store, &board, None).expect_err("nobody has confirmed it");
+        assert_eq!(desk.at_origin(), before);
+
+        let plan = desk.plan().expect("a plan");
+        pushed(&desk, &plan);
+        commit(&desk.repo(), "more");
+        let at = desk.at_origin();
+        run(&mut desk.store, &board, None).expect_err("it was done already");
+        assert_eq!(desk.at_origin(), at);
+    }
+
+    #[test]
+    fn a_hook_that_refuses_is_quoted_up_to_its_end() {
+        let desk = Desk::new(&[]);
+        let before = desk.at_origin();
+        commit(&desk.repo(), "ours");
+        let hook = desk.repo().join(".git/hooks/pre-push");
+        let lines = "i=0\nwhile [ $i -lt 9999 ]; do echo \"line $i of 测试\"; i=$((i+1)); done";
+        write_fake(&hook, format!("#!/bin/sh\n{lines}\nexit 1\n"));
+        let outcome = pushed(&desk, &desk.plan().expect("a plan"));
+        assert!(matches!(why(&outcome), NotPushed::Refused { .. }));
+        let Outcome::Failed { said, .. } = outcome else {
+            unreachable!();
+        };
+        assert!(said.contains("line 9998 of 测试\n"), "{said}");
+        assert!(said.chars().count() <= KEPT_CHARS + 100, "{}", said.len());
+        assert_eq!(desk.at_origin(), before);
+
+        // It can be tried again at once.
+        std::fs::remove_file(hook).expect("remove the hook");
+        let again = pushed(&desk, &desk.plan().expect("a plan"));
+        assert!(matches!(again, Outcome::Pushed { .. }), "{again:?}");
+        assert_eq!(desk.at_origin(), desk.at("main"));
+    }
+
+    #[test]
+    fn a_remote_that_has_changed_since_gets_nothing() {
+        let desk = Desk::new(&[]);
+        commit(&desk.repo(), "ours");
+        let plan = desk.plan().expect("a plan");
+        let elsewhere = desk.dir.path().join("elsewhere.git");
+        let elsewhere = elsewhere.to_str().expect("UTF-8");
+        git(desk.dir.path(), &["init", "-q", "--bare", elsewhere]);
+        git(&desk.repo(), &["remote", "set-url", "origin", elsewhere]);
+        let (branch, place) = ("main".to_string(), "origin/main".to_string());
+        let another = NotPushed::AnotherPlace { branch, place };
+        assert_eq!(why(&pushed(&desk, &plan)), another);
+        assert_eq!(git(elsewhere.as_ref(), &["for-each-ref"]), "");
+    }
+
+    #[test]
+    fn a_push_whose_process_was_killed_has_failed() {
+        let desk = Desk::new(&[]);
+        commit(&desk.repo(), "ours");
+        let (store, board) = (&desk.store, &desk.board);
+        let long_ago = Timestamp::now() - BEGINS_WITHIN;
+        for (is_at_work, began_at, goes_on) in [
+            // A computer with much to do has not begun yet.
+            (false, Timestamp::now(), true),
+            (false, long_ago, false),
+            (true, Timestamp::now(), false),
+        ] {
+            let record = Record {
+                board: board.slug.clone(),
+                board_created_at: board.created_at.clone(),
+                confirmed: Confirmed::of(&desk.plan().expect("a plan")),
+                began_at: began_at.to_string(),
+                is_at_work,
+                outcome: None,
+            };
+            record.write(store, board).expect("write");
+            let outcome = last(store, board).expect("the push").outcome;
+            let case = format!("{is_at_work} {began_at}");
+            assert_eq!(outcome.is_none(), goes_on, "{case}");
+            forget(store, board);
+            assert_eq!(last(store, board).is_some(), goes_on, "{case}");
+            if let Some(outcome) = outcome {
+                let place = "origin/main".to_string();
+                assert_eq!(why(&outcome), NotPushed::Interrupted { place }, "{case}");
+            }
+        }
+
+        // The process has the lock for as long as it is at work.
+        let alive = Alive::hold(store, &lock(board))
+            .expect("lock")
+            .expect("free");
+        let plan = desk.plan().expect("a plan");
+        assert!(begin(store, board, &plan).is_ok(), "no push is known");
+        assert_eq!(last(store, board).expect("the push").outcome, None);
+        begin(store, board, &plan).expect_err("one is under way");
+        drop(alive);
+    }
+}
