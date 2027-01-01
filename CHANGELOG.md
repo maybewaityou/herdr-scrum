@@ -382,6 +382,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
   DoD checks when a `[boards.<slug>.review]` section turns Automatic Review on for them.
 - `doctor` shows the Facilitator settings of a board that enables it through
   `[boards.<slug>.facilitator]`, instead of the global defaults around it.
+- `doctor` no longer warns that the hub knows no machine with a name in `[machines]` when the
+  hub did not answer this time: the list from an earlier answer says nothing about now.
 - `hub status` and `hub connect` now warn when `config.toml` cannot be read and use the
   built-in defaults, as the other commands do.
 - `hub machine` no longer reports that the machine is unknown after clearing the last alias

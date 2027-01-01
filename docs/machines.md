@@ -226,8 +226,9 @@ difficulty counts as medium.
 `hub status`, `doctor` and the list of `M` show what differs from the defaults, such as
 `priority 1`, `up to medium` or `no new items` (on the board `P1`). `hub status` and `doctor` also
 say after how long a machine [hands its items over](#when-a-machine-is-offline-for-too-long).
-`doctor` warns about a name that the hub does not know. How many items may be In Progress on a
-machine is a setting of its own, [`[wip_limits.machines]`](sprints.md#capacity-and-wip-limits).
+`doctor` warns about a name that the hub does not know when the hub answered this time. How many
+items may be In Progress on a machine is a setting of its own,
+[`[wip_limits.machines]`](sprints.md#capacity-and-wip-limits).
 
 ### Machine aliases
 

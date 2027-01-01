@@ -167,7 +167,7 @@ fn report_git() {
 }
 
 /// Ask the Hub, if this computer is connected to one. Otherwise there is nothing to say.
-/// Returns what is known about the Machines now.
+/// Returns the Machines as the Hub listed them now, or `None` when it did not answer this time.
 fn report_hub(timer: &TimerStatus) -> Option<HubLink> {
     let status = Store::open_default_for_reading()
         .map_err(anyhow::Error::from)
@@ -201,6 +201,10 @@ fn report_hub(timer: &TimerStatus) -> Option<HubLink> {
                 println!("hub: WARNING {} has had {late}", machine.name);
             }
         }
+    }
+    // A list from an earlier answer says nothing about which Machines the Hub knows now.
+    if status.problem.is_some() {
+        return None;
     }
     status.link
 }
