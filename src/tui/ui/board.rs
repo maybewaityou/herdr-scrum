@@ -16,6 +16,7 @@ use super::glide::{GlidingCard, mark_landed, take_gliding};
 use super::help::key_label;
 use super::i18n::{
     agent_status_label, cycle_label, fill, lasted_label, rework_kind_label, tr, translate,
+    with_waiting_keys,
 };
 use super::joined::{copy_is_current, joined_label, joined_problem};
 use super::machines::{chosen_on_card, machine_color, machine_on_card, offline_machines};
@@ -860,7 +861,10 @@ fn card_more_lines(
                 lines.extend(row("rework: ", text));
             }
             if let Some(reason) = &more.blocked {
-                let message = reason.kind.and_then(|kind| kind.read_note(&reason.note));
+                let mut message = reason.kind.and_then(|kind| kind.read_note(&reason.note));
+                if let Some(message) = &mut message {
+                    with_waiting_keys(message, &view.keymap);
+                }
                 let text = match message {
                     Some(message) => translate(&message),
                     None => reason.note.clone(),
@@ -1268,12 +1272,7 @@ fn card_warnings(view: &BoardView, item: &Item) -> Vec<StateLine> {
         let text = match review.waiting_agent() {
             Some(waiting) => {
                 let focus = view.keymap.label(KeyAction::Focus);
-                let then = match waiting.assignment.key() {
-                    "s" => KeyAction::Start,
-                    "w" => KeyAction::Rework,
-                    "v" => KeyAction::Review,
-                    _ => KeyAction::Done,
-                };
+                let then = KeyAction::for_assignment(waiting.assignment);
                 let then = view.keymap.label(then);
                 fill(
                     "{} waits for you in {}: {}, then {}",

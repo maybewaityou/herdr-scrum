@@ -139,9 +139,11 @@ enforce = "block"
   stored as a `dod_checked` event with the commit it ran on.
 - <a id="gone-worktree"></a>In `worktree` mode, nothing is checked in the main checkout while
   it lacks the work: if the item's branch exists, but has no worktree, `item check` and
-  accepting are refused and give you the command that opens the worktree again. If only the
-  directory was deleted and Git still has the worktree on record, it is created again at its
-  old path first, with a warning that uncommitted changes that were in it are gone. Only
+  accepting are refused and give you the command that opens the worktree again. The command
+  creates it again at the path that the board recorded, even if Herdr has been told since to
+  create worktrees in another directory. If only the directory was deleted and Git still has
+  the worktree on record, it is created again at its old path first, with a warning that
+  uncommitted changes that were in it are gone. Only
   that one registration is cleared; a [locked](working-with-agents.md#worktree) worktree is
   not, and the refusal says why. If the directory exists, but another branch or a detached
   HEAD is checked out in it, nothing is changed: the refusal gives the `git -C ... switch
@@ -655,7 +657,8 @@ you`, `item show` and the top of the details say why, and with
   over.
 - The Reviewer
   [has a question at its start](working-with-agents.md#when-an-agent-asks-something-at-its-start).
-  The card then says so instead: `⚠ codex waits for you in demo: f, then v`.
+  The card then says so instead: `⚠ codex waits for you in demo: f, then v` (with the default
+  keys; `[keys]` bindings show instead, and an action without a key is named as `no key`).
 
 Good to know:
 

@@ -483,6 +483,23 @@ fn a_finalizer_that_does_not_start_lets_the_next_one_begin() {
     );
 }
 
+#[test]
+fn a_finalizer_that_waits_at_its_start_names_the_commands_in_the_tab() {
+    let queue = Queue::accepted(2, "");
+    let state = PathBuf::from(format!("{}.state", queue.board.log.display()));
+    queue.finish(1);
+    fs::write(state.join("agents_waiting"), "early").expect("write");
+    let transcript = text(queue.board.run_tab());
+    assert!(transcript.contains("`item focus S-2`"), "{transcript}");
+    assert!(transcript.contains("`item move S-2 done`"), "{transcript}");
+    assert!(!transcript.contains("(`f`"), "{transcript}");
+    assert!(!transcript.contains("(`d`"), "{transcript}");
+    assert_eq!(queue.round(2)["state"], "failed");
+    let note = queue.round(2)["note"].as_str().expect("a note").to_string();
+    assert!(note.contains("answer it (`f` on the board)"), "{note}");
+    assert!(note.contains("accept the item again (`d`)"), "{note}");
+}
+
 /// Only what was reviewed is merged without a human (ADR 0003).
 #[test]
 fn an_item_accepted_without_a_human_is_not_merged_once_it_has_changed() {
