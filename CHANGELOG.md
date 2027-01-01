@@ -86,6 +86,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- When Herdr had been told to create worktrees in another directory and the worktree of an
+  item whose path the board had recorded was removed, `item check` and accepting gave `herdr
+  worktree create`, which created it at the new directory, and the next refusal only then moved
+  it back. The command now creates the worktree again where the board recorded it, quoted so
+  that a path with spaces, quotes and Chinese can be run as it is.
 - Agent briefs of tasks, reviews, reworks and finalizes, and the advice after a rewritten
   history, quote a branch or reference name that the shell would split or expand, such as one
   with a quote, `$` or `;`; ordinary names stay as they are. The English and Chinese briefs
