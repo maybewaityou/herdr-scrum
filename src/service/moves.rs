@@ -861,7 +861,7 @@ pub(super) mod tests {
     use crate::service::bundle::tests::{commit, git, identify, path};
     use crate::service::{agent_statuses, notify};
     use crate::store::{dispatched_to_mini, received_from_mac};
-    use crate::test_script::write_script;
+    use crate::test_fake::write_fake;
     use jiff::Timestamp;
 
     pub fn new_item(title: &str) -> NewItem {
@@ -988,7 +988,7 @@ pub(super) mod tests {
         let log = dir.path().join("notified");
         let notifier = dir.path().join("notifier");
         let script = format!("#!/bin/sh\necho \"$2\" >> '{}'\n", log.display());
-        write_script(&notifier, &script);
+        write_fake(&notifier, &script);
         let config = Config {
             review: ReviewConfig {
                 auto: Some(true),

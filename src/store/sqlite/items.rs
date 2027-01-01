@@ -15,6 +15,7 @@ use super::sprint_close::record_scope_event;
 use super::sprint_plan::insert_plan_items;
 use super::sprints::SprintFilter;
 use super::start_queue::{fail_dependents, leave_start_queue};
+use super::started_here::is_started_here;
 use super::steps::forget_steps;
 use super::transitions::{closed_sprint_name, is_terminal, move_in_tx};
 use super::waiting::{waits, waits_after_move};
@@ -605,7 +606,8 @@ impl Store {
     ///
     /// Links, events, dependencies and hierarchy are not copied. A move
     /// archives the source item and records `moved_to_board`, keeping its
-    /// history on the source board.
+    /// history on the source board. The Machine goes along, unless it is only
+    /// [the one that the item was started on](Self::is_started_here).
     pub fn transfer_item(
         &mut self,
         source_board_id: i64,
@@ -650,6 +652,8 @@ impl Store {
         if source.archived_at.is_some() {
             return Err(StoreError::ItemArchived(source.key));
         }
+        // On the other board, nobody has begun to work on it.
+        let keeps_machine = stays_assigned && !is_started_here(&tx, &source)?;
 
         let new = NewItem {
             kind: source.kind,
@@ -669,7 +673,7 @@ impl Store {
             estimate_minutes: source.estimate_minutes,
             spent_minutes: source.spent_minutes,
             goal_item: false,
-            machine: source.machine.clone().filter(|_| stays_assigned),
+            machine: source.machine.clone().filter(|_| keeps_machine),
         };
         new.validate()?;
 

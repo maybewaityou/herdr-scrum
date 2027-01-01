@@ -7,6 +7,7 @@ use rusqlite::params;
 use super::boards::creation_time;
 use super::error::StoreError;
 use super::relations::ItemDependency;
+use super::started_here::forget_old_name;
 use super::{Store, now_rfc3339};
 use crate::domain::{
     AgentRole, BlockedBy, Board, Difficulty, EventKind, FollowUp, FollowUpState, GoalOutcome, Item,
@@ -401,6 +402,8 @@ impl Store {
             )?;
         }
 
+        // The backup may be from another computer.
+        forget_old_name(&tx, Some(board_id))?;
         tx.commit()?;
         self.board_by_id(board_id)?
             .ok_or_else(|| StoreError::BoardNotFound(payload.board_slug.clone()))

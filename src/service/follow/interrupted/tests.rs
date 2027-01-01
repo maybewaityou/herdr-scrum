@@ -10,7 +10,8 @@ use crate::process::{assert_gone, pid_in, with_enough_time};
 use crate::service::bundle::tests::{commit, git, path};
 use crate::service::held_branch::NoAnswer;
 use crate::service::held_branch::tests::use_git;
-use crate::test_script::{while_test_runs, write_script};
+use crate::test_fake::write_fake;
+use crate::test_script::while_test_runs;
 
 /// The repository where [`a_process_that_follows`] is to follow.
 const FOLLOWS_IN: &str = "SCRUM_TEST_FOLLOWS_IN";
@@ -113,7 +114,7 @@ exec "$git" "$@"
         stopped = stopped.display(),
         checkout = checkout.display(),
     );
-    write_script(bin.join("git"), script);
+    write_fake(bin.join("git"), script);
 
     let mut follow = Command::new(std::env::current_exe().expect("this program"));
     let (_, module) = module_path!().split_once("::").expect("a module");

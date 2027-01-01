@@ -10,6 +10,7 @@ use super::hub::hub_link;
 use super::items::query_item;
 use super::sprint_plan::ReusedItem;
 use super::start_queue::guard_not_queued;
+use super::started_here::is_started_here;
 use super::{Store, now_rfc3339};
 use crate::domain::{EventKind, HubLink, Item, Message, NewItem, event_note, machine_name};
 
@@ -40,7 +41,10 @@ pub(super) fn guard_new_items<'a>(
     Ok(())
 }
 
-/// Assign `item` to `machine`, or to none, and record that in its history.
+/// Assign `item` to `machine`, or to none, as somebody has said, and record that in its history.
+///
+/// So nobody may call this only to leave the item where it is: if it has its Machine because it was
+/// [started here](super::started_here), it is assigned to that from then on.
 pub(super) fn assign_in_tx(
     tx: &rusqlite::Transaction<'_>,
     item: &Item,
@@ -49,6 +53,7 @@ pub(super) fn assign_in_tx(
 ) -> Result<(), StoreError> {
     if let Some(machine) = assign(tx, item, machine, now)? {
         let from = item.machine.as_deref();
+        let from = from.filter(|from| machine.as_deref() != Some(from));
         record_assignment(tx, item.id, from, machine.as_deref(), now)?;
     }
     Ok(())
@@ -75,7 +80,7 @@ fn assign(
     now: &str,
 ) -> Result<Option<Option<String>>, StoreError> {
     let machine = machine.map(machine_name).transpose()?;
-    if item.machine == machine {
+    if item.machine == machine && !is_started_here(tx, item)? {
         return Ok(None);
     }
     // Its agent is at the Machine that the item is assigned to.
@@ -143,7 +148,8 @@ pub(super) fn record_assignment(
     record_machine(tx, id, &note.to_string(), now)
 }
 
-fn record_machine(
+/// Record what the `note` says about the Machine of the item `id`.
+pub(super) fn record_machine(
     tx: &rusqlite::Transaction<'_>,
     id: i64,
     note: &str,

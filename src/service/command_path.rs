@@ -129,7 +129,8 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use crate::process::{assert_gone, pid_in, with_enough_time};
-    use crate::test_script::{for_at_most, write_script};
+    use crate::test_fake::write_fake;
+    use crate::test_script::for_at_most;
 
     const LONG: Duration = Duration::from_secs(30);
 
@@ -158,7 +159,7 @@ mod tests {
         fs::create_dir_all(file.parent().expect("parent")).expect("mkdir");
         fs::write(file, startup).expect("write");
         let program = home.join("shell");
-        write_script(
+        write_fake(
             &program,
             format!(
                 "#!/bin/sh\nunset ZDOTDIR XDG_CONFIG_HOME\nexport HOME='{}'\nexec '{}' \"$@\"\n",

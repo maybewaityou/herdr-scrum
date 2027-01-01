@@ -10,9 +10,10 @@ use crate::domain::Status;
 use crate::domain::{Incoming, Outcome};
 use crate::service::hub::check_in_with;
 use crate::service::messages::{Handler, Handlers};
-use crate::service::progress_tests::{Pair, database, worktree};
+use crate::service::progress_tests::{Pair, database, herdr_with_the_agent, worktree};
 use crate::service::saved_progress;
 use crate::store::{Handling, StoreError};
+use crate::test_fake::write_fake;
 use crate::test_hub::Fault;
 
 /// More than any machine needs. It is only the limit of a wait for something that has to
@@ -373,12 +374,8 @@ fn an_agent_that_cannot_be_stopped_keeps_the_last_of_its_work_here() {
     hub::check_in(&mut pair.mac.store, &config_of_mac()).expect("take it back");
 
     let herdr = pair.mini.dir.path().join("herdr");
-    let works = std::fs::read(&herdr).expect("the fake");
-    std::fs::write(
-        &herdr,
-        "#!/bin/sh\necho '{\"error\":{\"code\":\"busy\"}}' >&2; exit 1\n",
-    )
-    .expect("write");
+    let busy = "#!/bin/sh\necho '{\"error\":{\"code\":\"busy\"}}' >&2; exit 1\n";
+    write_fake(&herdr, busy);
     let hasty = Pace {
         sending: Duration::ZERO,
         ..HASTY
@@ -388,7 +385,7 @@ fn an_agent_that_cannot_be_stopped_keeps_the_last_of_its_work_here() {
     assert_eq!((&item.why, item.is_taken_back), (&Why::NotStopped, true));
     assert!(matches!(item.saved, Saved::AsOf(_)), "{item:?}");
 
-    std::fs::write(&herdr, works).expect("write");
+    write_fake(&herdr, herdr_with_the_agent());
     let (left, _) = leave_with(&mut pair, PATIENT);
     assert!(left.can_disconnect(), "{left:?}");
     assert_eq!(left.handed_over, ["S-1"]);

@@ -190,7 +190,8 @@ mod tests {
     use super::*;
 
     use crate::process::{assert_gone, pid_in, with_enough_time};
-    use crate::test_script::{for_at_most, write_script};
+    use crate::test_fake::write_fake;
+    use crate::test_script::for_at_most;
 
     /// More than any test command needs, and only the limit of a wait for something that has
     /// to happen: a busy machine can take long, and a program that does nothing fails instead
@@ -261,7 +262,7 @@ mod tests {
     #[test]
     fn a_command_is_looked_up_in_the_path_of_the_shell() {
         let dir = tempfile::tempdir().expect("tempdir");
-        write_script(dir.path().join("only-there"), "#!/bin/sh\necho found\n");
+        write_fake(dir.path().join("only-there"), "#!/bin/sh\necho found\n");
         let own = std::env::var("PATH").expect("PATH");
         let path = CommandPath::OfShell(format!("{}:{own}", dir.path().display()).into());
 

@@ -266,7 +266,8 @@ fn what_is_too_hard_for_this_computer_goes_to_another_one() {
     assert_eq!(choice, ["the start queue chose air"]);
     for key in ["S-2", "S-3"] {
         assert_eq!(machines.status(key), "in_progress");
-        assert_eq!(machines.history(key, "machine_changed"), [""; 0]);
+        let begun = machines.history(key, "machine_changed");
+        assert_eq!(begun, ["started on mac"]);
     }
 
     // Without the queue, the human says where.
