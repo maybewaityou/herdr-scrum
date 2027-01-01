@@ -35,6 +35,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Switching the sprint view with `V` now drops the marks of items that are not in the new view,
+  as a reload does, and reads again what the cards show besides their items. Batch actions no
+  longer act on cards of the previous view.
 - The event hook for agent status changes no longer waits while the checks or tests of an item
   run. It ends at once and holds none of Herdr's 32 plugin command slots, so other events are not
   dropped because the limit is reached. The process that ends the checks or test has the board
