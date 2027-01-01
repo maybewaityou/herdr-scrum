@@ -897,8 +897,9 @@ pub(super) mod tests {
     }
 
     /// A process that cannot read `config.toml` now goes on with what the copies say: the
-    /// aliases and colours of the Machines stay, and the mistake causes no copy. Once the file
-    /// is readable again, a change gets there as usual.
+    /// aliases and colours of the Machines stay, and the mistake causes no copy. A foreground
+    /// command that fell back to the built-in defaults does the same. Once the file is readable
+    /// again, a change gets there as usual.
     #[test]
     fn without_readable_settings_the_copies_keep_their_names() {
         let hub = TestHub::start();
@@ -922,6 +923,19 @@ pub(super) mod tests {
         let_a_minute_pass(&mac);
         let sent = uploads(&hub);
         hub::check_in_without_settings(&mut fresh).expect("check in");
+        assert_eq!(hub.copies("demo").len(), 1);
+        assert_eq!(uploads(&hub), sent);
+        assert_eq!(fresh.shown_machine_aliases().expect("aliases"), before.0);
+        assert_eq!(fresh.shown_machine_colors().expect("colours"), before.1);
+
+        // A command that fell back to the built-in defaults marks the config as such, and its
+        // step keeps what the copies have too.
+        let fallback = Config {
+            settings_unreadable: true,
+            ..Config::default()
+        };
+        let_a_minute_pass(&mac);
+        hub::check_in(&mut fresh, &fallback).expect("check in");
         assert_eq!(hub.copies("demo").len(), 1);
         assert_eq!(uploads(&hub), sent);
         assert_eq!(fresh.shown_machine_aliases().expect("aliases"), before.0);
