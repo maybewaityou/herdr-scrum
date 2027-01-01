@@ -597,7 +597,8 @@ machine](#start-on-another-machine).
   before then: run them again once Herdr answers or the cleanup has finished. `--force` disconnects
   all the same, cleans up what it can, and prints a warning for each agent that may still be at
   work and for what stays here; report these to the user. For `boards leave`, only the items of
-  that board count.
+  that board count. If they fail with `still exchanging data with the hub`, run them again in a
+  moment.
 - Backups, `restore` and `item transfer` keep the assignment. Only a copy (`--copy`) is not
   assigned to a machine that does not take it, because of `assign` or `max_difficulty`; the output
   has a warning then. A machine that the item only has because it was started there (`started on
@@ -1976,6 +1977,7 @@ TUI.
 | `<key> is being worked on at NAME, so its checks run there` | Its agent on that machine runs them, and the results come with its report. Do not run them here instead. |
 | `the report of <key> from NAME has to wait: ...` | It is tried again by itself. Correct the cause if you can, then run `item take-in <key>`; otherwise tell the user. |
 | `board X can only be changed on its main machine NAME` | This computer only shows the board. Tell the user to make the change on that machine. |
+| `...; here, only the agent of <key> changes that item, from its pane or its worktree` | The item was dispatched to this computer. If you are its agent, run the command in your worktree. Otherwise leave the item alone. |
 | `no active sprint` / `sprint` is `null` | There is no active sprint; use the backlog or ask the user to start one. |
 | `plan` fails with `<sprint> is active` | Close it first; starting and closing are human decisions. |
 | Board appears empty in a worktree | The worktree resolved to its own board; use the main checkout or `--board <slug>`. |

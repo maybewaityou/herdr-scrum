@@ -46,18 +46,47 @@ pub fn resolve_board(store: &mut Store, ctx: Ctx<'_>) -> anyhow::Result<RepoBoar
 
 /// Like [`resolve_board`], for what an agent does with the item `key`, and with the settings
 /// that count for that. An item that was dispatched to this computer is on its own board, also
-/// while the board of the Main Machine is shown in the place of that.
+/// while the board of the Main Machine is shown in the place of that. Only whoever works on it
+/// can change it there: nobody else sees that board.
 pub fn resolve_board_of<'a>(
     store: &mut Store,
     ctx: Ctx<'a>,
     key: &str,
 ) -> anyhow::Result<(Board, Cow<'a, Config>)> {
     let board = resolve_own_board(store, ctx)?;
-    if let Some(config) = received::config_of(store, ctx.config, &board, key)? {
+    if let Some(config) = config_for_worker(store, ctx, &board, key)? {
         return Ok((board, Cow::Owned(config)));
     }
-    guard_own(store, &board)?;
+    if let Some(joined) = store.joined_board(board.id)? {
+        let is_here = received::config_of(store, ctx.config, &board, key)?.is_some();
+        return Err(match is_here {
+            true => Refusal::WorkedOnHere {
+                key: key.to_string(),
+                board: joined.slug,
+                machine: joined.main_machine,
+            },
+            false => joined.into(),
+        }
+        .into());
+    }
     Ok((board, Cow::Borrowed(ctx.config)))
+}
+
+/// The settings that count for the item `key` of the own board `board`, if that was dispatched to
+/// this computer and whoever runs the command works on it. What reads the item and what changes
+/// it both go by this.
+fn config_for_worker(
+    store: &Store,
+    ctx: Ctx<'_>,
+    board: &Board,
+    key: &str,
+) -> anyhow::Result<Option<Config>> {
+    match store.get_item(board.id, key)? {
+        Some(item) if received::is_worked_on_by_caller(board, &item) => {
+            received::config_of(store, ctx.config, board, key)
+        }
+        _ => Ok(None),
+    }
 }
 
 /// Where [`look_up_board_of`] has found an item.
@@ -103,10 +132,7 @@ pub fn look_up_focus_board(ctx: Ctx<'_>) -> anyhow::Result<FocusPlace> {
 /// else, the copy says more: where the item is on the board, and what came before.
 pub fn look_up_board_of<'a>(ctx: Ctx<'a>, key: &str) -> anyhow::Result<Place<'a>> {
     let (store, board) = look_up_place(ctx)?;
-    if let Some(item) = store.get_item(board.id, key)?
-        && let Some(config) = received::config_of(&store, ctx.config, &board, key)?
-        && received::is_worked_on_by_caller(&board, &item)
-    {
+    if let Some(config) = config_for_worker(&store, ctx, &board, key)? {
         return Ok(Place {
             store,
             board,

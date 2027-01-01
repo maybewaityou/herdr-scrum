@@ -455,6 +455,57 @@ fn an_agent_starts_where_the_main_machine_says_and_works_with_the_data_of_this_c
     assert_eq!(mini.machines.mac.ok(&["export"]), before);
 }
 
+/// From the directory of the clone, everybody sees the board of the main machine. So what they
+/// change must not be the item that is hidden behind it, which only its agent works on.
+#[test]
+fn nobody_but_the_agent_changes_an_item_that_was_dispatched_to_this_computer() {
+    let mini = Mini::new("");
+    mini.send(&mini.start(1, "S-1"));
+    mini.step();
+    mini.run_tab();
+    let worktree = mini.worktree(BRANCH);
+    let pane = mini.own("S-1", "pane_id");
+    let pane = pane.as_str().expect("a pane").to_string();
+    let history = || {
+        mini.own(
+            "S-1",
+            "(SELECT count(*) FROM item_event WHERE item_id = item.id)",
+        )
+    };
+    let before = history();
+    let block = ["item", "block", "S-1", "--reason", "which one?"];
+    for args in [
+        &block[..],
+        &["item", "unblock", "S-1"],
+        &["item", "check", "S-1"],
+        &["item", "steps", "S-1", "1/3"],
+        &["item", "move", "S-1", "review", "--summary", "it works"],
+        &["item", "move", "S-1", "review"],
+    ] {
+        let why = crate::reports_from_machines::refused(mini.at(&mini.repo, args));
+        for part in [
+            "can only be changed on its main machine mac",
+            "only the agent of S-1",
+            "its pane or its worktree",
+        ] {
+            assert!(why.contains(part), "{args:?}: no {part:?} in {why}");
+        }
+    }
+    assert_eq!(mini.own("S-1", "status"), "in_progress");
+    assert_eq!(history(), before);
+    // It is not about an item that is not here.
+    let why = crate::reports_from_machines::refused(mini.at(&mini.repo, &["item", "block", "S-2"]));
+    assert!(!why.contains("only the agent"), "{why}");
+
+    // Its agent can be in any directory, and others that work for it have only the worktree.
+    let mut from_pane = mini.home().command(&block);
+    from_pane.current_dir(&mini.repo).env("HERDR_PANE_ID", pane);
+    succeeded(from_pane.output().expect("run"));
+    assert_eq!(mini.own("S-1", "status"), "blocked");
+    succeeded(mini.at(&worktree, &["item", "unblock", "S-1"]));
+    assert_eq!(mini.own("S-1", "status"), "in_progress");
+}
+
 /// The setup of S-1 takes long, and that of S-2 fails.
 #[test]
 fn items_that_come_together_are_started_together_and_do_not_wait_for_each_other() {
