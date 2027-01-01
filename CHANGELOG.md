@@ -111,6 +111,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
   and `scrum.db-shm`, and the last two only when they exist. A backup renamed to a name
   that starts with `scrum.db`, such as `scrum.db.bak`, stays where it is and can be used
   as the backup.
+- If the command in [Updating and going back](docs/updating.md#go-back-to-an-older-version)
+  stops after moving part of the upgraded database, the page now says how to move those
+  files back from the newest `upgraded-*` directory before running it again, so that the
+  upgraded database stays in one directory and no records in its WAL file are left behind.
+  A test lets each step fail in turn, in bash and in zsh, and follows the steps of the page.
 - `item prompt` and `item rework` no longer send a message to another agent that has taken the
   name or pane of the item's agent. An agent counts as the same when it is in the item's pane or
   has the recorded agent session, so a renamed agent, one in another tab, and one whose session

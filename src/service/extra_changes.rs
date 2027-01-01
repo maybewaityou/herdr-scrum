@@ -512,11 +512,13 @@ mod tests {
             "{problem}"
         );
 
-        // Without the objects of main, Git cannot make the second merge again.
+        // Without a readable tree of main, Git cannot make the second merge again. Git 2.39
+        // treats a missing tree as conflicts and still prints a tree, so the object stays as an
+        // empty, corrupt file, which every version refuses to read.
         let tree = "git rev-parse old^{tree} | sed 's,^\\(..\\),.git/objects/\\1/,'";
         let (found, problem) = made.after(&format!(
             "git switch -q main; echo 2 > second; git add .; git commit -qm 2; git tag -f old
-             git switch -q item; {MERGE}; rm -f $({tree})"
+             git switch -q item; {MERGE}; t=$({tree}); rm -f \"$t\"; : > \"$t\""
         ));
         assert_eq!(found.len(), 1, "{found:?}");
         let problem = problem.expect("a broken repository");
