@@ -16,6 +16,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
   that shows them. Nobody is notified, because most of these changes are in order. This needs Git 2.38
   or newer, and `doctor` says so if yours is older. See [Accept and
   merge](https://github.com/maybewaityou/herdr-scrum/blob/main/docs/review-and-merge.md#extra-changes).
+### Fixed
+
+- The command in [Updating and going back](docs/updating.md#go-back-to-an-older-version)
+  that puts a backup in place of the database now moves only `scrum.db`, `scrum.db-wal`
+  and `scrum.db-shm`, and the last two only when they exist. A backup renamed to a name
+  that starts with `scrum.db`, such as `scrum.db.bak`, stays where it is and can be used
+  as the backup.
 
 ## [0.5.0] - 2027-01-01
 
