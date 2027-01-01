@@ -91,8 +91,10 @@ fn relative_links_to_repository_files_are_rewritten_under_the_tag() {
 See [the guide](docs/guide.md#start), [the readme](README.md), and
 [two](docs/a.md) then [three](docs/b.md#part).
 
-A [full address](https://example.com/docs/a.md), an [anchor](#here) and
-`[inline](docs/inline.md)` and ``[double `tick`](docs/double.md)`` stay as they are.
+A [full address](https://example.com/docs/a.md), [another](<https://example.org/path>),
+an [anchor](#here), [padded]( #intro ) and [bracketed](<#here>) and
+`[inline](docs/inline.md)` and ``[double `tick`](docs/double.md)`` stay as they are. An
+[angle link](<docs/angle.md#part>) is rewritten.
 
 ```md
 [fenced](docs/fenced.md)
@@ -114,8 +116,10 @@ A [full address](https://example.com/docs/a.md), an [anchor](#here) and
 See [the guide](https://github.com/maybewaityou/herdr-scrum/blob/v1.1.0/docs/guide.md#start), [the readme](https://github.com/maybewaityou/herdr-scrum/blob/v1.1.0/README.md), and
 [two](https://github.com/maybewaityou/herdr-scrum/blob/v1.1.0/docs/a.md) then [three](https://github.com/maybewaityou/herdr-scrum/blob/v1.1.0/docs/b.md#part).
 
-A [full address](https://example.com/docs/a.md), an [anchor](#here) and
-`[inline](docs/inline.md)` and ``[double `tick`](docs/double.md)`` stay as they are.
+A [full address](https://example.com/docs/a.md), [another](<https://example.org/path>),
+an [anchor](#here), [padded]( #intro ) and [bracketed](<#here>) and
+`[inline](docs/inline.md)` and ``[double `tick`](docs/double.md)`` stay as they are. An
+[angle link](<https://github.com/maybewaityou/herdr-scrum/blob/v1.1.0/docs/angle.md#part>) is rewritten.
 
 ```md
 [fenced](docs/fenced.md)
@@ -137,30 +141,96 @@ A [full address](https://example.com/docs/a.md), an [anchor](#here) and
 }
 
 #[test]
-fn the_notes_of_the_current_version_link_to_files_that_exist() {
+fn multiline_inline_code_keeps_its_links_and_rewrites_the_ones_outside() {
+    let root = repository(
+        r#"## [1.1.0] - 2027-02-01
+
+Run `herdr-scrum hub machine
+  NAME`, see [guide](docs/working-with-agents.md), then press `M`.
+
+Inside `code [no](docs/no.md)
+still code [also](docs/also.md)`, but [yes](docs/yes.md) is rewritten.
+
+A lone ` backtick does not hide [link](docs/lone.md).
+"#,
+    );
+
+    assert_eq!(
+        notes(root.path(), "v1.1.0"),
+        r#"
+Run `herdr-scrum hub machine
+  NAME`, see [guide](https://github.com/maybewaityou/herdr-scrum/blob/v1.1.0/docs/working-with-agents.md), then press `M`.
+
+Inside `code [no](docs/no.md)
+still code [also](docs/also.md)`, but [yes](https://github.com/maybewaityou/herdr-scrum/blob/v1.1.0/docs/yes.md) is rewritten.
+
+A lone ` backtick does not hide [link](https://github.com/maybewaityou/herdr-scrum/blob/v1.1.0/docs/lone.md).
+"#
+    );
+}
+
+/// Whether `path` is in the git tag `tag` of `root`, or `None` when the clone has no such tag.
+fn in_tag(root: &Path, tag: &str, path: &str) -> Option<bool> {
+    let present = with_git("git")
+        .arg("-C")
+        .arg(root)
+        .args(["rev-parse", "--verify", "--quiet"])
+        .arg(format!("refs/tags/{tag}"))
+        .output()
+        .expect("git rev-parse");
+    if !present.status.success() {
+        return None;
+    }
+    let status = with_git("git")
+        .arg("-C")
+        .arg(root)
+        .args(["cat-file", "-e", &format!("{tag}:{path}")])
+        .status()
+        .expect("git cat-file");
+    Some(status.success())
+}
+
+#[test]
+fn the_notes_of_0_5_0_link_to_files_of_its_tag() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let notes = notes(root, &format!("v{}", env!("CARGO_PKG_VERSION")));
+    let notes = notes(root, "v0.5.0");
     assert!(!notes.contains("](docs/"), "{notes}");
 
-    // The current version is the one in Cargo.toml, so its checkout is what its tag will point to.
-    let prefix = format!(
-        "https://github.com/maybewaityou/herdr-scrum/blob/v{}/",
-        env!("CARGO_PKG_VERSION")
-    );
-    let mut paths = Vec::new();
+    let prefix = "https://github.com/maybewaityou/herdr-scrum/blob/v0.5.0/";
+    let mut urls = Vec::new();
     let mut rest = notes.as_str();
-    while let Some(at) = rest.find(&prefix) {
-        let after = &rest[at + prefix.len()..];
+    while let Some(at) = rest.find(prefix) {
+        let after = &rest[at..];
         let end = after
-            .find(|c: char| c == ')' || c == '#' || c.is_whitespace())
+            .find(|c: char| c == ')' || c.is_whitespace())
             .unwrap_or(after.len());
-        let path = &after[..end];
-        assert!(root.join(path).is_file(), "no file {path}");
-        paths.push(path.to_string());
+        urls.push(after[..end].to_string());
         rest = &after[end..];
     }
-    assert!(paths.contains(&"docs/adr/0007-a-human-confirms-every-push.md".to_string()));
-    assert!(paths.contains(&"docs/working-with-agents.md".to_string()));
+    assert_eq!(
+        urls,
+        [
+            "https://github.com/maybewaityou/herdr-scrum/blob/v0.5.0/\
+             docs/adr/0007-a-human-confirms-every-push.md",
+            "https://github.com/maybewaityou/herdr-scrum/blob/v0.5.0/\
+             docs/working-with-agents.md#when-herdr-starts-again",
+        ]
+    );
+
+    for url in &urls {
+        let path = url
+            .strip_prefix(prefix)
+            .expect("under the tag")
+            .split('#')
+            .next()
+            .expect("a path");
+        match in_tag(root, "v0.5.0", path) {
+            Some(true) => {}
+            Some(false) => panic!("the tag v0.5.0 has no file {path}"),
+            // A shallow clone may not have the tag; the file is still checked in this checkout.
+            None => assert!(root.join(path).is_file(), "no file {path}"),
+        }
+    }
 }
 
 #[test]

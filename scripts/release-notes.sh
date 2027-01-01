@@ -102,57 +102,118 @@ rewrite() {
       return 0
     }
 
-    function rewritten_target(target,   hash, path, suffix) {
-      if (target == "") return ""
-      if (substr(target, 1, 1) == "#" || substr(target, 1, 1) == "/") return ""
-      if (target ~ /^[A-Za-z][A-Za-z0-9+.-]*:/) return ""
-      hash = index(target, "#")
-      if (hash > 0) {
-        path = substr(target, 1, hash - 1)
-        suffix = substr(target, hash)
+    function is_space(c) {
+      return c == " " || c == "\t" || c == "\n"
+    }
+
+    function rewritten_target(target,   len, left, right, lead, trail, trimmed, angle, p, i, c, dest, tail, hash, path, suffix, newdest) {
+      len = length(target)
+      left = 1
+      while (left <= len && is_space(substr(target, left, 1))) left++
+      if (left > len) return ""
+      right = len
+      while (right >= left && is_space(substr(target, right, 1))) right--
+      lead = substr(target, 1, left - 1)
+      trail = substr(target, right + 1)
+      trimmed = substr(target, left, right - left + 1)
+      angle = 0
+      tail = ""
+      if (substr(trimmed, 1, 1) == "<") {
+        p = index(trimmed, ">")
+        if (p > 1) {
+          dest = substr(trimmed, 2, p - 2)
+          tail = substr(trimmed, p + 1)
+          angle = 1
+        } else {
+          dest = trimmed
+        }
       } else {
-        path = target
+        p = 0
+        for (i = 1; i <= length(trimmed); i++) {
+          c = substr(trimmed, i, 1)
+          if (c == " " || c == "\t" || c == "\n") {
+            p = i
+            break
+          }
+        }
+        if (p > 0) {
+          dest = substr(trimmed, 1, p - 1)
+          tail = substr(trimmed, p)
+        } else {
+          dest = trimmed
+        }
+      }
+      if (dest == "") return ""
+      if (substr(dest, 1, 1) == "#" || substr(dest, 1, 1) == "/") return ""
+      if (dest ~ /^[A-Za-z][A-Za-z0-9+.-]*:/) return ""
+      hash = index(dest, "#")
+      if (hash > 0) {
+        path = substr(dest, 1, hash - 1)
+        suffix = substr(dest, hash)
+      } else {
+        path = dest
         suffix = ""
       }
       if (path == "") return ""
-      return repository "/blob/" tag "/" path suffix
+      newdest = repository "/blob/" tag "/" path suffix
+      if (angle) newdest = "<" newdest ">"
+      return lead newdest tail trail
     }
 
-    function rewrite_line(line,   out, pos, len, ch, n, closing, target, end) {
+    function rewrite_text(text,   out, pos, len, ch, n, closing, target, rewritten, end, chunk) {
       out = ""
-      len = length(line)
+      len = length(text)
       pos = 1
+      chunk = 1
       while (pos <= len) {
-        ch = substr(line, pos, 1)
+        ch = substr(text, pos, 1)
         if (ch == "`") {
           n = 0
-          while (substr(line, pos + n, 1) == "`") n++
-          closing = closing_ticks(line, pos + n, n)
+          while (substr(text, pos + n, 1) == "`") n++
+          closing = closing_ticks(text, pos + n, n)
           if (closing > 0) {
-            out = out substr(line, pos, closing + n - pos)
+            out = out substr(text, chunk, pos - chunk) substr(text, pos, closing + n - pos)
             pos = closing + n
+            chunk = pos
           } else {
-            out = out substr(line, pos, n)
             pos += n
           }
           continue
         }
-        if (ch == "]" && substr(line, pos + 1, 1) == "(") {
-          end = index(substr(line, pos + 2), ")")
+        if (ch == "]" && substr(text, pos + 1, 1) == "(") {
+          end = index(substr(text, pos + 2), ")")
           if (end > 0) {
-            target = substr(line, pos + 2, end - 1)
-            target = rewritten_target(target)
-            if (target != "") {
-              out = out "](" target ")"
+            target = substr(text, pos + 2, end - 1)
+            rewritten = rewritten_target(target)
+            if (rewritten != "") {
+              out = out substr(text, chunk, pos - chunk) "](" rewritten ")"
               pos += end + 2
+              chunk = pos
               continue
             }
           }
         }
-        out = out ch
         pos++
       }
-      return out
+      return out substr(text, chunk, len - chunk + 1)
+    }
+
+    function starts_block(line) {
+      return line ~ /^ {0,3}(#+[ \t]|#+$|>|[*-] |[0-9]+[.)] )/
+    }
+
+    function add_line(line) {
+      if (block_lines == 0) block = line
+      else block = block "\n" line
+      block_lines++
+    }
+
+    function flush_block() {
+      if (block_lines > 0) {
+        print rewrite_text(block)
+        block = ""
+        block_lines = 0
+      }
     }
 
     BEGIN {
@@ -160,6 +221,8 @@ rewrite() {
       fence_len = 0
       indented = 0
       blank_before = 1
+      block = ""
+      block_lines = 0
     }
     {
       if (fence_char != "") {
@@ -171,6 +234,8 @@ rewrite() {
         next
       }
       if (opens_fence($0)) {
+        flush_block()
+        indented = 0
         print
         blank_before = 0
         next
@@ -183,14 +248,25 @@ rewrite() {
         }
         indented = 0
       }
+      if ($0 ~ /^[ \t]*$/) {
+        flush_block()
+        print
+        blank_before = 1
+        next
+      }
       if (blank_before && $0 ~ /^(    |\t)/) {
+        flush_block()
         indented = 1
         print
         blank_before = 0
         next
       }
-      print rewrite_line($0)
-      blank_before = ($0 ~ /^[ \t]*$/)
+      if (starts_block($0)) flush_block()
+      add_line($0)
+      blank_before = 0
+    }
+    END {
+      flush_block()
     }
   '
 }
