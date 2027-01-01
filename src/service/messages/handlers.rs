@@ -79,6 +79,10 @@ impl Handler for Handlers {
         if message.kind == PROGRESS {
             return progress(message, handling);
         }
+        // What a Machine has of the commits of a board still counts when its Dispatch has ended.
+        if message.kind == HAS {
+            return has(message, handling);
+        }
         // These are about a human who waits, whatever has become of the Dispatch.
         match message.kind.as_str() {
             FOCUS => return focus::asked(message, handling),
@@ -213,4 +217,107 @@ fn not_understood(message: &Incoming, handling: &Handling<'_>) -> Result<Outcome
          both computers",
         about = about.unwrap_or_default(),
     )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::dispatch::{DispatchEnd, NewDispatch, StartPayload};
+    use crate::domain::{ItemKind, NewItem, Status};
+    use crate::service::messages::Handler;
+    use crate::store::{Store, connect_to_sample_hub};
+    use serde_json::json;
+
+    /// The Main Machine shared a board and dispatched an item to `air`, then ended the Dispatch
+    /// before hearing what `air` has of the commits.
+    #[test]
+    fn commits_that_a_machine_reports_are_kept_after_its_dispatch_has_ended() {
+        let mut store = Store::open_in_memory().expect("store");
+        connect_to_sample_hub(&mut store);
+        let board = store
+            .get_or_create_board("demo", "Demo", None)
+            .expect("board");
+        store.share_board(board.id, "b_1").expect("share");
+        let new = NewItem {
+            kind: ItemKind::Task,
+            title: "work".to_string(),
+            description: None,
+            acceptance: None,
+            priority: 3,
+            points: None,
+            difficulty: None,
+            labels: Vec::new(),
+            external_ref: None,
+            workspace_id: None,
+            pane_id: None,
+            tab_id: None,
+            agent_name: None,
+            due_on: None,
+            estimate_minutes: None,
+            spent_minutes: None,
+            goal_item: false,
+            machine: None,
+        };
+        let key = store.create_item(board.id, &new, None).expect("item").key;
+        store
+            .move_item(board.id, &key, Status::Ready)
+            .expect("ready");
+        let start: StartPayload =
+            serde_json::from_value(crate::test_dispatch::TestDispatch::default().start())
+                .expect("a start");
+        let dispatch = store
+            .in_one_transaction(|handling| {
+                handling.dispatch(NewDispatch {
+                    board_id: board.id,
+                    machine: "air",
+                    start: &start,
+                    file: None,
+                    replaces: None,
+                    turn: None,
+                })
+            })
+            .expect("dispatch");
+        store
+            .in_one_transaction(|handling| {
+                handling.end_dispatch(&dispatch.id, &DispatchEnd::Withdrawn)
+            })
+            .expect("end");
+        let not_followed = json!({
+            "branch": "main",
+            "code": "uncommitted_changes",
+            "reason": "air has uncommitted changes",
+        });
+        let message = Incoming {
+            id: "has-1".to_string(),
+            board: "b_1".to_string(),
+            from: "m_air".to_string(),
+            kind: "has".to_string(),
+            sent_at: "2026-12-28T09:00:00Z".to_string(),
+            file: None,
+            payload: json!({
+                "format": 1,
+                "commits": ["c1", "c2"],
+                "dispatch": dispatch.id,
+                "not_followed": not_followed,
+            }),
+            problem: None,
+        };
+        let outcome = store
+            .in_one_transaction(|handling| Handlers.handle(&message, handling))
+            .expect("handle");
+        assert_eq!(outcome, Outcome::Done);
+        assert_eq!(
+            store.commits_of_machine("b_1", "m_air").expect("commits"),
+            ["c1", "c2"]
+        );
+        let machines = store.commits_of_machines("b_1").expect("machines");
+        assert_eq!(machines.len(), 1);
+        assert_eq!(
+            machines[0]
+                .not_followed
+                .as_ref()
+                .map(|it| it.reason.as_str()),
+            Some("air has uncommitted changes")
+        );
+    }
 }
