@@ -8,6 +8,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `report flow [--sprint NAME] [--json]` breaks a sprint's Done items into development, review
+  and rework, merge and queue, and total, and lists the rework count, machine (shown by alias;
+  both name and alias in JSON) and points. It summarizes the median, average and longest of
+  each stage, compares machines with their completed item count, and measures merge capacity
+  when another item waits in the Merge Queue: average gap, merges per hour and average items In
+  Progress meanwhile. A stage an item did not go through is `-` and stays out of the averages;
+  cancelled items are not listed. The board's `Q` opens the same summary in a chart window in
+  the style and place of the burndown and cumulative flow windows. Waits for approval in Review
+  count as review, as in the stage times.
 - Facilitator: `[facilitator] aging_after_hours` (default 48, `0` turns it off, and a board can
   override it) reminds the human once per visit when an item has stayed In Progress or in Review
   for too long, with the same time in status as `report aging`. It stays quiet while a review,

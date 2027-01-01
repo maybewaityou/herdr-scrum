@@ -276,6 +276,12 @@ _Avoid_: Done, finished
 The planner's proposal of what to note in a Retrospective. It becomes part of the document only after the human has edited it.
 _Avoid_: Generated retro, AI summary
 
+**Flow report**:
+How long the stages of a sprint's done items took: development, review and rework, merge and
+queue, and the total, with reworks, by machine, and how fast merges go while another item waits.
+A stage an item did not go through is not counted. In Chinese it is 流动报告.
+_Avoid_: Efficiency report, timing report
+
 **Action Item**:
 An improvement the human chose in a Retrospective and put into the Product Backlog. What a **Retro Draft** proposes is not one yet.
 _Avoid_: Suggestion, todo, **Follow-up**

@@ -191,6 +191,7 @@ herdr-scrum report cfd --sprint sprint-1 --format json --out cfd.json
 # 速率、前置时间与周期时间
 herdr-scrum report velocity --last 5
 herdr-scrum report cycle --format json
+herdr-scrum report flow --sprint sprint-1 --json    # 各阶段耗时、按机器比较与合并能力
 herdr-scrum report aging --hours 48 --stale          # 停留太久的在途工作
 herdr-scrum report impediments --sprint sprint-1     # 每次阻塞的时段、原因和时长
 

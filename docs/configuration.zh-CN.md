@@ -111,7 +111,7 @@ diff_command = "git diff {base}...{branch}"   # 按 `D` 时运行的命令
 
 ## 按键
 
-`[keys]` 可覆盖单字符动作键。动作名:`new_item`、`edit`、`move`、`start`、`review`、`rework`、`diff`、`prompt`、`done`、`block`、`unblock`、`rename`、`link`、`unlink`、`focus`、`plan`、`archive`、`rank_up`、`rank_down`、`mark`、`filter`、`clear_filter`、`reload`、`help`、`quit`、`sprint_start`、`sprint_edit`、`sprint_close`、`sprint_history`、`sprint_review`、`retro`、`standup`、`planner`、`toggle_cancelled`、`toggle_archived`、`toggle_details`、`toggle_expand`、`burndown`、`cfd`、`swimlane`、`your_turn`、`depend`、`assign`、`follow_ups`、`boards`、`edit_config`。方向键、Enter、Esc、Ctrl-* 与详情滚动键保持固定。
+`[keys]` 可覆盖单字符动作键。动作名:`new_item`、`edit`、`move`、`start`、`review`、`rework`、`diff`、`prompt`、`done`、`block`、`unblock`、`rename`、`link`、`unlink`、`focus`、`plan`、`archive`、`rank_up`、`rank_down`、`mark`、`filter`、`clear_filter`、`reload`、`help`、`quit`、`sprint_start`、`sprint_edit`、`sprint_close`、`sprint_history`、`sprint_review`、`retro`、`standup`、`planner`、`toggle_cancelled`、`toggle_archived`、`toggle_details`、`toggle_expand`、`burndown`、`cfd`、`flow`、`swimlane`、`your_turn`、`depend`、`assign`、`follow_ups`、`boards`、`edit_config`。方向键、Enter、Esc、Ctrl-* 与详情滚动键保持固定。
 
 `quit`(`q`)在不输入文字的地方和 `Esc` 一样逐层后退:看板上依次清除标记、过滤、展开的列、离开已关闭的冲刺视图,最后才退出;没有文字输入的浮层里关闭,选择框里取消,确认框里回答「否」。需要输入文字时,它就是字母。见[按键](board.zh-CN.md#按键)。
 
@@ -121,7 +121,7 @@ diff_command = "git diff {base}...{branch}"   # 按 `D` 时运行的命令
 
 把一个动作移到别的键上以后,它原来的键就空出来了:设了 `edit = "x"`,`new_item` 就可以用 `e`。两个动作也可以互换按键,例如 `start = "e"` 加 `edit = "s"`。各项书写的先后没有影响。
 
-有些动作是 0.4.0 版加的:`diff`(`D`)、`rework`(`w`)、`retro`(`T`)、`toggle_details`(`i`)、`toggle_expand`(`z`)、`your_turn`(`y`)、`boards`(`o`)、`depend`(`a`)、`follow_ups`(`O`)、`assign`(`M`)和 `edit_config`(`,`)。你把别的动作设在这些键上时,键归你,升级后新加了这样的动作也一样。后来加的那个动作这时没有按键,直到你给它另设一个;帮助(`?`)里会标为`未绑定`,并写明要设的名称。
+有些动作是 0.4.0 版加的:`diff`(`D`)、`rework`(`w`)、`retro`(`T`)、`toggle_details`(`i`)、`toggle_expand`(`z`)、`your_turn`(`y`)、`boards`(`o`)、`depend`(`a`)、`follow_ups`(`O`)、`assign`(`M`)和 `edit_config`(`,`)。`flow`(`Q`)遵循同样的规则。你把别的动作设在这些键上时,键归你,升级后新加了这样的动作也一样。后来加的那个动作这时没有按键,直到你给它另设一个;帮助(`?`)里会标为`未绑定`,并写明要设的名称。
 
 ```toml
 [keys]

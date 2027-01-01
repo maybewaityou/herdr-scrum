@@ -6,7 +6,7 @@ use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use super::App;
 use super::drafts::{self, FormDraft};
 use super::view::{
-    BoardColumn, BurndownView, CfdView, ItemDetailView, SprintReviewView, StandupView,
+    BoardColumn, BurndownView, CfdView, FlowView, ItemDetailView, SprintReviewView, StandupView,
     SwimlaneGroup, SwimlaneView,
 };
 use crate::domain::{Completion, Item, ScrumEvent, Sprint, Status};
@@ -15,7 +15,7 @@ use crate::service::increment::{
 };
 use crate::service::sprint_events::{DocumentOutcome, write_document};
 use crate::service::{
-    attach_sprint_goal, build_standup_report, machines_elsewhere, render_standup_markdown,
+    attach_sprint_goal, build_standup_report, flow, machines_elsewhere, render_standup_markdown,
 };
 use crate::store::{ItemFilter, SprintFilter, StoreError};
 use crate::tui::ui::{StatusText, status_text};
@@ -78,6 +78,39 @@ impl App {
                 self.view.cfd = Some(CfdView { sprint, points });
             }
             Err(error) => self.view.error(status_text!("cfd: {}", error)),
+        }
+    }
+
+    pub(super) fn open_flow(&mut self) {
+        let sprint = match self.store.current_sprint(self.board.id) {
+            Ok(Some(sprint)) => sprint,
+            Ok(None) => match self.store.last_closed_sprint(self.board.id) {
+                Ok(Some(sprint)) => sprint,
+                Ok(None) => {
+                    self.view.error(status_text!("no active or closed sprint"));
+                    return;
+                }
+                Err(error) => {
+                    self.view.error(status_text!("flow: {}", error));
+                    return;
+                }
+            },
+            Err(error) => {
+                self.view.error(status_text!("flow: {}", error));
+                return;
+            }
+        };
+
+        match flow::build_flow_report(
+            &self.store,
+            &self.board,
+            &sprint,
+            &self.view.machine_aliases,
+        ) {
+            Ok(report) => {
+                self.view.flow = Some(FlowView { sprint, report });
+            }
+            Err(error) => self.view.error(status_text!("flow: {}", error)),
         }
     }
 
@@ -610,6 +643,48 @@ mod tests {
 
         app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
         assert!(app.view.cfd.is_none());
+        assert!(!app.should_quit);
+    }
+
+    #[test]
+    fn flow_opens_for_the_active_sprint_with_the_service_report() {
+        let mut app = test_app();
+        let sprint = app
+            .store
+            .start_sprint(app.board.id, "demo", 7, None)
+            .expect("sprint");
+        let item = app
+            .store
+            .create_item(app.board.id, &sample_new_item("finished"), Some(sprint.id))
+            .expect("item");
+        for status in [
+            Status::Ready,
+            Status::InProgress,
+            Status::Review,
+            Status::Done,
+        ] {
+            app.store
+                .move_item(app.board.id, &item.key, status)
+                .expect("move");
+        }
+
+        app.handle_key(KeyCode::Char('Q'), KeyModifiers::NONE);
+
+        let flow_view = app.view.flow.as_ref().expect("flow overlay");
+        assert_eq!(flow_view.sprint.id, sprint.id);
+        assert_eq!(flow_view.report.summary.completed, 1);
+        assert_eq!(flow_view.report.items[0].key, item.key);
+        let expected = crate::service::flow::build_flow_report(
+            &app.store,
+            &app.board,
+            &sprint,
+            &app.view.machine_aliases,
+        )
+        .expect("report");
+        assert_eq!(flow_view.report, expected);
+
+        app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
+        assert!(app.view.flow.is_none());
         assert!(!app.should_quit);
     }
 

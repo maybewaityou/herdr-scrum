@@ -105,10 +105,10 @@ pub use self::targets::{FormField, Target};
 #[cfg(test)]
 pub use self::view::BoardList;
 pub use self::view::{
-    BoardColumn, BoardView, BurndownView, CfdView, ChatRole, ColumnScroll, ItemDetailView,
-    JoinedView, Lasted, ListedBoard, Modal, NoCards, PlannerPreview, PromptPreview, RetroView,
-    SprintEventPrompt, SprintHistory, SprintReviewView, SprintView, StandupView, SwimlaneGroup,
-    SwimlaneView,
+    BoardColumn, BoardView, BurndownView, CfdView, ChatRole, ColumnScroll, FlowView,
+    ItemDetailView, JoinedView, Lasted, ListedBoard, Modal, NoCards, PlannerPreview, PromptPreview,
+    RetroView, SprintEventPrompt, SprintHistory, SprintReviewView, SprintView, StandupView,
+    SwimlaneGroup, SwimlaneView,
 };
 
 use self::agents::StartReport;

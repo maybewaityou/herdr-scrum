@@ -89,7 +89,7 @@ pub(super) fn translate_in_full(view: &BoardView, message: &Message) -> String {
 
 use self::board::{board_layout, draw_columns, draw_header, first_to_fit};
 use self::boards::{draw_boards, draw_deleted};
-use self::charts::{draw_burndown, draw_cfd, draw_swimlane};
+use self::charts::{draw_burndown, draw_cfd, draw_flow, draw_swimlane};
 use self::details::{draw_details, draw_item_detail};
 use self::dialogs::{
     DoneEvidence, draw_archive_modal, draw_batch_move_picker, draw_close_sprint_modal,
@@ -308,6 +308,11 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal, area: Rect) -> 
         Modal::Cfd => {
             if let Some(cfd) = &view.cfd {
                 draw_cfd(frame, cfd, area);
+            }
+        }
+        Modal::Flow => {
+            if let Some(flow) = &view.flow {
+                draw_flow(frame, flow, area);
             }
         }
         Modal::Swimlane => {

@@ -508,6 +508,7 @@ TUI item actions mirror the CLI:
 | `retro write` | `T` (`d` draft with the planner, `e` edit the notes, `w` write the document) |
 | `report burndown` | `B` (chart for the active sprint, or the last closed one) |
 | `report cfd` | `F` (cumulative flow for the active sprint, or the last closed one) |
+| `report flow` | `Q` (stage summary for the active sprint, or the last closed one) |
 | — | `W` (swimlanes grouped by kind/label/agent/machine; `g` cycles the grouping) |
 | — | `,` (opens the [config file](configuration.md#the-file) of this computer in [your editor](#your-editor)) |
 | — | `z` (expands the current column, or restores all columns; see [Columns](#columns)) |

@@ -135,6 +135,7 @@ impl App {
                 | Modal::Help
                 | Modal::Burndown
                 | Modal::Cfd
+                | Modal::Flow
                 | Modal::Swimlane
                 | Modal::Retro
                 | Modal::FollowUps

@@ -77,6 +77,7 @@ pub(super) fn content(view: &BoardView, modal: Modal) -> Content {
         }
         Modal::Burndown
         | Modal::Cfd
+        | Modal::Flow
         | Modal::Swimlane
         | Modal::Round
         | Modal::PendingArchive
