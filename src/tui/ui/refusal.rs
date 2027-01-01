@@ -523,6 +523,19 @@ fn refused(refusal: &Refusal, cause: &str, keymap: &Keymap) -> StatusText {
                 unlock
             ),
         },
+        Refusal::NothingToMergeFrom {
+            key,
+            branch,
+            base,
+            restore,
+        } => status_text!(
+            "{} is not merged: {} has commits that {} lacks, and no worktree is on that branch to \
+             merge them from; bring it back with `{}`, then accept the item again",
+            key,
+            branch,
+            base,
+            restore
+        ),
         Refusal::NoWorktree { key } => status_text!(
             "{} has no worktree on this machine, so there is nothing to check or to report here",
             key
@@ -848,6 +861,20 @@ mod tests {
                 "S-1 的 worktree /demo/.worktrees/s-1 被锁住了，所以没有清除它的登记；\
                  如果目录确实已经不在，用这条命令解锁：\
                  `git -C '/demo' worktree unlock '/demo/.worktrees/s-1'`",
+            ),
+            (
+                Refusal::NothingToMergeFrom {
+                    key: key(),
+                    branch: branch(),
+                    base: base(),
+                    restore: "git -C '/demo' switch 'scrum/demo/s-1'".to_string(),
+                },
+                "S-1 is not merged: scrum/demo/s-1 has commits that develop lacks, and no \
+                 worktree is on that branch to merge them from; bring it back with \
+                 `git -C '/demo' switch 'scrum/demo/s-1'`, then accept the item again",
+                "S-1 还没有合并：scrum/demo/s-1 有 develop 没有的提交，但没有 worktree 在这个分支上，\
+                 无法合并；用这条命令恢复它，再重新接受该工作项：\
+                 `git -C '/demo' switch 'scrum/demo/s-1'`",
             ),
             (
                 Refusal::NoWorktree { key: key() },

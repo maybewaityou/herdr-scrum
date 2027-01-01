@@ -6,9 +6,10 @@ use super::view::{Place, ReadyPlace};
 use crate::domain::{Item, Status, allowed_transitions};
 use crate::herdr::Herdr;
 use crate::service::dod::why_uncheckable;
+use crate::service::finalize::why_unmergeable;
 use crate::service::moves;
 use crate::service::{
-    ArchiveAction, ArchiveOutcome, ArchiveResult, MoveOptions, MoveOutcome, archive_items,
+    ArchiveAction, ArchiveOutcome, ArchiveResult, MoveOptions, MoveOutcome, Refusal, archive_items,
     move_many, move_one,
 };
 use crate::store::{ReorderTarget, StoreError};
@@ -439,6 +440,17 @@ impl App {
         });
     }
 
+    /// Why accepting `item` would be refused before it even begins, as far as Git can say.
+    fn why_not_done(&self, item: &Item) -> anyhow::Result<Option<Refusal>> {
+        let (store, board) = (&self.store, &self.board);
+        let refused = why_uncheckable(store, &self.config, board, item)?;
+        let settings = self.config.finalize_for(&board.slug);
+        if refused.is_some() || settings.agent.is_none() {
+            return Ok(refused);
+        }
+        why_unmergeable(store, board, item, settings.base_branch.as_deref())
+    }
+
     pub(super) fn request_done(&mut self) {
         if self.guard_read_only() {
             return;
@@ -455,9 +467,8 @@ impl App {
             ));
         } else if !self.show_merge(&item) {
             // What cannot be read here is an error once the human has accepted.
-            let refused = why_uncheckable(&self.store, &self.config, &self.board, &item);
-            let refused = refused.ok().flatten();
-            self.view.done_uncheckable = refused.map(|refusal| self.explain(&refusal.into()));
+            let obstacle = self.why_not_done(&item).ok().flatten();
+            self.view.done_obstacle = obstacle.map(|refusal| self.explain(&refusal.into()));
             self.view.pending_done = Some(item.key);
             self.view.done_scroll.set(0);
         }
@@ -537,7 +548,12 @@ mod tests {
         // There is nothing but the main checkout.
         let as_always = "acceptingrunsthechecksnotyetpassed";
         assert!(dialog(&mut app).contains(as_always));
+        // What is in the Base Branch already needs no worktree.
         git(&["-C", "demo", "branch", "scrum/demo/s-1"]);
+        assert!(dialog(&mut app).contains(as_always));
+        git(&["-C", "demo", "switch", "-q", "scrum/demo/s-1"]);
+        git(&["-C", "demo", "commit", "-q", "--allow-empty", "-m", "two"]);
+        git(&["-C", "demo", "switch", "-q", "main"]);
         let english = dialog(&mut app);
         let expected = "S-1cannotbechecked:itsbranchhasnoworktreehere;openitagainwith";
         let expected = format!("{expected}{command}");
@@ -547,6 +563,15 @@ mod tests {
         let expected =
             format!("无法校验S-1：它的分支在这里没有worktree；用这条命令开回来：{command}");
         assert!(chinese.contains(&expected), "{chinese}");
+
+        // Without checks as well, if the item is to be merged.
+        app.config = toml::from_str("workspace_mode = \"worktree\"").expect("settings");
+        assert!(!dialog(&mut app).contains(&command));
+        app.config.finalize.agent = Some("claude".to_string());
+        let english = dialog(&mut app);
+        let expected = "S-1isnotmerged:scrum/demo/s-1hascommitsthatmainlacks";
+        assert!(english.contains(expected), "{english}");
+        assert!(english.contains(&command), "{english}");
     }
 
     #[test]

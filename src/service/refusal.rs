@@ -8,15 +8,20 @@
 //! What was tried and failed is not a refusal: Git, Herdr and the setup command have
 //! their own words for that, which nobody translates.
 
+use std::path::Path;
+
 use jiff::SignedDuration;
 
 use crate::config::session_name;
 use crate::domain::facilitator::format_lasted;
-use crate::domain::{CheckRound, Difficulty, Item, JoinedBoard, Message, Status, event_note};
+use crate::domain::{
+    CheckRound, Difficulty, Item, ItemFinalize, JoinedBoard, Message, Status, event_note,
+};
 use crate::herdr::Herdr;
 use crate::store::Store;
 
 use super::sessions::has_ended;
+use super::worktree::unlock_command;
 
 impl From<JoinedBoard> for Refusal {
     fn from(joined: JoinedBoard) -> Self {
@@ -296,6 +301,18 @@ pub enum Refusal {
         unlock: String,
     },
 
+    /// It has to be merged, and its branch is not checked out anywhere. Without this it would be
+    /// Done with its work left behind.
+    #[error("{}", Self::nothing_to_merge_from(.key, .branch, .base, .restore))]
+    NothingToMergeFrom {
+        key: String,
+        branch: String,
+        /// The Base Branch, which lacks commits of `branch`.
+        base: String,
+        /// The command that brings the worktree back.
+        restore: String,
+    },
+
     /// The main checkout holds something else than the work on it.
     #[error(
         "{key} has no worktree on this machine, so there is nothing to check or to report here"
@@ -386,6 +403,21 @@ impl Refusal {
     pub(super) fn worktree_elsewhere(key: &str, switch: &str) -> Message {
         let values = [key.to_string(), switch.to_string()];
         Message::new(CheckRound::WORKTREE_ELSEWHERE, values)
+    }
+
+    fn nothing_to_merge_from(key: &str, branch: &str, base: &str, restore: &str) -> Message {
+        let values = [key, branch, base, restore].map(ToString::to_string);
+        Message::new(ItemFinalize::NOTHING_TO_MERGE_FROM, values)
+    }
+
+    /// Git keeps the worktree of the item `key` locked at `path`. The `reason` may be empty.
+    pub(super) fn locked(repo: &Path, key: &str, path: &Path, reason: String) -> Self {
+        Self::WorktreeLocked {
+            key: key.to_string(),
+            path: path.display().to_string(),
+            reason: (!reason.is_empty()).then_some(reason),
+            unlock: unlock_command(repo, path),
+        }
     }
 
     fn worktree_locked_message(

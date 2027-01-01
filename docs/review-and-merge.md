@@ -145,7 +145,10 @@ enforce = "block"
   not, and the refusal says why. If the directory exists, but another branch or a detached
   HEAD is checked out in it, nothing is changed: the refusal gives the `git -C ... switch
   ...` command that switches it back to the item's branch. With `enforce = "warn"` the item
-  is accepted with a warning. What has passed on the commit of the branch still counts.
+  is accepted with a warning. What has passed on the commit of the branch still counts, and
+  once the Base Branch has all commits of the branch, for example because a merge was
+  interrupted afterwards, accepting skips the checks with a warning instead of asking for the
+  worktree.
   Opening a worktree again does not [prepare](working-with-agents.md#prepare-a-worktree) it,
   so run your `setup` there if the checks need it. The checks do run in the main checkout if
   that is on the item's branch, or if the item has no branch.
@@ -414,6 +417,13 @@ The Base Branch only moves in that command, after the tests:
   again: nothing is merged twice, and the rest is done, also if the worktree is gone already or
   you have unlinked the item. If its branch is checked out in another directory by then, that
   checkout stays with all its files, and so does the branch.
+- If `finish` is interrupted before that, nothing is merged, and the item's worktree may be on a
+  detached HEAD. An item is never Done because of that: as long as its branch has commits that
+  the Base Branch lacks and is not checked out anywhere, accepting is refused and the item stays
+  in Review. The same goes if you have removed the worktree or deleted its directory. The
+  refusal has the command that brings the worktree back; run it, then accept the item again. An
+  item without a branch, or without new commits on it, is accepted as usual. If you have merged
+  the work in another way, such as a squashed commit, accept it with `--force`.
 
 The finalizer runs after your acceptance, or after an approval that `auto_done` accepts. It
 never decides that itself; it only performs the tests, merge and cleanup that follow.
@@ -436,7 +446,9 @@ is enabled. The TUI `d` confirmation runs the same background flow; cards show
 The Reviewer, the checks and the Finalizer of an item with a worktree run in tabs of [the item's
 own workspace](working-with-agents.md#one-workspace-per-item), which opens again if you have
 closed it. In `per-item` mode, the checks and the Finalizer are in the workspace of the agent,
-or in the board's shared one if that is closed. A `worktree` item's workspace closes as soon as
+or in the board's shared one if that is closed. If a merge was interrupted after it had removed
+the worktree, the Finalizer that finishes it is in the workspace of the repository, also if you
+have the item's branch checked out elsewhere. A `worktree` item's workspace closes as soon as
 the item is Done, and a finalizer in it closes too; what it reported stays in the item's event
 history. What these agents have left in the background [ends as
 well](working-with-agents.md#programs-that-an-agent-leaves-running).

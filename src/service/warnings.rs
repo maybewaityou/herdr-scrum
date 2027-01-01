@@ -21,6 +21,7 @@ pub(crate) const TEMPLATES: &[&str] = &[
     "{} is not ready: {} (Definition of Ready bypassed with --force)",
     "{}: Definition of Done gate bypassed with --force (recorded)",
     "{}: Definition of Done checks skipped; the board has no repository checkout",
+    "{}: Definition of Done checks skipped; all commits of its branch are in {} already",
     "{} has no worktree on this machine, so there is nothing to check or to report here",
     CheckRound::WORKTREE_GONE,
     CheckRound::WORKTREE_ELSEWHERE,
@@ -206,6 +207,14 @@ pub(crate) fn dod_skipped_no_checkout(key: &str) -> Message {
     own_warning!(
         "{}: Definition of Done checks skipped; the board has no repository checkout",
         key.to_string()
+    )
+}
+
+pub(crate) fn dod_skipped_merged(key: &str, base: &str) -> Message {
+    own_warning!(
+        "{}: Definition of Done checks skipped; all commits of its branch are in {} already",
+        key.to_string(),
+        base.to_string()
     )
 }
 

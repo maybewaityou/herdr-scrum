@@ -1342,7 +1342,8 @@ for the human, unless `[review] auto_done = true` [accepts it](#automatic-accept
   says why. If the directory exists, but another branch or a detached HEAD is checked out in
   it, nothing is changed: the refusal gives the `git -C ... switch ...` command that
   switches it back. If all checks have passed on the commit of the branch, `item move <key>
-  done` works without a worktree.
+  done` works without a worktree. It also does if the Base Branch has all commits of the branch
+  already; the checks are skipped then, with a warning.
 
 `item check <key>` runs the checks in the foreground, with `auto` on or off, for an item
 that is In Progress or in Review. `--json` prints `{"key", "passed", "commit",
@@ -1570,6 +1571,13 @@ command warns on stderr and records a plain failure for the human.
    closed as a whole, together with a finalizer running in it. Any other
    finalizer keeps its tab until the next `sync` / TUI reload. A board that is
    open in there moves to a tab of its own first.
+
+An item is not Done without its merge: `item move <key> done` and `item finalize start` fail
+with `<key> is not merged: ...`, and a queued merge fails with the same `note`, if the item's
+branch has commits that the Base Branch lacks and is not checked out anywhere. An interrupted
+`finish` can leave it like that. The message has the command that brings the worktree back. Run
+it only when the user agrees, because it may end a merge that was left in there; then the item can
+be accepted again.
 
 A failure leaves the item in Review with a `finalize failed` event that says why,
 and its workspace open. `item move <key> done --force` skips the gate and keeps the
