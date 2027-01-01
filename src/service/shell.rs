@@ -175,8 +175,7 @@ fn read_tail(file: &mut File) -> io::Result<String> {
     Ok(tail(&String::from_utf8_lossy(&bytes), OUTPUT_TAIL_CHARS))
 }
 
-/// The end of `text`, with a mark before it if something was cut.
-pub(super) fn tail(text: &str, max_chars: usize) -> String {
+fn tail(text: &str, max_chars: usize) -> String {
     let text = text.trim_end();
     let count = text.chars().count();
     if count <= max_chars {

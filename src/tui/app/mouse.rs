@@ -231,6 +231,8 @@ impl App {
             (Target::Entry(_), Some(Modal::Dependencies | Modal::Retro)) => KeyCode::Char(' '),
             (Target::Entry(_), Some(Modal::FollowUps)) => return false,
             (Target::Field(field), _) if field.is_typed_into() => return false,
+            // Who turns the pages of a text taps as often as there are pages to turn.
+            (Target::Key(code, _), _) if turns_pages(code) => code,
             // Who is used to two clicks means it once. What has opened may have something else
             // in this place.
             (Target::Key(..), _) => return false,
@@ -503,6 +505,17 @@ impl BoardView {
         };
         Some(Selection::Field(field))
     }
+}
+
+/// Whether this key only moves a text, so that nothing else can be in its place afterwards.
+fn turns_pages(code: KeyCode) -> bool {
+    let keys = [
+        KeyCode::PageUp,
+        KeyCode::PageDown,
+        KeyCode::Home,
+        KeyCode::End,
+    ];
+    keys.contains(&code)
 }
 
 /// Scroll a text by one line. Returns whether it moves.

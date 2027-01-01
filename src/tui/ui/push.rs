@@ -1,5 +1,8 @@
 //! What is not pushed yet, in the lower border of the header, and the question whether to push it.
 
+use std::rc::Rc;
+
+use crossterm::event::{KeyCode, KeyModifiers};
 use jiff::Timestamp;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Margin, Rect};
@@ -89,8 +92,45 @@ pub(super) fn draw_push(
     area: Rect,
 ) -> bool {
     let width = area.width.saturating_sub(4).min(76);
-    let inner_width = usize::from(width.saturating_sub(2)).max(1);
-    let lines = match &dialog.shows {
+    let lines = lines_for(dialog, usize::from(width.saturating_sub(2)).max(1));
+
+    // The frame, a blank line and the buttons.
+    let height = u16::try_from(lines.len() + 4).unwrap_or(u16::MAX);
+    let popup = centered_rect_fixed(width, height.min(area.height), area);
+    clear_popup(frame, popup);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded);
+    let [text, _, buttons] = Layout::vertical([
+        Constraint::Min(0),
+        Constraint::Length(1),
+        Constraint::Length(1),
+    ])
+    .areas(block.inner(popup));
+    dialog.page.set(text.height);
+    let max_scroll = max_scroll(&lines, text.height);
+    let offset = keep_in_range(&dialog.scroll, max_scroll);
+    frame.render_widget(block, popup);
+    let shown = lines.iter().skip(offset.into()).take(text.height.into());
+    frame.render_widget(Paragraph::new(shown.cloned().collect::<Vec<_>>()), text);
+    draw_title(frame, view, popup, offset, max_scroll);
+    draw_buttons(frame, view, dialog, buttons);
+    max_scroll > 0
+}
+
+/// Everything that the dialog has to say, in lines of at most `width` columns.
+fn lines_for(dialog: &PushDialog, width: usize) -> Rc<[Line<'static>]> {
+    let mut last = dialog.lines.borrow_mut();
+    if let Some((_, lines)) = last.as_ref().filter(|(last, _)| *last == width) {
+        return lines.clone();
+    }
+    let lines: Rc<[Line<'static>]> = text_lines(&dialog.shows, width).into();
+    *last = Some((width, lines.clone()));
+    lines
+}
+
+fn text_lines(shows: &PushShows, inner_width: usize) -> Vec<Line<'static>> {
+    match shows {
         PushShows::Asking => wrapped(
             [
                 heading(tr("Asking the remote what it lacks…"), accent()),
@@ -125,39 +165,100 @@ pub(super) fn draw_push(
             };
             let mut lines = vec![heading(&title, red()), Line::from("")];
             lines.extend(plain(why));
-            if !said.trim().is_empty() {
-                let quoted = Style::default().fg(muted_text());
+            let quoted = Style::default().fg(muted_text());
+            if !said.text.trim().is_empty() {
                 lines.extend([
                     Line::from(""),
                     Line::styled(tr("What Git and the `pre-push` hook wrote:"), quoted),
                 ]);
-                lines.extend(plain(said.trim_end()));
+                lines.extend(plain(said.text.trim_end()));
+            }
+            if let Some(rest) = &said.rest {
+                let path = rest.path.display().to_string();
+                let gap = fill("… The middle is not shown. All of it is in {} …", &[path]);
+                lines.extend([Line::from(""), Line::styled(gap, quoted), Line::from("")]);
+                lines.extend(plain(rest.end.trim_end()));
             }
             wrapped(lines, inner_width)
         }
-    };
+    }
+}
 
-    // The frame, a blank line and the buttons.
-    let height = u16::try_from(lines.len() + 4).unwrap_or(u16::MAX);
-    let popup = centered_rect_fixed(width, height.min(area.height), area);
-    clear_popup(frame, popup);
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded);
-    let [text, _, buttons] = Layout::vertical([
-        Constraint::Min(0),
-        Constraint::Length(1),
-        Constraint::Length(1),
-    ])
-    .areas(block.inner(popup));
-    let max_scroll = max_scroll(&lines, text.height);
-    let offset = keep_in_range(&dialog.scroll, max_scroll);
+/// The name of the dialog in its upper border, and if the text does not fit, where it is and the
+/// buttons that turn its pages. They are far from those below: a finger that misses one of them must
+/// not push anything.
+fn draw_title(frame: &mut Frame, view: &BoardView, popup: Rect, offset: u16, max_scroll: u16) {
+    const PAGES: [(&str, KeyCode, bool); 4] = [
+        ("[▲▲]", KeyCode::Home, false),
+        ("[ ▲ ]", KeyCode::PageUp, false),
+        ("[ ▼ ]", KeyCode::PageDown, true),
+        ("[▼▼]", KeyCode::End, true),
+    ];
+    let border = Rect {
+        height: 1,
+        ..popup.inner(Margin::new(1, 0))
+    };
     let position = scroll_position(offset, max_scroll);
-    let block = block.title(format!(" {}{position} ", tr("Push")));
-    frame.render_widget(block, popup);
-    frame.render_widget(Paragraph::new(lines).scroll((offset, 0)), text);
-    draw_buttons(frame, view, dialog, buttons);
-    max_scroll > 0
+    let short = Line::from(format!(" {} ", tr("Push")));
+    let long = Line::from(format!(" {}{position} ", tr("Push")));
+    if max_scroll == 0 {
+        frame.render_widget(short, border);
+        return;
+    }
+    let all: u16 = PAGES.iter().map(|(label, ..)| width_of(label)).sum();
+    // How much is between two of them, as wide as there is room for.
+    let buttons = |gap: u16| all + 3 * gap + gap.min(1);
+    let fits = |title: &Line, gap: u16| title.width() as u16 + buttons(gap) <= border.width;
+    let gap = match fits(&long, 3) {
+        true => 3,
+        false => u16::from(fits(&Line::default(), 1)),
+    };
+    if fits(&long, gap) {
+        frame.render_widget(long, border);
+    } else {
+        if fits(&short, gap) {
+            frame.render_widget(short, border);
+        }
+        let below = Rect {
+            y: popup.bottom().saturating_sub(1),
+            ..border
+        };
+        let position = Line::from(format!(" {offset}/{max_scroll} "));
+        frame.render_widget(position.right_aligned(), below);
+    }
+
+    let mut left = border.right().saturating_sub(buttons(gap)).max(border.x);
+    for (label, key, is_down) in PAGES {
+        let goes_on = if is_down {
+            offset < max_scroll
+        } else {
+            offset > 0
+        };
+        let color = if goes_on { accent() } else { gray() };
+        let width = width_of(label);
+        let place = Rect {
+            x: left,
+            width,
+            ..border
+        };
+        let place = place.intersection(border);
+        frame.render_widget(Span::styled(label, Style::default().fg(color)), place);
+        // Up to the next one, and the rows above and below belong to it as well.
+        let reach = Rect {
+            x: left.saturating_sub(gap / 2),
+            y: border.y.saturating_sub(1),
+            width: width + gap,
+            height: border.y.min(1) + 2,
+        };
+        let reach = reach.intersection(frame.area());
+        let target = Target::Key(key, KeyModifiers::NONE);
+        view.targets.borrow_mut().add(reach, target);
+        left += width + gap;
+    }
+}
+
+fn width_of(label: &str) -> u16 {
+    Span::raw(label).width() as u16
 }
 
 fn heading(text: &str, color: ratatui::style::Color) -> Line<'static> {
@@ -282,7 +383,7 @@ mod tests {
     use super::*;
 
     use crate::service::push::Confirmed;
-    use crate::service::push_apart::{BoardPush, Outcome, Why};
+    use crate::service::push_apart::{BoardPush, Outcome, Rest, Said, Why};
     use crate::tui::app::Modal;
     use crate::tui::ui::modal_hints::tests::{open, unpushed};
     use crate::tui::ui::test_support::*;
@@ -323,8 +424,8 @@ mod tests {
 
         view.push = Some(last_push(None));
         assert_eq!(border(&view, 80), "└ pushing… (>) ┘");
-        let (why, said) = (Why::Other("no".to_string()), String::new());
-        view.push = Some(last_push(Some(Outcome::Failed { why, said })));
+        let why = Why::Other("no".to_string());
+        view.push = Some(last_push(Some(Outcome::Failed(why))));
         assert_eq!(border(&view, 80), "└ push failed (>) ┘");
         view.keymap =
             crate::tui::app::Keymap::from_config(&[("edit".to_string(), ">".to_string())].into());
@@ -394,6 +495,91 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_page_buttons_are_there_if_the_text_does_not_fit() {
+        const PAGES: [(&str, KeyCode); 4] = [
+            ("[▲▲]", KeyCode::Home),
+            ("[ ▲ ]", KeyCode::PageUp),
+            ("[ ▼ ]", KeyCode::PageDown),
+            ("[▼▼]", KeyCode::End),
+        ];
+        let mut view = sample_view();
+        open(&mut view, Modal::Push);
+        let plan = |items| {
+            let plan = PushPlan::sample("/origin.git", unpushed(items));
+            Some(PushDialog::new(PushShows::Plan(Box::new(plan))))
+        };
+        view.push_dialog = plan(3);
+        let shown = rows(&view, 80, 24).join("\n");
+        assert!(!shown.contains('▲') && shown.contains(" Push ─"), "{shown}");
+
+        view.push_dialog = plan(400);
+        for (width, height, title) in [
+            (80, 24, "╭ Push · 0/386 ─"),
+            (34, 12, "╭ Push [▲▲]"),
+            (26, 9, "╭"),
+        ] {
+            let place = format!("{width}x{height}");
+            let shown = rows(&view, width, height);
+            let (top, border) = (0..)
+                .zip(&shown)
+                .find(|(_, row)| row.contains('▲'))
+                .unwrap();
+            assert!(border.contains(title), "{place}: {border}");
+            let has_position = shown.iter().any(|row| row.contains("0/"));
+            assert!(has_position, "{place}: {shown:?}");
+            let targets = view.targets.borrow();
+            let place_of = |label: &str| {
+                let at = border.find(label).expect("the button");
+                border[..at].chars().count() as u16
+            };
+            for (label, key) in PAGES {
+                let x = place_of(label);
+                let target = Some(Target::Key(key, KeyModifiers::NONE));
+                for y in top..=top + 1 {
+                    assert_eq!(targets.at(x, y), target, "{place} {label}");
+                    assert_eq!(targets.at(x + width_of(label) - 1, y), target, "{place}");
+                }
+            }
+            // No finger gets between two of them.
+            let all = place_of(PAGES[0].0)..place_of(PAGES[3].0);
+            assert!(
+                all.into_iter().all(|x| targets.at(x, top).is_some()),
+                "{place}"
+            );
+            // Those that push something are not next to them.
+            let below = targets.at(width / 2, top + 2);
+            assert_eq!(below, None, "{place}");
+        }
+    }
+
+    /// Neither the last line before the gap nor the first one after it gets lost.
+    #[test]
+    fn what_was_left_out_of_a_long_log_is_named() {
+        let mut view = sample_view();
+        open(&mut view, Modal::Push);
+        let rest = Rest {
+            path: "/state/log".into(),
+            end: "test 9 failed\n".to_string(),
+        };
+        view.push_dialog = Some(PushDialog::new(PushShows::Failed {
+            place: Some("origin/main".to_string()),
+            why: "no".to_string(),
+            said: Said {
+                text: "test 1 failed\n".to_string(),
+                rest: Some(rest),
+            },
+        }));
+        let shown = rows(&view, 80, 24).join("\n");
+        let texts = [
+            "test 1 failed",
+            "All of it is in /state/log",
+            "test 9 failed",
+        ];
+        let places = texts.map(|text| shown.find(text).unwrap_or_else(|| panic!("no {text}")));
+        assert!(places.is_sorted(), "{shown}");
     }
 
     #[test]

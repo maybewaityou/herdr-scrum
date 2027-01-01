@@ -576,6 +576,7 @@ a double click on a card, while one on the title, frame or blank part restores a
 | `[ Alias and colour ]` and `[ Close ]` below that list, or below the question about an item at another machine | [opens the form](machines.md#set-an-alias-or-a-colour) for the selected machine, or closes the list | the same |
 | `not pushed`, `pushing…` or `push failed` in the header, in any of its rows at the right end | opens the [question whether to push](review-and-merge.md#push-from-the-board) | nothing more |
 | A button of that question | goes to it; if it is the chosen one already, does what it says | does what it says |
+| `[▲▲]`, `[ ▲ ]`, `[ ▼ ]` or `[▼▼]` in its upper border | [turns the pages](review-and-merge.md#push-from-the-board) | turns two of them |
 
 Clicks anywhere else change nothing: outside an overlay, on any other question, a chart or a
 text. Nor do those on the actions of the Retrospective while it asks about a document that exists

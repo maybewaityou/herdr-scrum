@@ -29,7 +29,7 @@ use crate::service::increment::{ExcludedEntry, FeedbackEntry, IncrementEntry, Un
 use crate::service::joined_boards::CopyTrouble;
 use crate::service::live_connection::LiveState;
 use crate::service::push::{Confirmed, NotPushed, PushPlan};
-use crate::service::push_apart::{BoardPush, Outcome, Why};
+use crate::service::push_apart::{BoardPush, Outcome, Rest, Said, Why};
 use crate::service::retro::{NewAction, ProposedAction, RetroRework, add_action, build_retro};
 use crate::service::standup::{Block, StandupGoal};
 use crate::service::{
@@ -1440,7 +1440,16 @@ fn push_dialogs(screens: &mut Screens) {
     ] {
         let why = explain_in(&BoardView::default(), &why.into(), &Keymap::default());
         for place in [None, Some(place.clone())] {
-            let said = text(if place.is_some() { "校验失败" } else { "" });
+            let said = match place {
+                Some(_) => Said {
+                    text: text("校验失败"),
+                    rest: Some(Rest {
+                        path: "/日志".into(),
+                        end: text("结束"),
+                    }),
+                },
+                None => Said::default(),
+            };
             let why = why.clone();
             shown.push(("failed", PushShows::Failed { place, why, said }));
         }
@@ -1462,8 +1471,7 @@ fn push_dialogs(screens: &mut Screens) {
     });
     screens.board("a push has failed", |view| {
         let why = Why::Other(text("磁盘已满"));
-        let said = String::new();
-        let outcome = Some(Outcome::Failed { why, said });
+        let outcome = Some(Outcome::Failed(why));
         view.push = Some(BoardPush {
             outcome,
             ..began(&sample)

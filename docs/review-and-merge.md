@@ -835,17 +835,21 @@ after the next question or `git fetch`. It is not there if Git does not say wher
 [the board of another machine](machines.md#open-a-board-on-another-machine).
 
 Press `>` or click it once. The board asks the remote what it lacks, and then shows the same as the
-command: where it goes, how many commits, and which items. `↑`/`↓` or the wheel scrolls a long list.
-**Cancel** is chosen, so `Enter` pushes nothing. To push, press `y`, or choose **Push** with `Tab`
-and press `Enter`. Without a keyboard, tap **Push** twice: the first tap chooses it, and there is no
-hurry with the second one.
+command: where it goes, how many commits, and which items. **Cancel** is chosen, so `Enter` pushes
+nothing. To push, press `y`, or choose **Push** with `Tab` and press `Enter`. Without a keyboard, tap
+**Push** twice: the first tap chooses it, and there is no hurry with the second one.
+
+If the text does not fit, its upper border has four buttons: `[ ▲ ]` and `[ ▼ ]` turn a page with each
+click or tap, `[▲▲]` goes to the beginning and `[▼▼]` to the end. PageUp/PageDown and Home/End do the
+same, and `↑`/`↓` and the wheel scroll by lines.
 
 The push goes on in the background while you use the board, and is done to its end if you close the
 board or its pane. The header says `pushing…` meanwhile, and the line above the columns what has come
 of it. After a failure, the header says `push failed`: `>` or a click there shows the whole reason,
-with the last 20,000 characters of what Git and your `pre-push` hook have written. **Try again** asks
-the remote again, and you confirm what it lacks now. Once you close the reason, the header has the
-number again.
+with all that Git and your `pre-push` hook have written, from the first line on. Only of more than
+512 KB or 20,000 lines is the middle left out; the file that has all of it is named there, and it is
+kept until you close the reason or try again. **Try again** asks the remote again, and you confirm
+what it lacks now. Once you close the reason, the header has the number again.
 
 Everything above counts here as well, and nobody can be asked for a password while the board is on
 the screen: if Git needs one, [have it kept](#push-password) or use the command.

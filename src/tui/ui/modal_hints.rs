@@ -389,6 +389,7 @@ pub(super) mod tests {
     use crate::service::away::SendAway;
     use crate::service::increment::SprintReview;
     use crate::service::push::PushPlan;
+    use crate::service::push_apart::Said;
     use crate::service::retro::ProposedAction;
     use crate::service::take_back::TakeBack;
     use crate::service::unpushed::{MergedItem, Unpushed};
@@ -1076,7 +1077,7 @@ pub(super) mod tests {
         let failed = || PushShows::Failed {
             place: None,
             why: "no answer".to_string(),
-            said: String::new(),
+            said: Said::default(),
         };
         for (shows, field, expected) in [
             (PushShows::Asking, PushField::Close, "q/Esc Close"),

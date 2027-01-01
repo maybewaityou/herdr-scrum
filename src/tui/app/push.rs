@@ -4,17 +4,19 @@
 //! Git and the remote can take long, so nothing here waits for them. What only reads runs in a
 //! thread and ends with the board. The push has a process of its own, see [`push_apart`].
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::mem;
+use std::rc::Rc;
 use std::thread::{self, JoinHandle};
 
 use crossterm::event::KeyCode;
+use ratatui::text::Line;
 
 use super::App;
 use super::keymap::KeyAction;
 use super::view::scroll_by;
 use crate::service::push::{Asked, PushPlan, ask_remote};
-use crate::service::push_apart::{self, BoardPush, Outcome};
+use crate::service::push_apart::{self, BoardPush, Outcome, Said};
 use crate::service::unpushed::{Look, Looked, Unpushed};
 use crate::tui::ui::{self, StatusText, status_text};
 
@@ -40,6 +42,11 @@ pub struct PushDialog {
     pub field: PushField,
     /// How far the text is scrolled down.
     pub scroll: Cell<u16>,
+    /// How many lines of the text the last frame had room for.
+    pub page: Cell<u16>,
+    /// The text, and the width that its lines are for. It can have thousands of them, and the board
+    /// draws often.
+    pub lines: RefCell<Option<(usize, Rc<[Line<'static>]>)>>,
 }
 
 #[derive(Debug, Clone)]
@@ -56,7 +63,7 @@ pub enum PushShows {
         /// In the language of the board.
         why: String,
         /// What Git and the `pre-push` hook have written.
-        said: String,
+        said: Said,
     },
 }
 
@@ -74,7 +81,16 @@ impl PushDialog {
             shows,
             field: PushField::Close,
             scroll: Cell::default(),
+            page: Cell::default(),
+            lines: RefCell::default(),
         }
+    }
+
+    /// Turn so many pages of the text. The last line of one is also the first of the next.
+    fn turn(&self, pages: i16) {
+        let page = self.page.get().saturating_sub(1).max(1);
+        let page = i16::try_from(page).unwrap_or(i16::MAX);
+        scroll_by(&self.scroll, pages * page);
     }
 
     /// Whether there is anything to do but to close it.
@@ -129,10 +145,10 @@ impl App {
             return false;
         };
         self.pushing.look = finished.join().ok().flatten();
-        let look = self.pushing.look.as_ref();
+        let look = self.pushing.look.as_mut();
         // If the database cannot be read, the next reload says so.
         let unpushed = look.and_then(|look| look.unpushed(&self.store, &self.board).ok());
-        let unpushed = unpushed.unwrap_or_default();
+        let unpushed = unpushed.cloned().unwrap_or_default();
         let is_new = self.view.unpushed != unpushed;
         self.view.unpushed = unpushed;
         if mem::take(&mut self.pushing.again) {
@@ -190,12 +206,12 @@ impl App {
                 }
                 self.report(text, false);
             }
-            Some(Outcome::Failed { .. }) if dialog.is_some() => {
+            Some(Outcome::Failed(_)) if dialog.is_some() => {
                 // It says why.
                 self.view.push_dialog = Some(PushDialog::new(self.failed(push)));
                 self.report(status_text!("the push to {} failed", place), true);
             }
-            Some(Outcome::Failed { .. }) => {
+            Some(Outcome::Failed(_)) => {
                 let key = self.view.keymap.label(KeyAction::Push);
                 let text = status_text!("the push to {} failed; press {} to see why", place, key);
                 self.report(text, true);
@@ -208,14 +224,14 @@ impl App {
 
     /// Everything that is known about a push that has failed.
     fn failed(&self, push: &BoardPush) -> PushShows {
-        let (why, said) = match &push.outcome {
-            Some(Outcome::Failed { why, said }) => (self.explain(&why.error()), said.clone()),
-            _ => Default::default(),
+        let why = match &push.outcome {
+            Some(Outcome::Failed(why)) => self.explain(&why.error()),
+            _ => String::new(),
         };
         PushShows::Failed {
             place: Some(push.confirmed.place()),
             why,
-            said,
+            said: push_apart::said(&self.store, &self.board),
         }
     }
 
@@ -270,7 +286,7 @@ impl App {
         PushShows::Failed {
             place: None,
             why: self.explain(error),
-            said: String::new(),
+            said: Said::default(),
         }
     }
 
@@ -299,8 +315,11 @@ impl App {
             }
             KeyCode::Up => scroll_by(&dialog.scroll, -1),
             KeyCode::Down => scroll_by(&dialog.scroll, 1),
-            KeyCode::PageUp => scroll_by(&dialog.scroll, -10),
-            KeyCode::PageDown => scroll_by(&dialog.scroll, 10),
+            KeyCode::PageUp => dialog.turn(-1),
+            KeyCode::PageDown => dialog.turn(1),
+            KeyCode::Home => dialog.scroll.set(0),
+            // The next frame knows where that is.
+            KeyCode::End => dialog.scroll.set(u16::MAX),
             _ => {}
         }
     }
@@ -555,6 +574,87 @@ mod tests {
             wait_for_end(&mut app);
             assert_eq!(desk.at_origin(), merged);
         }
+    }
+
+    /// Otherwise each refresh would read all items once more to count what is not pushed.
+    #[test]
+    fn a_refresh_without_news_writes_nothing() {
+        let desk = Desk::new(&["one"]);
+        desk.merge("S-1", "--no-ff");
+        let mut app = window(&desk);
+        let before = app.store.written().expect("read");
+        for _ in 0..3 {
+            app.reload();
+            settle(&mut app);
+        }
+        assert_eq!(app.store.written().expect("read"), before);
+        assert_eq!(counted(&app), 1);
+    }
+
+    /// In a window of the size that a tablet has for a pane. The question and the reason are longer
+    /// than that, and nobody has a wheel there.
+    #[test]
+    fn taps_turn_the_pages_of_the_question_and_of_the_reason() {
+        let titles: Vec<String> = (1..=12).map(|item| format!("item {item}")).collect();
+        let desk = Desk::new(&titles.iter().map(String::as_str).collect::<Vec<_>>());
+        for item in 1..=12 {
+            desk.merge(&format!("S-{item}"), "--no-ff");
+        }
+        let hook = desk.repo().join(".git/hooks/pre-push");
+        let lines = "i=1; while [ $i -le 700 ]; do echo \"test $i passed\"; i=$((i+1)); done";
+        let script = format!("#!/bin/sh\necho 'error: no licence'\n{lines}\nexit 1\n");
+        write_fake(&hook, script);
+        let mut app = window(&desk);
+
+        let screen = Rect::new(0, 0, 34, 12);
+        let now = Cell::new(Instant::now());
+        // So fast that two of them are a double click.
+        let tap = |app: &mut App, key: KeyCode| {
+            now.set(now.get() + Duration::from_millis(150));
+            let at = place_of(app, screen, Target::Key(key, KeyModifiers::NONE));
+            click_on(app, screen, at, now.get());
+            shown_on(app, screen)
+        };
+        // All pages from here on, in the direction of `key`.
+        let turn = |app: &mut App, key: KeyCode| {
+            let mut pages = vec![shown_on(app, screen)];
+            loop {
+                let next = tap(app, key);
+                if pages.last() == Some(&next) {
+                    return pages;
+                }
+                assert!(pages.len() < 500, "it does not end");
+                pages.push(next);
+            }
+        };
+        let (first, last) = (KeyCode::Home, KeyCode::End);
+        let (back, on) = (KeyCode::PageUp, KeyCode::PageDown);
+
+        ask(&mut app);
+        let pages = turn(&mut app, on);
+        for item in 1..=12 {
+            let line = format!("- S-{item} item {item} ");
+            assert!(pages.concat().contains(&line), "no {line}: {pages:?}");
+        }
+        assert_eq!(tap(&mut app, first), pages[0]);
+        assert_eq!(Some(&tap(&mut app, last)), pages.last());
+        assert_eq!(turn(&mut app, back).last(), Some(&pages[0]));
+        assert_eq!(app.view.push, None, "nobody has confirmed it");
+
+        press(&mut app, KeyCode::Char('y'));
+        wait_for_end(&mut app);
+        press(&mut app, KeyCode::Char('>'));
+        let pages = turn(&mut app, on);
+        let all = pages.concat();
+        assert!(all.contains("error: no licence"), "{all}");
+        for test in 1..=700 {
+            let line = format!("test {test} passed");
+            assert!(all.contains(&line), "no {line}");
+        }
+        assert!(pages.last().is_some_and(|page| page.contains("refs")));
+        assert_eq!(tap(&mut app, first), pages[0]);
+        assert_eq!(Some(&tap(&mut app, last)), pages.last());
+        assert_eq!(app.view.active_modal(), Some(Modal::Push));
     }
 
     #[test]

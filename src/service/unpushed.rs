@@ -12,7 +12,7 @@ use super::remote::tracking_branch;
 use super::start::worktree_branch;
 use super::worktree::configured_or_current_branch;
 use crate::domain::{Board, Item, Status};
-use crate::store::{ItemFilter, SprintFilter, Store, StoreError};
+use crate::store::{ItemFilter, SprintFilter, Store, StoreError, Written};
 
 /// An item whose work is in some commits.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -173,6 +173,9 @@ impl Places {
 pub struct Look {
     places: Places,
     commits: Commits,
+    /// What the items of the board made of the commits, and what was written in the database by
+    /// then.
+    counted: Option<(Written, Unpushed)>,
 }
 
 /// What of the repository a [`Look`] is about.
@@ -203,14 +206,26 @@ impl Looked {
         }
         let (new, old) = (&places.here, places.there.as_deref());
         let commits = Commits::between(&self.repo, &places.branch, new, old).ok()?;
-        Some(Look { places, commits })
+        Some(Look {
+            places,
+            commits,
+            counted: None,
+        })
     }
 }
 
 impl Look {
-    /// What is not on the remote yet, with the items as they are on the board now.
-    pub fn unpushed(&self, store: &Store, board: &Board) -> Result<Unpushed, StoreError> {
-        self.commits.with_items(store, board)
+    /// What is not on the remote yet, with the items as they are on the board now. They are only
+    /// read and compared with the commits again if somebody has written in the database since.
+    pub fn unpushed(&mut self, store: &Store, board: &Board) -> Result<&Unpushed, StoreError> {
+        // Before the items are read: what others write meanwhile counts the next time.
+        let written = store.written()?;
+        let last = self.counted.take().filter(|(last, _)| *last == written);
+        let counted = match last {
+            Some(last) => last,
+            None => (written, self.commits.with_items(store, board)?),
+        };
+        Ok(&self.counted.insert(counted).1)
     }
 }
 
@@ -221,6 +236,7 @@ mod tests {
     use crate::service::bundle::tests::{commit, git, path};
     use crate::service::push::ask_remote;
     use crate::service::push::tests::{Desk, keys};
+    use crate::store::ItemEdit;
 
     fn looked(desk: &Desk, last: Option<Look>) -> Option<Look> {
         let looked = Looked::of(&desk.board, None).expect("a repository");
@@ -228,8 +244,9 @@ mod tests {
     }
 
     fn unpushed(desk: &Desk) -> Option<Unpushed> {
-        let look = looked(desk, None)?;
-        Some(look.unpushed(&desk.store, &desk.board).expect("the items"))
+        let mut look = looked(desk, None)?;
+        let unpushed = look.unpushed(&desk.store, &desk.board);
+        Some(unpushed.expect("the items").clone())
     }
 
     #[test]
@@ -283,6 +300,45 @@ mod tests {
             look = looked(&desk, Some(look)).expect("a remote");
             assert_eq!(look.commits.all.len(), commits, "{moved}");
         }
+    }
+
+    /// A board can have thousands of items, and it refreshes all the time.
+    #[test]
+    fn the_items_are_only_compared_again_once_somebody_has_written() {
+        let mut desk = Desk::new(&["one", "two"]);
+        desk.merge("S-1", "--no-ff");
+        let count = |look: &mut Look, desk: &Desk| {
+            let unpushed = look.unpushed(&desk.store, &desk.board).expect("the items");
+            let titles = unpushed.items.iter().map(|item| item.title.clone());
+            titles.collect::<Vec<_>>()
+        };
+        let mut look = looked(&desk, None).expect("a remote");
+        assert_eq!(count(&mut look, &desk), ["one"]);
+        // Nobody would find the item if it was compared again.
+        let merges = std::mem::take(&mut look.commits.merges);
+        let mut look = looked(&desk, Some(look)).expect("a remote");
+        assert_eq!(count(&mut look, &desk), ["one"]);
+        look.commits.merges = merges;
+
+        let path = desk.store.path().expect("a file");
+        let mut other = Store::open(path).expect("another connection");
+        let board = desk.board.id;
+        let renamed = |store: &mut Store, title: &str| {
+            let edit = ItemEdit {
+                title: Some(title.to_string()),
+                ..ItemEdit::default()
+            };
+            store.update_item(board, "S-1", &edit, None).expect("write");
+        };
+        renamed(&mut desk.store, "by us");
+        assert_eq!(count(&mut look, &desk), ["by us"]);
+        renamed(&mut other, "by others");
+        assert_eq!(count(&mut look, &desk), ["by others"]);
+
+        // Another commit changes it without the database.
+        desk.merge("S-2", "--no-ff");
+        let mut look = looked(&desk, Some(look)).expect("a remote");
+        assert_eq!(count(&mut look, &desk), ["by others", "two"]);
     }
 
     #[test]

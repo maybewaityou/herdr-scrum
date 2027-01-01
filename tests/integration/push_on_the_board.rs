@@ -79,7 +79,12 @@ fn a_push_goes_on_without_the_board() {
 fn a_finger_finds_out_why_and_tries_it_again() {
     let desk = Desk::new();
     let (here, before) = (desk.here(), desk.there());
-    desk.set_hook("echo the tests of the user have failed\nexit 1");
+    // What is wrong is far above the last line.
+    desk.set_hook(
+        "echo the tests of the user have failed\n\
+         i=1; while [ $i -le 700 ]; do echo \"test $i has passed on this computer\"; i=$((i+1)); done\n\
+         exit 1",
+    );
     let mut board = open(&desk);
     tap(&mut board, NOT_PUSHED);
     tap(&mut board, "[ Cancel ]");
@@ -97,6 +102,15 @@ fn a_finger_finds_out_why_and_tries_it_again() {
     let mut board = open(&desk);
     tap(&mut board, "push failed (>)");
     board.wait_to_see("The push to origin/main has failed");
+    board.wait_to_see("the tests of the user have failed");
+    tap(&mut board, "[ ▼ ]");
+    board.wait_until("on the next page", |shown| {
+        !shown.contains("the tests of the user have failed")
+    });
+    tap(&mut board, "[▼▼]");
+    board.wait_to_see("test 700 has passed");
+    board.wait_to_see("failed to push some refs");
+    tap(&mut board, "[▲▲]");
     board.wait_to_see("the tests of the user have failed");
     desk.set_hook("exit 0");
     tap(&mut board, "[ Try again ]");

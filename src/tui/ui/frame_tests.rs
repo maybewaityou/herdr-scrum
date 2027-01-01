@@ -583,7 +583,8 @@ fn the_first_key_back_moves_the_text_after_any_number_past_its_end() {
         (Some(Modal::PromptPreview), PageDown, by_3, false),
         (Some(Modal::ReworkForm), PageDown, by_1_and_10, false),
         (Some(Modal::Away), PageDown, by_1_and_10, false),
-        (Some(Modal::Push), PageDown, by_1_and_10, false),
+        // A page is as high as the window: one of 24 lines has room for 19.
+        (Some(Modal::Push), PageDown, [(Up, 1), (PageUp, 18)], true),
         (None, PageDown, [(KeyCode::Char('K'), 3), (PageUp, 3)], true),
     ] {
         for width in [80, 97, 140] {

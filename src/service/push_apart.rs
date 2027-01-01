@@ -3,10 +3,12 @@
 //!
 //! What was confirmed and what has become of it are in a file next to the database, one for each
 //! board. So another window sees the push as well, and one that opens later still learns why it has
-//! failed.
+//! failed. What Git and the hook write is in a second file, all of it: the line that says what is
+//! wrong can be the first one of thousands.
 
-use std::fs;
-use std::path::PathBuf;
+use std::fs::{self, File};
+use std::io::{self, ErrorKind, Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, anyhow, bail};
 use jiff::{SignedDuration, Timestamp};
@@ -14,7 +16,6 @@ use serde::{Deserialize, Serialize};
 
 use super::auto_review::tab::Alive;
 use super::push::{Confirmed, NotPushed, PushPlan, push};
-use super::shell::tail;
 use super::whole_file::write_whole_file;
 use crate::domain::Board;
 use crate::store::Store;
@@ -22,8 +23,11 @@ use crate::store::Store;
 /// How long the process may take to begin. A computer on which many agents work needs seconds.
 const BEGINS_WITHIN: SignedDuration = SignedDuration::from_secs(60);
 
-/// How much of what Git and the hook have written is kept: its end, where the reason is.
-const KEPT_CHARS: usize = 20_000;
+/// How much of what Git and the hook have written the board shows from either end, if all of it is
+/// more than twice that. In a window of 34 columns this is as much as the board can count: even
+/// with half of each line blank, these are fewer than 65,536 lines.
+const SHOWN_BYTES: u64 = 256 * 1024;
+const SHOWN_LINES: usize = 10_000;
 
 /// The last push that was confirmed on a board on the screen.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,11 +47,8 @@ pub enum Outcome {
         /// What went wrong afterwards.
         warnings: Vec<String>,
     },
-    Failed {
-        why: Why,
-        /// What Git and the `pre-push` hook have written.
-        said: String,
-    },
+    /// [`said`] has what Git and the hook have written about it.
+    Failed(Why),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -72,6 +73,63 @@ impl Why {
     }
 }
 
+/// What Git and the `pre-push` hook have written during a push.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Said {
+    /// All of it, unless there is a `rest`.
+    pub text: String,
+    pub rest: Option<Rest>,
+}
+
+/// What comes after the beginning of a text that is too long for the board.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rest {
+    /// The file with all of it.
+    pub path: PathBuf,
+    /// Its last lines.
+    pub end: String,
+}
+
+impl Said {
+    fn read(path: &Path) -> io::Result<Self> {
+        let mut file = File::open(path)?;
+        let size = file.metadata()?.len();
+        let mut part = |from: u64, bytes: u64| -> io::Result<String> {
+            file.seek(SeekFrom::Start(from))?;
+            let mut part = Vec::new();
+            Read::by_ref(&mut file).take(bytes).read_to_end(&mut part)?;
+            Ok(String::from_utf8_lossy(&part).into_owned())
+        };
+        let (text, end) = if size <= 2 * SHOWN_BYTES {
+            let text = part(0, size)?;
+            if text.lines().count() <= 2 * SHOWN_LINES {
+                return Ok(Self { text, rest: None });
+            }
+            (text.clone(), text)
+        } else {
+            (
+                part(0, SHOWN_BYTES)?,
+                part(size - SHOWN_BYTES, SHOWN_BYTES)?,
+            )
+        };
+        let mut first: Vec<&str> = text.split_inclusive('\n').take(SHOWN_LINES).collect();
+        // The lines at both cuts are only parts, unless there is no other.
+        if first.len() > 1 && first.last().is_some_and(|line| !line.ends_with('\n')) {
+            first.pop();
+        }
+        let last: Vec<&str> = end.split_inclusive('\n').collect();
+        let from = last.len().saturating_sub(SHOWN_LINES);
+        let from = from.max(usize::from(last.len() > 1));
+        Ok(Self {
+            text: first.concat(),
+            rest: Some(Rest {
+                path: path.to_path_buf(),
+                end: last[from..].concat(),
+            }),
+        })
+    }
+}
+
 /// What is in the file.
 #[derive(Debug, Serialize, Deserialize)]
 struct Record {
@@ -87,11 +145,7 @@ struct Record {
 
 impl Record {
     fn path(store: &Store, board: &Board) -> Option<PathBuf> {
-        Some(
-            store
-                .path()?
-                .with_extension(format!("{}.json", lock(board))),
-        )
+        beside(store, board, "json")
     }
 
     fn read(store: &Store, board: &Board) -> Option<Self> {
@@ -109,8 +163,10 @@ impl Record {
     }
 
     fn remove(&self, store: &Store, board: &Board) {
-        if let Some(path) = Self::path(store, board) {
-            let _ = fs::remove_file(path);
+        for kind in ["log", "json"] {
+            if let Some(path) = beside(store, board, kind) {
+                let _ = fs::remove_file(path);
+            }
         }
     }
 
@@ -125,6 +181,12 @@ impl Record {
 /// The lock of the process that pushes for `board`, and the name of the file.
 fn lock(board: &Board) -> String {
     format!("push-{}", board.id)
+}
+
+/// The file of this `kind` next to the database. What is written during a push goes to the `log`.
+fn beside(store: &Store, board: &Board, kind: &str) -> Option<PathBuf> {
+    let name = format!("{}.{kind}", lock(board));
+    Some(store.path()?.with_extension(name))
 }
 
 /// Push what the `plan` says, which the human has confirmed, in a process of its own. [`last`]
@@ -142,6 +204,14 @@ pub fn begin(store: &Store, board: &Board, plan: &PushPlan) -> anyhow::Result<()
         is_at_work: false,
         outcome: None,
     };
+    // What was said about the push before this one is not about this one.
+    let log = beside(store, board, "log").context("the database has no file")?;
+    match fs::remove_file(&log) {
+        Err(error) if error.kind() != ErrorKind::NotFound => {
+            return Err(error).with_context(|| format!("remove {}", log.display()));
+        }
+        _ => {}
+    }
     record.write(store, board)?;
     start(store, board).inspect_err(|_| record.remove(store, board))
 }
@@ -171,26 +241,24 @@ pub fn run(store: &mut Store, board: &Board, caller_pane: Option<&str>) -> anyho
     record.is_at_work = true;
     record.write(store, board)?;
 
-    let mut said = String::new();
-    let plan = record.confirmed.plan(store, board);
-    let pushed = plan.and_then(|plan| {
+    let log = beside(store, board, "log").context("the database has no file")?;
+    let said = File::create(&log).with_context(|| format!("write {}", log.display()));
+    let pushed = said.and_then(|mut said| {
+        let plan = record.confirmed.plan(store, board)?;
         push(store, board, &plan, caller_pane, &mut |text| {
-            said.push_str(text);
-            // A hook can write for half an hour.
-            if said.len() > 16 * KEPT_CHARS {
-                said = tail(&said, KEPT_CHARS);
-            }
+            // A full disk must not end the push.
+            let _ = said.write_all(text.as_bytes());
         })
     });
+    if pushed.is_ok() {
+        let _ = fs::remove_file(log);
+    }
     record.outcome = Some(match pushed {
         Ok(pushed) => Outcome::Pushed {
             left: pushed.left.commits,
             warnings: pushed.warnings,
         },
-        Err(error) => Outcome::Failed {
-            why: Why::of(error),
-            said: tail(&said, KEPT_CHARS),
-        },
+        Err(error) => Outcome::Failed(Why::of(error)),
     });
     record.write(store, board)
 }
@@ -213,17 +281,23 @@ pub fn last(store: &Store, board: &Board) -> Option<BoardPush> {
         (goes_on, record) = look()?;
     }
     let was_ended = !goes_on && !record.may_begin();
-    let ended = was_ended.then(|| Outcome::Failed {
-        why: Why::NotPushed(NotPushed::Interrupted {
-            place: record.confirmed.place(),
-        }),
-        said: String::new(),
+    let ended = was_ended.then(|| {
+        let place = record.confirmed.place();
+        Outcome::Failed(Why::NotPushed(NotPushed::Interrupted { place }))
     });
     Some(BoardPush {
         began_at: record.began_at.parse().ok()?,
         outcome: record.outcome.or(ended),
         confirmed: record.confirmed,
     })
+}
+
+/// What Git and the hook have written during the [`last`] push.
+pub fn said(store: &Store, board: &Board) -> Said {
+    let log = beside(store, board, "log");
+    // There is none if it did not even come to that.
+    log.and_then(|log| Said::read(&log).ok())
+        .unwrap_or_default()
 }
 
 /// The human knows what has become of the last push. One that goes on is not forgotten.
@@ -263,7 +337,7 @@ mod tests {
     }
 
     fn why(outcome: &Outcome) -> NotPushed {
-        let Outcome::Failed { why, .. } = outcome else {
+        let Outcome::Failed(why) = outcome else {
             panic!("{outcome:?}");
         };
         why.error().downcast().expect("a reason")
@@ -306,28 +380,82 @@ mod tests {
         assert_eq!(desk.at_origin(), at);
     }
 
+    /// The reason can be in the first line, with everything else that the hook does after it.
     #[test]
-    fn a_hook_that_refuses_is_quoted_up_to_its_end() {
+    fn a_hook_that_refuses_is_quoted_from_its_first_line_to_its_last() {
         let desk = Desk::new(&[]);
         let before = desk.at_origin();
         commit(&desk.repo(), "ours");
         let hook = desk.repo().join(".git/hooks/pre-push");
         let lines = "i=0\nwhile [ $i -lt 9999 ]; do echo \"line $i of 测试\"; i=$((i+1)); done";
-        write_fake(&hook, format!("#!/bin/sh\n{lines}\nexit 1\n"));
+        write_fake(
+            &hook,
+            format!("#!/bin/sh\necho 'error: 不通过'\n{lines}\nexit 1\n"),
+        );
         let outcome = pushed(&desk, &desk.plan().expect("a plan"));
         assert!(matches!(why(&outcome), NotPushed::Refused { .. }));
-        let Outcome::Failed { said, .. } = outcome else {
-            unreachable!();
-        };
-        assert!(said.contains("line 9998 of 测试\n"), "{said}");
-        assert!(said.chars().count() <= KEPT_CHARS + 100, "{}", said.len());
+        let (store, board) = (&desk.store, &desk.board);
+        let Said { text, rest } = said(store, board);
+        assert_eq!(rest, None);
+        let mut shown = text.lines();
+        assert_eq!(shown.next(), Some("error: 不通过"));
+        for line in 0..9999 {
+            assert_eq!(shown.next(), Some(format!("line {line} of 测试").as_str()));
+        }
+        assert!(text.contains("failed to push some refs"), "Git has the end");
         assert_eq!(desk.at_origin(), before);
 
-        // It can be tried again at once.
-        std::fs::remove_file(hook).expect("remove the hook");
+        // It can be tried again at once. What was said before is not about that.
+        write_fake(&hook, "#!/bin/sh\necho another\nexit 1\n");
+        let again = pushed(&desk, &desk.plan().expect("a plan"));
+        assert!(matches!(why(&again), NotPushed::Refused { .. }));
+        let text = said(store, board).text;
+        assert!(text.starts_with("another\n"), "{text}");
+        fs::remove_file(hook).expect("remove the hook");
         let again = pushed(&desk, &desk.plan().expect("a plan"));
         assert!(matches!(again, Outcome::Pushed { .. }), "{again:?}");
         assert_eq!(desk.at_origin(), desk.at("main"));
+        assert_eq!(said(store, board), Said::default());
+        assert!(!beside(store, board, "log").expect("a path").exists());
+    }
+
+    /// Nobody can read through that on the board, which also has to draw it.
+    #[test]
+    fn of_what_is_far_too_long_both_ends_are_shown_and_the_file_is_named() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("log");
+        let numbered = |count: usize, rest: &str| -> String {
+            let lines = (0..count).map(|line| format!("{line}{rest}\n"));
+            lines.collect()
+        };
+        let long = "试".repeat(50);
+        for (case, text, is_cut) in [
+            ("all of it", numbered(2 * SHOWN_LINES, ""), false),
+            ("short lines", numbered(2 * SHOWN_LINES + 1, ""), true),
+            ("long lines", numbered(8_000, &long), true),
+            ("one line", "试".repeat(400_000), true),
+        ] {
+            fs::write(&path, &text).expect("write");
+            let said = Said::read(&path).expect("read");
+            let Some(rest) = said.rest else {
+                assert!(!is_cut && said.text == text, "{case}");
+                continue;
+            };
+            assert!(is_cut, "{case}");
+            assert_eq!(rest.path, path, "{case}");
+            for part in [&said.text, &rest.end] {
+                assert!(part.len() as u64 <= SHOWN_BYTES + 6, "{case}");
+                assert!(part.lines().count() <= SHOWN_LINES, "{case}");
+                // A single line can be cut in the middle of a character.
+                assert!(!part.is_empty(), "{case}");
+                assert!(case == "one line" || text.contains(part.as_str()), "{case}");
+            }
+            if case != "one line" {
+                assert!(text.starts_with(&said.text), "{case}");
+                assert!(said.text.ends_with('\n'), "{case}");
+                assert!(text.ends_with(&format!("\n{}", rest.end)), "{case}");
+            }
+        }
     }
 
     #[test]
@@ -366,11 +494,15 @@ mod tests {
                 outcome: None,
             };
             record.write(store, board).expect("write");
+            let log = beside(store, board, "log").expect("a path");
+            fs::write(&log, "test 1\n").expect("write");
             let outcome = last(store, board).expect("the push").outcome;
+            assert_eq!(said(store, board).text, "test 1\n", "up to its end");
             let case = format!("{is_at_work} {began_at}");
             assert_eq!(outcome.is_none(), goes_on, "{case}");
             forget(store, board);
             assert_eq!(last(store, board).is_some(), goes_on, "{case}");
+            assert_eq!(log.exists(), goes_on, "{case}");
             if let Some(outcome) = outcome {
                 let place = "origin/main".to_string();
                 assert_eq!(why(&outcome), NotPushed::Interrupted { place }, "{case}");

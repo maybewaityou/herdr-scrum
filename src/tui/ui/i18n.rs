@@ -1926,6 +1926,7 @@ translations! {
         "Other button" => "换按钮",
         "[ Push ]" => "[ 推送 ]",
         "[ Try again ]" => "[ 重试 ]",
+        "… The middle is not shown. All of it is in {} …" => "……中间的部分没有显示，全部内容在 {} ……",
         "Asking the remote what it lacks…" => "正在询问远程还缺什么……",
         "Nothing is pushed before you have confirmed it." => "你确认之前不会推送任何内容。",
         "Pushing {} to {} since {}" => "正在将 {}推送到 {}，从 {} 开始",
