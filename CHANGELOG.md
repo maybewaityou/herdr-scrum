@@ -102,6 +102,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `item edit` now refuses a field together with its `--clear-*` flag, such as `--points 5
+  --clear-points`, instead of clearing the field and silently ignoring the value; the other fields
+  already did.
+- `sync --watch --interval` now refuses an interval shorter than 1s instead of silently using 1s,
+  and its help and error examples no longer suggest 500ms.
+- `sprint review --print --json` always has `tag`, `null` when the sprint has no tag, instead of
+  leaving the field out.
 - `report flow` and the Flow window now keep a row for each machine even when one machine's alias
   is the name of another machine, instead of joining the two into one row.
 - The Flow window wraps lines that are wider than its frame, so in a narrow window the longest
