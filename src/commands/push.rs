@@ -123,7 +123,9 @@ fn confirm(plan: &PushPlan) -> anyhow::Result<()> {
         );
     }
     let commits = commits(plan.unpushed.commits);
-    eprint!("\nPush {commits} to {}? [y/N] ", plan.place());
+    let question = format!("\nPush {commits} to {}? [y/N] ", plan.place());
+    // In one piece: the terminal shows the keys of somebody who types ahead between two.
+    eprint!("{question}");
     output::stderr().flush()?;
     let mut answer = String::new();
     stdin.read_line(&mut answer).context("read the answer")?;
