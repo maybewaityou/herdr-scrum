@@ -261,7 +261,7 @@ mod tests {
     use jiff::{SignedDuration, Timestamp};
 
     use crate::config::Config;
-    use crate::domain::{EventKind, Status};
+    use crate::domain::{Absence, EventKind, HubLink, Status};
     use crate::store::{Store, connect_to_sample_hub};
     use crate::tui::app::test_support::*;
     use crate::tui::app::view::{Modal, SprintView};
@@ -584,7 +584,22 @@ mod tests {
         let path = dir.path().join("scrum.db");
         let mut store = Store::open(&path).expect("store");
         let board = store.get_or_create_board("demo", "Demo", None).unwrap();
-        connect_to_sample_hub(&mut store);
+        let now = Timestamp::now();
+        let mut link = HubLink::sample(now);
+        let studio = &mut link.machines[2];
+        studio.absence = Some(Absence {
+            since: studio.last_seen_at.expect("a time"),
+            noticed_at: now - SignedDuration::from_mins(3),
+            back_since: None,
+        });
+        store
+            .connect_hub(
+                &link.machine_id,
+                &link.name,
+                link.can_invite,
+                &link.machines,
+            )
+            .expect("connect");
         let mut new = sample_new_item("work");
         new.machine = Some("studio".to_string());
         store.create_item(board.id, &new, None).expect("item");

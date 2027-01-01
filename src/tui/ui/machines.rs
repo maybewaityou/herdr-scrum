@@ -70,9 +70,14 @@ pub(super) fn machine_state(view: &BoardView, name: &str) -> String {
 pub(super) fn machine_on_card(view: &BoardView, item: &Item, name: &str) -> String {
     let is_starting = view.starting_elsewhere(item).is_some();
     let presence = view.hub.as_ref().map(|hub| hub.presence(name, view.now));
+    // Until this computer has seen it offline long enough, the Hub itself may have been away.
+    let is_absent = view
+        .hub
+        .as_ref()
+        .is_some_and(|hub| hub.absent_since(name).is_some());
     let is_wrong = match presence {
         Some(Presence::NotRegistered) => true,
-        Some(Presence::Offline(_)) => item.is_being_worked_on() || is_starting,
+        Some(Presence::Offline(_)) => is_absent && (item.is_being_worked_on() || is_starting),
         _ => false,
     };
     let machine = if is_wrong {
@@ -112,6 +117,8 @@ pub(super) fn offline_machines(view: &BoardView) -> String {
     };
     let (work, waiting) = (&view.work_by_machine, &view.queued_by_machine);
     let offline = offline_work(work, waiting, hub, view.now);
+    // Until this computer has seen it offline long enough, the Hub itself may have been away.
+    let offline = offline.filter(|offline| hub.absent_since(offline.machine).is_some());
     let offline = offline.filter(OfflineWork::is_too_long).map(|offline| {
         let lasted = lasted_label(Lasted::of(offline.lasted));
         let keys = [offline.keys, offline.waiting].concat().join(", ");
@@ -393,7 +400,7 @@ mod tests {
 
     use jiff::{SignedDuration, Timestamp};
 
-    use crate::domain::Absence;
+    use crate::domain::{Absence, Status};
     use crate::service::take_back::TakeBack;
     use crate::tui::ui::i18n::{Locale, TEST_LOCALE};
     use crate::tui::ui::test_support::*;
@@ -789,6 +796,118 @@ mod tests {
 
         let mut view = picking("air", None);
         assert!(!view.advance_to(now() + SignedDuration::from_hours(1)));
+    }
+
+    /// The list that the Hub sends `at` after it was back at `back`: only `studio` may have
+    /// reported since, with `studio_seen`, and the others are still where the Hub last saw them.
+    fn after_recovery(
+        hub: &HubLink,
+        at: Timestamp,
+        gone: Timestamp,
+        studio_seen: Option<Timestamp>,
+    ) -> HubLink {
+        let mut machines = hub.machines.clone();
+        for machine in &mut machines {
+            machine.absence = None;
+            machine.away = None;
+            machine.is_live = None;
+            machine.without_live_since = None;
+            match machine.name.as_str() {
+                "mini" => {
+                    machine.online = true;
+                    machine.last_seen_at = Some(at);
+                }
+                "studio" => {
+                    machine.online = studio_seen.is_some();
+                    machine.last_seen_at = Some(studio_seen.unwrap_or(gone));
+                }
+                _ => {
+                    machine.online = false;
+                    machine.last_seen_at = Some(gone);
+                }
+            }
+        }
+        HubLink {
+            listed_at: Some(at),
+            machines: hub.go_on(&machines, at),
+            ..hub.clone()
+        }
+    }
+
+    /// The Hub was down for an hour and has just come back at [`now`], when it last heard from
+    /// `studio` at `gone`. `studio` is at work on S-5.
+    fn after_the_hub_was_down() -> (BoardView, HubLink, Timestamp, Timestamp) {
+        let back = now();
+        let gone = back - SignedDuration::from_mins(60);
+        let mut before = HubLink::sample(gone);
+        let studio = &mut before.machines[2];
+        studio.online = true;
+        studio.last_seen_at = Some(gone);
+        studio.absence = None;
+        let hub = after_recovery(&before, back, gone, None);
+        let mut view = picking("studio", Some(hub.clone()));
+        view.now = back;
+        view.items[0].status = Status::InProgress;
+        view.work_by_machine = [("studio".to_string(), vec!["S-5".to_string()])].into();
+        (view, hub, back, gone)
+    }
+
+    #[test]
+    fn a_machine_that_reports_within_two_minutes_after_the_hub_was_down_is_never_offline() {
+        let (mut view, mut hub, back, gone) = after_the_hub_was_down();
+        let is_quiet = |view: &BoardView| {
+            assert_eq!(machine_on_card(view, &view.items[0], "studio"), "studio");
+            assert_eq!(offline_machines(view), "");
+        };
+        is_quiet(&view);
+
+        let one = back + SignedDuration::from_mins(1);
+        hub = after_recovery(&hub, one, gone, Some(one));
+        view.hub = Some(hub.clone());
+        view.now = one;
+        assert_eq!(
+            hub.presence("studio", one),
+            Presence::Online,
+            "it has reported"
+        );
+        is_quiet(&view);
+
+        let two = back + SignedDuration::from_mins(2);
+        hub = after_recovery(&hub, two, gone, Some(two));
+        view.hub = Some(hub);
+        view.now = two;
+        is_quiet(&view);
+    }
+
+    #[test]
+    fn after_the_hub_was_down_a_machine_that_stays_offline_shows_after_two_minutes() {
+        let (mut view, mut hub, back, gone) = after_the_hub_was_down();
+        assert_eq!(machine_on_card(&view, &view.items[0], "studio"), "studio");
+        assert_eq!(offline_machines(&view), "");
+        assert_eq!(
+            listed_label(&view, "studio"),
+            Some("offline 1h".to_string()),
+            "the list of machines still says what the Hub says"
+        );
+
+        let one = back + SignedDuration::from_mins(1);
+        hub = after_recovery(&hub, one, gone, None);
+        view.hub = Some(hub.clone());
+        view.now = one;
+        assert_eq!(machine_on_card(&view, &view.items[0], "studio"), "studio");
+        assert_eq!(offline_machines(&view), "");
+
+        let two = back + SignedDuration::from_mins(2);
+        hub = after_recovery(&hub, two, gone, None);
+        view.hub = Some(hub);
+        view.now = two;
+        // It has been offline for 62 minutes: since the Hub last heard from it, not since it
+        // came back.
+        assert_eq!(
+            machine_on_card(&view, &view.items[0], "studio"),
+            "studio · offline 1h"
+        );
+        assert_eq!(offline_machines(&view), "studio offline 1h: S-5");
     }
 
     fn colors_of(names: &[&str]) -> Vec<usize> {
