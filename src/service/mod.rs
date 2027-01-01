@@ -1,6 +1,8 @@
 //! What the CLI and the TUI can do, with the same guards and side effects for both.
 
+mod accept_plan;
 pub mod agent_tests;
+mod archive;
 mod arrived_reports;
 mod assign;
 pub mod auto_review;
@@ -99,6 +101,8 @@ mod wip_limits;
 mod workspaces;
 pub mod worktree;
 
+pub use accept_plan::{AcceptedPlan, PlanTarget, accept_plan};
+pub use archive::{ArchiveAction, ArchiveOutcome, ArchiveResult, archive_items};
 pub use arrived_reports::{
     ArrivedReport, TakenIn, arrived_reports, run as take_in_arrived, take_in_by_hand,
 };
@@ -137,7 +141,7 @@ pub use notify::{Undelivered, announce, as_of, your_turns};
 pub use overview::{BoardOverview, JoinedOverview, board_overview, joined_overview};
 pub use planner::{
     PLAN_REQUEST, SprintPlan, parse_plan, planner_cwd, requirements_dir, requirements_doc_path,
-    run_turn, save_requirements_doc, validate_requirements_document,
+    run_turn, validate_requirements_document,
 };
 pub use prepare::PreparationStep;
 #[cfg(test)]
@@ -146,7 +150,7 @@ pub use prompt::{
     PromptNotRecorded, PromptOutcome, Prompted, agent_elsewhere, send_prompt, truncate_output,
 };
 pub use refusal::{NotStartable, Refusal, is_cancelled_start};
-pub use release::{LeftOpen, release_item, release_items};
+pub use release::{LeftOpen, release_items};
 pub use repo_board::{
     RepoBoard, chosen_board, create_repo_board, find_repo_board, follow_repo, missing_repo,
     repo_root, unsaved_repo_board,

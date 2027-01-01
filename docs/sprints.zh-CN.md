@@ -18,7 +18,7 @@
 
 `G` 打开一个全屏、多轮的需求对话。输入该冲刺要达成的目标;助手会提出澄清问题。当需求足够清晰时,按 `Ctrl+G`:助手会被要求输出一份严格的 JSON 计划,随后打开一个包含目标、时间盒和工作项的预览。
 
-- `y` / Enter 开始冲刺,并在**同一个 SQLite 事务**中创建所有工作项,因此坏计划不会留下空冲刺
+- `y` / Enter 开始冲刺,并在**同一个 SQLite 事务**中写入新工作项、复用的工作项、冲刺目标项以及需求文档的关联;任何一项写入失败时什么都不留下,规划器会说明原因,因此坏计划不会留下空冲刺
 - `n` / Esc 返回对话继续完善
 - `Ctrl+L` 清空整个对话并开始一个全新的无头会话
 - Esc 关闭规划器但保留对话;`G` 可重新打开。还没发送的消息会被放弃,所以 Esc 会[先提示](board.zh-CN.md#在表单里按-esc)
@@ -29,7 +29,7 @@
 
 规划器在一轮开始时,会检查是否安装了 [`mattpocock/skills`][matt-skills] 或 [`superpowers`][superpowers];若已安装,就把该技能集的需求工作流嵌入系统提示词中(`grilling` 中的访谈者、`to-spec` 中的规格模板,或 `brainstorming` 的设计对话)。两者都安装时,**Matt Pocock 的技能优先**。检测会查看 `~/.claude/skills`、`~/.agents/skills`,以及 `~/.claude/plugins/installed_plugins.json` 中列出的每个插件(遵循 `CLAUDE_CONFIG_DIR`)。
 
-启用工作流后,最终 JSON 还会包含一个 `requirements` 字段:完整的需求文档(Markdown)。接受计划时,它会写入看板仓库中的 `docs/requirements/<sprint-name>.md`(若文件已存在,则追加 `-2`、`-3`、… 后缀)。文档在冲刺事务之前写入;若保存失败,预览会保持打开,以便修复问题后重试。每个后端都以禁用写入能力的方式运行(`pi`/`omp` 使用 `--no-tools`,Claude Code 使用 `--tools ""`,Codex 使用 `--sandbox read-only`);文档由本应用写入。
+启用工作流后,最终 JSON 还会包含一个 `requirements` 字段:完整的需求文档(Markdown)。接受计划时,它会写入看板仓库中的 `docs/requirements/<sprint-name>.md`(若文件已存在,则追加 `-2`、`-3`、… 后缀)。文档在冲刺事务之前写入;若保存失败,预览会保持打开,以便修复问题后重试;若随后写入看板失败,刚写入的文档会被删除。每个后端都以禁用写入能力的方式运行(`pi`/`omp` 使用 `--no-tools`,Claude Code 使用 `--tools ""`,Codex 使用 `--sandbox read-only`);文档由本应用写入。
 
 将 `skills` 设为 `"auto"`(默认)、`"mattpocock"`、`"superpowers"` 或 `"off"` 可覆盖检测:
 
@@ -90,7 +90,7 @@ Claude Code 和 Codex 需要在插件状态目录下保存少量状态,以记住
 - `"kind"` 是 `--kind` 接受的[类型](commands.zh-CN.md#类型)之一,不写就是 `task`。
 - `"difficulty"` 是 `easy`、`medium` 或 `hard`,见[难度](commands.zh-CN.md#难度)。复用的工作项不写时保持原来的难度,写 `"none"` 则清除。如果计划改动了复用工作项的难度,使它超过了它那台机器的[上限](machines.zh-CN.md#哪些机器接新的工作项),修改照样保存;预览、实际执行和 `--json` 的 `warnings` 都会提醒。
 - `--dry-run` 只校验并打印预览,包括哪些项会被复用。
-- 不带 `--dry-run` 时,先写需求文档,再在同一个 SQLite 事务中创建冲刺和全部工作项。new 模式会拒绝已有活跃冲刺;append 模式要求存在活跃冲刺。
+- 不带 `--dry-run` 时,先写需求文档,再在同一个 SQLite 事务中写入冲刺、其全部工作项、冲刺目标项和文档关联;其中任何一项失败时什么都不留下,刚写入的文档也会被删除。new 模式会拒绝已有活跃冲刺;append 模式要求存在活跃冲刺。
 - `--name` 默认 `sprint-YYYY-MM-DD`;`--days` 覆盖计划中的 `days`(append 模式不接受 `--name`/`--days`)。
 
 ## 产品目标(Product Goal)

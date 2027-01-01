@@ -1043,6 +1043,18 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Archiving several marked items on the board no longer stops at the first item that is refused,
+  for example because it has been dispatched to another machine. The other items are archived,
+  the board refreshes, the marks of the archived items are cleared, and the status line names
+  each item that stayed and why. Pressing `A` again does not restore the items that were just
+  archived. The board and `item archive` / `item unarchive` now share one path for releasing
+  tabs, clearing links and refreshing badges.
+- Accepting a sprint plan, in the board's planner and in `plan`, writes the sprint and its items,
+  its Sprint Goal items and the link to the requirements document in one transaction. If a
+  Sprint Goal item or the document cannot be recorded, nothing stays behind: no sprint, no new
+  item, no goal mark, and a requirements document just written is removed again. The board and
+  `plan` share this path, and the JSON output of `plan` is unchanged. An error that the board
+  used to overwrite with `started ...` is now shown in the planner.
 - The WIP limit `[wip_limits] in_progress` is counted the same way everywhere now: the items
   In Progress on a machine, plus those that will be in a moment. On this computer those are the
   items whose agent the start queue is starting; on another machine, the items dispatched there

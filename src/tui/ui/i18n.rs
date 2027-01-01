@@ -1822,8 +1822,6 @@ translations! {
         "started {} with {} new item(s)" => "已开始 {}，新建了 {} 个工作项",
         "started {} with {} new item(s) and {} reused" => "已开始 {}，新建了 {} 个工作项，并移入 {} 个 Backlog 项",
         "requirements: {}" => "需求文档：{}",
-        "mark {} as a goal item: {}" => "把 {} 标记为目标项：{}",
-        "{} created, but linking the requirements document failed: {}" => "已创建 {}，但无法关联需求文档：{}",
         // What a reload has to say
         "{} items" => "{} 项",
         "{} items · {} archived" => "{} 项 · {} 项已归档",
