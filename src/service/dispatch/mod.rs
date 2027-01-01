@@ -827,8 +827,7 @@ pub(super) fn base_for_dispatch(
                 base,
                 branch: branch.to_string(),
                 repo: repo.display().to_string(),
-                local: to,
-                keep,
+                keep: keep.into(),
             }
             .into());
         }

@@ -438,16 +438,15 @@ pub enum Refusal {
          {branch} exists, so [worktree] base_branch does not apply to it; {base} is not a local \
          branch in {repo} (it may be a remote-tracking branch or a tag), so another machine \
          cannot follow it; set [worktree] base_branch to the local branch to follow, and to keep \
-         the work on {branch} and continue from {local}, run `{keep}`"
+         the work on {branch}, run `{keep}`, which continues from that local branch"
     )]
     RecordedBaseNotLocalToFollow {
         key: String,
         base: String,
         branch: String,
         repo: String,
-        local: String,
         /// The command that records the local Base Branch on the item and keeps its work.
-        keep: String,
+        keep: Box<str>,
     },
 
     /// Without one on record or in the settings it is the branch of the main checkout, but that is

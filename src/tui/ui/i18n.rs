@@ -2884,12 +2884,12 @@ translations! {
          exists, so [worktree] base_branch does not apply to it; {} is not a local branch in \
          {} (it may be a remote-tracking branch or a tag), so another machine cannot follow \
          it; set [worktree] base_branch to the local branch to follow, and to keep the work \
-         on {} and continue from {}, run `{}`" => {
+         on {}, run `{}`, which continues from that local branch" => {
             "{} 启动时使用的基础分支 {} 在工作项分支 {} 仍然存在时会一直被沿用，\
              所以 [worktree] base_branch 对它不起作用；{} 不是 {} 中的本地分支\
              （它可能是远程跟踪分支或标签），另一台机器无法跟随它；\
              请把 [worktree] base_branch 设为要跟随的本地分支；\
-             若要保留 {} 上的进度并从本地分支 {} 继续，\
+             若要保留 {} 上的进度并从这个本地分支继续，\
              请运行 `{}`"
         }
         "{} was started from {}, which no longer exists; restore that branch, \
