@@ -11,7 +11,8 @@ use crate::domain::Board;
 
 const ON_THE_BOARD: &str = "board_id = ?1";
 const ON_AN_ITEM: &str = "item_id IN (SELECT id FROM item WHERE board_id = ?1)";
-const OF_A_REVIEW_OR_MERGE: &str = "review_id IN (SELECT r.id FROM item_review r
+const OF_AN_ITEM_OR_ROUND: &str = "item_id IN (SELECT id FROM item WHERE board_id = ?1)
+     OR review_id IN (SELECT r.id FROM item_review r
      JOIN item i ON i.id = r.item_id WHERE i.board_id = ?1)
      OR finalize_id IN (SELECT f.id FROM item_finalize f
      JOIN item i ON i.id = f.item_id WHERE i.board_id = ?1)";
@@ -22,7 +23,7 @@ const ABOUT_A_RECEIVED_ONE: &str = "dispatch IN (SELECT r.id FROM received_dispa
 /// A row comes before the one that it refers to.
 pub(super) const ROWS_OF_A_BOARD: &[(&str, &str)] = &[
     ("auto_review", ON_AN_ITEM),
-    ("finalizer_test", OF_A_REVIEW_OR_MERGE),
+    ("finalizer_test", OF_AN_ITEM_OR_ROUND),
     ("item_review", ON_AN_ITEM),
     ("merge_ahead", ON_AN_ITEM),
     ("item_finalize", ON_AN_ITEM),
@@ -216,6 +217,7 @@ pub(super) mod tests {
                    FROM new_item;
                  INSERT INTO item_event (item_id, at, kind) SELECT id, '', 'moved' FROM new_item;
                  INSERT INTO item_steps SELECT id, 2, 5 FROM new_item;
+                 INSERT INTO finalizer_test (item_id) SELECT id FROM new_item;
                  INSERT INTO seen_agent SELECT id, 1, 'socket', 'working' FROM new_item;
                  INSERT INTO shown_agent SELECT id, 1, 'working', '', 1 FROM new_item;
                  INSERT INTO item_check (item_id, requested_at, state)

@@ -26,7 +26,9 @@ pub(super) fn report_instructions(
 {item} block {key} --reason \"...\"\n  \
 得到答复后，先运行下面的命令，再继续工作：\n  \
 {item} unblock {key}\n\
-- 停下之前必须运行上述命令之一，否则看板会把工作项移到 Review，并标明没有完工报告（Completion Report）。\n"
+- 停下之前必须运行上述命令之一，否则看板会把工作项移到 Review，并标明没有完工报告（Completion Report）。\n\
+- 放到后台、并且要等它结束的命令这样运行，等它时结束这一轮就不算停下（`item check` 不用）：\n  \
+{item} test {key} -- <命令>\n"
         )
     } else {
         format!(
@@ -39,7 +41,9 @@ If the summary has several lines, quotes, backticks or `$`, pass it on stdin wit
 {item} block {key} --reason \"...\"\n  \
 Once you have the answer, run this before you continue:\n  \
 {item} unblock {key}\n\
-- Always run one of these commands before you stop. Otherwise the board moves the item to Review and marks it as having no Completion Report.\n"
+- Always run one of these commands before you stop. Otherwise the board moves the item to Review and marks it as having no Completion Report.\n\
+- Start a background command that you will wait for like this, and ending your turn until it is through does not count as stopping (not needed for `item check`):\n  \
+{item} test {key} -- <command>\n"
         )
     }
 }
@@ -99,6 +103,7 @@ mod tests {
                 "\n  '/opt/scrum' --board demo item move S-12 review --summary \"...\"\n",
                 "\n  '/opt/scrum' --board demo item block S-12 --reason \"...\"\n",
                 "\n  '/opt/scrum' --board demo item unblock S-12\n",
+                "\n  '/opt/scrum' --board demo item test S-12 -- <",
                 "`--summary-file -`",
                 "`--follow-up \"...\"`",
             ] {

@@ -28,7 +28,7 @@ The automated role that carries out Scrum Master facilitation on a **Board**: it
 _Avoid_: SM agent, Scrum bot, Coach
 
 **Developer Agent**:
-A coding agent that does the work of an item in the Sprint Backlog, as one of the Scrum Developers.
+A coding agent that does the work of an item in the Sprint Backlog, as one of the Scrum Developers. While it only waits for the checks of its item, or for a command that it has told the board of, it has not stopped.
 _Avoid_: Worker, coding bot
 
 **Reviewer**:

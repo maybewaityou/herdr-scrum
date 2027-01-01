@@ -21,7 +21,7 @@ use std::collections::HashMap;
 use jiff::Timestamp;
 use rusqlite::{Connection, OptionalExtension, params};
 
-use super::agents::{AgentStateUpdate, LINK, on_this_server, this_server};
+use super::agents::{AgentStateUpdate, LINK, on_this_server, this_server, waiting_for_tests};
 use super::error::StoreError;
 use super::items::{ITEM_COLUMNS, map_item};
 use super::{Store, parse_rfc3339};
@@ -35,13 +35,15 @@ struct Seen {
     status: String,
 }
 
-/// What has changed about the agents of this Herdr session since they were taken down.
+/// What has changed about the agents of this Herdr session since they were taken down. One that
+/// has ended its turn to wait for an `item test` is at work: the copies do not have these tests.
 fn unrecorded(
     conn: &Connection,
     board_id: i64,
     updates: &[AgentStateUpdate],
 ) -> Result<Vec<Seen>, StoreError> {
     let here = on_this_server();
+    let waiting = waiting_for_tests(conn, board_id, updates)?;
     let mut stmt = conn.prepare_cached(&format!(
         "SELECT i.id, i.pane_id, {LINK} AS link, s.status, s.herdr_socket
          FROM item i LEFT JOIN seen_agent s ON s.item_id = i.id AND s.link IS {LINK}
@@ -51,6 +53,7 @@ fn unrecorded(
     let mut rows = stmt.query(params![board_id, this_server])?;
     let mut unrecorded = Vec::new();
     while let Some(row) = rows.next()? {
+        let item_id: i64 = row.get("id")?;
         let pane: String = row.get("pane_id")?;
         let before: Option<String> = row.get("status")?;
         let session: Option<String> = row.get("herdr_socket")?;
@@ -61,13 +64,16 @@ fn unrecorded(
         }
         let is_it = |agent: &&AgentStateUpdate| agent.pane_id.as_ref() == Some(&pane);
         let status = match updates.iter().find(is_it) {
+            Some(_) if waiting.iter().any(|(item, _)| *item == item_id) => {
+                AgentStatus::Working.as_str()
+            }
             Some(agent) => agent.status.as_str(),
             None if before.is_some() => AGENT_GONE,
             None => continue,
         };
         if before.as_deref() != Some(status) {
             unrecorded.push(Seen {
-                item_id: row.get("id")?,
+                item_id,
                 link: row.get("link")?,
                 status: status.to_string(),
             });
@@ -572,6 +578,24 @@ mod tests {
         let round = store.current_check(id).unwrap().expect("a round");
         assert!(store.interrupt_check(&round, "stopped").expect("end"));
         assert_eq!(shown(&mut store, &board, 201), says("idle"));
+    }
+
+    /// The copies do not have what it waits for, which is on this computer only.
+    #[test]
+    fn an_agent_that_waits_for_its_own_test_is_said_to_be_at_work() {
+        let (mut store, board, _) = at_work();
+        let test = store.new_item_test(board.id, "S-1").expect("ask");
+        let test = test.expect("a test");
+        store.begin_agent_test(test).expect("begin");
+        for (now, rest) in [(0, "done"), (100, "idle")] {
+            assert_eq!(told(&mut store, &board, Some(rest), now), says("working"));
+        }
+        assert_eq!(
+            told(&mut store, &board, Some("blocked"), 200),
+            says("blocked")
+        );
+        store.end_agent_test(test).expect("end");
+        assert_eq!(told(&mut store, &board, Some("idle"), 300), says("idle"));
     }
 
     #[test]

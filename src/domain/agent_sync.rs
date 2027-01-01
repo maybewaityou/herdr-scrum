@@ -90,7 +90,7 @@ pub const AGENT_QUEUED: &str = "queued";
 /// once that a command has ended, others look every now and then.
 pub const CHECKS_GRACE_SECS: i64 = 60;
 
-/// How long the board waits for one test of a Reviewer or a Finalizer, see [`ItemChecks::of_test`].
+/// How long the board waits for one test that an agent runs, see [`ItemChecks::of_test`].
 const TEST_LIMIT: SignedDuration = SignedDuration::from_hours(1);
 
 /// The settle grace of this build. A test of a debug build can make it longer or shorter with
@@ -127,8 +127,9 @@ fn configured_grace(variable: &str, seconds: i64) -> SignedDuration {
 /// It does not matter who has started them. An agent cannot run the same checks next to those of
 /// a human, so it waits for these as well.
 ///
-/// For a Reviewer or a Finalizer, the tests that it runs itself count as well. Of several, the
-/// greatest one says what they mean together.
+/// The tests that an agent runs itself count as well, those of a Reviewer or a Finalizer and what
+/// a Developer Agent runs with `item test`, each for that agent only. Of several, the greatest one
+/// says what they mean together.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ItemChecks {
     /// There were none since the item came to In Progress.
@@ -141,7 +142,7 @@ pub enum ItemChecks {
 }
 
 impl ItemChecks {
-    /// What a test means for the Reviewer or the Finalizer that has started it.
+    /// What a test means for the agent that has started it.
     ///
     /// One that takes too long counts no more until it ends. It may hang, or never have been
     /// meant to end, and the board would wait for it forever.

@@ -427,7 +427,8 @@ so far, empty if it never was, see [Rework](review-and-merge.md#rework)),
 `{commit_instructions}` (the steps before the report in `worktree` mode, empty in `shared`
 and `per-item`), `{steps_instructions}` (how to report the steps of the work, see
 [How far an agent is](#how-far-an-agent-is)), and `{report_instructions}` (the commands to
-report completion or a blocker, see [Completion Report](review-and-merge.md#completion-report)).
+report completion or a blocker, see [Completion Report](review-and-merge.md#completion-report),
+and to [wait for a command](#item-test)).
 A custom `worktree` brief that omits `{commit_instructions}` still gets these steps appended, so
 the finalize merge cannot silently miss uncommitted work; `{earlier_work}`, `{rework_reasons}`,
 `{steps_instructions}` and `{report_instructions}` are appended to every brief that omits them.
@@ -565,6 +566,22 @@ ended, the agent has a minute to go on; if it is still at rest then, the item go
 above. It does not matter whether the agent or you have started the checks. If their process was
 killed, or the computer restarted, that counts as their end. An agent that exits while they run
 still goes to Review at once, and one that is Waiting for Approval is still Blocked.
+
+<a id="item-test"></a>The same goes for any other command that an agent waits for in the
+background, such as a long measurement, if it runs the command like this, as its brief says:
+
+```bash
+herdr-scrum --board demo item test S-1 -- ./measure.sh
+```
+
+- The board says `working` until the command has ended. The minute after that, a killed process,
+  an exit and an approval count as for the checks.
+- The output and the exit code are those of the command. It runs in any case: if the board cannot
+  take it down, for example because the item is already in Review, an agent that ends its turn
+  counts as stopped, as it does without `item test`.
+- A command that takes longer than an hour does not keep the item In Progress any more, but goes
+  on itself. What else runs in the pane, such as a server that the agent has left running, never
+  counts: the board cannot tell it from something that the agent waits for.
 
 An item that you hand back to its agent, with `item move KEY in-progress`,
 `item unblock` or `item rework`, stays In Progress until the agent has worked on

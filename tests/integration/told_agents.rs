@@ -5,7 +5,7 @@
 use std::fs;
 use std::process::Stdio;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::common::{list_agents, wait_until};
 use crate::dispatches::{database, has_handled_all, item};
@@ -254,21 +254,40 @@ fn messages_in_any_order_and_twice_lead_to_the_latest_state() {
     assert_eq!(events(mac), before + 1);
 }
 
-/// The checks run at `mini`, and `mac` has no way to know that.
+/// A shell command that goes on while `hold` is in the home directory.
+fn slow() -> String {
+    let tests = std::process::id();
+    format!(
+        "touch \"$HOME/begun\"; while test -f \"$HOME/hold\" && kill -0 {tests} 2>/dev/null; \
+         do sleep 0.02; done"
+    )
+}
+
 #[test]
 fn an_agent_that_waits_for_its_checks_there_has_not_stopped() {
     let machines = reports_from_machines::Machines::new(1, "");
-    let (mac, mini) = (&machines.mac, &machines.mini);
-    fs::write(mini.path("hold"), "").expect("hold the check");
-    let tests = std::process::id();
-    let slow = format!(
-        r#"[{{ "text": "tests pass",
-                    "check": "touch \"$HOME/begun\"; while test -f \"$HOME/hold\" && kill -0 {tests} 2>/dev/null; do sleep 0.02; done" }}]"#
-    );
+    let checks = json!([{ "text": "tests pass", "check": slow() }]);
     let set = "UPDATE received_dispatch
                SET payload = json_set(payload, '$.definition_of_done', json(?1))";
-    let set = database(mini).execute(set, [slow]);
+    let set = database(&machines.mini).execute(set, [checks.to_string()]);
     assert_eq!(set.expect("the checks"), 1);
+    let ended = "UPDATE item_check SET finished_at = '2026-12-01T00:00:00Z'";
+    assert_waits_there(&machines, &["item", "check", "S-1"], ended);
+}
+
+#[test]
+fn an_agent_that_waits_for_its_own_command_there_has_not_stopped() {
+    let machines = reports_from_machines::Machines::new(1, "");
+    let test = ["item", "test", "S-1", "--", "sh", "-c", &slow()];
+    let ended = "UPDATE finalizer_test SET ended_at = '2026-12-01T00:00:00Z'";
+    assert_waits_there(&machines, &test, ended);
+}
+
+/// The agent at `mini` runs this, which goes on as [`slow`] does, and `mac` has no way to know that.
+/// The statement says that it has ended long ago.
+fn assert_waits_there(machines: &reports_from_machines::Machines, command: &[&str], ended: &str) {
+    let (mac, mini) = (&machines.mac, &machines.mini);
+    fs::write(mini.path("hold"), "").expect("hold the command");
     // A sync at `mini` sees the agent like this, and `mac` hears of it.
     let agent_is = |status: &str| {
         age(mini);
@@ -288,11 +307,11 @@ fn an_agent_that_waits_for_its_checks_there_has_not_stopped() {
     };
     agent_is("working");
 
-    let mut check = mini.command(&["item", "check", "S-1"]);
-    let check = check.current_dir(machines.worktree(1));
-    let check = check.env("HERDR_PANE_ID", PANE).stdout(Stdio::null());
-    let mut check = check.spawn().expect("item check");
-    wait_until("the check runs", || mini.path("begun").exists());
+    let mut slow = mini.command(command);
+    let slow = slow.current_dir(machines.worktree(1));
+    let slow = slow.env("HERDR_PANE_ID", PANE).stdout(Stdio::null());
+    let mut slow = slow.spawn().expect("start the command");
+    wait_until("the command runs", || mini.path("begun").exists());
     agent_is("done");
     assert_eq!(both(), ["in_progress", "in_progress"]);
     assert_eq!(told(), ["working"]);
@@ -300,11 +319,10 @@ fn an_agent_that_waits_for_its_checks_there_has_not_stopped() {
     assert!(standup.contains(&format!("{AGENT}:working")), "{standup}");
 
     fs::remove_file(mini.path("hold")).expect("let it end");
-    assert!(check.wait().expect("wait").success());
+    assert!(slow.wait().expect("wait").success());
     agent_is("idle");
     assert_eq!(both(), ["in_progress", "in_progress"]);
-    let ended = "UPDATE item_check SET finished_at = '2026-12-01T00:00:00Z'";
-    database(mini).execute(ended, []).expect("age");
+    assert_eq!(database(mini).execute(ended, []).expect("age"), 1);
     agent_is("idle");
     assert_eq!(both(), ["review", "review"]);
     assert_eq!(told(), ["working", "idle"]);

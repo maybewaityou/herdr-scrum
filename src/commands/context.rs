@@ -222,6 +222,13 @@ pub fn resolve_board_unseen(store: &mut Store, ctx: Ctx<'_>) -> anyhow::Result<B
     Ok(find_board(store, ctx, IfNone::Create)?.board)
 }
 
+/// The same, but where there is none yet, it leaves neither a board nor a database behind.
+pub fn find_board_unseen(ctx: Ctx<'_>) -> anyhow::Result<(Store, Board)> {
+    let mut store = Store::open_default_for_reading()?;
+    let found = find_board(&mut store, ctx, IfNone::Pretend)?;
+    Ok((store, found.board))
+}
+
 fn resolve(store: &mut Store, ctx: Ctx<'_>, if_none: IfNone) -> anyhow::Result<RepoBoard> {
     loop {
         let found = find_board(store, ctx, if_none)?;

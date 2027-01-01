@@ -2871,7 +2871,7 @@ mod tests {
                     assert_eq!(prompt.matches(step).count(), 1, "{step} in {prompt}");
                 }
                 let shared = brief(&steps(WorkspaceMode::Shared));
-                assert!(!shared.contains("item check"), "{shared}");
+                assert!(!shared.contains("item check S-12"), "{shared}");
             }
         }
     }

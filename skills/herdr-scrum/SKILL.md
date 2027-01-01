@@ -614,6 +614,18 @@ but marked as having no Completion Report. If you need an answer, use `item bloc
 first (see above). If the item is already in Review because you stopped to ask,
 the same command adds the report.
 
+Ending your turn until a command in the background is through does not count as stopping if you
+run the command like this (`item check` does not need it):
+
+```bash
+herdr-scrum item test S-12 -- ./measure.sh
+```
+
+It has the output and the exit code of the command, and runs it even if the board cannot take it
+down. After the command has ended you have a minute to go on, and the board waits for it for an
+hour at most. Write shell syntax as `-- sh -c '...'`, and do not run anything like this that does
+not end by itself, such as a server.
+
 If your brief lists a **Definition of Done**, every entry must hold before you
 move to Review. All its checks together keep the machine busy for minutes, so they run
 **once per item**, at the end. In `worktree` mode:
@@ -951,6 +963,7 @@ machine-readable view.
 | What agents left for later | `follow-up list --json` |
 | How far is an item in Review? | `item show S-12 --json` → `stages` |
 | Run the DoD checks, once before you finish | `item check S-12 --json` |
+| Wait for another command in the background | `item test S-12 -- ./measure.sh` |
 | Is a report from another machine waiting, and why? | `item show S-12 --json` → `arrived_report` |
 | Request a review | `item review start S-12 --json` |
 | Return for Rework | `item rework S-12 "reason" --json` |

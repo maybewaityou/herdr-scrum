@@ -165,6 +165,9 @@ pub enum ItemCommand {
     Review(ItemReviewArgs),
     /// Run the Definition of Done checks of an item that is In Progress or in Review
     Check(ItemCheckArgs),
+    /// Run a command that the item's agent waits for in the background, so that the board does not
+    /// take the agent for stopped
+    Test(ItemTestArgs),
     /// Merge, clean up and accept a Review item into Done
     Finalize(ItemFinalizeArgs),
     /// Return a Review item to In Progress and tell its agent why
@@ -858,6 +861,16 @@ pub struct ItemCheckArgs {
     /// Print the results as JSON; the output of the checks goes to stderr
     #[arg(long)]
     pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ItemTestArgs {
+    /// Item key, for example S-12
+    pub key: String,
+
+    /// The command and its arguments, after `--`; its output and exit code are passed on
+    #[arg(last = true, required = true, value_name = "COMMAND")]
+    pub command: Vec<String>,
 }
 
 #[derive(Debug, Args)]

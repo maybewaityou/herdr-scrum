@@ -1,14 +1,14 @@
 //! Agent links, blocks and syncing item state from live agent panes.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use jiff::{SignedDuration, Timestamp};
 use rusqlite::types::Type;
 use rusqlite::{Connection, Row, params};
 use serde::Serialize;
 
+use super::agent_tests::{developer_tests, running_item_tests};
 use super::boards::{BOARD_COLUMNS, map_board};
-use super::checks::item_checks;
 use super::dispatches::{NOT_DISPATCHED, guard_not_dispatched};
 use super::error::StoreError;
 use super::hand_over::goes_on_here;
@@ -17,7 +17,7 @@ use super::received::is_started;
 use super::rework::NewAgentLink;
 use super::start_queue::end_queued_start;
 use super::started_here::record_start_here;
-use super::steps::forget_steps;
+use super::steps::end_round;
 use super::transitions::{apply_transition, await_linked_agent};
 use super::turns::{mark_known, mark_own};
 use super::waiting::{developer_waits, has_waited_before};
@@ -205,6 +205,26 @@ pub(super) fn find_agent_update<'a>(
     }
 
     None
+}
+
+/// See [`Store::agents_waiting_for_tests`].
+pub(super) fn waiting_for_tests(
+    conn: &Connection,
+    board_id: i64,
+    updates: &[AgentStateUpdate],
+) -> Result<Vec<(i64, i64)>, StoreError> {
+    let mut tests = running_item_tests(conn, board_id, Timestamp::now())?;
+    if tests.is_empty() {
+        return Ok(tests);
+    }
+    let items = linked_items(conn, board_id, Agents::Here(updates))?.into_iter();
+    let waiting = items.filter(|item| {
+        let agent = find_agent_update(item, updates).map(|update| &update.status);
+        waits_for_checks(item, agent, ItemChecks::Running)
+    });
+    let waiting: HashSet<i64> = waiting.map(|item| item.id).collect();
+    tests.retain(|(item_id, _)| waiting.contains(item_id));
+    Ok(tests)
 }
 
 /// Whether a request that comes from `caller_pane` is one of the item's own agent.
@@ -543,7 +563,7 @@ impl Store {
              WHERE id = ?6",
             params![workspace_id, pane_id, tab_id, agent_name, now, item.id],
         )?;
-        forget_steps(&tx, item.id)?;
+        end_round(&tx, item.id)?;
         tx.execute(
             "INSERT INTO item_event
                (item_id, at, kind, from_status, to_status, note, payload_json)
@@ -731,8 +751,8 @@ impl Store {
 
     /// Have the items of a board follow their agents, which Herdr lists like this now.
     ///
-    /// An agent that waits for the checks of its item counts as at work for as long as their
-    /// round is running, so the caller has to end those before whose process is gone.
+    /// An agent that waits for the checks of its item or for an `item test` counts as at work for as
+    /// long as these are running, so the caller has to end those before whose process is gone.
     #[cfg(test)]
     pub fn apply_agent_states(
         &mut self,
@@ -787,7 +807,7 @@ impl Store {
         now: Timestamp,
     ) -> Result<Vec<AgentSyncChange>, StoreError> {
         let tx = self.write_tx()?;
-        let checks = item_checks(&tx, board_id)?;
+        let checks = developer_tests(&tx, board_id, now)?;
         let mut changes = Vec::new();
         for item in linked_items(&tx, board_id, agents)? {
             if !included(&item) {
@@ -912,6 +932,16 @@ impl Store {
         Ok(waiting.collect())
     }
 
+    /// The same for what the agents run with `item test`: the items, each with a test that goes on
+    /// according to the database. An item whose agent runs several is there several times.
+    pub fn agents_waiting_for_tests(
+        &self,
+        board_id: i64,
+        updates: &[AgentStateUpdate],
+    ) -> Result<Vec<(i64, i64)>, StoreError> {
+        waiting_for_tests(&self.conn, board_id, updates)
+    }
+
     /// How long until `apply_agent_states_at` accepts that the agent in `pane_id`
     /// has stopped, if it has (see [`agent_settles_in`]). It is worked out as of `now`, the
     /// same moment at which the agents were judged. A stop that is due already is looked at
@@ -923,7 +953,7 @@ impl Store {
         updates: &[AgentStateUpdate],
         now: Timestamp,
     ) -> Result<Option<SignedDuration>, StoreError> {
-        let checks = item_checks(&self.conn, board_id)?;
+        let checks = developer_tests(&self.conn, board_id, now)?;
         let pane_id = Some(pane_id);
         Ok(linked_items(&self.conn, board_id, Agents::Here(updates))?
             .iter()

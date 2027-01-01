@@ -14,7 +14,7 @@ use super::reviews::end_review_visit;
 use super::sprint_close::record_scope_event;
 use super::start_queue::{fail_dependents, leave_start_queue};
 use super::started_here::record_start_here;
-use super::steps::{ends_steps, forget_steps};
+use super::steps::{end_round, ends_steps};
 use super::told_agents::tell_impediment;
 use crate::domain::{BlockedBy, EventKind, Item, QueuedStart, Status, ensure_transition};
 
@@ -142,7 +142,7 @@ pub(super) fn apply_transition(
     }
 
     if ends_steps(item.status, to) {
-        forget_steps(tx, item.id)?;
+        end_round(tx, item.id)?;
     }
     if item.status == Status::Ready && to != Status::Ready {
         leave_start_queue(tx, item.id)?;

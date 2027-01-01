@@ -54,6 +54,7 @@ herdr-scrum item move S-1 review --summary-file -   # read the summary from stdi
 herdr-scrum item move S-1 review --summary "..." --follow-up "Uploads above 1 GB are slow"
 herdr-scrum item steps S-1 2/5          # how far the agent is (see working-with-agents.md)
 herdr-scrum item check S-1              # run the Definition of Done checks (In Progress or Review)
+herdr-scrum item test S-1 -- ./measure.sh   # the agent waits for it (see working-with-agents.md)
 herdr-scrum item move S-1 done
 herdr-scrum item block S-1 --reason "need API key"
 herdr-scrum item unblock S-1

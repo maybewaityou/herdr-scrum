@@ -15,7 +15,7 @@ use super::items::query_item;
 use super::joined_boards::map_joined_board;
 use super::messages::{Handling, send_in_tx};
 use super::start_queue::{fail, leave_start_queue, queue_received};
-use super::steps::forget_steps;
+use super::steps::end_round;
 use super::{Store, now_rfc3339};
 use crate::domain::dispatch::{NOT_STARTED, ReceivedDispatch, ReceivedStep, STARTED};
 use crate::domain::{
@@ -149,7 +149,7 @@ fn put_item(
             now,
         ],
     )?;
-    forget_steps(tx, id)?;
+    end_round(tx, id)?;
     match known {
         Some(known) => tx.execute(
             "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)

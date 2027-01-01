@@ -16,7 +16,7 @@ use super::sprint_plan::insert_plan_items;
 use super::sprints::SprintFilter;
 use super::start_queue::{fail_dependents, leave_start_queue};
 use super::started_here::is_started_here;
-use super::steps::forget_steps;
+use super::steps::end_round;
 use super::transitions::{closed_sprint_name, is_terminal, move_in_tx};
 use super::waiting::{waits, waits_after_move};
 use super::{Store, clean_text, now_rfc3339};
@@ -893,7 +893,7 @@ impl Store {
                 params![item.id],
             )?;
             clear_link(&tx, item.id)?;
-            forget_steps(&tx, item.id)?;
+            end_round(&tx, item.id)?;
             tx.execute(
                 "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
                  VALUES (?1, ?2, 'sprint_closed', ?3, 'backlog', ?4)",

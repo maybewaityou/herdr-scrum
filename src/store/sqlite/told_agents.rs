@@ -17,10 +17,10 @@ use jiff::{SignedDuration, Timestamp};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
 
+use super::agent_tests::developer_tests;
 use super::agents::{
     AgentStateUpdate, AgentSyncChange, Agents, find_agent_update, follow_agent, linked_items,
 };
-use super::checks::item_checks;
 use super::dispatches::{check, open_dispatch};
 use super::error::StoreError;
 use super::items::query_item;
@@ -247,8 +247,8 @@ impl Store {
         if told.is_empty() {
             return Ok(false);
         }
-        let checks = item_checks(&self.conn, board_id)?;
         let now = Timestamp::now();
+        let checks = developer_tests(&self.conn, board_id, now)?;
         let mut news = Vec::new();
         for item in linked_items(&self.conn, board_id, agents)? {
             let Some(before) = told.get(&item.id) else {
@@ -740,6 +740,25 @@ mod tests {
         sync(&mut store, &board, Some("done"));
         assert!(!sync(&mut store, &board, Some("idle")));
         assert_eq!(told(&store, &dispatch).len(), expected.len() + 1);
+    }
+
+    /// The Main Machine does not know of the test, so it takes the agent at its word.
+    #[test]
+    fn an_agent_that_waits_for_its_own_test_is_told_to_be_at_work() {
+        let (mut store, board, dispatch) = mini();
+        let test = store.new_item_test(board.id, &dispatch.key).expect("ask");
+        let test = test.expect("a test");
+        store.begin_agent_test(test).expect("begin");
+        assert!(sync(&mut store, &board, Some("idle")));
+        assert_eq!(told(&store, &dispatch), [status("working")]);
+        store.end_agent_test(test).expect("end");
+        assert!(!sync(&mut store, &board, Some("idle")), "it may go on");
+
+        let ended = "UPDATE finalizer_test SET ended_at = '2026-12-01T00:00:00Z'";
+        store.conn.execute(ended, []).expect("age");
+        assert!(sync(&mut store, &board, Some("idle")));
+        let expected = [status("working"), status("idle")];
+        assert_eq!(told(&store, &dispatch), expected);
     }
 
     /// It has reported, and goes on all the same. The human is told on the Main Machine.

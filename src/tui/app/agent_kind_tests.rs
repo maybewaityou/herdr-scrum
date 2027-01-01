@@ -48,13 +48,17 @@ fn agent(kind: &str) -> NewAgentLink<'_> {
 fn board(dir: &Path, kind: &str) -> App {
     close_panes(dir);
     let mut app = open(dir);
+    start(&mut app, kind);
+    app
+}
+
+fn start(app: &mut App, kind: &str) {
     let board = app.board.id;
     let item = app.store.create_item(board, &sample_new_item("work"), None);
     item.expect("item");
-    move_to(&mut app, Status::Ready);
+    move_to(app, Status::Ready);
     let started = app.store.start_item(board, "S-1", agent(kind));
     started.expect("start");
-    app
 }
 
 fn move_to(app: &mut App, status: Status) {
@@ -140,6 +144,26 @@ fn an_agent_without_a_record_is_what_herdr_says() {
     herdr_listing(dir.path(), "w9:p2", "working");
     app.reload();
     assert!(!shown(&app).contains("claude"), "{}", shown(&app));
+}
+
+/// What an agent waits for is its own work, so the card and the details do not call it idle.
+#[test]
+fn an_agent_that_waits_for_its_own_command_is_at_work() {
+    let dir = tempfile::tempdir().expect("dir");
+    herdr_listing(dir.path(), PANE, "idle");
+    // No process can hold a lock for a database in memory, so none counts as killed.
+    let mut app = test_app();
+    app.view.animations = false;
+    start(&mut app, "claude");
+    assert_shown(&mut app, "✳ claude · idle");
+
+    let test = app.store.new_item_test(app.board.id, "S-1").expect("ask");
+    let test = test.expect("a test");
+    app.store.begin_agent_test(test).expect("begin");
+    assert_shown(&mut app, "✳ claude · working");
+    assert!(!shown(&app).contains("idle"), "{}", shown(&app));
+    app.store.end_agent_test(test).expect("end");
+    assert_shown(&mut app, "✳ claude · idle");
 }
 
 #[test]

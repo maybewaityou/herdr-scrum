@@ -1,5 +1,6 @@
 //! The tests that a Reviewer runs with `item review test` and a Finalizer with `item finalize
-//! test`, so that the board knows whether it waits for one of them.
+//! test`, and what a Developer Agent runs with `item test`, so that the board knows whether the
+//! agent waits for one of them.
 //!
 //! Whether the process of a test still exists is not known here. A sync ends those whose process
 //! is gone before it asks what they mean.
@@ -7,7 +8,7 @@
 use std::collections::HashMap;
 
 use jiff::Timestamp;
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, Row, params};
 
 use super::checks::item_checks;
 use super::error::StoreError;
@@ -16,9 +17,10 @@ use super::items::query_item;
 use super::merge_ahead::ahead_with_token;
 use super::reviews::review_of;
 use super::{Store, now_rfc3339, parse_rfc3339};
-use crate::domain::{ItemChecks, ItemFinalize, ItemReview};
+use crate::domain::{ItemChecks, ItemFinalize, ItemReview, Status};
 
-/// Who runs a test. It counts for the round that the agent is there for.
+/// Who runs a test for a round. It counts for the round that the agent is there for. What a
+/// Developer Agent runs counts for its item, see [`Store::new_item_test`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Tester {
     Reviewer,
@@ -32,6 +34,71 @@ pub(super) struct AgentTests {
     own: HashMap<(Tester, i64), ItemChecks>,
     /// `item check`, by the id of the item.
     checks: HashMap<i64, ItemChecks>,
+}
+
+/// What a test means for its agent, from a row with `started_at` and `ended_at`.
+fn map_test(row: &Row<'_>, now: Timestamp) -> rusqlite::Result<ItemChecks> {
+    let started: String = row.get("started_at")?;
+    let ended: Option<String> = row.get("ended_at")?;
+    let ended = ended.as_deref().and_then(parse_rfc3339);
+    Ok(parse_rfc3339(&started).map_or(ItemChecks::None, |at| ItemChecks::of_test(at, ended, now)))
+}
+
+/// What the Developer Agents of a board run with `item test` in this round of work: the ids of the
+/// item and of the test, and what that means as of `now`.
+fn item_tests(
+    conn: &Connection,
+    board_id: i64,
+    now: Timestamp,
+) -> Result<Vec<(i64, i64, ItemChecks)>, StoreError> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT t.item_id, t.id, t.started_at, t.ended_at
+         FROM finalizer_test t JOIN item i ON i.id = t.item_id
+         WHERE i.board_id = ?1 AND t.superseded_at IS NULL AND t.started_at IS NOT NULL",
+    )?;
+    let tests = stmt.query_map([board_id], |row| {
+        Ok((row.get(0)?, row.get(1)?, map_test(row, now)?))
+    })?;
+    Ok(tests.collect::<rusqlite::Result<_>>()?)
+}
+
+/// What the Developer Agents of a board may wait for, by the id of the item: the checks of that,
+/// and what they run with `item test`. The latter says nothing about a Reviewer or a Finalizer, so
+/// [`item_checks`] does not have it.
+pub(super) fn developer_tests(
+    conn: &Connection,
+    board_id: i64,
+    now: Timestamp,
+) -> Result<HashMap<i64, ItemChecks>, StoreError> {
+    let mut all = item_checks(conn, board_id)?;
+    for (item_id, _, test) in item_tests(conn, board_id, now)? {
+        let tests = all.entry(item_id).or_default();
+        *tests = test.max(*tests);
+    }
+    Ok(all)
+}
+
+/// The tests that Developer Agents may wait for now, as far as the database knows, each with the
+/// id of its item before its own.
+pub(super) fn running_item_tests(
+    conn: &Connection,
+    board_id: i64,
+    now: Timestamp,
+) -> Result<Vec<(i64, i64)>, StoreError> {
+    let tests = item_tests(conn, board_id, now)?.into_iter();
+    let running = tests.filter(|(_, _, test)| *test == ItemChecks::Running);
+    Ok(running.map(|(item_id, id, _)| (item_id, id)).collect())
+}
+
+/// Let what an agent has run with `item test` so far count no longer, because another round of
+/// work on the item begins. It may still go on.
+pub(super) fn supersede_item_tests(conn: &Connection, item_id: i64) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE finalizer_test SET superseded_at = ?1
+         WHERE item_id = ?2 AND superseded_at IS NULL",
+        params![now_rfc3339(), item_id],
+    )?;
+    Ok(())
 }
 
 impl AgentTests {
@@ -53,11 +120,7 @@ impl AgentTests {
                 Some(review) => (Tester::Reviewer, review),
                 None => (Tester::Finalizer, row.get(1)?),
             };
-            let (started, ended): (String, Option<String>) = (row.get(2)?, row.get(3)?);
-            let ended = ended.as_deref().and_then(parse_rfc3339);
-            let test = parse_rfc3339(&started)
-                .map_or(ItemChecks::None, |at| ItemChecks::of_test(at, ended, now));
-            Ok((round, test))
+            Ok((round, map_test(row, now)?))
         })?;
         let mut own = HashMap::new();
         for test in tests {
@@ -116,6 +179,27 @@ impl Store {
         Ok(id)
     }
 
+    /// The same for what the Developer Agent of an item is about to run with `item test`. `None` if
+    /// nobody works on the item now, so that nobody can wait for it.
+    ///
+    /// It does not matter who runs it, as with the checks: its pane does not always tell the agent
+    /// from somebody else, and the agent would count as stopped then.
+    pub fn new_item_test(&mut self, board_id: i64, key: &str) -> Result<Option<i64>, StoreError> {
+        let tx = self.write_tx()?;
+        let item = query_item(&tx, board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
+        if !matches!(item.status, Status::InProgress | Status::Blocked) {
+            return Ok(None);
+        }
+        tx.execute(
+            "INSERT INTO finalizer_test (item_id) VALUES (?1)",
+            [item.id],
+        )?;
+        let id = tx.last_insert_rowid();
+        tx.commit()?;
+        Ok(Some(id))
+    }
+
     /// The test goes on from now, and its process can be told from one that is gone.
     pub fn begin_agent_test(&self, id: i64) -> Result<(), StoreError> {
         self.conn.execute(
@@ -134,13 +218,14 @@ impl Store {
         Ok(())
     }
 
-    /// The tests of a board that go on, as far as the database knows.
+    /// The tests of a board that go on, as far as the database knows, also those that do not count
+    /// any more.
     pub fn open_agent_tests(&self, board_id: i64) -> Result<Vec<i64>, StoreError> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT t.id FROM finalizer_test t
              LEFT JOIN item_review r ON r.id = t.review_id
              LEFT JOIN item_finalize f ON f.id = t.finalize_id
-             JOIN item i ON i.id = COALESCE(r.item_id, f.item_id)
+             JOIN item i ON i.id = COALESCE(t.item_id, r.item_id, f.item_id)
              WHERE i.board_id = ?1 AND t.started_at IS NOT NULL AND t.ended_at IS NULL",
         )?;
         let tests = stmt.query_map([board_id], |row| row.get(0))?;
@@ -163,8 +248,10 @@ impl Store {
 mod tests {
     use super::*;
 
-    use crate::domain::AgentStatus;
+    use jiff::SignedDuration;
+
     use crate::domain::agent_sync::CHECKS_GRACE_SECS;
+    use crate::domain::{AgentStatus, Item};
     use crate::store::sqlite::delete_board::tests::contents;
     use crate::store::sqlite::test_support::*;
     use crate::store::{AgentStateUpdate, migrations};
@@ -331,7 +418,7 @@ mod tests {
 
     /// The table of v63 only has tests of Finalizers. One of them goes on during the upgrade.
     #[test]
-    fn a_database_of_v66_keeps_its_tests_and_takes_those_of_reviewers() {
+    fn a_database_of_v66_keeps_its_tests_and_takes_those_of_all_agents() {
         let mut store = store();
         let (board_id, _) = merging(&mut store);
         let before = "DROP TABLE finalizer_test;
@@ -354,7 +441,8 @@ mod tests {
         let version = migrations::schema_version(&store.conn).expect("version");
         assert_eq!(version, migrations::SCHEMA_VERSION);
         for test in rest.get_mut("finalizer_test").expect("the table") {
-            test.push_str("|Null");
+            // Of a review, of an item, and not superseded.
+            test.push_str("|Null|Null|Null");
         }
         assert_eq!(contents(&store), rest);
         let indexes: i64 = store
@@ -366,7 +454,7 @@ mod tests {
                 |row| row.get(0),
             )
             .expect("indexes");
-        assert_eq!(indexes, 2);
+        assert_eq!(indexes, 3);
         assert_eq!(store.open_agent_tests(board_id).expect("open"), [8]);
         let least = Some(CHECKS_GRACE_SECS);
         assert_eq!(waits(&store, board_id, AgentStatus::Idle), least);
@@ -375,11 +463,191 @@ mod tests {
         start_test_review(&mut store, board_id, &item.key);
         let test = store.new_agent_test(board_id, Tester::Reviewer, &item.key, "secret-token");
         assert_eq!(test.expect("a test"), 9);
-        for of_no_or_two_rounds in ["(NULL, NULL)", "(1, 1)"] {
+        store
+            .move_item(board_id, &item.key, Status::InProgress)
+            .expect("move");
+        let test = store.new_item_test(board_id, &item.key).expect("a test");
+        assert_eq!(test, Some(10));
+        for of_nobody_or_two in [
+            "(NULL, NULL, NULL)",
+            "(1, 1, NULL)",
+            "(1, NULL, 1)",
+            "(NULL, 1, 1)",
+            "(1, 1, 1)",
+        ] {
             let insert = format!(
-                "INSERT INTO finalizer_test (review_id, finalize_id) VALUES {of_no_or_two_rounds}"
+                "INSERT INTO finalizer_test (review_id, finalize_id, item_id)
+                 VALUES {of_nobody_or_two}"
             );
             assert!(store.conn.execute(&insert, []).is_err(), "{insert}");
         }
+    }
+
+    const DEVELOPER: &str = "w9:p1";
+
+    /// S-1 is In Progress. Its agent was started long ago and has run an `item test`, which goes on.
+    fn developing() -> (Store, i64, Item, i64) {
+        let mut store = store();
+        let board_id = board(&mut store).id;
+        let key = ready_item(&mut store, board_id);
+        store
+            .start_item_link(board_id, &key, "w9", DEVELOPER, None, "scrum-s-1")
+            .expect("start");
+        store
+            .backdate_item(board_id, &key, "2026-12-01T00:00:00Z")
+            .expect("backdate");
+        let test = begin_item_test(&mut store, board_id);
+        let item = store.get_item(board_id, &key).expect("look up");
+        (store, board_id, item.expect("S-1"), test)
+    }
+
+    fn begin_item_test(store: &mut Store, board_id: i64) -> i64 {
+        let test = store.new_item_test(board_id, "S-1").expect("a test");
+        let test = test.expect("somebody works on S-1");
+        store.begin_agent_test(test).expect("begin");
+        test
+    }
+
+    fn developer(status: &str) -> [AgentStateUpdate; 1] {
+        [AgentStateUpdate {
+            pane_id: Some(DEVELOPER.to_string()),
+            agent_name: None,
+            status: AgentStatus::parse(status),
+        }]
+    }
+
+    /// Where a sync moves S-1 while its agent is like this.
+    fn moves_to(store: &mut Store, board_id: i64, status: &str) -> Option<Status> {
+        let changes = store.apply_agent_states(board_id, &developer(status));
+        changes.expect("sync").pop().map(|change| change.to)
+    }
+
+    fn set_times(store: &Store, column: &str, at: Timestamp) {
+        let set = format!("UPDATE finalizer_test SET {column} = ?1");
+        let set = store.conn.execute(&set, [super::super::rfc3339(at)]);
+        assert!(set.expect("set") > 0);
+    }
+
+    #[test]
+    fn a_developer_that_waits_for_its_test_has_not_stopped() {
+        for rest in ["idle", "done"] {
+            let (mut store, board_id, item, test) = developing();
+            let waiting = |store: &Store, status: &str| {
+                let waiting = store.agents_waiting_for_tests(board_id, &developer(status));
+                waiting.expect("read")
+            };
+            let hook_waits = |store: &Store| {
+                let (live, now) = (developer(rest), Timestamp::now());
+                let wait = store.agent_settles_in(board_id, DEVELOPER, &live, now);
+                wait.expect("wait").map(|wait| wait.as_secs())
+            };
+            assert_eq!(moves_to(&mut store, board_id, rest), None);
+            assert_eq!(hook_waits(&store), Some(CHECKS_GRACE_SECS));
+            assert_eq!(waiting(&store, rest), [(item.id, test)]);
+            for at_work in ["working", "blocked", "unknown"] {
+                assert_eq!(waiting(&store, at_work), []);
+            }
+
+            store.end_agent_test(test).expect("end");
+            assert_eq!(moves_to(&mut store, board_id, rest), None);
+            assert!(hook_waits(&store).is_some_and(|left| left <= CHECKS_GRACE_SECS));
+            assert_eq!(waiting(&store, rest), []);
+
+            let ended = Timestamp::now() - SignedDuration::from_secs(CHECKS_GRACE_SECS);
+            set_times(&store, "ended_at", ended);
+            let to_review = Some(Status::Review);
+            assert_eq!(moves_to(&mut store, board_id, rest), to_review);
+        }
+    }
+
+    #[test]
+    fn a_developer_does_not_wait_longer_than_an_hour_for_one_test() {
+        let (mut store, board_id, item, test) = developing();
+        let now = Timestamp::now();
+        set_times(&store, "started_at", now - SignedDuration::from_mins(59));
+        assert_eq!(moves_to(&mut store, board_id, "idle"), None);
+
+        set_times(&store, "started_at", now - SignedDuration::from_mins(60));
+        let waiting = store.agents_waiting_for_tests(board_id, &developer("idle"));
+        assert_eq!(waiting.expect("read"), []);
+        // Another one that it has begun since counts for itself.
+        let next = begin_item_test(&mut store, board_id);
+        assert_eq!(moves_to(&mut store, board_id, "idle"), None);
+        let waiting = store.agents_waiting_for_tests(board_id, &developer("idle"));
+        assert_eq!(waiting.expect("read"), [(item.id, next)]);
+
+        set_times(&store, "started_at", now - SignedDuration::from_mins(60));
+        let to_review = Some(Status::Review);
+        assert_eq!(moves_to(&mut store, board_id, "idle"), to_review);
+        // Their processes are still there.
+        let open = store.open_agent_tests(board_id).expect("open");
+        assert_eq!(open, [test, next]);
+    }
+
+    /// It can still go on when its agent has reported.
+    #[test]
+    fn a_test_of_a_developer_says_nothing_about_a_reviewer_or_a_finalizer() {
+        let (mut store, board_id, item, _) = developing();
+        store
+            .move_item(board_id, &item.key, Status::Review)
+            .expect("move");
+        let review = start_test_review(&mut store, board_id, &item.key);
+        let now = Timestamp::now();
+        let tests = store.tests_of_reviewer(board_id, &review, now);
+        assert_eq!(tests.expect("load"), ItemChecks::None);
+        store
+            .cancel_review(board_id, &item.key, None, None)
+            .expect("cancel");
+        let merge = start_test_finalize(&mut store, board_id, &item.key);
+        let tests = AgentTests::load(&store.conn, board_id, now).expect("load");
+        assert_eq!(tests.of_merge(&merge), ItemChecks::None);
+    }
+
+    #[test]
+    fn a_test_from_an_earlier_round_of_work_excuses_nobody() {
+        let (mut store, board_id, item, test) = developing();
+        // An Impediment only interrupts a round.
+        store
+            .block_item(board_id, &item.key, None, None)
+            .expect("block");
+        store
+            .unblock_item(board_id, &item.key, None, None)
+            .expect("unblock");
+        assert_eq!(moves_to(&mut store, board_id, "working"), None);
+        assert_eq!(moves_to(&mut store, board_id, "done"), None);
+
+        for to in [Status::Review, Status::InProgress] {
+            store.move_item(board_id, &item.key, to).expect("move");
+        }
+        assert_eq!(moves_to(&mut store, board_id, "working"), None);
+        // Whoever looks for processes that are gone still finds it.
+        let open = store.open_agent_tests(board_id).expect("open");
+        assert_eq!(open, [test]);
+        let to_review = Some(Status::Review);
+        assert_eq!(moves_to(&mut store, board_id, "done"), to_review);
+    }
+
+    #[test]
+    fn only_a_test_for_an_item_that_somebody_works_on_is_taken_down() {
+        let (mut store, board_id, item, _) = developing();
+        for (to, is_taken_down) in [
+            (Status::Blocked, true),
+            (Status::InProgress, true),
+            (Status::Review, false),
+            (Status::Done, false),
+            (Status::Cancelled, false),
+            (Status::Backlog, false),
+            (Status::Ready, false),
+        ] {
+            let moved = store.conn.execute(
+                "UPDATE item SET status = ?1 WHERE id = ?2",
+                params![to.as_str(), item.id],
+            );
+            assert_eq!(moved.expect("move"), 1);
+            let test = store.new_item_test(board_id, &item.key).expect("ask");
+            assert_eq!(test.is_some(), is_taken_down, "{to:?}");
+        }
+        let unknown = store.new_item_test(board_id, "S-9");
+        assert!(matches!(unknown, Err(StoreError::ItemNotFound(_))));
     }
 }

@@ -203,7 +203,7 @@ finalize = ["--effort", "medium"]
 # prompt_template_file = "/absolute/path/to/brief.md"
 ```
 
-可用占位符:`{key}`、`{title}`、`{kind}`、`{priority}`、`{points}`、`{repo_root}`、`{description}`、`{acceptance}`、`{earlier_work}`(之前已经做过的部分,没有则为空,见「[已有的进度](#已有的进度)」)、`{rework_reasons}`(历次从 Review 退回的原因,没有退回过则为空,见「[返工](review-and-merge.zh-CN.md#返工rework)」)、`{definition_of_done}`(见「[完成定义](review-and-merge.zh-CN.md#完成定义definition-of-done)」)、`{commit_instructions}`(`worktree` 模式下展开为报告前的步骤,`shared`/`per-item` 模式下为空)、`{steps_instructions}`(怎样报告工作的步骤,见「[Agent 做到了第几步](#agent-做到了第几步)」),以及 `{report_instructions}`(报告完工或受阻的命令,见「[完工报告](review-and-merge.zh-CN.md#完工报告completion-report)」)。`worktree` 模式下的自定义简报若省略 `{commit_instructions}`,仍会自动追加这些步骤,避免 finalize 合并漏掉未提交的改动;任何简报省略 `{earlier_work}`、`{rework_reasons}`、`{steps_instructions}` 或 `{report_instructions}` 时都会自动追加。未设置的字段渲染为 `(none)`。两者都未配置时使用内置模板。
+可用占位符:`{key}`、`{title}`、`{kind}`、`{priority}`、`{points}`、`{repo_root}`、`{description}`、`{acceptance}`、`{earlier_work}`(之前已经做过的部分,没有则为空,见「[已有的进度](#已有的进度)」)、`{rework_reasons}`(历次从 Review 退回的原因,没有退回过则为空,见「[返工](review-and-merge.zh-CN.md#返工rework)」)、`{definition_of_done}`(见「[完成定义](review-and-merge.zh-CN.md#完成定义definition-of-done)」)、`{commit_instructions}`(`worktree` 模式下展开为报告前的步骤,`shared`/`per-item` 模式下为空)、`{steps_instructions}`(怎样报告工作的步骤,见「[Agent 做到了第几步](#agent-做到了第几步)」),以及 `{report_instructions}`(报告完工或受阻的命令,见「[完工报告](review-and-merge.zh-CN.md#完工报告completion-report)」;还有怎样[等一条命令](#item-test))。`worktree` 模式下的自定义简报若省略 `{commit_instructions}`,仍会自动追加这些步骤,避免 finalize 合并漏掉未提交的改动;任何简报省略 `{earlier_work}`、`{rework_reasons}`、`{steps_instructions}` 或 `{report_instructions}` 时都会自动追加。未设置的字段渲染为 `(none)`。两者都未配置时使用内置模板。
 
 报告前的步骤是提交工作。完成定义里有带 `check` 的条目时,还会让每个工作项只完整跑一遍校验:Agent 改的过程中只运行和改动有关的测试;然后提交;配置了[收尾 Agent](review-and-merge.zh-CN.md#接受与合并) 时合入一次[基础分支](#基础分支);再运行一次 [`item check`](review-and-merge.zh-CN.md#item-check),通过后马上报告。返工消息里也有这些步骤。
 
@@ -263,6 +263,16 @@ Agent 在另一台机器上时,会请那台机器跳到它,你再到 Herdr 里�
 Agent 的状态一变就会进入看板,不管看板是否打开:Herdr 会在这时运行插件的事件钩子。与任何看板都无关的 Agent 不会产生写入。如果 Agent 在宽限期内变为 idle,钩子会等宽限期结束再处理。刚启动不久就停下的审核者或收尾 Agent 也一样,宽限期一到它就再看一次。正在工作的 Agent 的窗格被关闭时,Herdr 不会报告状态变化,要到下一次 sync 或 TUI 刷新才会发现。
 
 Agent 在后台启动 [`item check`](review-and-merge.zh-CN.md#item-check),结束这一轮、等校验跑完,不算停下。工作项留在 In Progress,卡片和详情写`校验中`,`standup` 写 `checking`,而不是 Herdr 报告的状态;校验还在[校验队列](review-and-merge.zh-CN.md#校验队列check-queue)里等时,写的是`排队中`和 `queued`。校验结束后,Agent 有一分钟接着做;到那时仍然停着,工作项才像上面说的那样进入 Review。校验是 Agent 启动的还是你启动的,都一样。校验的进程被杀或电脑重启,也算校验结束。校验期间 Agent 退出时,工作项仍然马上进入 Review;Agent 等待审批时,工作项仍然是 Blocked。
+
+<a id="item-test"></a>Agent 在后台等别的命令(例如很长的测量)时也一样,只要它按任务简报说的这样运行:
+
+```bash
+herdr-scrum --board demo item test S-1 -- ./measure.sh
+```
+
+- 命令结束之前,看板写的是 `working`。结束后有一分钟接着做,以及进程被杀、Agent 退出、等待审批时怎么算,都和校验相同。
+- 输出和退出码就是那条命令的。命令无论如何都会运行:看板记录不了时(例如工作项已经在 Review),Agent 结束这一轮就算停下,和不用 `item test` 时一样。
+- 命令超过一小时,就不再让工作项留在 In Progress,命令本身继续运行。窗格里的其他进程(例如 Agent 忘了关的服务器)从来不算:看板分不清 Agent 是不是在等它。
 
 用 `item move KEY in-progress`、`item unblock` 或 `item rework` 把工作项交回给它的 Agent 后,工作项会留在 In Progress,直到 Agent 处理过它并停下,即使 Agent 在交回之前就已经停下。如果 Agent 这时正在等待审批(Waiting for Approval),工作项会变为 Blocked,命令也会说明。
 

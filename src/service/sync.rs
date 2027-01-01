@@ -300,7 +300,8 @@ pub fn refresh_changed_badges(
 /// those of this Herdr session. For an item at another Machine, it is what that has said last.
 /// One that has ended its turn to wait for the checks of its item is [`AGENT_CHECKING`], or
 /// [`AGENT_QUEUED`] while it is not their turn. Another Machine calls it `working` like one that
-/// runs them itself, so there it is the same for both.
+/// runs them itself, so there it is the same for both. One that waits for what it runs with `item
+/// test` is `working` as well.
 ///
 /// An item whose agent is in another session has no status here, just like one whose agent
 /// is gone: the agent with the same pane id is somebody else's.
@@ -347,7 +348,13 @@ fn statuses_here(
     let mut statuses: HashMap<i64, String> = panes
         .filter_map(|(item_id, pane)| Some((item_id, by_pane.get(&*pane)?.to_string())))
         .collect();
-    for (item_id, round) in store.agents_waiting_for_checks(board.id, &states(agents))? {
+    let agents = states(agents);
+    for item_id in agent_tests::awaited_by_developers(store, board, &agents)? {
+        if let Some(status) = statuses.get_mut(&item_id) {
+            *status = AgentStatus::Working.as_str().to_string();
+        }
+    }
+    for (item_id, round) in store.agents_waiting_for_checks(board.id, &agents)? {
         if let Some(status) = statuses.get_mut(&item_id)
             && auto_review::is_running(store, round.id)
         {

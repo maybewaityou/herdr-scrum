@@ -22,6 +22,7 @@ mod command_path;
 mod common;
 mod completion;
 mod delete_board;
+mod developer_tests;
 mod difficulty;
 mod difficulty_limits;
 mod dispatch_queue;

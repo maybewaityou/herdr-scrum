@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::Store;
+use super::agent_tests::supersede_item_tests;
 use super::agents::{end_approval_wait, has_got_approval};
 use super::error::StoreError;
 use super::items::query_item;
@@ -24,6 +25,13 @@ pub(super) fn ends_steps(from: Status, to: Status) -> bool {
 pub(super) fn forget_steps(conn: &Connection, item_id: i64) -> rusqlite::Result<()> {
     conn.execute("DELETE FROM item_steps WHERE item_id = ?1", [item_id])?;
     Ok(())
+}
+
+/// Forget what the agent of an item on this computer has said in its round of work, now that the
+/// next one begins: its Steps, and which tests it waits for.
+pub(super) fn end_round(conn: &Connection, item_id: i64) -> rusqlite::Result<()> {
+    forget_steps(conn, item_id)?;
+    supersede_item_tests(conn, item_id)
 }
 
 /// Take them down in the place of those before.

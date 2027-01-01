@@ -81,6 +81,7 @@ Consequences for agents:
 | `item start <key>... [--agent KIND] [--on NAME] [--dry-run] [--force\|--queue [--anywhere]] [--json]` | **Human-only**: start a Herdr tab or worktree and an agent for each item, in parallel; with `--queue`, those that cannot start yet [start later](#start-queue), and with `--anywhere` on the machine that [the queue chooses](#the-queue-chooses-the-machine); with `--on`, on [another machine](#start-on-another-machine) |
 | `item unqueue <key>... [--json]` | **Human-only**: take items out of the [start queue](#start-queue), also while their agents are being started |
 | `item check <key> [--all] [--json]` | Run the Definition of Done checks of an In Progress or Review item in this terminal, once before you report; it stops at the first failure unless `--all`; it may first wait for [its turn](#check-queue); exits with an error if one fails or the run has no result |
+| `item test <key> -- COMMAND...` | Run a command that the agent of an In Progress item [waits for in the background](#item-test), so that the board does not take the agent for stopped |
 | `item take-in <key>` | Try again at once to bring what [another machine has finished](#reports-from-other-machines) into Review; it also happens by itself |
 | `item review start <key> [--agent KIND] [--dry-run] [--json]` | **Human-only**: spawn an independent reviewer for a Review item |
 | `item review test <key> --token T -- COMMAND...` | **Reviewer-only**: run a test for the review, so that the board knows that the reviewer [waits for it](#reviewer-tests) |
@@ -1640,9 +1641,25 @@ applies every status change of a linked agent at once, so agents need not run
 Review`; an item never goes straight to Done. An item that `sync` moves to Review
 is marked as having no Completion Report, because its agent only stopped. An agent
 that ends its turn while `item check` runs for its item has not stopped: the item stays
-In Progress until a minute after the checks have ended. So it is while they are queued.
+In Progress until a minute after the checks have ended. So it is while they are queued,
+and with [`item test`](#item-test).
 In Review, a blocked agent [only changes where the item is shown](#an-agent-that-waits-in-review).
 `--json` returns the list of changes (empty when nothing changed).
+
+<a id="item-test"></a>`item test <key> -- COMMAND...` is for any other command that the agent of an
+item waits for in the background:
+
+- While it runs, an agent that has ended its turn has not stopped: the item stays In Progress, is
+  not the human's turn, and `agent_status` in `standup --json` is `working`. That lasts until a
+  minute after the command has ended or its process was killed, and for an hour at most.
+- It prints nothing of its own, and the input, the output and the exit code are those of the
+  command. After `--`, settings such as `NAME=value` can come before the command; write other
+  shell syntax as `-- sh -c '...'`.
+- The command also runs if the board cannot take it down: there is no such board or item, the item
+  is neither In Progress nor Blocked, or the database cannot be written. Nothing says so, and the
+  agent counts as stopped when it ends its turn, as it does without `item test`.
+- It says nothing about a reviewer or a finalizer. These have [commands](#reviewer-tests)
+  [of their own](#finalizer-tests).
 
 If the agent of an item is on another [machine](#machines), that machine says how it is, and
 `sync` on the main machine never changes the item. `standup` and the other commands show what

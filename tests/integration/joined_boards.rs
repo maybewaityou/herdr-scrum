@@ -399,7 +399,8 @@ const FOCUS: &[&str] = &["item focus S-1"];
 const AT_ONCE: usize = 8;
 
 /// The others are about this computer, not about the board in this repository. What they do
-/// with a joined board has tests of its own.
+/// with a joined board has tests of its own. `item test` runs its command in any case, and only
+/// takes it down for an item that an agent here works on.
 const OTHERS: &[&str] = &[
     "agent-event",
     "board",
@@ -420,6 +421,7 @@ const OTHERS: &[&str] = &[
     "hub revoke",
     "hub run",
     "hub status",
+    "item test",
     "requirements show",
     "restore",
     "startup",
