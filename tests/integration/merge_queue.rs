@@ -62,8 +62,9 @@ impl Queue {
         queue
     }
 
+    /// Named as Herdr does it, or it would be a checkout that the board has not created.
     pub fn checkout(&self, at: usize) -> PathBuf {
-        self.board.temp.path().join(format!("wt-{at}"))
+        self.board.temp.path().join(format!("scrum-demo-s-{at}"))
     }
 
     pub fn commit(&self, at: usize, file: &str) -> String {
@@ -696,7 +697,7 @@ fn two_boards_merge_at_the_same_time() {
     for status in ["ready", "in-progress", "review"] {
         there(&["item", "move", "S-1", status]);
     }
-    let checkout = queue.board.temp.path().join("other-wt");
+    let checkout = queue.board.temp.path().join("scrum-other-s-1");
     let path = checkout.to_str().expect("UTF-8");
     let branch = "scrum/other/s-1";
     git(&other, &["worktree", "add", "--quiet", "-b", branch, path]);

@@ -16,6 +16,8 @@ use crate::test_dispatch::{AGENT, PANE, TestDispatch, dispatched, received};
 use crate::watch::Home;
 
 const BRANCH: &str = "scrum/demo/s-1";
+/// Named as Herdr does it, or it would be a checkout that the board has not created.
+const WORKTREE: &str = "scrum-demo-s-1";
 
 /// The computers `mac`, `mini` and `vps`. S-1 of `mac` is at `mini`, whose agent has made one
 /// commit there and is about to make another one.
@@ -44,12 +46,12 @@ impl Three {
         let dispatch = dispatched(&database(mac), "S-1", "mini");
         let mini = &machines.mini;
         arrives(mini, &dispatch);
-        let worktree = mini.path("worktree").display().to_string();
+        let worktree = mini.path(WORKTREE).display().to_string();
         let demo = mini.path("demo");
         git_run(&demo, &["worktree", "add", "-q", "-b", BRANCH, &worktree]);
         let commit = ["commit", "--quiet", "--allow-empty", "-m", "not sent yet"];
-        git_run(&mini.path("worktree"), &commit);
-        fs::write(mini.path("worktree/draft.txt"), "half").expect("write");
+        git_run(&mini.path(WORKTREE), &commit);
+        fs::write(mini.path(WORKTREE).join("draft.txt"), "half").expect("write");
         Self {
             machines,
             vps,
@@ -88,7 +90,7 @@ impl Three {
         assert_eq!(closed(mini), [close]);
         let subject = git(&mini.path("demo"), &["log", "-1", "--format=%s", BRANCH]);
         assert_eq!(subject.trim(), "not sent yet");
-        let draft = fs::read_to_string(mini.path("worktree/draft.txt"));
+        let draft = fs::read_to_string(mini.path(WORKTREE).join("draft.txt"));
         assert_eq!(draft.expect("the worktree"), "half");
     }
 }
@@ -404,7 +406,7 @@ fn a_finished_item_is_stopped_before_leaving_and_refused_while_herdr_does_not_an
     let three = Three::new();
     let mini = three.mini();
     is_finished_but_at_work(mini, "done");
-    let worktree = mini.path("worktree");
+    let worktree = mini.path(WORKTREE);
     let at_work = ("in_progress".to_string(), Some(PANE.to_string()));
 
     for args in [&["boards", "leave"][..], &["hub", "disconnect"]] {
@@ -455,7 +457,7 @@ fn a_finished_item_with_nothing_left_here_is_removed_before_disconnecting() {
     let three = Three::new();
     let mini = three.mini();
     let tip = git(&mini.path("demo"), &["rev-parse", BRANCH]);
-    fs::remove_file(mini.path("worktree/draft.txt")).expect("remove draft");
+    fs::remove_file(mini.path(WORKTREE).join("draft.txt")).expect("remove draft");
     let end = "UPDATE received_dispatch
                SET step = 'ended', stop_reason = 'done', reported_commit = ?1";
     database(mini).execute(end, [&tip]).expect("finish");
@@ -467,10 +469,41 @@ fn a_finished_item_with_nothing_left_here_is_removed_before_disconnecting() {
     let says = String::from_utf8_lossy(&output.stderr);
     assert!(!says.contains("stays here"), "{says}");
     assert_eq!(closed(mini), [format!("pane close {PANE}")]);
-    assert!(!mini.path("worktree").exists());
+    assert!(!mini.path(WORKTREE).exists());
     assert_eq!(git(&mini.path("demo"), &["branch", "--list", BRANCH]), "");
     assert_eq!(local_item(mini), ("done".to_string(), None));
     assert_eq!((rows(mini, "hub"), rows(mini, "joined_board")), (0, 0));
+}
+
+/// Git ignores what the human has in there, so nothing else would keep it.
+#[test]
+fn a_finished_item_leaves_a_checkout_that_the_board_has_not_created() {
+    let three = Three::new();
+    let mini = three.mini();
+    let (demo, mine) = (mini.path("demo"), mini.path("mine"));
+    let tip = git(&demo, &["rev-parse", BRANCH]);
+    fs::remove_file(mini.path(WORKTREE).join("draft.txt")).expect("remove draft");
+    let own = mini.path(WORKTREE).display().to_string();
+    git_run(&demo, &["worktree", "remove", &own]);
+    let place = mine.to_str().expect("UTF-8");
+    git_run(&demo, &["worktree", "add", "-q", place, BRANCH]);
+    fs::write(demo.join(".git/info/exclude"), "local.env\n").expect("ignore it");
+    fs::write(mine.join("local.env"), "mine").expect("write");
+    let end = "UPDATE received_dispatch
+               SET step = 'ended', stop_reason = 'done', reported_commit = ?1";
+    database(mini).execute(end, [&tip]).expect("finish");
+
+    let mut disconnect = mini.command(&["hub", "disconnect"]);
+    let output = disconnect.env("FAKE_HERDR_LOG", herdr_log(mini)).output();
+    let output = output.expect("run herdr-scrum");
+
+    assert!(output.status.success(), "{output:?}");
+    let says = String::from_utf8_lossy(&output.stderr);
+    let stays = "its branch scrum/demo/s-1 stays here: it is checked out in ";
+    assert!(says.contains(stays), "{says}");
+    let kept = fs::read_to_string(mine.join("local.env")).expect("my file");
+    assert_eq!(kept, "mine");
+    assert_eq!(git(&mine, &["rev-parse", "HEAD"]), tip);
 }
 
 #[test]
@@ -478,7 +511,7 @@ fn a_forced_end_names_the_finished_items_that_may_still_be_at_work() {
     let three = Three::new();
     let mini = three.mini();
     is_finished_but_at_work(mini, "cancelled");
-    let worktree = mini.path("worktree");
+    let worktree = mini.path(WORKTREE);
     let output = without_herdr(mini, &["hub", "disconnect", "--force"]);
     let says = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{output:?}");

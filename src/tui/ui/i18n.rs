@@ -2535,6 +2535,18 @@ translations! {
             "{} 还没有合并：{} 有 {} 没有的提交，但没有 worktree 在这个分支上，无法合并；\
              用这条命令恢复它，再重新接受该工作项：`{}`"
         }
+        "{} is not merged: {} has commits that {} lacks, and is checked out in {}, which the \
+         board has not created and leaves as it is; get the branch back into the worktree of the \
+         item with `{}`, then accept the item again" => {
+            "{} 还没有合并：{} 有 {} 没有的提交，但它检出在 {}，那里不是看板建的 worktree，\
+             看板不会动它；用这条命令把分支换回工作项的 worktree，再重新接受该工作项：`{}`"
+        }
+        "{} stays in Review: its repository {} is not there, so nobody can tell whether its work \
+         is merged; bring that directory back, for example by mounting its disk, then accept the \
+         item again" => {
+            "{} 留在“评审”：找不到它的仓库目录 {}，无法确认它的内容是否已经合并；\
+             先让这个目录回来（例如挂载它所在的磁盘），再重新接受该工作项"
+        }
         "{} has no worktree on this machine, so there is nothing to check or to report here" => {
             "{} 在这台机器上没有 worktree，这里没有可以校验或报告的内容"
         }

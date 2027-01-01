@@ -317,6 +317,21 @@ impl WorktreeItem {
         fs::remove_file(listed).expect("forget it");
     }
 
+    /// Run the command of a refusal, accept the item again and merge it. The real Herdr asks Git
+    /// and lists the worktree once it is back.
+    fn merge_after(&self, back: &str) {
+        let output = self.shell(back).output().expect("run the command");
+        assert!(output.status.success(), "{back}: {output:?}");
+        let path = self.checkout.to_str().expect("utf-8");
+        fs::write(self.checkout.with_file_name("worktree_path"), path).expect("list it");
+        self.accept_and_merge();
+        let output = self.finish();
+        assert_eq!(self.status(), "done", "{output:?}");
+        assert_eq!(git(&self.project, &["show", "main:work.txt"]), "change");
+        assert!(!self.worktree_exists());
+        assert!(!self.branch_exists());
+    }
+
     /// The latest finalize round.
     fn finalize(&self) -> Value {
         let shown = self.json(&["item", "finalize", "show", "S-1", "--json"]);
@@ -927,6 +942,146 @@ fn an_item_with_nothing_to_merge_is_done_without_its_worktree() {
     item.json(&["item", "unlink", "S-1", "--json"]);
     item.json(&["item", "move", "S-1", "done", "--json"]);
     assert_eq!(item.status(), "done");
+}
+
+/// Nothing is merged in the directory of the human, and nothing is removed there, whatever has
+/// become of the worktree that the board has created.
+fn is_merged_without_the_checkout_of_others(item: &WorktreeItem) {
+    let file = item.check_out_elsewhere();
+    let mine = file.parent().expect("its checkout");
+    let work = item.tip(WorktreeItem::BRANCH);
+
+    let back = item.refused_to_merge();
+
+    let on = git(mine, &["symbolic-ref", "--short", "HEAD"]);
+    assert_eq!(on, WorktreeItem::BRANCH, "nobody has asked the human yet");
+    item.merge_after(&back);
+    assert_eq!(fs::read_to_string(&file).expect("my file"), "mine\n");
+    assert_eq!(git(mine, &["rev-parse", "HEAD"]), work);
+    assert_eq!(git(mine, &["status", "--porcelain"]), "");
+}
+
+#[test]
+fn the_checkout_of_others_stays_while_the_items_worktree_is_on_a_detached_head() {
+    let item = WorktreeItem::in_review();
+    git_run(&item.checkout, &["switch", "--quiet", "--detach"]);
+
+    is_merged_without_the_checkout_of_others(&item);
+}
+
+#[test]
+fn the_checkout_of_others_stays_while_the_items_worktree_is_removed() {
+    let item = WorktreeItem::in_review();
+    item.remove_worktree();
+
+    is_merged_without_the_checkout_of_others(&item);
+}
+
+/// The main checkout is the human's as well, and Herdr lists it with the worktrees.
+#[test]
+fn an_item_is_not_merged_in_the_main_checkout() {
+    let item = WorktreeItem::in_review();
+    item.remove_worktree();
+    git_run(&item.project, &["switch", "--quiet", WorktreeItem::BRANCH]);
+    let entry = serde_json::json!({
+        "path": item.project, "branch": WorktreeItem::BRANCH, "is_linked_worktree": false,
+    });
+    let listed = item.checkout.with_file_name("earlier_worktrees");
+    fs::write(&listed, format!("{entry},")).expect("list it");
+
+    let back = item.refused_to_merge();
+
+    fs::remove_file(listed).expect("it is on main from now on");
+    item.merge_after(&back);
+    let on = git(&item.project, &["symbolic-ref", "--short", "HEAD"]);
+    assert_eq!(on, "main");
+}
+
+/// For example because its disk is not mounted.
+#[test]
+fn an_item_is_not_done_while_its_repository_is_not_there() {
+    let item = WorktreeItem::in_review();
+    item.json(&["item", "new", "no branch", "--json"]);
+    item.json(&["item", "move", "S-2", "ready", "--json"]);
+    item.json(&["item", "move", "S-2", "in-progress", "--json"]);
+    item.json(&["item", "move", "S-2", "review", "--json"]);
+    let away = item.project.with_file_name("away");
+    fs::rename(&item.project, &away).expect("unmount it");
+    let run = |args: &[&str]| {
+        let args = [&["--board", "demo-project"], args].concat();
+        let cwd = item.temp.path();
+        scrum_with_fake(
+            &item.state,
+            &item.config,
+            cwd,
+            &item.herdr,
+            &item.log,
+            None,
+            &args,
+        )
+    };
+
+    let refused = run(&["item", "move", "S-1", "done", "--json"]);
+
+    assert_eq!(refused.status.code(), Some(1), "{refused:?}");
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    let place = item.project.file_name().expect("its name");
+    assert!(stderr.contains("S-1 stays in Review"), "{stderr}");
+    assert!(stderr.contains(place.to_str().expect("utf-8")), "{stderr}");
+    // There is nothing to merge of this one.
+    let accepted = run(&["item", "move", "S-2", "done", "--json"]);
+    assert!(accepted.status.success(), "{accepted:?}");
+
+    fs::rename(&away, &item.project).expect("mount it");
+    assert_eq!(item.status(), "review");
+    item.accept_and_merge();
+    item.finish();
+    assert_eq!(item.status(), "done");
+    assert!(!item.branch_exists());
+}
+
+#[test]
+fn a_finish_without_the_repository_leaves_the_item_in_review() {
+    let item = WorktreeItem::in_review();
+    item.accept_and_merge();
+    let away = item.project.with_file_name("away");
+    fs::rename(&item.project, &away).expect("unmount it");
+
+    let output = item.finish();
+
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("S-1 stays in Review"), "{stderr}");
+    fs::rename(&away, &item.project).expect("mount it");
+    assert_eq!(item.status(), "review");
+    item.accept_and_merge();
+    item.finish();
+    assert_eq!(item.status(), "done");
+}
+
+#[test]
+fn an_item_whose_repository_is_not_there_can_be_forced_to_done() {
+    let item = WorktreeItem::in_review();
+    let away = item.project.with_file_name("away");
+    fs::rename(&item.project, &away).expect("unmount it");
+
+    let force = ["item", "move", "S-1", "done", "--force", "--json"];
+    let args = [&["--board", "demo-project"], &force[..]].concat();
+    let cwd = item.temp.path();
+    let output = scrum_with_fake(
+        &item.state,
+        &item.config,
+        cwd,
+        &item.herdr,
+        &item.log,
+        None,
+        &args,
+    );
+
+    assert!(output.status.success(), "{output:?}");
+    fs::rename(&away, &item.project).expect("mount it");
+    assert_eq!(item.status(), "done");
+    assert!(item.branch_exists());
 }
 
 /// The round knows no branch, so it would not merge one that is there by now.

@@ -425,11 +425,20 @@ The Base Branch only moves in that command, after the tests:
   checkout stays with all its files, and so does the branch.
 - If `finish` is interrupted before that, nothing is merged, and the item's worktree may be on a
   detached HEAD. An item is never Done because of that: as long as its branch has commits that
-  the Base Branch lacks and is not checked out anywhere, accepting is refused and the item stays
-  in Review. The same goes if you have removed the worktree or deleted its directory. The
-  refusal has the command that brings the worktree back; run it, then accept the item again. An
-  item without a branch, or without new commits on it, is accepted as usual. If you have merged
-  the work in another way, such as a squashed commit, accept it with `--force`.
+  the Base Branch lacks and is not checked out in the item's worktree, accepting is refused and
+  the item stays in Review. The same goes if you have removed the worktree or deleted its
+  directory. The refusal has the command that brings the worktree back; run it, then accept the
+  item again. An item without a branch, or without new commits on it, is accepted as usual. If you
+  have merged the work in another way, such as a squashed commit, accept it with `--force`.
+- <a id="own-worktree"></a>Only the worktree that the board has created for the item is merged from
+  and removed. If you have checked out the item's branch in a directory of your own instead, or in
+  the main checkout, accepting is refused while the branch is not merged, and nothing happens in
+  that directory. The command in the refusal gets the branch back into the item's worktree: your
+  directory keeps all its files and stays at the same commit, on a detached HEAD, and the main
+  checkout switches to the Base Branch.
+- If the directory of the board's repository is not there, for example because its disk is not
+  mounted, nobody can tell what is merged. An item that was started on a branch then stays in
+  Review, and the refusal names the directory; accept the item again once it is back.
 
 The finalizer runs after your acceptance, or after an approval that `auto_done` accepts. It
 never decides that itself; it only performs the tests, merge and cleanup that follow.

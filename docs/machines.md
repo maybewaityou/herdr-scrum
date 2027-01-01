@@ -1101,7 +1101,8 @@ Once the item is Done or cancelled on the main machine, the other one cleans up 
 soon as it hears of that: it ends the agent, removes the worktree and deletes the branch.
 
 What the main machine does not have stays there: a worktree with changes that are not committed,
-and a branch with commits that were not reported. The history of the item on that computer says
+and a branch with commits that were not reported. A checkout of the branch that [the board has not
+created](review-and-merge.md#own-worktree) stays as well. The history of the item on that computer says
 what has stayed and why, and you are told there if
 [notifications](facilitator-and-notifications.md#notifications) are on.
 

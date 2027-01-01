@@ -130,7 +130,7 @@ impl Ahead {
 
     /// Where an item is prepared, and was prepared before.
     fn places(&self, at: usize) -> Vec<PathBuf> {
-        let start = format!("wt-{at}-ahead-");
+        let start = format!("scrum-demo-s-{at}-ahead-");
         let there = fs::read_dir(self.queue.board.temp.path()).expect("the directory");
         let there = there.map(|entry| entry.expect("an entry").path());
         let mut places: Vec<PathBuf> = there
@@ -983,9 +983,17 @@ fn a_checkout_is_deleted_also_if_the_tab_closes_in_which_that_has_begun() {
 fn a_sync_has_what_is_left_of_checkouts_deleted_without_waiting_for_that() {
     let ahead = Ahead::preparing(2, "");
     let in_use = ahead.place(2);
-    let left = ["wt-2-ahead-7.removed", "wt-9-ahead-12.removed"].map(|name| ahead.leave(name));
+    let left = [
+        "scrum-demo-s-2-ahead-7.removed",
+        "scrum-demo-s-9-ahead-12.removed",
+    ]
+    .map(|name| ahead.leave(name));
     // Nobody has named these like that to have them deleted.
-    let others = ["wt-2-ahead-8", "wt-2-ahead-x.removed", "mine.removed"];
+    let others = [
+        "scrum-demo-s-2-ahead-8",
+        "scrum-demo-s-2-ahead-x.removed",
+        "mine.removed",
+    ];
     let others = others.map(|name| ahead.leave(name));
     ahead.hold_rm();
 
@@ -1008,7 +1016,7 @@ fn a_sync_has_what_is_left_of_checkouts_deleted_without_waiting_for_that() {
 #[test]
 fn what_cannot_be_deleted_is_left_alone_for_an_hour() {
     let ahead = Ahead::preparing(2, "");
-    let left = ahead.leave("wt-2-ahead-7.removed");
+    let left = ahead.leave("scrum-demo-s-2-ahead-7.removed");
     let rm = ahead.replace_rm("#!/bin/sh\nexit 1\n");
     let path = left.canonicalize().expect("its real path");
     let path = path.display();

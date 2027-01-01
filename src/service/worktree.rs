@@ -13,11 +13,12 @@ use anyhow::{Context, anyhow};
 
 use super::dod::is_clean;
 use super::file_lock::FileLock;
-use super::finalize::{git, rev_parse, shell_quote};
+use super::finalize::{git, rev_parse, same_path, shell_quote};
 use super::refusal::Refusal;
 use crate::config::WorkspaceMode;
 use crate::domain::{Board, Item, Message, Status};
 use crate::process;
+use crate::store::{Store, StoreError};
 
 /// How long to wait for the worktrees that others create. Several may be before this one,
 /// and in a large repository each takes a while.
@@ -175,6 +176,100 @@ pub(super) fn checkout_in(
     }
     BranchCheckout::Missing {
         reopen: reopen_command(repo, branch),
+    }
+}
+
+/// The worktree that the board has created for an item, or would create. Every other checkout of
+/// the branch belongs to somebody else: nothing is merged in there, and it is never removed.
+pub(super) struct OwnWorktree {
+    branch: String,
+    /// `None` if nobody has recorded it. It has the name then that Herdr gives to one.
+    recorded: Option<PathBuf>,
+}
+
+impl OwnWorktree {
+    pub fn of(store: &Store, item: &Item, branch: &str) -> Result<Self, StoreError> {
+        Ok(Self {
+            branch: branch.to_string(),
+            recorded: store.recorded_worktree(item.id)?,
+        })
+    }
+
+    pub fn is_at(&self, path: &Path) -> bool {
+        match &self.recorded {
+            Some(recorded) => same_path(recorded, path),
+            None => path.file_name() == Some(OsStr::new(&branch_worktree_name(&self.branch))),
+        }
+    }
+
+    /// The first checkout of somebody else that has the branch, which may be the main one, and the
+    /// command that gets it from there into the worktree of the board. `None` if nobody has it, or
+    /// if it is in that worktree as well.
+    ///
+    /// Whoever had it keeps all files, also changed ones: a linked worktree stays at its commit
+    /// without a branch, and the main checkout goes to `base` if it can.
+    pub fn held_by_others(&self, repo: &Path, base: &str) -> Option<(PathBuf, String)> {
+        let records = worktree_records(&worktree_listing(repo)?);
+        let is_on =
+            |record: &WorktreeRecord, branch: &str| record.branch.as_deref() == Some(branch);
+        let holders = || {
+            let all = records.iter().enumerate();
+            all.filter(|(_, record)| is_on(record, &self.branch) && record.path.is_dir())
+        };
+        let (_, first) = holders().next()?;
+        if holders().any(|(_, record)| self.is_at(&record.path)) {
+            return None;
+        }
+        let can_be_on_base =
+            local_branch_exists(repo, base) && !records.iter().any(|record| is_on(record, base));
+        let mut steps: Vec<String> = holders()
+            .map(|(index, record)| {
+                let path = shell_quote(&record.path.to_string_lossy());
+                let to = if index == 0 && can_be_on_base {
+                    shell_quote(base)
+                } else {
+                    "--detach".to_string()
+                };
+                format!("git -C {path} switch {to}")
+            })
+            .collect();
+        steps.push(self.restore_from(repo, &records));
+        Some((first.path.clone(), steps.join(" && ")))
+    }
+
+    /// The command that brings the worktree back while no checkout has the branch.
+    pub fn restore(&self, repo: &Path) -> String {
+        let listing = worktree_listing(repo).unwrap_or_default();
+        self.restore_from(repo, &worktree_records(&listing))
+    }
+
+    fn restore_from(&self, repo: &Path, records: &[WorktreeRecord]) -> String {
+        let back = self.switch_back_in(records);
+        back.unwrap_or_else(|| match &self.recorded {
+            // Herdr may have been told since to create them somewhere else.
+            Some(path) => recreate_command(repo, path, &self.branch),
+            None => reopen_command(repo, &self.branch),
+        })
+    }
+
+    /// The command that switches the worktree back to the branch. `None` if it is gone.
+    pub fn switch_back(&self, repo: &Path) -> Option<String> {
+        self.switch_back_in(&worktree_records(&worktree_listing(repo)?))
+    }
+
+    fn switch_back_in(&self, records: &[WorktreeRecord]) -> Option<String> {
+        let mut linked = records.iter().skip(1);
+        let left = linked.find(|record| record.path.is_dir() && self.is_at(&record.path))?;
+        let is_detached = left.branch.is_none();
+        Some(switch_command(&left.path, &self.branch, is_detached))
+    }
+
+    /// The same if Git still has the branch on record for the checkout of somebody else at `gone`,
+    /// whose directory was deleted.
+    pub fn restore_instead_of(&self, repo: &Path, gone: &Path) -> String {
+        let [at, path] = [repo, gone].map(|path| shell_quote(&path.to_string_lossy()));
+        let restore = self.restore(repo);
+        format!("git -C {at} worktree remove --force {path} && {restore}")
     }
 }
 
@@ -901,6 +996,68 @@ locked
             unlock_command(Path::new("/tmp/it's odd"), path),
             format!("git -C '/tmp/it'\\''s odd' worktree unlock '{quoted}'")
         );
+    }
+
+    /// An older version has not recorded which worktree it has created.
+    #[test]
+    fn the_worktree_of_the_board_is_the_recorded_one_or_has_the_name_that_herdr_gives_it() {
+        let own = |recorded: Option<&str>| OwnWorktree {
+            branch: "scrum/demo/s-1".to_string(),
+            recorded: recorded.map(PathBuf::from),
+        };
+        let named = Path::new("/worktrees/demo/scrum-demo-s-1");
+        assert!(own(None).is_at(named));
+        assert!(!own(None).is_at(Path::new("/mine/s-1")));
+        // Somebody else can choose that name as well.
+        assert!(!own(Some("/worktrees/demo/s-1")).is_at(named));
+        assert!(own(Some("/worktrees/demo/s-1")).is_at(Path::new("/worktrees/demo/s-1")));
+    }
+
+    /// The commands are for a shell, and each of them has to work as it is.
+    #[test]
+    fn the_branch_gets_from_others_into_the_worktree_of_the_board() {
+        let dir = tempfile::tempdir().expect("dir");
+        let root = dir.path().canonicalize().expect("its real path");
+        let [repo, mine, recorded] = ["demo", "mine", "own"].map(|name| root.join(name));
+        repository(&repo);
+        let branch = "scrum/demo/s-1";
+        git(&repo, &["worktree", "add", "-q", "-b", branch, path(&mine)]);
+        let own = OwnWorktree {
+            branch: branch.to_string(),
+            recorded: Some(recorded.clone()),
+        };
+        let run = |command: &str| {
+            let output = process::output(Command::new("sh").args(["-c", command]));
+            let output = output.expect("run sh");
+            assert!(output.status.success(), "{command}: {output:?}");
+        };
+        let has_it = |place: &Path| {
+            let listing = worktree_listing(&repo).expect("listing");
+            find_worktree_path(&listing, branch).as_deref() == Some(place)
+        };
+
+        let (place, command) = own.held_by_others(&repo, "main").expect("it is in `mine`");
+        assert_eq!(place, mine);
+        run(&command);
+        assert!(has_it(&recorded) && mine.is_dir());
+        assert_eq!(own.held_by_others(&repo, "main"), None);
+
+        // Git keeps the branch for a checkout whose directory was deleted.
+        git(&recorded, &["switch", "-q", "--detach"]);
+        git(&mine, &["switch", "-q", branch]);
+        std::fs::remove_dir_all(&mine).expect("delete it");
+        assert_eq!(own.held_by_others(&repo, "main"), None);
+        run(&own.restore_instead_of(&repo, &mine));
+        assert!(has_it(&recorded));
+
+        // The main checkout cannot go to a branch that another one has.
+        git(&recorded, &["switch", "-q", "--detach"]);
+        git(&repo, &["switch", "-q", branch]);
+        git(&repo, &["worktree", "add", "-q", path(&mine), "main"]);
+        let (place, command) = own.held_by_others(&repo, "main").expect("it is in `demo`");
+        assert_eq!(place, repo);
+        run(&command);
+        assert!(has_it(&recorded));
     }
 
     fn repository(repo: &Path) {

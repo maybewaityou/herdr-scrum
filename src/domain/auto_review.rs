@@ -208,6 +208,8 @@ impl AutoReview {
         Self::OPEN_DEPENDENCIES,
         Self::NOT_MERGED,
         ItemFinalize::NOTHING_TO_MERGE_FROM,
+        ItemFinalize::CHECKED_OUT_BY_OTHERS,
+        ItemFinalize::REPOSITORY_AWAY,
         CheckRound::STOPPED,
         CheckRound::NEVER_RAN,
         CheckRound::WORKTREE_GONE,
