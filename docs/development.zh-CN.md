@@ -51,6 +51,32 @@ scripts/modules.sh service
 
 看板的表单使用 ratatui 的 `Table` 对齐字段、每个下拉框使用 `List`、圆角 `Block` 边框以及居中的 `Create` 按钮。
 
+## 数据库的新版本
+
+schema v71 为止的步骤在 `src/store/migrations.rs` 里,保持不动。之后的每个版本只需要一个新文件和一行:
+
+1. 新建 `src/store/migrations/v72.rs`,编号接着最后一个版本。开头的注释(英文)说明这个版本增加了什么,以及备份、恢复和给其他机器的副本是否包含它。
+
+   ```rust
+   //! v72 records the colour of an item. A backup, a restore and a copy have it.
+
+   use rusqlite::Connection;
+
+   use super::add_columns;
+
+   pub(super) fn upgrade(conn: &Connection) -> Result<(), rusqlite::Error> {
+       add_columns(conn, &[("item", "colour", "TEXT")])
+   }
+   ```
+
+2. 在 `src/store/migrations.rs` 的 `versions!` 末尾加一行 `v72,`。程序的 schema 版本就是最后一行的编号。
+
+升级中断后,下次会重新运行中断的那一步。所以每一步都要能用于已经有了部分改动的数据库:请使用 `add_columns`、`widen_check` 和 `IF NOT EXISTS`。
+
+合并 `main` 时,如果那里已经有相同编号的版本,保留它,把你的版本改成下一个编号:文件名、列表里的那一行和它的测试都要改。
+
+编号有缺漏或重复、文件没有列出或没有格式化时,`cargo test store::migrations` 会失败。`cargo fmt` 找不到这些文件,请用 `rustfmt --edition 2024 src/store/migrations/*.rs` 格式化。
+
 ## 检查
 
 每个改动必须通过的检查、设计规则,以及哪种改动要更新哪一页,见 [`AGENTS.md`](../AGENTS.md)。
