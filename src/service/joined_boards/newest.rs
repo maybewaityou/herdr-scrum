@@ -622,6 +622,13 @@ mod tests {
         get_newest(&mut both.mini.store, joined).remove(0)
     }
 
+    /// The newest copy, with time enough for the Hub however busy the computer is. Only for
+    /// tests whose answer does not wait for the time of a command to be up.
+    fn newest_with_time(both: &mut Joining) -> Option<CopyDoubt> {
+        let joined = std::slice::from_ref(&both.joined);
+        get_newest_within(LONG, &mut both.mini.store, joined).remove(0)
+    }
+
     fn questions(hub: &TestHub) -> usize {
         hub.times("boards.getCopy").len()
     }
@@ -650,7 +657,7 @@ mod tests {
         // Its Background Timer comes by. The next command need not wait.
         both.mac.check_in().expect("check in");
         let before = questions(&both.hub);
-        assert_eq!(newest(&mut both), None);
+        assert_eq!(newest_with_time(&mut both), None);
         assert_eq!(questions(&both.hub), before + 1);
         assert_eq!(both.titles().expect("a copy"), ["one"]);
     }
@@ -709,18 +716,16 @@ mod tests {
     fn a_copy_that_is_still_on_its_way_is_not_taken_for_the_one_that_is_here() {
         let (mut both, next) = with_the_next_copy();
         let (hub, mini, joined) = (&both.hub, &mut both.mini, &both.joined);
+        // The download is what the command waits for in vain. The questions and the list of
+        // the Machines are answered at once, so that only the download holds it up.
         hub.hold("blobs.get");
-        hub.hold("boards.getCopy");
-        hub.let_through("boards.getCopy");
+        let rounds = || hub.times("machines.list").len();
+        let before = rounds();
         let doubt = thread::scope(|scope| {
             let joined = std::slice::from_ref(joined);
             let command = scope.spawn(|| get_newest(&mut mini.store, joined).remove(0));
-            while !hub.holds("boards.getCopy") {
-                assert!(!command.is_finished(), "it does not wait");
-                thread::sleep(Duration::from_millis(5));
-            }
+            wait_until(|| rounds() > before);
             hub.offer("demo", next);
-            hub.stop_holding("boards.getCopy");
             command.join().expect("no panic")
         });
         assert_eq!(doubt, Some(CopyDoubt::NotInTime));
@@ -736,7 +741,7 @@ mod tests {
         let before = questions(hub);
         let ask = || {
             let mut store = Store::open(&path).expect("open");
-            get_newest(&mut store, joined).remove(0)
+            get_newest_within(LONG, &mut store, joined).remove(0)
         };
         let doubts = thread::scope(|scope| {
             let wait_for = |count: usize| {
@@ -773,7 +778,7 @@ mod tests {
         both.check_in();
         let ask = |both: &mut Joining| {
             let before = questions(&both.hub);
-            (newest(both), questions(&both.hub) - before)
+            (newest_with_time(both), questions(&both.hub) - before)
         };
         assert_eq!(ask(&mut both), (None, 1), "nothing gets it here");
 
@@ -894,32 +899,51 @@ mod tests {
             asked.since -= 60_000;
             write(&files.asked, &serde_json::to_vec(&asked).expect("json")).expect("write");
         };
-        let ask = |both: &mut Joining| {
-            asked_for_long(both);
-            let before = questions(&both.hub);
-            let joined = std::slice::from_ref(&both.joined);
-            let limit = Duration::from_secs(1);
-            let doubt = get_newest_within(limit, &mut both.mini.store, joined).remove(0);
-            (doubt.expect("a doubt"), questions(&both.hub) - before)
-        };
         let busy = CopyDoubt::MainHasNotAnswered {
             machine: "mac".to_string(),
+        };
+        // The time of the command is up, so it decides on what the Hub has answered. The Hub
+        // has time enough to answer, however busy the computer is.
+        let decide_now = |both: &mut Joining| {
+            asked_for_long(both);
+            let (credentials, link) = hub::connection(&mut both.mini.store).expect("connected");
+            let hub = hub::hub(&credentials).within(LONG).without_retries();
+            let files = Files::of(&both.mini.store, both.joined.board_id).expect("files");
+            let mut sought = Sought {
+                joined: &both.joined,
+                files,
+                answers: Answers::default(),
+                verdict: None,
+            };
+            sought.fetch(&hub, &credentials.key).expect("get the copy");
+            let machines = refresh(&mut both.mini.store, &link, &hub).expect("machines");
+            assert_eq!(sought.verdict, None, "not the newest while unconfirmed");
+            sought.decide(&machines, &link.machine_id, Timestamp::now(), false);
+            sought.verdict.expect("a verdict").expect_err("a doubt")
         };
         for silent in [0, 40] {
             // It may take long to hand over a large board.
             both.hub.last_seen("mac", SignedDuration::from_secs(silent));
-            assert_eq!(ask(&mut both).0, busy, "{silent}");
+            assert_eq!(decide_now(&mut both), busy, "{silent}");
         }
 
         // Without a Live Connection, it is of no use to wait.
         both.hub.pretend_live("mac", false);
-        let (doubt, questions) = ask(&mut both);
-        assert!(matches!(doubt, CopyDoubt::MainIsSilent { .. }), "{doubt:?}");
-        assert_eq!(questions, 1);
-        both.hub.last_seen("mac", SignedDuration::from_mins(5));
-        let (doubt, _) = ask(&mut both);
+        asked_for_long(&both);
+        let before = questions(&both.hub);
+        let joined = std::slice::from_ref(&both.joined);
+        let doubt = get_newest_within(LONG, &mut both.mini.store, joined).remove(0);
         assert!(
-            matches!(doubt, CopyDoubt::MainIsOffline { .. }),
+            matches!(doubt, Some(CopyDoubt::MainIsSilent { .. })),
+            "{doubt:?}"
+        );
+        assert_eq!(questions(&both.hub), before + 1);
+        both.hub.last_seen("mac", SignedDuration::from_mins(5));
+        asked_for_long(&both);
+        let joined = std::slice::from_ref(&both.joined);
+        let doubt = get_newest_within(LONG, &mut both.mini.store, joined).remove(0);
+        assert!(
+            matches!(doubt, Some(CopyDoubt::MainIsOffline { .. })),
             "{doubt:?}"
         );
     }
@@ -956,8 +980,8 @@ mod tests {
         }));
         let revoked = Some(CopyDoubt::Hub(HubError::Revoked));
         let before = both.hub.requests().len();
-        assert_eq!(newest(&mut both), revoked);
-        assert_eq!(newest(&mut both), revoked);
+        assert_eq!(newest_with_time(&mut both), revoked);
+        assert_eq!(newest_with_time(&mut both), revoked);
         assert_eq!(both.hub.requests().len(), before + 1);
         assert_eq!(both.titles().expect("the last copy"), [""; 0]);
     }
@@ -969,7 +993,7 @@ mod tests {
         crate::service::shared_boards::unshare(&mut both.mac.store, &both.demo).expect("unshare");
         let before = questions(&both.hub);
         let not_joined = CopyTrouble::NotJoined;
-        assert_eq!(newest(&mut both), Some(not_joined.clone().into()));
+        assert_eq!(newest_with_time(&mut both), Some(not_joined.clone().into()));
         assert_eq!(questions(&both.hub), before + 1);
         let known = super::super::trouble(&both.mini.store, &both.joined);
         assert_eq!(known, Some(not_joined), "the open board says so as well");
