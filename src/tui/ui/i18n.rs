@@ -2419,6 +2419,12 @@ translations! {
             "{} 的难度现在是{}，超过了 {} 的难度上限（{}）：配置里写了 `[machines.{}] \
              max_difficulty = \"{}\"`；它不能在那里启动，除非改它的难度或这项设置，或者换一台机器"
         }
+        "{} already has {} points on the board; the {} points in the plan do not take effect" => {
+            "{} 在看板上已有 {} 点；计划里的 {} 点不会生效"
+        }
+        "{} has no points on the board; the {} points in the plan do not take effect" => {
+            "{} 在看板上没有点数；计划里的 {} 点不会生效"
+        }
         "{} cannot be queued: it is {}, and no machine of the board takes such items, see \
          `[machines.NAME] max_difficulty` in config.toml; change the difficulty of the item or \
          such a setting" => {

@@ -47,9 +47,12 @@ write-capable tools disabled. When the plan sets an item's `existing_key`,
 accepting the preview moves that backlog item into the new sprint instead of
 creating a duplicate. Only open, unsprinted items are offered for reuse, and a
 plan that reuses an item that is missing or is Done or Cancelled is refused when
-the plan arrives. The preview also shows any [warning](machines.md#which-machines-get-new-items)
-that the plan would give, such as a reused item that becomes too hard for its
-machine, and it stays in the status after you accept.
+the plan arrives. A reused item keeps the points it has on the board: the preview
+shows those points and counts them in the total, and warns when the plan wrote
+different points that will not take effect. The preview also shows any
+[warning](machines.md#which-machines-get-new-items) that the plan would give, such
+as a reused item that becomes too hard for its machine, and it stays in the status
+after you accept.
 
 ### Requirements workflow skills
 
@@ -152,8 +155,9 @@ file instead of a chat:
   the active sprint instead, without creating another sprint.
 - Set `"existing_key": "S-3"` to pull an existing backlog item into the sprint
   instead of duplicating it. Unknown keys abort the whole plan; Done and
-  Cancelled items cannot be reused. `--json` prints new and reused items as
-  `item show --json` does, so a reused item that
+  Cancelled items cannot be reused. A reused item keeps the points it has on the
+  board; a `"points"` in the plan does not change them. `--json` prints new and
+  reused items as `item show --json` does, so a reused item that
   [waits in Review](working-with-agents.md#when-an-agent-waits-for-you-in-review) is `blocked`
   with `waiting`.
 - `"id"` gives an item a short name that only this plan knows, and `"depends_on"` lists what
@@ -175,10 +179,13 @@ file instead of a chat:
   [hard](machines.md#which-machines-get-new-items) for its machine, it is still saved; the
   preview, the applied plan and `warnings` of `--json` warn.
 - `--dry-run` validates and prints the preview without writing anything,
-  including which items would be reused and what each item waits for. It checks
-  the sprint name as applying would: trimmed, not empty and not already used,
-  and refuses a reused item that is missing, Done or Cancelled, as applying and
-  the board's planner preview do.
+  including which items would be reused and what each item waits for. A reused
+  item shows the points it has on the board and counts with them in the total;
+  when the plan writes different `"points"` for it, those do not take effect and
+  are shown as `ignored_points`, with a warning. It checks the sprint name as
+  applying would: trimmed, not empty and not already used, and refuses a reused
+  item that is missing, Done or Cancelled, as applying and the board's planner
+  preview do.
 - The dry run, in text or with `--json`, and the board's plan preview show each item's
   `"id"` and dependencies. Applying with `--json` adds `depends_on` to items that wait for
   something, resolved to their keys.

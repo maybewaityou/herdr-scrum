@@ -528,6 +528,117 @@ fn plan_dry_run_refuses_missing_done_and_cancelled_reuse() {
     assert!(current["sprint"].is_null(), "{current}");
 }
 
+/// A preview shows the points that the sprint will have after applying the plan: a reused item
+/// keeps the points it has on the board, and a different number in the plan does not take
+/// effect. The text, `--json` and applying agree.
+#[test]
+fn plan_preview_uses_the_board_points_of_reused_items() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("reuse-points-project");
+    fs::create_dir_all(&project).expect("project dir");
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "reused work", "--points", "5", "--json"],
+    );
+    let plan_path = project.join("plan.json");
+
+    // The plan writes no points for the reused item: the preview shows the board's 5.
+    fs::write(
+        &plan_path,
+        r#"{"items":[
+            {"title":"fresh","points":2},
+            {"title":"reused work","existing_key":"S-1"}
+        ]}"#,
+    )
+    .expect("plan");
+    let preview = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["plan", "--from", "plan.json", "--dry-run", "--json"],
+    );
+    assert_eq!(preview["items"][0]["points"], 2);
+    assert_eq!(preview["items"][1]["points"], 5);
+    assert!(
+        preview["items"][1].get("ignored_points").is_none(),
+        "{preview}"
+    );
+    assert_eq!(preview["sprint"]["total_points"], 7);
+    assert_eq!(preview["warnings"], serde_json::json!([]));
+
+    let text = scrum(
+        &state,
+        &config,
+        &project,
+        &["plan", "--from", "plan.json", "--dry-run"],
+    );
+    assert!(text.status.success(), "{text:?}");
+    let said = String::from_utf8(text.stdout).expect("utf-8");
+    assert!(said.contains("items: 2  (7 points)"), "{said}");
+    let reused_line = said
+        .lines()
+        .find(|line| line.contains("(reuse S-1)"))
+        .expect("reused item line");
+    assert!(reused_line.contains(" 5 "), "{reused_line}");
+    assert!(!said.contains("warning:"), "{said}");
+
+    // The plan writes another number: the board's 5 stays and the preview says so.
+    fs::write(
+        &plan_path,
+        r#"{"items":[{"title":"reused work","existing_key":"S-1","points":2}]}"#,
+    )
+    .expect("plan");
+    let preview = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["plan", "--from", "plan.json", "--dry-run", "--json"],
+    );
+    assert_eq!(preview["items"][0]["points"], 5);
+    assert_eq!(preview["items"][0]["ignored_points"], 2);
+    assert_eq!(preview["sprint"]["total_points"], 5);
+    let warning =
+        "S-1 already has 5 points on the board; the 2 points in the plan do not take effect";
+    assert_eq!(preview["warnings"], serde_json::json!([warning]));
+
+    let text = scrum(
+        &state,
+        &config,
+        &project,
+        &["plan", "--from", "plan.json", "--dry-run"],
+    );
+    assert!(text.status.success(), "{text:?}");
+    let said = String::from_utf8(text.stdout).expect("utf-8");
+    assert!(said.contains("items: 1  (5 points)"), "{said}");
+    let reused_line = said
+        .lines()
+        .find(|line| line.contains("(reuse S-1)"))
+        .expect("reused item line");
+    assert!(reused_line.contains(" 5 "), "{reused_line}");
+    assert!(said.contains(&format!("warning: {warning}")), "{said}");
+
+    // Applying keeps the board's 5, as the preview said.
+    let applied = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["plan", "--from", "plan.json", "--json"],
+    );
+    assert_eq!(applied["reused"][0]["points"], 5);
+    assert_eq!(applied["warnings"], serde_json::json!([warning]));
+    let shown = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "show", "S-1", "--json"],
+    );
+    assert_eq!(shown["item"]["points"], 5);
+}
+
 #[test]
 fn m7_plan_new_sprint_reuses_backlog_items() {
     let temp = tempfile::tempdir().expect("tempdir");

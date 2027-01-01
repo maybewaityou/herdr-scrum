@@ -102,6 +102,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The sprint planner preview, `plan --dry-run` in text and `--json`, and the applied result now
+  agree on the points of reused items: the preview shows the points the item has on the board and
+  counts them in the total instead of the plan's points, and warns when the plan wrote different
+  points that will not take effect. The `--json` preview marks them as `ignored_points`.
 - `plan --dry-run` now refuses a plan that reuses an item that is missing, Done or Cancelled, as
   applying and the board's planner preview do, instead of printing a preview that fails when it
   is applied.
