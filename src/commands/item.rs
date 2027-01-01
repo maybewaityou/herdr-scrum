@@ -1678,6 +1678,7 @@ fn edit(args: ItemEditArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             estimate_minutes: field(args.clear_estimate, args.estimate),
             spent_minutes: field(args.clear_spent, args.spent),
             machine: field(args.clear_machine, args.machine),
+            parent: has_parent_flags.then(|| parent.map(str::to_string)),
         };
         let edited = update_item(
             &mut store,
@@ -1687,12 +1688,7 @@ fn edit(args: ItemEditArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             &edit,
             caller.as_deref(),
         )?;
-        let updated = saved(edited);
-        if has_parent_flags {
-            store.set_parent(board.id, &updated.key, parent)?
-        } else {
-            updated
-        }
+        saved(edited)
     } else if has_parent_flags {
         store.set_parent(board.id, &item.key, parent)?
     } else if args.goal_item || args.no_goal_item {

@@ -1200,6 +1200,7 @@ mod tests {
             estimate_minutes: None,
             spent_minutes: None,
             machine: None,
+            parent: None,
         };
         store
             .update_item(board.id, &key, &edit, None)

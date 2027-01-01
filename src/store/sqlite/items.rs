@@ -12,6 +12,7 @@ use super::dispatches::{NOT_RECEIVED, guard_may_leave_board};
 use super::error::StoreError;
 use super::machines::{assign_in_tx, guard_new_items, record_assignment};
 use super::merge_queue::archive_queued;
+use super::relations::set_parent_in_tx;
 use super::reviews::end_review_visit;
 use super::sprint_close::record_scope_event;
 use super::sprint_plan::insert_plan_items;
@@ -198,6 +199,7 @@ pub struct ItemEdit {
     pub estimate_minutes: Option<Option<u32>>,
     pub spent_minutes: Option<Option<u32>>,
     pub machine: Option<Option<String>>,
+    pub parent: Option<Option<String>>,
 }
 
 impl ItemEdit {
@@ -217,6 +219,7 @@ impl ItemEdit {
             estimate_minutes: Some(item.estimate_minutes),
             spent_minutes: Some(item.spent_minutes),
             machine: Some(item.machine.clone()),
+            parent: None,
         }
     }
 
@@ -239,6 +242,7 @@ impl ItemEdit {
             estimate_minutes: new(self.estimate_minutes, &other.estimate_minutes),
             spent_minutes: new(self.spent_minutes, &other.spent_minutes),
             machine: new(self.machine, &other.machine),
+            parent: new(self.parent, &other.parent),
         }
     }
 
@@ -258,6 +262,7 @@ impl ItemEdit {
             ("machine", self.machine.is_some()),
             ("description", self.description.is_some()),
             ("acceptance", self.acceptance.is_some()),
+            ("parent", self.parent.is_some()),
         ]
         .into_iter()
         .filter_map(|(field, is_set)| is_set.then_some(field))
@@ -350,6 +355,9 @@ pub(super) fn update_in_tx(
     record_edit(tx, item, &edited, by_agent, now)?;
     if let Some(machine) = &edit.machine {
         assign_in_tx(tx, item, machine.as_deref(), now)?;
+    }
+    if let Some(parent) = &edit.parent {
+        set_parent_in_tx(tx, item.board_id, &item.key, parent.as_deref())?;
     }
     Ok(())
 }
@@ -1552,6 +1560,7 @@ mod tests {
             estimate_minutes: Some(Some(90)),
             spent_minutes: Some(Some(45)),
             machine: None,
+            parent: None,
         };
         let updated = store
             .update_item(board.id, &item.key, &edit, None)

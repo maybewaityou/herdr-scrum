@@ -35,6 +35,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `item edit` with other fields and `--parent` or `--clear-parent` now writes either all of
+  them or none. A refused parent, such as the item itself or one that would close a cycle,
+  no longer leaves the other changes applied.
 - The heading of the `standup` document now names the local date of the report, as the
   file the board writes already did, instead of the UTC date. In the evening west of UTC,
   for example at UTC-5, it no longer shows the next day.
