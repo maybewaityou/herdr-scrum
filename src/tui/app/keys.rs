@@ -31,8 +31,10 @@ impl App {
             return;
         }
         // With marks this is about the marked items, whatever is selected.
-        let is_for_marked =
-            matches!(action, KeyAction::Plan | KeyAction::Assign) && !self.view.marked.is_empty();
+        let is_for_marked = matches!(
+            action,
+            KeyAction::Plan | KeyAction::Assign | KeyAction::Move | KeyAction::Start
+        ) && !self.view.marked.is_empty();
         // Only viewing, marking, toggling columns and the archive/restore
         // toggle are meaningful on an archived card.
         if matches!(

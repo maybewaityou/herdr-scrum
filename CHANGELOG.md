@@ -35,6 +35,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- With marked items, `m` and `s` now act on the marked items whatever card is selected, also
+  when the selected card is archived.
 - Switching the sprint view with `V` now drops the marks of items that are not in the new view,
   as a reload does, and reads again what the cards show besides their items. Batch actions no
   longer act on cards of the previous view.

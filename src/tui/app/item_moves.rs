@@ -750,6 +750,40 @@ mod tests {
         assert!(app.view.marked.is_empty());
     }
 
+    #[test]
+    fn marks_act_even_when_the_selected_card_is_archived() {
+        let mut app = test_app();
+        app.store
+            .create_item(app.board.id, &sample_new_item("marked"), None)
+            .expect("item");
+        app.store
+            .create_item(app.board.id, &sample_new_item("archived"), None)
+            .expect("item");
+        app.store
+            .move_item(app.board.id, "S-1", Status::Ready)
+            .expect("ready");
+        app.store
+            .archive_item(app.board.id, "S-2")
+            .expect("archive");
+        app.view.show_archived = true;
+        app.reload();
+        app.select_item("S-1");
+        app.handle_key(KeyCode::Char(' '), KeyModifiers::NONE);
+        app.select_item("S-2");
+
+        app.handle_key(KeyCode::Char('m'), KeyModifiers::NONE);
+        let picker = app.view.batch_move.as_ref().expect("batch move");
+        assert_eq!(picker.item_keys, ["S-1"]);
+        assert!(!app.view.status_is_error, "{}", app.view.status);
+
+        app.view.batch_move = None;
+        app.view.clear_status();
+        app.handle_key(KeyCode::Char('s'), KeyModifiers::NONE);
+        let form = app.view.start_form.as_ref().expect("start form");
+        assert_eq!(form.item_keys, ["S-1"]);
+        assert!(!app.view.status_is_error, "{}", app.view.status);
+    }
+
     /// An undo skips the same rules as `--force`, but nobody has overridden them.
     #[test]
     fn ctrl_z_is_an_undo_in_the_history_and_not_forced() {
