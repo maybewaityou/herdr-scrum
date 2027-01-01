@@ -76,7 +76,7 @@ standup_at = "off"
 | Agent 没有报告就停下,或运行了 `item block` | `[notifications] enabled` |
 | 自动审核停下,例如返工次数已用完 | `[notifications] enabled` |
 | 你自己发起的审核被驳回,或没有结论就结束 | `[notifications] enabled` |
-| 接受后合并失败([自动退回给 Agent](review-and-merge.zh-CN.md#unmerged) 时不通知),或[自动接受](review-and-merge.zh-CN.md#自动接受automatic-acceptance)没能接受审核通过的工作项 | `[notifications] enabled` |
+| 接受后合并失败([自动退回给 Agent](review-and-merge.zh-CN.md#unmerged),或[先审核新的内容](review-and-merge.zh-CN.md#reported-during-a-merge)时不通知),或[自动接受](review-and-merge.zh-CN.md#自动接受automatic-acceptance)没能接受审核通过的工作项 | `[notifications] enabled` |
 | 收尾 Agent [没有结果就停下](review-and-merge.zh-CN.md#收尾-agent-没有结果就停下) | `[notifications] enabled` |
 | [启动队列](working-with-agents.zh-CN.md#排队启动)里的工作项没能启动 | `[notifications] enabled` |
 | 工作项没能[在另一台机器上启动](machines.zh-CN.md#在另一台机器上启动工作项) | `[notifications] enabled` |

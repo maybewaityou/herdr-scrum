@@ -24,11 +24,11 @@ fn merges_once(told: &str) {
 /// Without a check, nobody is told to merge before the checks.
 const CHECK: &str = "[dod]\nitems = [{ text = \"tests pass\", check = \"true\" }]\n";
 const WORKTREE: &str = "[boards.demo]\nworkspace_mode = \"worktree\"\n";
-const NOTE: &str = "2 tests fail: `retry` was renamed on main";
+pub const NOTE: &str = "2 tests fail: `retry` was renamed on main";
 
 /// S-1 in a worktree of its own.
-struct InWorktree {
-    board: Board,
+pub struct InWorktree {
+    pub board: Board,
     config: String,
     checkout: PathBuf,
     /// Its Developer Agent.
@@ -38,6 +38,14 @@ struct InWorktree {
 impl InWorktree {
     /// It was accepted without a human, and its Finalizer is at work.
     fn merging(review: &str) -> Self {
+        let new = Self::started(review);
+        new.commit("work");
+        new.accept();
+        new
+    }
+
+    /// Its agent has begun to work on it.
+    pub fn started(review: &str) -> Self {
         let config = format!("{review}{FINALIZE}{WORKTREE}");
         let board = Board::with_an_item(&config);
         board.ok(&["item", "start", "S-1", "--agent", "claude"]);
@@ -46,30 +54,32 @@ impl InWorktree {
         let text = |field: &str| item[field].as_str().expect(field).to_string();
         let agent = text("agent_name");
         list_agents(&board.log, &[(&agent, &text("pane_id"), "done")]);
-        let new = Self {
+        Self {
             board,
             config,
             checkout: state.join("wt-checkout"),
             agent,
-        };
-        new.commit("work");
-        new.accept();
-        new
+        }
     }
 
-    fn commit(&self, file: &str) -> String {
+    pub fn commit(&self, file: &str) -> String {
         fs::write(self.checkout.join(file), "").expect("write");
         git(&self.checkout, &["add", "."]);
         git(&self.checkout, &["commit", "--quiet", "-m", file]);
         self.head()
     }
 
-    fn head(&self) -> String {
+    pub fn head(&self) -> String {
         git(&self.checkout, &["rev-parse", "HEAD"])
     }
 
+    /// What the Finalizer begins with.
+    pub fn merge_main(&self) {
+        git(&self.checkout, &["merge", "--quiet", "--no-edit", "main"]);
+    }
+
     /// From the report of the agent to the brief of the Finalizer.
-    fn accept(&self) {
+    pub fn accept(&self) {
         review(&self.board, &self.config);
         approve(&self.board, &self.config, false);
         succeeded(self.board.run_tab());
@@ -78,7 +88,7 @@ impl InWorktree {
 }
 
 /// The command from its brief with which the Finalizer says that the item has to change.
-fn needs_rework(board: &Board, note: &str) -> Command {
+pub fn needs_rework(board: &Board, note: &str) -> Command {
     let brief = board.prompts(FINALIZER).pop().expect("a brief");
     let command = brief
         .lines()

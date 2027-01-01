@@ -1011,6 +1011,7 @@ mod tests {
                 head_ref: Some("scrum/demo/s-1"),
                 worktree_path: None,
                 source_checkout: None,
+                accepted_commit: None,
                 auto_review: None,
                 chosen_agent: None,
             })

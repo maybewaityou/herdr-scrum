@@ -188,14 +188,7 @@ fn finish(args: FinalizeFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     }
 
     leave_worktree(&board);
-    let finished = finish_finalize(
-        &mut store,
-        &board,
-        &item,
-        token,
-        note,
-        &ctx.config.finalize_for(&board.slug).merge_args,
-    );
+    let finished = finish_finalize(&mut store, &board, ctx.config, &item, token, note);
     let herdr = Herdr::new();
     let outcome = match finished {
         Ok(outcome) => outcome,

@@ -20,7 +20,7 @@ use crate::service::agent_tests::brief_rule;
 use crate::service::auto_review::{self, tab::Alive};
 use crate::service::board_pane::{close_tab, close_workspace};
 use crate::service::boot::{Boot, close_waiting, is_waiting};
-use crate::service::dod::{PassedChecks, changes};
+use crate::service::dod::{PassedChecks, changes, head, is_clean};
 use crate::service::earlier_work;
 use crate::service::leftovers::Leftovers;
 use crate::service::merge_queue;
@@ -396,13 +396,21 @@ pub fn request_finalize(
         kind: options.agent_kind.clone(),
         args: options.agent_args.clone(),
     });
+    // What they accept is this: what the agent reports later has to be judged first.
+    let worktree = target.worktree_path();
+    let accepted = head(
+        worktree
+            .as_deref()
+            .map_or(target.source.as_path(), Path::new),
+    );
     let round = store.queue_finalize(NewMerge {
         board_id: board.id,
         key: &item.key,
         base_ref: target.base_ref.as_deref(),
         head_ref: target.branch.as_deref(),
-        worktree_path: target.worktree_path().as_deref(),
+        worktree_path: worktree.as_deref(),
         source_checkout: Some(&target.source.to_string_lossy()),
+        accepted_commit: accepted.as_deref(),
         auto_review: options.auto_review,
         chosen_agent: chosen.as_ref(),
     })?;
@@ -710,15 +718,18 @@ fn guard_branch_is_known(
 /// Merge the tested work into the Base Branch, remove the worktree, move the
 /// item to Done, then delete its branch and close the implementation surfaces.
 ///
+/// With Automatic Review, nothing is merged if the agent has reported new work since the item
+/// was accepted, see [`reported_anew`].
+///
 /// Done cannot be taken back, so whatever has to succeed comes before it, and
 /// the item then stays in Review with nothing closed.
 pub fn finish_finalize(
     store: &mut Store,
     board: &Board,
+    config: &Config,
     item: &Item,
     token: &str,
     note: Option<&str>,
-    merge_args: &[String],
 ) -> anyhow::Result<FinalizeFinish> {
     let finalize = store
         .current_finalize(item.id)?
@@ -740,7 +751,7 @@ pub fn finish_finalize(
         .map_err(MergeError::Refused)
         .and_then(|()| {
             let ahead = ahead.as_ref();
-            merge_round(store, board, &finalize, ahead, reviewed, merge_args)
+            merge_round(store, board, config, &finalize, ahead, reviewed)
         });
     let merged = match merged {
         Ok(merged) => merged,
@@ -760,13 +771,24 @@ pub fn finish_finalize(
 pub(super) fn merge_round(
     store: &Store,
     board: &Board,
+    config: &Config,
     round: &ItemFinalize,
     ahead: Option<&MergeAhead>,
     reviewed: Option<&str>,
-    merge_args: &[String],
 ) -> Result<Option<Merged>, MergeError> {
+    let is_judged = auto_review::is_on(config, board);
+    let was_reported = || -> anyhow::Result<bool> {
+        let now = store.finalize_by_id(round.id)?;
+        Ok(is_judged && now.is_some_and(|round| round.reported_at.is_some()))
+    };
     let (Some(head), Some(base)) = (round.head_ref.as_deref(), round.base_ref.as_deref()) else {
-        return Ok(None);
+        return match was_reported()? {
+            true => match reported_anew(board, round)? {
+                Some(what) => Err(MergeError::Refused(not_judged(&what))),
+                None => Ok(None),
+            },
+            false => Ok(None),
+        };
     };
     let repo = round
         .source_checkout
@@ -785,10 +807,72 @@ pub(super) fn merge_round(
         base,
         ahead,
         reviewed,
+        accepted: reviewed.or(round.accepted_commit.as_deref()),
+        was_reported: &was_reported,
         built_on: &built_on.map_err(anyhow::Error::from)?,
-        merge_args,
+        merge_args: &config.finalize_for(&board.slug).merge_args,
     })
     .map(Some)
+}
+
+/// What an item may have that nobody has judged, now that its agent has reported once more during
+/// the merge `round`: everything since the acceptance but merges. `None` if there is nothing.
+///
+/// A Finalizer merges what is on the branch, and nobody else looks at it after that. Without a
+/// branch of its own, an item can have uncommitted work as well, which its agent is not told to
+/// commit.
+pub(super) fn reported_anew(board: &Board, round: &ItemFinalize) -> anyhow::Result<Option<String>> {
+    let accepted = round.reviewed_commit.as_ref();
+    let accepted = accepted.or(round.accepted_commit.as_ref());
+    let place = round.source_checkout.as_deref();
+    let Some(repo) = place.or(board.repo_root.as_deref()).map(Path::new) else {
+        return Ok(None);
+    };
+    if let (Some(branch), Some(base)) = (&round.head_ref, &round.base_ref) {
+        let tip = |branch: &str| rev_parse(repo, &format!("refs/heads/{branch}"));
+        let (Some(own), Some(old)) = (tip(branch), tip(base)) else {
+            return Ok(None);
+        };
+        return new_work(repo, branch, &own, accepted.map(String::as_str), &old);
+    }
+    let is_same = accepted.is_some() && head(repo).as_ref() == accepted && is_clean(repo)?;
+    Ok((!is_same).then(|| "its checkout may have new work".to_string()))
+}
+
+/// See [`reported_anew`]: what `tested` has that is neither in the `accepted` commit nor in the
+/// Base Branch, which is at `old`.
+fn new_work(
+    repo: &Path,
+    head: &str,
+    tested: &str,
+    accepted: Option<&str>,
+    old: &str,
+) -> anyhow::Result<Option<String>> {
+    if branch_is_merged(repo, tested, old)? {
+        return Ok(None);
+    }
+    let Some(accepted) = accepted else {
+        return Ok(Some(format!("{head} may have new commits")));
+    };
+    Ok(
+        unseen(repo, tested, accepted, old)?.map(|unseen| match unseen {
+            Unseen::Rewritten => {
+                let accepted = short_commit(accepted);
+                format!("{head} no longer contains the accepted commit {accepted}")
+            }
+            Unseen::Commit(commit) => format!(
+                "{head} has commit {}, which nobody has reviewed",
+                short_commit(&commit)
+            ),
+        }),
+    )
+}
+
+fn not_judged(what: &str) -> anyhow::Error {
+    anyhow!(
+        "the item was reported while it was being merged, and {what}; nothing was merged. \
+         Automatic Review judges it next"
+    )
 }
 
 /// What is left to do for an item once its work is `merged`, see [`finish_finalize`].
@@ -898,6 +982,11 @@ struct Merging<'a> {
     ahead: Option<&'a MergeAhead>,
     /// What a Reviewer has approved, if no human has accepted the item.
     reviewed: Option<&'a str>,
+    /// What was accepted, by whomever, if that is known.
+    accepted: Option<&'a str>,
+    /// Whether the agent has reported since then, and Automatic Review has to judge what is new.
+    /// This is asked once nothing can get on the branch any more that is not seen here.
+    was_reported: &'a dyn Fn() -> anyhow::Result<bool>,
     /// What it was ever tested on top of, and that others had not merged at the time.
     built_on: &'a [BuiltOn],
     merge_args: &'a [String],
@@ -972,6 +1061,11 @@ fn merge_into_base(merging: &Merging<'_>) -> Result<Merged, MergeError> {
         )));
     }
     guard_foreign(repo, head, &tested, &old, merging.built_on)?;
+    if (merging.was_reported)()?
+        && let Some(what) = new_work(repo, head, &tested, merging.accepted, &old)?
+    {
+        return Err(MergeError::Refused(not_judged(&what)));
+    }
     if let Some(reviewed) = merging.reviewed {
         guard_reviewed(repo, head, &tested, reviewed, &old)?;
     }
@@ -1069,10 +1163,32 @@ pub(super) fn guard_reviewed(
     old: &str,
 ) -> anyhow::Result<()> {
     let short = short_commit(reviewed);
-    if !branch_is_merged(repo, reviewed, tested)? {
-        return Err(anyhow!(
+    match unseen(repo, tested, reviewed, old)? {
+        None => Ok(()),
+        Some(Unseen::Rewritten) => Err(anyhow!(
             "{head} no longer contains the reviewed commit {short}; nothing was merged"
-        ));
+        )),
+        Some(Unseen::Commit(commit)) => Err(anyhow!(
+            "{head} has commit {}, which is not in the reviewed commit {short}; \
+             nothing was merged. Look at it, then accept the item yourself",
+            short_commit(&commit)
+        )),
+    }
+}
+
+/// Work that somebody has not seen who has looked at an earlier commit.
+enum Unseen {
+    /// That commit is not part of it any more.
+    Rewritten,
+    /// This commit is new, and is no merge.
+    Commit(String),
+}
+
+/// What `tested` has that is neither in `reviewed` nor in the Base Branch, which is at `old`,
+/// apart from merges.
+fn unseen(repo: &Path, tested: &str, reviewed: &str, old: &str) -> anyhow::Result<Option<Unseen>> {
+    if !branch_is_merged(repo, reviewed, tested)? {
+        return Ok(Some(Unseen::Rewritten));
     }
     let (not_reviewed, not_old) = (format!("^{reviewed}"), format!("^{old}"));
     let range = [
@@ -1085,14 +1201,8 @@ pub(super) fn guard_reviewed(
     ];
     let unseen = git(repo, &range)?;
     let unseen = String::from_utf8_lossy(&unseen);
-    match unseen.trim() {
-        "" => Ok(()),
-        commit => Err(anyhow!(
-            "{head} has commit {}, which is not in the reviewed commit {short}; \
-             nothing was merged. Look at it, then accept the item yourself",
-            short_commit(commit)
-        )),
-    }
+    let commit = unseen.trim();
+    Ok((!commit.is_empty()).then(|| Unseen::Commit(commit.to_string())))
 }
 
 /// Wait until nobody else moves a branch of this repository to what was merged, and keep
@@ -1994,6 +2104,8 @@ mod tests {
             base: "main",
             ahead,
             reviewed,
+            accepted: reviewed,
+            was_reported: &|| Ok(false),
             built_on,
             merge_args: &["--no-ff".to_string()],
         })
@@ -2041,6 +2153,107 @@ mod tests {
         );
         assert_ne!(rev_parse(&repo, "main"), main, "only `two` was merged");
         assert!(!branch_is_merged(&repo, "one", "main").expect("ancestry"));
+    }
+
+    #[test]
+    fn what_is_reported_during_a_merge_is_only_merged_if_it_was_accepted() {
+        let finish = |repo: &Path, accepted: Option<&str>, reported: bool| {
+            merge_into_base(&Merging {
+                repo,
+                checkout: Some(&repo.with_file_name("one")),
+                head: "one",
+                base: "main",
+                ahead: None,
+                reviewed: None,
+                accepted,
+                was_reported: &|| Ok(reported),
+                built_on: &[],
+                merge_args: &["--no-ff".to_string()],
+            })
+        };
+        let refused = |result: Result<Merged, MergeError>| match result {
+            Err(MergeError::Refused(error)) => error.to_string(),
+            other => panic!("{other:?}"),
+        };
+
+        // Nothing but the Base Branch has come in since.
+        let (dir, repo) = repository(&["one", "two"]);
+        let accepted = rev_parse(&repo, "one").expect("one");
+        run(&repo, &["merge", "-q", "--no-ff", "two"]);
+        run(&dir.path().join("one"), &["merge", "-q", "main"]);
+        finish(&repo, Some(&accepted), true).expect("the same work");
+
+        let (dir, repo) = repository(&["one"]);
+        let accepted = rev_parse(&repo, "one").expect("one");
+        let main = rev_parse(&repo, "main");
+        let one = dir.path().join("one");
+        run(&one, &["commit", "-q", "--allow-empty", "-m", "unseen"]);
+        let unseen = rev_parse(&one, "HEAD").expect("unseen");
+        let why = refused(finish(&repo, Some(&accepted), true));
+        assert!(why.contains(short_commit(&unseen)), "{why}");
+        // A round from an older version does not say what was accepted.
+        let why = refused(finish(&repo, None, true));
+        assert!(why.contains("one may have new commits"), "{why}");
+        run(&one, &["reset", "-q", "--hard", "main"]);
+        run(&one, &["commit", "-q", "--allow-empty", "-m", "other"]);
+        let why = refused(finish(&repo, Some(&accepted), true));
+        let what = "no longer contains the accepted commit";
+        assert!(why.contains(what), "{why}");
+        assert_eq!(rev_parse(&repo, "main"), main);
+
+        // Nobody has reported, so the human has accepted whatever is there.
+        finish(&repo, Some(&accepted), false).expect("merged");
+    }
+
+    /// Its work is what is in the checkout, committed or not.
+    #[test]
+    fn without_a_branch_anything_in_the_checkout_may_be_new() {
+        let (_dir, repo) = repository(&[]);
+        let mut store = Store::open_in_memory().expect("store");
+        let board = store.get_or_create_board("demo", "Demo", Some(&repo));
+        let board = board.expect("board");
+        let item = store.create_item(board.id, &new_item("work"), None);
+        let item = item.expect("item");
+        for status in [Status::Ready, Status::InProgress, Status::Review] {
+            let moved = store.move_item(board.id, &item.key, status);
+            moved.expect("move");
+        }
+        let accepted = head(&repo);
+        let round = store.queue_finalize(NewMerge {
+            board_id: board.id,
+            key: &item.key,
+            base_ref: None,
+            head_ref: None,
+            worktree_path: None,
+            source_checkout: None,
+            accepted_commit: accepted.as_deref(),
+            auto_review: None,
+            chosen_agent: None,
+        });
+        let round = round.expect("accepted");
+        let is_new = |round: &ItemFinalize| {
+            let new = reported_anew(&board, round).expect("git");
+            new.is_some()
+        };
+
+        assert!(!is_new(&round));
+        std::fs::write(repo.join("more"), "work\n").expect("write");
+        assert!(is_new(&round), "not committed");
+        run(&repo, &["add", "."]);
+        run(&repo, &["commit", "-q", "-m", "more"]);
+        assert!(is_new(&round), "committed");
+        let accepted_commit = head(&repo);
+        let later = ItemFinalize {
+            accepted_commit,
+            ..round.clone()
+        };
+        assert!(!is_new(&later));
+        let accepted_commit = None;
+        let unknown = ItemFinalize {
+            accepted_commit,
+            ..round
+        };
+        assert!(is_new(&unknown), "nobody knows what was accepted");
     }
 
     #[test]

@@ -5,6 +5,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use super::agents::is_own_agent;
 use super::auto_review::accept_again;
 use super::error::StoreError;
+use super::finalize::report_during_merge;
 use super::follow_ups::record_follow_ups;
 use super::goals::insert_dod_check;
 use super::items::query_item;
@@ -100,6 +101,8 @@ fn record_report(
     if leave_queue(tx, item.id, event_note::REPORTED_AGAIN)? {
         accept_again(tx, item.id)?;
     }
+    // Together with the report: otherwise it could be merged without anybody knowing of it.
+    report_during_merge(tx, item.id)?;
     let corrects = latest_report(tx, item.id)?.is_some();
     tx.execute(
         "INSERT INTO item_event (item_id, at, kind, note) VALUES (?1, ?2, ?3, ?4)",

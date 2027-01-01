@@ -108,7 +108,7 @@ for you](board.md#your-turn) in any case. Two settings decide what you are told:
 | An agent stopped without a report, or ran `item block` | `[notifications] enabled` |
 | Automatic Review stopped, for example because no Rework is left | `[notifications] enabled` |
 | A review that you started ended with a rejection or without a verdict | `[notifications] enabled` |
-| The merge of an accepted item failed, unless the item [goes back to its agent](review-and-merge.md#unmerged) for it, or [Automatic Acceptance](review-and-merge.md#automatic-acceptance) could not accept an approved one | `[notifications] enabled` |
+| The merge of an accepted item failed, unless the item [goes back to its agent](review-and-merge.md#unmerged) for it or [new work is reviewed first](review-and-merge.md#reported-during-a-merge), or [Automatic Acceptance](review-and-merge.md#automatic-acceptance) could not accept an approved one | `[notifications] enabled` |
 | A Finalizer [stopped without a result](review-and-merge.md#when-a-finalizer-stops-without-a-result) | `[notifications] enabled` |
 | An item from the [start queue](working-with-agents.md#items-that-start-by-themselves) could not be started | `[notifications] enabled` |
 | An item could not be started [on another machine](machines.md#start-an-item-on-another-machine) | `[notifications] enabled` |

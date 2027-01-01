@@ -761,8 +761,7 @@ pub(super) fn take_over(
         let merged = if ahead.state == AheadState::Ready {
             let review = auto_review::accepted_by(store, item)?;
             let reviewed = review.as_ref().and_then(|review| review.commit.as_deref());
-            let args = &settings.merge_args;
-            match merge_round(store, board, &round, Some(&ahead), reviewed, args) {
+            match merge_round(store, board, config, &round, Some(&ahead), reviewed) {
                 Err(MergeError::Retry(error)) => {
                     // Nobody is there who could.
                     give_up(store, herdr, repo, &ahead, &format!("{error:#}"), out)?;

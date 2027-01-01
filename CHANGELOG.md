@@ -85,6 +85,17 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Automatic Review no longer stops with `starting a Reviewer was interrupted` if the process that
+  starts the Reviewer is killed after the review has begun. The next sync goes on with that
+  Reviewer, or with its verdict, and does not ask for a second one.
+- With Automatic Review on, a report that comes while the item is being merged no longer starts a
+  review beside the finalizer, whose checkout the checks then ran in. New commits in it are not
+  merged any more before they are reviewed, also if a human has accepted the item: `item finalize
+  finish` fails, and the review follows once the finalizer has ended its turn. A report without
+  new commits leaves the merge alone. The database moves to schema v78.
+- A verdict that comes after Automatic Review has stopped for the lack of one now also counts if the
+  process that records it is killed right after that: the next sync goes on with it, and the item no
+  longer waits for the human.
 - A review that ends while the sync is handling its Reviewer's exit is no longer written down
   as a Reviewer that exited without a verdict, and the human is not told so after the review
   was approved.

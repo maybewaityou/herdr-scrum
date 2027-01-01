@@ -1526,6 +1526,12 @@ a human starts, with `auto` on or off. `doctor` lists the boards.
   cancel` end it, also while an item waits to be returned after a failed merge. Once the
   finalizer has started, `item review cancel` fails, and `item finalize cancel` stops the
   merge. With `auto` on, a new report starts another review.
+- <a id="reported-during-a-merge"></a>With `auto` on, a report that comes while the finalizer is
+  at work starts no review; `item move <key> review` says `<key> is being merged; Automatic Review
+  looks for new commits after that`. There is nothing to do for the agent. If the branch has
+  commits that were not accepted, by the human or automatically, `item finalize finish` fails with
+  `the item was reported while it was being merged, and ...`, nothing is merged, and the item is
+  checked and reviewed once the finalizer has ended its turn. Without any, the merge goes on.
 - While another item is being merged, the accepted one waits in the [merge
   queue](#merge-queue), with `auto_review.step` still `accepting`. When its turn comes, the
   commit, the checkout and the dependencies are checked again. If something has changed, it
