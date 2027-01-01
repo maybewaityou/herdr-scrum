@@ -202,6 +202,9 @@ pub enum StoreError {
     #[error("item {0} is not in the merge queue any more")]
     LeftMergeQueue(String),
 
+    #[error("the agent of {0} has reported once more while it was being merged")]
+    ReportedMeanwhile(String),
+
     /// The Finalizer that prepares it ahead has come to a result in this moment.
     #[error("what was prepared ahead for {0} has changed")]
     PreparedOtherwise(String),

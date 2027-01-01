@@ -219,16 +219,21 @@ accepting and Automatic Review) then create it again at its old path, on the ite
 and a warning says that uncommitted changes that were in it are gone. Only that
 worktree's registration is cleared; other worktrees stay, and a locked one
 (`git worktree lock`, for example because its disk is not mounted) is not cleared:
-the command refuses and says why. If the directory is still there, but
+the command refuses and says why. If the worktree was removed, starting or restarting the item,
+a Rework with a new agent and starting a Reviewer create it again at the path that the board
+recorded for the item, also if Herdr has been told since to create worktrees in another directory.
+If the directory is still there, but
 another branch or a detached HEAD is checked out in it, nothing is changed. The
 command refuses and gives the `git -C ... switch ...` command that switches the
 directory back to the item's branch; run it yourself, because somebody may be
 working there.
 
-If `workspace_mode` is changed from `worktree` to `shared` or `per-item`, a Reviewer and the new
-agent of a Rework stay with the item's work as long as its branch has commits that the Base
-Branch lacks: if the worktree has been removed, they create it again first. Once the branch has no
-commits or its commits are merged, they follow the new mode.
+If `workspace_mode` is changed from `worktree` to `shared` or `per-item`, a Reviewer, the new
+agent of a Rework and the Definition of Done checks (`item check`, accepting and Automatic Review)
+stay with the item's work as long as its branch has commits that the Base Branch lacks: if the
+worktree has been removed, they create it again first, at the place that the board recorded for the
+item, also if Herdr has been told since to create worktrees in another directory. Once the branch
+has no commits or its commits are merged, they follow the new mode.
 
 <a id="checkout-of-your-own"></a>No agent works in a checkout of your own. If you have the item's
 branch checked out in another directory than [the worktree that the board has

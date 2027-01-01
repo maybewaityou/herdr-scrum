@@ -139,6 +139,7 @@ the item out of the sprint.
 `--estimate`, `--clear-estimate`, `--spent`, `--clear-spent`, `--goal-item`,
 `--no-goal-item`, `--json`.
 `--desc` and `--accept` take values that start with `-`, as in `item new`.
+A field and its `--clear-*` flag cannot be given in the same edit.
 
 Pass at least one flag. Without flags the command opens `$VISUAL` / `$EDITOR`, or
 else `nvim`, `vim` or `vi`; agents must never do that. What the human wrote there and could not save is kept in
@@ -1244,7 +1245,7 @@ Backlog, so run them only when the user asks. `sprint review --print --json`
 is read-only apart from feedback and is safe for summarizing the Increment:
 `increment` (Done items meeting the DoD), `excluded` (Done but failing or
 bypassing the DoD, with `reason`), `unfinished`, `feedback`,
-[`follow_ups`](#follow-ups), `goal_progress` and `tag`.
+[`follow_ups`](#follow-ups), `goal_progress` and `tag`, which is `null` when the sprint has no tag.
 
 ### Capacity and WIP warnings
 
@@ -1529,6 +1530,14 @@ a human starts, with `auto` on or off. `doctor` lists the boards.
   cancel` end it, also while an item waits to be returned after a failed merge. Once the
   finalizer has started, `item review cancel` fails, and `item finalize cancel` stops the
   merge. With `auto` on, a new report starts another review.
+- <a id="reported-during-a-merge"></a>With `auto` on, a report that comes while the finalizer is
+  at work starts no review; `item move <key> review` says `<key> is being merged; Automatic Review
+  looks for new commits after that`. There is nothing to do for the agent. If the branch has
+  commits that are newer than the acceptance, by the human or automatically, `item finalize finish`
+  fails and names one, reported or not, and nothing is merged. If they come while it runs, the
+  accepted work may be merged by then; the item stays in Review all the same. What was reported is
+  checked and reviewed once the finalizer has ended its turn. Otherwise the human is told, and can
+  accept the item again. Without new commits, the merge goes on.
 - While another item is being merged, the accepted one waits in the [merge
   queue](#merge-queue), with `auto_review.step` still `accepting`. When its turn comes, the
   commit, the checkout and the dependencies are checked again. If something has changed, it
@@ -1915,7 +1924,7 @@ that cannot be ended or may be the human's. Do not end the latter: the human dec
 that has to outlive the item has to be started by the human. Nothing ends while the item is in
 Review.
 
-`--watch` polls on an interval (default 10s, minimum 1s) and is meant for a human who
+`--watch` polls on an interval (default 10s, minimum 1s; a shorter interval is refused) and is meant for a human who
 wants to see what happens; with `--json` it prints one NDJSON array per
 change-bearing poll and stays quiet while idle. Each poll reports every change
 that agents caused since the previous one, including those the event hook or the

@@ -322,7 +322,8 @@ but obvious change is easy, and a short one in concurrent code can be hard.
 ### Edit items
 
 `item edit` changes an item in any status, with flags or in [your
-editor](board.md#your-editor), which `e` on the board opens as well. The history says what each
+editor](board.md#your-editor), which `e` on the board opens as well. A field and its
+`--clear-*` flag cannot be given in the same edit. The history says what each
 edit was about, in `item show` and in the details:
 
 - `changed: points, acceptance` names the fields. `changed by an agent: acceptance` says that the

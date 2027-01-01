@@ -97,7 +97,7 @@ records on the sprint that it was held (`review_held_at`, `retro_held_at`).
 Printing or drafting one does not, and neither does finding a document there
 already, unless you choose in the TUI to keep that. Which reminders were already
 sent is kept in a separate table that is not backed up. `doctor` validates
-`[facilitator]`.
+`[facilitator]` and shows which boards differ from the global settings and where.
 
 ## Notifications
 
@@ -113,7 +113,7 @@ for you](board.md#your-turn) in any case. Two settings decide what you are told:
 | An agent stopped without a report, or ran `item block` | `[notifications] enabled` |
 | Automatic Review stopped, for example because no Rework is left | `[notifications] enabled` |
 | A review that you started ended with a rejection or without a verdict | `[notifications] enabled` |
-| The merge of an accepted item failed, unless the item [goes back to its agent](review-and-merge.md#unmerged) for it, or [Automatic Acceptance](review-and-merge.md#automatic-acceptance) could not accept an approved one | `[notifications] enabled` |
+| The merge of an accepted item failed, unless the item [goes back to its agent](review-and-merge.md#unmerged) for it or [new work is reviewed first](review-and-merge.md#reported-during-a-merge), or [Automatic Acceptance](review-and-merge.md#automatic-acceptance) could not accept an approved one | `[notifications] enabled` |
 | A Finalizer [stopped without a result](review-and-merge.md#when-a-finalizer-stops-without-a-result) | `[notifications] enabled` |
 | An item from the [start queue](working-with-agents.md#items-that-start-by-themselves) could not be started | `[notifications] enabled` |
 | An item could not be started [on another machine](machines.md#start-an-item-on-another-machine) | `[notifications] enabled` |
@@ -235,8 +235,8 @@ when it does not run.
 
 ### `sync --watch`
 
-`sync --watch` does the same while it runs, on an interval of your choice (default 10s;
-`--interval 5s`, `1m`, `1h`), and shows what happens: it reports every change that
+`sync --watch` does the same while it runs, on an interval of your choice (default 10s,
+minimum 1s; `--interval 5s`, `1m`, `1h`), and shows what happens: it reports every change that
 agents caused since its previous poll, including those the hook or the TUI got to
 first. It ends when nobody reads its output any more, as with `sync --watch | head`,
 even if nothing happens on the board. If the board is [deleted](commands.md#delete-a-board),

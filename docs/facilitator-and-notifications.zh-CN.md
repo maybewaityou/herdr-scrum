@@ -65,7 +65,7 @@ standup_at = "off"
 
 无论用 CLI 还是 TUI,写入 Sprint Review 或 Retrospective 的文档时,都会在冲刺上记录举行时间
 (`review_held_at`、`retro_held_at`)。只输出或只起草不算举行;文档已存在而没有写入也不算,
-除非你在 TUI 中选择保留它。哪些提醒已发送记录在单独的表中,不进备份。`doctor` 会校验 `[facilitator]`。
+除非你在 TUI 中选择保留它。哪些提醒已发送记录在单独的表中,不进备份。`doctor` 会校验 `[facilitator]`,并写出哪些看板的设置和全局不同、不同在哪里。
 
 ## 通知
 
@@ -78,7 +78,7 @@ standup_at = "off"
 | Agent 没有报告就停下,或运行了 `item block` | `[notifications] enabled` |
 | 自动审核停下,例如返工次数已用完 | `[notifications] enabled` |
 | 你自己发起的审核被驳回,或没有结论就结束 | `[notifications] enabled` |
-| 接受后合并失败([自动退回给 Agent](review-and-merge.zh-CN.md#unmerged) 时不通知),或[自动接受](review-and-merge.zh-CN.md#自动接受automatic-acceptance)没能接受审核通过的工作项 | `[notifications] enabled` |
+| 接受后合并失败([自动退回给 Agent](review-and-merge.zh-CN.md#unmerged),或[先审核新的内容](review-and-merge.zh-CN.md#reported-during-a-merge)时不通知),或[自动接受](review-and-merge.zh-CN.md#自动接受automatic-acceptance)没能接受审核通过的工作项 | `[notifications] enabled` |
 | 收尾 Agent [没有结果就停下](review-and-merge.zh-CN.md#收尾-agent-没有结果就停下) | `[notifications] enabled` |
 | [启动队列](working-with-agents.zh-CN.md#排队启动)里的工作项没能启动 | `[notifications] enabled` |
 | 工作项没能[在另一台机器上启动](machines.zh-CN.md#在另一台机器上启动工作项) | `[notifications] enabled` |
@@ -149,4 +149,4 @@ herdr-scrum watch install
 
 ### `sync --watch`
 
-`sync --watch` 在运行期间做同样的事,间隔由你选(默认 10 秒;`--interval 5s`、`1m`、`1h`),并显示发生了什么:它会报告上次轮询之后由 Agent 引起的所有变化,包括钩子或 TUI 抢先写入的。输出已经没有人读时(例如 `sync --watch | head`),它就会结束,看板没有变化时也一样。看板被[删除](commands.zh-CN.md#删除看板)后,它会在下一次轮询时说明这一点,并以状态码 1 结束;要同步同一个仓库的新看板,需要重新运行 `sync --watch`。加上 `--all-boards` 时,它会继续同步现有的看板。
+`sync --watch` 在运行期间做同样的事,间隔由你选(默认 10 秒,最小 1 秒;`--interval 5s`、`1m`、`1h`),并显示发生了什么:它会报告上次轮询之后由 Agent 引起的所有变化,包括钩子或 TUI 抢先写入的。输出已经没有人读时(例如 `sync --watch | head`),它就会结束,看板没有变化时也一样。看板被[删除](commands.zh-CN.md#删除看板)后,它会在下一次轮询时说明这一点,并以状态码 1 结束;要同步同一个仓库的新看板,需要重新运行 `sync --watch`。加上 `--all-boards` 时,它会继续同步现有的看板。

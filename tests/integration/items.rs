@@ -1236,3 +1236,58 @@ fn a_refused_parent_leaves_the_other_edits_unwritten() {
     let shown = json(&["item", "show", "S-2", "--json"]);
     assert!(shown["hierarchy"]["parent"].is_null(), "{shown}");
 }
+
+#[test]
+fn editing_a_field_and_clearing_it_at_once_is_refused() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    let json = |args: &[&str]| scrum_json(&state, &config, &project, args);
+    let run = |args: &[&str]| scrum(&state, &config, &project, args);
+
+    json(&[
+        "item",
+        "new",
+        "one",
+        "--points",
+        "3",
+        "--desc",
+        "about",
+        "--accept",
+        "done when",
+        "--label",
+        "backend",
+        "--external-ref",
+        "github:o/r#1",
+        "--json",
+    ]);
+
+    let pairs: [(&[&str], &[&str]); 5] = [
+        (&["--points", "5"], &["--clear-points"]),
+        (&["--desc", "changed"], &["--clear-desc"]),
+        (&["--accept", "changed"], &["--clear-accept"]),
+        (&["--label", "frontend"], &["--clear-labels"]),
+        (
+            &["--external-ref", "linear:ABC-1"],
+            &["--clear-external-ref"],
+        ),
+    ];
+    for (field, clear) in pairs {
+        for (first, second) in [(field, clear), (clear, field)] {
+            let args = [&["item", "edit", "S-1"][..], first, second].concat();
+            let output = run(&args);
+            assert!(!output.status.success(), "{args:?}: {output:?}");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(stderr.contains("cannot be used with"), "{args:?}: {stderr}");
+        }
+    }
+
+    let shown = json(&["item", "show", "S-1", "--json"])["item"].clone();
+    assert_eq!(shown["points"], 3);
+    assert_eq!(shown["description"], "about");
+    assert_eq!(shown["acceptance"], "done when");
+    assert_eq!(shown["labels"], serde_json::json!(["backend"]));
+    assert_eq!(shown["external_ref"], "github:o/r#1");
+}

@@ -247,6 +247,33 @@ fn closing_a_sprint_can_tag_the_increment() {
 }
 
 #[test]
+fn sprint_review_without_a_tag_reports_tag_as_null() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["sprint", "start", "--name", "s1", "--json"],
+    );
+
+    let review = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["sprint", "review", "--print", "--json"],
+    );
+    assert!(
+        review.as_object().expect("object").contains_key("tag"),
+        "tag is always present: {review}"
+    );
+    assert!(review["tag"].is_null(), "{review}");
+}
+
+#[test]
 fn the_increment_tag_lands_on_the_boards_base_branch() {
     let temp = tempfile::tempdir().expect("tempdir");
     let state = temp.path().join("state");

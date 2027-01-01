@@ -126,6 +126,14 @@ pub struct ItemFinalize {
     /// and the only work that may be merged.
     #[serde(default)]
     pub reviewed_commit: Option<String>,
+    /// What the branch of the item, or without one its checkout, was at when it was accepted, by
+    /// whomever.
+    #[serde(skip)]
+    pub accepted_commit: Option<String>,
+    /// How often the agent of the item has reported while it was being merged, as long as nobody
+    /// has dealt with that.
+    #[serde(skip)]
+    pub reports: u32,
     /// Tip of the base branch after the verified merge.
     #[serde(default)]
     pub merge_commit: Option<String>,
