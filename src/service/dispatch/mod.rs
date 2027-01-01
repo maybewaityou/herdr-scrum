@@ -21,7 +21,7 @@ use serde::Serialize;
 use super::assign::{guard_not_away, guard_start_on};
 use super::bundle::{self, Packed};
 use super::earlier_work::EarlierWork;
-use super::finalize::rev_parse;
+use super::finalize::{local_branch, rev_parse};
 use super::hub::{self, SOON, connection};
 use super::live_connection;
 use super::machine_choice;
@@ -697,13 +697,7 @@ fn try_dispatch(
     let repo = repository(board, &before)?;
     let branch = worktree_branch(board, &before);
     let configured = config.base_branch_for(&board.slug);
-    let base_branch = base_branch_for_start(repo, &before, &branch, configured.as_deref())?;
-    let commit = rev_parse(repo, &format!("refs/heads/{base_branch}"));
-    let commit = commit.with_context(|| format!("look up the branch {base_branch}"))?;
-    let base = Base {
-        branch: base_branch,
-        commit,
-    };
+    let base = base_for_dispatch(repo, &before, &branch, configured.as_deref())?;
     let earlier_work = EarlierWork::find(store, board, &before, repo, &base.commit)?;
     let parcel = match &earlier_work {
         _ if options.dry_run => Parcel {
@@ -802,6 +796,30 @@ fn try_dispatch(
     let dispatched = dispatched.ok_or_else(|| NotItsTurn(key.to_string()))?;
     outcome.dispatch = Some(dispatched.id);
     Ok(outcome)
+}
+
+/// The Base Branch that another Machine follows for an item: a local branch of this repository,
+/// and where it is. A remote-tracking branch or a tag cannot move along with what the other
+/// Machine merges.
+pub(super) fn base_for_dispatch(
+    repo: &Path,
+    item: &Item,
+    branch: &str,
+    configured: Option<&str>,
+) -> anyhow::Result<Base> {
+    let base = base_branch_for_start(repo, item, branch, configured)?;
+    let Some(local) = local_branch(repo, &base) else {
+        let repo = repo.display().to_string();
+        return Err(Refusal::BaseBranchNotLocalToFollow { base, repo }.into());
+    };
+    // The local branch itself, also if a tag or a remote-tracking branch has the same name.
+    let reference = format!("refs/heads/{local}");
+    let commit =
+        rev_parse(repo, &reference).with_context(|| format!("look up the branch {local}"))?;
+    Ok(Base {
+        branch: local,
+        commit,
+    })
 }
 
 /// The repository from which another Machine gets the commits.

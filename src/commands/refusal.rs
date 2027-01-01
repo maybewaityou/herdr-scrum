@@ -260,6 +260,7 @@ fn explained(error: &anyhow::Error) -> Option<String> {
         | Refusal::OwnBaseBranch { .. }
         | Refusal::BaseBranchMissing { .. }
         | Refusal::BaseBranchNotLocal { .. }
+        | Refusal::BaseBranchNotLocalToFollow { .. }
         | Refusal::BaseBranchGone { .. }
         | Refusal::InMainCheckout { .. } => return None,
     };
