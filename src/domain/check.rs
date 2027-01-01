@@ -88,6 +88,10 @@ impl CheckRound {
     /// changed: the directory may hold somebody's work.
     pub const WORKTREE_ELSEWHERE: &str = "{}: its worktree is on another branch or a detached HEAD; switch back to the item's \
          branch in it with `{}`";
+    /// The item, its branch, the checkout of somebody else that has it and the command that takes
+    /// it out of there. Nothing was changed.
+    pub const IN_CHECKOUT_OF_OTHERS: &str = "{}: its branch {} is checked out in {}, which the board has not created and does not work \
+         in; take the branch out of there with `{}`, then try again";
     /// The item, the locked worktree, the lock reason and the command that unlocks it.
     pub const WORKTREE_LOCKED: &str = "{}: its worktree {} is locked ({}), so its registration stays; unlock it with `{}` if \
          the directory is gone";

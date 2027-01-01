@@ -110,7 +110,7 @@ fn branches(tips: &Tips, board: &Board, item: &Item) -> anyhow::Result<(String, 
             item.key
         ));
     }
-    Ok((tips.base_branch(item)?, branch))
+    Ok((tips.base_branch(item, &branch)?, branch))
 }
 
 /// How much an item changes, as `git diff --numstat` counts it.

@@ -60,6 +60,21 @@ intends to follow [Semantic Versioning](https://semver.org/).
   alone. The same goes for the main checkout, in which the Finalizer used to work if it was on the
   item's branch, and for the clean-up of an item on another machine. The database records for this
   which worktree the board has created (schema v77).
+- Accepting an old item, whose worktree is not on record, no longer deletes a checkout of your own
+  that happens to have the same directory name. The board takes a worktree for its own only if it
+  has started the item and the worktree is exactly where Herdr creates it, so items that an older
+  version has started are merged and cleaned up as before. If there is no record that the board has
+  started an item, its branch is not merged and nothing is removed: the refusal has the command with
+  which you merge it yourself.
+- No agent works in a checkout of your own any more. If the item's worktree was gone and you had its
+  branch checked out in another directory, a restart, a Rework with a new agent, a Reviewer and the
+  checks went on in there. Now they are refused, with the command that gets the branch back into the
+  item's worktree and leaves your files alone. Work that arrives from another machine waits in the
+  same way.
+- An item whose branch is not merged is no longer Done because the main checkout is on that branch.
+  If no Base Branch was recorded or configured, the branch counted as its own Base Branch, so that
+  nothing seemed to be left to merge. Accepting it is refused now until the main checkout is on
+  another branch or `base_branch` is set.
 - An item that was started on a branch is no longer Done without a check while the directory of its
   repository is not there, for example because a disk is not mounted. It stays in Review, and the
   refusal names the directory. `item move ... done --force` still skips both.

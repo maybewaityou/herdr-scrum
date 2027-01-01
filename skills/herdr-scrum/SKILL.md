@@ -190,8 +190,9 @@ Without a task brief, look up where to work: `workspace_mode` in `config.toml`, 
 `herdr-scrum doctor` prints. `[boards.<slug>]` can have its own, and without any it is `shared`.
 
 - `shared` and `per-item`: work in the main checkout.
-- `worktree`: work in a worktree on the branch `scrum/<slug>/<key>`, in lower case. The checks,
-  the review and the merge look for the work there. Cut it from the Base Branch, which is
+- `worktree`: work in a worktree on the branch `scrum/<slug>/<key>`, in lower case. The checks
+  and the review look for the work there. The board only merges and removes worktrees that it has
+  created itself, so the user merges this branch. Cut it from the Base Branch, which is
   `[worktree] base_branch` or else the branch of the main checkout, here `main`:
 
   ```bash

@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use super::finalize::{git, merged_into};
 use super::start::worktree_branch;
 use super::tips::Tips;
-use super::worktree::{BranchCheckout, branch_checkout, branch_tip};
+use super::worktree::{BranchCheckout, OwnWorktree, branch_checkout, branch_tip};
 use super::{Refusal, shell};
 use crate::config::{Config, DodConfig, WorkspaceMode};
 use crate::domain::{
@@ -46,14 +46,37 @@ pub fn dod_status(store: &Store, dod: &DodConfig, item: &Item) -> anyhow::Result
 /// worked on in the main checkout, unless it always has a worktree: then another Machine may
 /// be at work on it.
 ///
+/// An item that the board has started has a worktree of its own, so it is refused as well if
+/// somebody else has the branch checked out. One that a human works on is checked where they do.
+///
 /// A directory that was deleted, with its worktree still on record in Git, is returned at
 /// the path where it belongs; [`check_dir_ready`] creates it again before the checks run.
 pub fn check_dir(
+    store: &Store,
     board: &Board,
     item: &Item,
     mode: WorkspaceMode,
-) -> Result<Option<PathBuf>, Refusal> {
-    check_dir_by(board, item, mode, branch_checkout)
+) -> anyhow::Result<Option<PathBuf>> {
+    let checkout = |repo: &Path, branch: &str| checkout_for_checks(store, item, repo, branch);
+    check_dir_by(board, item, mode, checkout)
+}
+
+fn checkout_for_checks(
+    store: &Store,
+    item: &Item,
+    repo: &Path,
+    branch: &str,
+) -> anyhow::Result<BranchCheckout> {
+    let own = OwnWorktree::of(store, repo, item, branch)?;
+    let checkout = branch_checkout(repo, &own);
+    match &checkout {
+        BranchCheckout::Worktree(path) | BranchCheckout::Deleted { path, locked: None }
+            if own.is_known() && !own.is_at(path) =>
+        {
+            Err(own.in_checkout_of_others(repo, &item.key, path).into())
+        }
+        _ => Ok(checkout),
+    }
 }
 
 /// [`check_dir`] for whoever finds out in another way where a branch of the repository has its
@@ -62,8 +85,8 @@ fn check_dir_by(
     board: &Board,
     item: &Item,
     mode: WorkspaceMode,
-    checkout: impl FnOnce(&Path, &str) -> BranchCheckout,
-) -> Result<Option<PathBuf>, Refusal> {
+    checkout: impl FnOnce(&Path, &str) -> anyhow::Result<BranchCheckout>,
+) -> anyhow::Result<Option<PathBuf>> {
     let Some(repo) = board.repo_root.as_deref().map(PathBuf::from) else {
         return Ok(None);
     };
@@ -72,26 +95,26 @@ fn check_dir_by(
     }
     let key = || item.key.clone();
     if mode == WorkspaceMode::Worktree {
-        match checkout(&repo, &worktree_branch(board, item)) {
+        match checkout(&repo, &worktree_branch(board, item))? {
             BranchCheckout::Worktree(path) => return Ok(Some(path)),
             BranchCheckout::Main => return Ok(Some(repo)),
             BranchCheckout::Deleted { path, locked } => {
                 if let Some(reason) = locked {
-                    return Err(Refusal::locked(&repo, &item.key, &path, reason));
+                    return Err(Refusal::locked(&repo, &item.key, &path, reason).into());
                 }
                 return Ok(Some(path));
             }
-            BranchCheckout::Elsewhere { switch, .. } => {
-                return Err(Refusal::WorktreeElsewhere { key: key(), switch });
+            BranchCheckout::Elsewhere { switch } => {
+                return Err(Refusal::WorktreeElsewhere { key: key(), switch }.into());
             }
             BranchCheckout::Missing { reopen } => {
-                return Err(Refusal::WorktreeGone { key: key(), reopen });
+                return Err(Refusal::WorktreeGone { key: key(), reopen }.into());
             }
             BranchCheckout::NoBranch => {}
         }
     }
     if item.always_worktree {
-        return Err(Refusal::NoWorktree { key: key() });
+        return Err(Refusal::NoWorktree { key: key() }.into());
     }
     Ok(Some(repo))
 }
@@ -99,6 +122,7 @@ fn check_dir_by(
 /// Where the checks of `item` run, creating the worktree again at its old place if its
 /// directory was deleted. Returns the warning that uncommitted changes are gone then.
 pub(super) fn check_dir_ready(
+    store: &Store,
     board: &Board,
     item: &Item,
     mode: WorkspaceMode,
@@ -112,7 +136,7 @@ pub(super) fn check_dir_ready(
     let key = || item.key.clone();
     if mode == WorkspaceMode::Worktree {
         let branch = worktree_branch(board, item);
-        match branch_checkout(&repo, &branch) {
+        match checkout_for_checks(store, item, &repo, &branch)? {
             BranchCheckout::Worktree(path) => return Ok(Some((path, None))),
             BranchCheckout::Main => return Ok(Some((repo, None))),
             BranchCheckout::Deleted { path, locked } => {
@@ -125,7 +149,7 @@ pub(super) fn check_dir_ready(
                 )?;
                 return Ok(Some((path, Some(warning))));
             }
-            BranchCheckout::Elsewhere { switch, .. } => {
+            BranchCheckout::Elsewhere { switch } => {
                 return Err(Refusal::WorktreeElsewhere { key: key(), switch }.into());
             }
             BranchCheckout::Missing { reopen } => {
@@ -149,7 +173,7 @@ pub(super) fn work_commit(board: &Board, item: &Item, mode: WorkspaceMode) -> Op
 
 /// [`work_commit`] of an item that `tips` is about.
 fn work_commit_in(tips: &Tips, board: &Board, item: &Item, mode: WorkspaceMode) -> Option<String> {
-    let commit = match check_dir_by(board, item, mode, |_, branch| tips.checkout(branch)) {
+    let commit = match check_dir_by(board, item, mode, |_, branch| Ok(tips.checkout(branch))) {
         Ok(None) => None,
         Ok(Some(dir)) if dir == tips.repo() => tips.commit("HEAD"),
         // Its worktree is on the branch.
@@ -188,9 +212,11 @@ pub fn why_uncheckable(
     if !dod.gate_active() {
         return Ok(None);
     }
-    let Err(refusal) = check_dir(board, item, config.workspace_mode_of(board, item)) else {
+    let mode = config.workspace_mode_of(board, item);
+    let Err(error) = check_dir(store, board, item, mode) else {
         return Ok(None);
     };
+    let refusal: Refusal = error.downcast()?;
     let passed = PassedChecks::on_branch(store, &dod.items, board, item)?;
     let needs_checks = passed.is_none() && merged(config, board, item).is_none();
     Ok(needs_checks.then_some(refusal))
@@ -520,6 +546,7 @@ pub(super) fn head(dir: &Path) -> Option<String> {
 mod tests {
     use super::*;
 
+    use std::cell::RefCell;
     use std::process::Command;
 
     use crate::domain::DodItem;
@@ -704,6 +731,10 @@ mod tests {
         assert_eq!(runs(&repo), "lint\ntest\ntest\nnew\nlint\nnew\n");
     }
 
+    fn refused<T>(result: anyhow::Result<T>) -> Result<T, Refusal> {
+        result.map_err(|error| error.downcast().expect("a refusal"))
+    }
+
     #[test]
     fn an_item_with_its_own_worktree_is_never_checked_in_the_main_checkout() {
         let (_dir, repo) = repository();
@@ -713,20 +744,27 @@ mod tests {
             ..board
         };
         let mode = WorkspaceMode::Shared;
-        let dir = |item: &Item| check_dir(&board, item, mode.for_item(item));
-        assert_eq!(dir(&item), Ok(Some(repo.clone())));
+        let dir = |store: &Store, item: &Item| {
+            refused(check_dir(store, &board, item, mode.for_item(item)))
+        };
+        assert_eq!(dir(&store, &item), Ok(Some(repo.clone())));
 
         let marked = store.set_always_worktree(board.id, &item.key, true);
         let marked = marked.expect("mark");
         let key = item.key.clone();
-        assert_eq!(dir(&marked), Err(Refusal::NoWorktree { key }));
+        assert_eq!(dir(&store, &marked), Err(Refusal::NoWorktree { key }));
         // Without a repository, there is nothing that could be mistaken for its work.
         let nowhere = Board {
             repo_root: None,
             ..board.clone()
         };
         assert_eq!(
-            check_dir(&nowhere, &marked, WorkspaceMode::Worktree),
+            refused(check_dir(
+                &store,
+                &nowhere,
+                &marked,
+                WorkspaceMode::Worktree
+            )),
             Ok(None)
         );
 
@@ -735,7 +773,9 @@ mod tests {
         let branch = worktree_branch(&board, &marked);
         let path = worktree.display().to_string();
         git_ok(&repo, &["worktree", "add", "--quiet", "-b", &branch, &path]);
-        let found = dir(&marked).expect("a worktree").expect("a repository");
+        let found = dir(&store, &marked)
+            .expect("a worktree")
+            .expect("a repository");
         assert_eq!(found.canonicalize().ok(), worktree.canonicalize().ok());
     }
 
@@ -746,14 +786,19 @@ mod tests {
         let odd = temp.path().join("it's odd");
         std::fs::rename(&repo, &odd).expect("rename");
         let repo = std::fs::canonicalize(&odd).expect("canonical");
-        let (_, board, item) = work_item();
+        let (store, board, item) = work_item();
+        let store = RefCell::new(store);
         let board = Board {
             repo_root: Some(repo.display().to_string()),
             ..board
         };
         let branch = worktree_branch(&board, &item);
-        let dir = |mode| check_dir(&board, &item, mode);
-        let ready = |mode| check_dir_ready(&board, &item, mode);
+        let dir = |mode| refused(check_dir(&store.borrow(), &board, &item, mode));
+        let ready = |mode| check_dir_ready(&store.borrow(), &board, &item, mode);
+        let created_at = |place: &Path| {
+            let recorded = store.borrow_mut().record_worktree(item.id, place);
+            recorded.expect("record it");
+        };
         let tip = || work_commit(&board, &item, WorkspaceMode::Worktree);
         let main = Ok(Some(repo.clone()));
         assert_eq!(dir(WorkspaceMode::Worktree), main, "there is no branch");
@@ -840,6 +885,7 @@ mod tests {
         std::fs::create_dir_all(elsewhere.parent().expect("parent")).expect("mkdir");
         let elsewhere_text = elsewhere.display().to_string();
         git_ok(&repo, &["worktree", "move", &path, &elsewhere_text]);
+        created_at(&elsewhere);
         git_ok(&elsewhere, &["switch", "-q", "-c", "other"]);
         let quoted_elsewhere = elsewhere_text.replace('\'', r"'\''");
         let switch = format!("git -C '{quoted_elsewhere}' switch 'scrum/demo/s-1'");
