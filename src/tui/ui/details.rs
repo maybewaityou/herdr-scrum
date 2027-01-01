@@ -1960,9 +1960,9 @@ mod tests {
             let squeeze = |text: &str| text.replace(' ', "");
             view.item_detail = None;
             view.events.insert(1, Vec::new());
-            assert!(!panel(&mut view).concat().contains(label));
+            assert!(!panel(&view).concat().contains(label));
             view.events.insert(1, events.to_vec());
-            let rows = panel(&mut view);
+            let rows = panel(&view);
             let fields = rows
                 .iter()
                 .filter(|row| squeeze(row).contains(&squeeze(label)));
@@ -1978,7 +1978,7 @@ mod tests {
                 scroll: Default::default(),
             });
             // Its lines are broken, and the board is beside them.
-            let overlay = squeeze(&render(&mut view, 60));
+            let overlay = squeeze(&render(&view, 60));
             let (begins, _) = text.split_once(", f3").expect("two commits");
             assert!(overlay.contains(&squeeze(begins)), "{overlay}");
             // The history below says how to look at it.
