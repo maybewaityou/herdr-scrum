@@ -1,7 +1,10 @@
 //! `agent-event`, which Herdr runs when the state of an agent changes: a sync of only the boards
 //! that have to do with this agent.
 
+use std::time::Duration;
+
 use anyhow::Context;
+use jiff::SignedDuration;
 
 use super::sync::{print_changes, print_notices, review_warnings};
 use crate::config::Config;
@@ -36,63 +39,134 @@ pub fn run(config: &Config) -> anyhow::Result<()> {
     }
 
     let mut store = Store::open_default().context("open scrum database")?;
-    // A look without waiting is allowed once: if the next look still asks for one, nothing
-    // has changed, and waiting for an event that may never come would spin on zero waits.
-    // Leave the next look to the next sync.
+    look_until_settled(
+        || {
+            let sync = sync_agents(&mut store, &herdr, config, &boards)?;
+            // What was judged by the sync and what follows from it are judged at one moment, so
+            // that a grace which ends in between is waited for and looked at again.
+            let at = sync.at;
+            let mut settles_in: Option<SignedDuration> = None;
+            for (board, changes) in boards.iter().zip(sync.boards) {
+                let changes = changes?;
+                let label = Some(board.slug.as_str());
+                let mode = config.workspace_mode_for(&board.slug);
+                print_changes(&changes, label);
+                for warning in review_warnings(&store, board, &changes.items, mode) {
+                    eprintln!("warning: [{}] {warning}", board.slug);
+                }
+                if !changes.items.is_empty() {
+                    refresh_changed_badges(&herdr, &store, board, &changes.items, mode);
+                    refresh_workspace_summary(&herdr, &store, board, mode);
+                }
+                // The agent may have reported completion, or judged or merged an item, in a
+                // sandbox that keeps it from Herdr.
+                let mut progress =
+                    auto_review::advance_at(&mut store, &herdr, board, config, &sync.updates, at)?;
+                progress.append(queue::advance(&mut store, &herdr, board, config));
+                print_notices(&progress.notices, label, false);
+                let undelivered = announce(&store, board, config, Undelivered::Drop);
+                for warning in progress.warnings.iter().chain(&undelivered) {
+                    eprintln!("warning: [{}] {warning}", board.slug);
+                }
+                settles_in = settles_in
+                    .max(store.agent_settles_in(board.id, &pane_id, &sync.updates, at)?)
+                    .max(store.finalizer_settles_in(board.id, &pane_id, &sync.updates, at)?)
+                    .max(auto_review::reviewer_settles_in(
+                        &store,
+                        config,
+                        board,
+                        &pane_id,
+                        &sync.updates,
+                        at,
+                    )?);
+            }
+            Ok(settles_in)
+        },
+        std::thread::sleep,
+    )
+}
+
+/// Look until nothing is left to wait for.
+///
+/// A look that asks for another one at once gets one more try: if that also asks for one,
+/// nothing has changed, and waiting for an event that may never come would spin on zero
+/// waits. Leave the next look to the next sync. A positive wait is slept through and allows
+/// another look without waiting after it, should a grace have ended meanwhile.
+fn look_until_settled(
+    mut look: impl FnMut() -> anyhow::Result<Option<SignedDuration>>,
+    mut sleep: impl FnMut(Duration),
+) -> anyhow::Result<()> {
     let mut looked_again = false;
     loop {
-        let sync = sync_agents(&mut store, &herdr, config, &boards)?;
-        // What was judged by the sync and what follows from it are judged at one moment, so
-        // that a grace which ends in between is waited for and looked at again.
-        let at = sync.at;
-        let mut settles_in = None;
-        for (board, changes) in boards.iter().zip(sync.boards) {
-            let changes = changes?;
-            let label = Some(board.slug.as_str());
-            let mode = config.workspace_mode_for(&board.slug);
-            print_changes(&changes, label);
-            for warning in review_warnings(&store, board, &changes.items, mode) {
-                eprintln!("warning: [{}] {warning}", board.slug);
-            }
-            if !changes.items.is_empty() {
-                refresh_changed_badges(&herdr, &store, board, &changes.items, mode);
-                refresh_workspace_summary(&herdr, &store, board, mode);
-            }
-            // The agent may have reported completion, or judged or merged an item, in a
-            // sandbox that keeps it from Herdr.
-            let mut progress =
-                auto_review::advance_at(&mut store, &herdr, board, config, &sync.updates, at)?;
-            progress.append(queue::advance(&mut store, &herdr, board, config));
-            print_notices(&progress.notices, label, false);
-            let undelivered = announce(&store, board, config, Undelivered::Drop);
-            for warning in progress.warnings.iter().chain(&undelivered) {
-                eprintln!("warning: [{}] {warning}", board.slug);
-            }
-            settles_in = settles_in
-                .max(store.agent_settles_in(board.id, &pane_id, &sync.updates, at)?)
-                .max(store.finalizer_settles_in(board.id, &pane_id, &sync.updates, at)?)
-                .max(auto_review::reviewer_settles_in(
-                    &store,
-                    config,
-                    board,
-                    &pane_id,
-                    &sync.updates,
-                    at,
-                )?);
-        }
-
         // No event will follow for an agent that has stopped already, nor when the checks that it
         // waits for are through.
-        let Some(wait) = settles_in else {
+        let Some(wait) = look()? else {
             return Ok(());
         };
         if wait.is_positive() {
             looked_again = false;
-            std::thread::sleep(wait.unsigned_abs());
+            sleep(wait.unsigned_abs());
         } else if looked_again {
             return Ok(());
         } else {
             looked_again = true;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_look_without_waiting_is_allowed_once() {
+        let mut looks = 0;
+        let mut slept = 0;
+        look_until_settled(
+            || {
+                looks += 1;
+                Ok(Some(SignedDuration::ZERO))
+            },
+            |_| slept += 1,
+        )
+        .expect("the hook ends");
+        assert_eq!(looks, 2, "one look at once, and no more");
+        assert_eq!(slept, 0);
+    }
+
+    #[test]
+    fn a_wait_that_is_over_is_looked_at_again_at_once() {
+        let mut looks = 0;
+        look_until_settled(
+            || {
+                looks += 1;
+                Ok((looks == 1).then_some(SignedDuration::ZERO))
+            },
+            |_| panic!("there is nothing to wait for"),
+        )
+        .expect("the hook ends");
+        assert_eq!(looks, 2);
+    }
+
+    #[test]
+    fn a_positive_wait_is_slept_through_and_allows_another_look_at_once() {
+        let mut looks = 0;
+        let mut slept = Vec::new();
+        look_until_settled(
+            || {
+                looks += 1;
+                Ok(match looks {
+                    1 => Some(SignedDuration::ZERO),
+                    2 => Some(SignedDuration::from_secs(3)),
+                    3 => Some(SignedDuration::ZERO),
+                    4 => Some(SignedDuration::ZERO),
+                    _ => panic!("looked too often"),
+                })
+            },
+            |wait| slept.push(wait),
+        )
+        .expect("the hook ends");
+        assert_eq!(looks, 4);
+        assert_eq!(slept, [Duration::from_secs(3)]);
     }
 }
