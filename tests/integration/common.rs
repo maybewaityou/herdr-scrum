@@ -37,6 +37,12 @@ state="${log}.state"
 test_pid="${FAKE_HERDR_TEST_PID:-$PPID}"
 [ -d "$state" ] || mkdir -p "$state"
 [ -n "${FAKE_BY_HAND:-}" ] || echo "$*" >> "$log"
+# Once, whoever runs the command that $state/killed_at names is killed while it waits for this.
+if [ -f "$state/killed_at" ] && IFS= read -r killed_at < "$state/killed_at" && [ "$killed_at" = "$1 $2" ]; then
+  rm -f "$state/killed_at"
+  kill -9 "$PPID"
+  exit 1
+fi
 
 flag_value() { # FLAG ARGUMENTS; sets value
   wanted="$1"

@@ -202,25 +202,46 @@ impl WorktreeItem {
         self.report("finish", "merged")
     }
 
+    /// Run the finish command as a finalizer does whose tab was in the worktree when that was
+    /// removed: its directory does not exist any more.
+    fn finish_from_removed_worktree(&self) -> Output {
+        fs::create_dir(&self.checkout).expect("a directory to remove");
+        let finish = self.report_command("finish", "merged");
+        self.shell(&format!("rmdir \"$PWD\" && {finish}"))
+            .output()
+            .expect("run the command")
+    }
+
     /// Run a report command of the finalizer's latest brief.
     fn report(&self, outcome: &str, note: &str) -> Output {
+        self.shell(&self.report_command(outcome, note))
+            .output()
+            .expect("run the command")
+    }
+
+    fn report_command(&self, outcome: &str, note: &str) -> String {
         let calls = self.herdr_calls();
         let command = calls
             .lines()
             .rfind(|line| line.contains(&format!(" item finalize {outcome} S-1 ")))
             .expect("the command in the brief")
             .replace("\"...\"", &format!("'{note}'"));
-        self.shell(&format!("exec {} --json", command.trim()))
-            .output()
-            .expect("run the command")
+        format!("exec {} --json", command.trim())
     }
 
-    /// A command in the finalizer's tab, which starts in the item's checkout.
+    /// A command in the finalizer's tab, which starts in the item's checkout, or in the main one
+    /// if that is gone.
     fn shell(&self, command: &str) -> Command {
+        let is_gone = !self.checkout.exists();
+        let directory = if is_gone {
+            &self.project
+        } else {
+            &self.checkout
+        };
         let mut shell = with_git("/bin/sh");
         shell
             .args(["-c", command])
-            .current_dir(&self.checkout)
+            .current_dir(directory)
             .env("PATH", path_with_git("/usr/bin:/bin"))
             .env("HERDR_PLUGIN_STATE_DIR", &self.state)
             .env("HERDR_PLUGIN_CONFIG_DIR", &self.config)
@@ -545,6 +566,89 @@ fn a_worktree_finalizer_records_done_before_its_workspace_closes() {
     assert_eq!(printed["item"]["status"], "done");
     assert!(!item.worktree_exists());
     assert!(item.herdr_calls().ends_with("workspace close w8\n"));
+}
+
+/// What the human does about a merge that was interrupted.
+#[derive(Debug, Clone, Copy)]
+enum GoOn {
+    /// The finalizer still is there and runs its last command again.
+    FinishAgain,
+    /// It is gone as well, so the human accepts the item once more.
+    AcceptAgain,
+}
+
+/// Have `item finalize finish` killed at the call of `herdr` that `killed_at` names, which comes
+/// after the merge, `go_on` from there, and check that nothing of the item is left.
+///
+/// `has_worktree` says whether the worktree is still there when it is killed.
+fn finish_after_an_interruption(killed_at: &str, has_worktree: bool, go_on: GoOn) {
+    let item = WorktreeItem::in_review();
+    let before = item.tip("main");
+    item.accept_and_merge();
+    let work = item.tip(WorktreeItem::BRANCH);
+    let state = item.checkout.with_file_name("");
+    fs::write(state.join("killed_at"), format!("{killed_at}\n")).expect("have it killed");
+
+    let killed = item.finish();
+
+    assert_eq!(killed.status.signal(), Some(9), "{go_on:?}: {killed:?}");
+    let merge = item.tip("main");
+    assert_eq!(item.tip("main^1"), before, "{go_on:?}: not merged");
+    assert_eq!(item.tip("main^2"), work, "{go_on:?}");
+    assert_eq!(item.worktree_exists(), has_worktree, "{go_on:?}");
+    assert!(item.branch_exists(), "{go_on:?}");
+    assert_eq!(item.status(), "review", "{go_on:?}");
+    assert_eq!(item.finalize()["state"], "pending", "{go_on:?}");
+    if !has_worktree {
+        // The real Herdr asks Git, which does not list a removed worktree.
+        fs::remove_file(state.join("worktree_path")).expect("forget it");
+    }
+
+    let output = match go_on {
+        GoOn::FinishAgain if has_worktree => item.finish(),
+        GoOn::FinishAgain => item.finish_from_removed_worktree(),
+        GoOn::AcceptAgain => {
+            item.json(&["item", "finalize", "cancel", "S-1", "--json"]);
+            if has_worktree {
+                item.accept_and_merge();
+            } else {
+                // The brief has nothing to merge.
+                item.json(&["item", "move", "S-1", "done", "--json"]);
+            }
+            item.finish()
+        }
+    };
+
+    assert_eq!(item.status(), "done", "{go_on:?}: {output:?}");
+    assert_eq!(item.tip("main"), merge, "{go_on:?}: merged twice");
+    assert!(!item.worktree_exists(), "{go_on:?}: {output:?}");
+    assert!(!item.branch_exists(), "{go_on:?}: {output:?}");
+    let finalize = item.finalize();
+    assert_eq!(finalize["state"], "completed", "{go_on:?}");
+    assert_eq!(finalize["merge_commit"], merge, "{go_on:?}");
+    let calls = item.herdr_calls();
+    assert!(
+        calls.ends_with("workspace close w8\n"),
+        "{go_on:?}: {calls}"
+    );
+    let printed: Value = serde_json::from_slice(&output.stdout).expect("a complete result");
+    assert_eq!(printed["warnings"], serde_json::json!([]), "{go_on:?}");
+}
+
+/// The merge cannot be taken back, so whoever goes on has to find it and do the rest.
+#[test]
+fn a_finish_killed_after_the_merge_can_go_on() {
+    for go_on in [GoOn::FinishAgain, GoOn::AcceptAgain] {
+        finish_after_an_interruption("worktree list", true, go_on);
+    }
+}
+
+#[test]
+fn a_finish_killed_after_the_worktree_was_removed_can_go_on() {
+    for go_on in [GoOn::FinishAgain, GoOn::AcceptAgain] {
+        // Herdr is asked for the workspace of the worktree once that is gone.
+        finish_after_an_interruption("workspace list", false, go_on);
+    }
 }
 
 /// The board follows the user, so it often is where the item is.

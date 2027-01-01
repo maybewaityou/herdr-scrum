@@ -116,7 +116,8 @@ pub struct FinalizeTarget {
     /// The user's main checkout. The finalizer works in the worktree instead.
     pub source: PathBuf,
     pub worktree: Option<WorktreeEntry>,
-    /// Branch to merge, when a linked worktree exists.
+    /// Branch to merge, when a linked worktree exists. Without one, the branch if it is merged
+    /// already: an earlier round was interrupted once it had removed the worktree.
     pub branch: Option<String>,
     /// Ref to merge into, when a merge is needed.
     pub base_ref: Option<String>,
@@ -125,6 +126,12 @@ pub struct FinalizeTarget {
 impl FinalizeTarget {
     pub fn worktree_path(&self) -> Option<String> {
         self.worktree.as_ref().map(|worktree| worktree.path.clone())
+    }
+
+    /// Whether the work is in the Base Branch already and its worktree is gone, so that there is
+    /// nothing to merge or to test.
+    fn is_merged(&self) -> bool {
+        self.worktree.is_none() && self.branch.is_some()
     }
 }
 
@@ -158,8 +165,8 @@ impl FinalizeFinish {
 
 /// Resolve the merge/cleanup target for an item.
 ///
-/// `None` means there is nothing for a finalizer to do: no worktree branch and
-/// no Herdr surfaces. Boards without a repository also resolve to `None`.
+/// `None` means there is nothing for a finalizer to do: no worktree and no Herdr
+/// surfaces. Boards without a repository also resolve to `None`.
 pub fn finalize_target(
     herdr: &Herdr,
     board: &Board,
@@ -198,15 +205,22 @@ pub fn finalize_target(
         .map(PathBuf::from)
         .unwrap_or_else(|| repo_root.clone());
 
-    let base_ref = worktree
-        .as_ref()
-        .map(|_| started_base_branch(&repo_root, item, settings.base_branch.as_deref()))
-        .transpose()?;
+    let base = || started_base_branch(&repo_root, item, settings.base_branch.as_deref());
+    let base_ref = match &worktree {
+        Some(_) => Some(base()?),
+        None => rev_parse(&repo_root, &format!("refs/heads/{branch}"))
+            .and_then(|tip| Some((tip, base().ok()?)))
+            .filter(|(tip, base)| {
+                let base = format!("refs/heads/{base}");
+                branch_is_merged(&repo_root, tip, &base).unwrap_or(false)
+            })
+            .map(|(_, base)| base),
+    };
 
     Ok(Some(FinalizeTarget {
         repo: repo_root,
         source,
-        branch: worktree.as_ref().map(|_| branch.clone()),
+        branch: base_ref.as_ref().map(|_| branch),
         worktree,
         base_ref,
     }))
@@ -299,7 +313,7 @@ pub(super) fn target_to_merge(
         return Err(outside_review(item).into());
     }
     let target = finalize_target(herdr, board, item, settings)?;
-    if options.auto_review.is_some() && target.as_ref().is_none_or(|it| it.branch.is_none()) {
+    if options.auto_review.is_some() && target.as_ref().is_none_or(|it| it.worktree.is_none()) {
         guard_unmerged_branch(board, item)?;
     }
     Ok(target)
@@ -647,6 +661,12 @@ pub(super) fn complete(
                 return Err(error);
             }
         };
+    // If an earlier round has removed the worktree, Herdr cannot say any more which one was its.
+    let worktree_workspace = worktree_workspace.or_else(|| {
+        let has_branch = elsewhere.is_none() && branch.is_some();
+        let workspace = item.workspace_id.as_ref().filter(|_| has_branch)?;
+        is_dedicated(&herdr, item, workspace).then(|| workspace.clone())
+    });
 
     // The commit also anchors the Increment in the Sprint Review.
     let commit = merged.as_ref().map(|merged| merged.commit.as_str());
@@ -1182,17 +1202,11 @@ fn close_implementation_surfaces(
     let board_workspace = board.workspace_id.as_deref();
 
     // A shared-mode item is one tab in the board workspace. A dedicated item
-    // workspace is closed as a whole, unless it is the finalizer's own. Anything else is
-    // the human's, or that of other items, whatever the item has a tab in there for.
-    let is_dedicated = |workspace: &str| {
-        let open = herdr.workspaces().map(|list| list.workspaces);
-        let mut open = open.iter().flatten();
-        open.any(|it| it.workspace_id == workspace && is_opened_for(item, it))
-    };
+    // workspace is closed as a whole, unless it is the finalizer's own.
     let dedicated = item_workspace.filter(|workspace| {
         Some(*workspace) != board_workspace
             && Some(*workspace) != finalizer_workspace
-            && is_dedicated(workspace)
+            && is_dedicated(herdr, item, workspace)
     });
     if let Some(workspace) = dedicated
         && let Err(error) =
@@ -1208,6 +1222,14 @@ fn close_implementation_surfaces(
     {
         warnings.push(format!("close tab {tab}: {error}"));
     }
+}
+
+/// Whether `workspace` is open and was opened for `item`. Anything else is the human's, or that of
+/// other items, whatever the item has a tab in there for.
+fn is_dedicated(herdr: &Herdr, item: &Item, workspace: &str) -> bool {
+    let open = herdr.workspaces().map(|list| list.workspaces);
+    let mut open = open.iter().flatten();
+    open.any(|it| it.workspace_id == workspace && is_opened_for(item, it))
 }
 
 /// What to merge and to test for an item that is Prepared Ahead, and what comes of it. `others`
@@ -1288,8 +1310,20 @@ pub fn shell_quote(text: &str) -> String {
 }
 
 /// The one place of the brief that says it. `ahead` is set if the item is Prepared Ahead.
-fn what_finish_does(merges: bool, ahead: Option<&MergeAhead>, language: &AgentLanguage) -> String {
+fn what_finish_does(
+    target: &FinalizeTarget,
+    ahead: Option<&MergeAhead>,
+    language: &AgentLanguage,
+) -> String {
+    let merges = target.branch.is_some();
     let steps = match (language.is_chinese(), merges) {
+        (true, _) if target.is_merged() => {
+            "把工作项移到 Done、删除已合并的工作项分支，最后关闭实现工作区/标签页/Agent。"
+        }
+        (false, _) if target.is_merged() => {
+            "moves the item to Done, deletes the item's merged branch, and closes the \
+implementation workspace/tab/agent last."
+        }
         (true, true) => {
             "合并到基础分支、移除 Git worktree、把工作项移到 Done、删除已合并的工作项分支，\
 最后关闭实现工作区/标签页/Agent。"
@@ -1395,6 +1429,15 @@ and test again as it says, then run finish again. Any other error is already rec
                 )
             }
         }
+        (Some(branch), Some(base), None, _) if language.is_chinese() => format!(
+            "该工作项的分支 `{branch}` 已经合并到基础分支 `{base}`，worktree 也已经移除，\
+例如之前的合并在工作项移到 Done 之前中断了。没有需要合并或测试的内容，直接运行 finish，由它完成剩下的步骤。"
+        ),
+        (Some(branch), Some(base), None, _) => format!(
+            "The item's branch `{branch}` is already merged into its Base Branch `{base}`, and its \
+worktree is gone, for example because an earlier merge was interrupted before the item was moved to \
+Done. There is nothing to merge or to test. Run finish right away; it does the rest."
+        ),
         _ if language.is_chinese() => {
             "没有可合并的关联 worktree 分支。请验证结果后继续。".to_string()
         }
@@ -1445,7 +1488,8 @@ Reviewer has seen. If the tests only pass with a change to the code, record the 
         }
     };
 
-    let run_tests = match (language.is_chinese(), checked.is_some()) {
+    let is_tested = checked.is_some() || target.is_merged();
+    let run_tests = match (language.is_chinese(), is_tested) {
         (true, false) => "合并后运行相关测试或构建命令。没有通过就不要运行 finish。",
         (true, true) => "有新提交时，合并后运行相关测试或构建命令，没有通过就不要运行 finish。",
         (false, false) => {
@@ -1519,7 +1563,7 @@ the item in Review and record why:\n  \
         ),
     };
 
-    let what_finish_does = what_finish_does(target.branch.is_some(), ahead, language);
+    let what_finish_does = what_finish_does(target, ahead, language);
 
     let mut prompt = if language.is_chinese() {
         format!(
@@ -1909,24 +1953,47 @@ mod tests {
         returns_unmerged: bool,
         language: &AgentLanguage,
     ) -> String {
+        let worktree = on_branch.then(|| WorktreeEntry {
+            path: "/work/s-1".to_string(),
+            ..WorktreeEntry::default()
+        });
+        let target = target(on_branch, worktree);
+        brief_for(
+            &target,
+            ahead,
+            checked,
+            approved,
+            returns_unmerged,
+            language,
+        )
+    }
+
+    fn target(on_branch: bool, worktree: Option<WorktreeEntry>) -> FinalizeTarget {
+        FinalizeTarget {
+            repo: "/work/repo".into(),
+            source: "/work/repo".into(),
+            worktree,
+            branch: on_branch.then(|| "scrum/demo/s-1".to_string()),
+            base_ref: on_branch.then(|| "main".to_string()),
+        }
+    }
+
+    fn brief_for(
+        target: &FinalizeTarget,
+        ahead: Option<&MergeAhead>,
+        checked: Option<&str>,
+        approved: Option<&AutoReview>,
+        returns_unmerged: bool,
+        language: &AgentLanguage,
+    ) -> String {
         let mut store = Store::open_in_memory().expect("store");
         let board = store.get_or_create_board("demo", "Demo", None);
         let board = board.expect("board");
         let item = store.create_item(board.id, &new_item("work"), None);
-        let target = FinalizeTarget {
-            repo: "/work/repo".into(),
-            source: "/work/repo".into(),
-            worktree: on_branch.then(|| WorktreeEntry {
-                path: "/work/s-1".to_string(),
-                ..WorktreeEntry::default()
-            }),
-            branch: on_branch.then(|| "scrum/demo/s-1".to_string()),
-            base_ref: on_branch.then(|| "main".to_string()),
-        };
         build_finalize_prompt(
             &board,
             &item.expect("item"),
-            &target,
+            target,
             ahead,
             checked,
             "secret",
@@ -2051,6 +2118,33 @@ mod tests {
             let brief = brief(false, None, None, None, false, &language);
             assert!(!brief.contains(merges), "{brief}");
             assert_eq!(brief.matches(closes).count(), 1, "{brief}");
+        }
+    }
+
+    /// Otherwise the finalizer would look for a checkout that does not exist, or test the main one.
+    #[test]
+    fn the_brief_of_an_item_that_is_merged_already_has_nothing_to_merge_or_test() {
+        for (language, merged, finishes, others) in [
+            (
+                AgentLanguage::English,
+                "`scrum/demo/s-1` is already merged into its Base Branch `main`",
+                "moves the item to Done, deletes the item's merged branch, and closes",
+                ["merges into", "Never run finish unless"],
+            ),
+            (
+                AgentLanguage::Chinese,
+                "`scrum/demo/s-1` 已经合并到基础分支 `main`",
+                "把工作项移到 Done、删除已合并的工作项分支，最后关闭",
+                ["finish 命令会合并", "- 合并后运行相关测试"],
+            ),
+        ] {
+            let brief = brief_for(&target(true, None), None, None, None, false, &language);
+            for part in [merged, finishes] {
+                assert_eq!(brief.matches(part).count(), 1, "{part}: {brief}");
+            }
+            for part in others.iter().chain(&["git -C"]) {
+                assert!(!brief.contains(part), "{part}: {brief}");
+            }
         }
     }
 

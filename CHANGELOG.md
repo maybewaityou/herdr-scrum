@@ -1043,6 +1043,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- If `item finalize finish` was interrupted after it had merged an item and removed its worktree,
+  accepting the item again moved it to Done, but its branch stayed and the merge was missing in the
+  history of the item. Now the branch is deleted and the merge recorded, and the finalizer is told
+  that there is nothing left to merge or to test. Running `finish` again in the same place did all
+  of that before, but left the workspace of the item open; it closes now.
 - The WIP limit `[wip_limits] in_progress` is counted the same way everywhere now: the items
   In Progress on a machine, plus those that will be in a moment. On this computer those are the
   items whose agent the start queue is starting; on another machine, the items dispatched there

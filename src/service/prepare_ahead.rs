@@ -591,7 +591,10 @@ fn start(
 
 /// Whether an item is still to be merged from and to the branches that it was queued with.
 fn is_target_of(target: &FinalizeTarget, round: &ItemFinalize) -> bool {
-    target.branch.is_some() && target.branch == round.head_ref && target.base_ref == round.base_ref
+    // Without its worktree, it is merged already.
+    target.worktree.is_some()
+        && target.branch == round.head_ref
+        && target.base_ref == round.base_ref
 }
 
 /// Take down that the Finalizer with the `token` is done with preparing an item: the tests have
