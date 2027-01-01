@@ -107,8 +107,10 @@ fn not_in(board: &Board, repo: &Path, base: &str, items: &[Item]) -> Vec<Unmerge
     let unmerged = items.iter().filter_map(|item| {
         let branch = worktree_branch(board, item);
         let tip = rev_parse(repo, &format!("refs/heads/{branch}"))?;
-        let is_merged = branch_is_merged(repo, &tip, &format!("refs/heads/{base}"));
-        // If Git cannot say, waiting does less harm than an agent that lacks the work.
+        // Git resolves the Base Branch by whatever name it has: a local branch, a
+        // remote-tracking branch or a tag. If Git cannot say, waiting does less harm than an
+        // agent that lacks the work.
+        let is_merged = branch_is_merged(repo, &tip, base);
         (!is_merged.unwrap_or(false)).then(|| UnmergedWork {
             item: item.key.clone(),
             branch,

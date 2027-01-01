@@ -310,8 +310,10 @@ checkout is on: `[boards.<slug>.worktree] base_branch`, else the global
 records it on the item, and the reviewer's diff and the finalize merge use the
 recorded branch, so changing the setting only affects items started later. A
 restart keeps it for as long as the item's branch exists. `item show` and the
-TUI details show it. The start is refused if the branch does not exist locally,
-or if none is configured and the main checkout is on a detached HEAD. The item's
+TUI details show it. The start is refused if Git cannot resolve the branch, or
+if none is configured and the main checkout is on a detached HEAD. Git may
+resolve it as a local branch, a remote-tracking branch such as `origin/main`,
+or a tag. The item's
 own branch is never its Base Branch: if none is recorded or configured and the
 main checkout is on the item's branch, starting and accepting the item are
 refused until you switch the main checkout or set `base_branch`. In
@@ -319,7 +321,11 @@ refused until you switch the main checkout or set `base_branch`. In
 
 When Git checks whether an item's branch is merged, it resolves the Base Branch by whatever
 name it has: a local branch, a remote-tracking branch such as `origin/main`, or a tag. If Git
-cannot resolve it, the branch counts as not merged, and nothing is deleted.
+cannot resolve it, the branch counts as not merged, and nothing is deleted. The Start Queue
+uses the same check for the work that an item depends on. A merge can only go into a local
+branch: if the Base Branch is a remote-tracking branch or a tag and the item's work is not
+merged there yet, accepting the item is refused with a message to set `base_branch` to a local
+branch; the remote-tracking branch or tag is never changed.
 
 Other computers that show the board of this one [get the new commits of this
 branch](machines.md#the-base-branch-on-every-machine) by themselves.

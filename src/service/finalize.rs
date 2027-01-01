@@ -233,10 +233,7 @@ fn finalize_target(
         .unwrap_or_else(|| repo_root.clone());
 
     // Herdr also lists a worktree whose directory was deleted.
-    let has_place = worktree
-        .as_ref()
-        .is_some_and(|worktree| Path::new(&worktree.path).is_dir());
-    if !has_place && let Some(refusal) = why_unmergeable(store, board, item, configured)? {
+    if let Some(refusal) = why_unmergeable(store, board, item, configured)? {
         return Err(refusal.into());
     }
     let base_ref = match &worktree {
@@ -304,9 +301,16 @@ pub fn why_unmergeable(
         Ok(base) => base,
         Err(error) => return error.downcast().map(Some),
     };
-    let [head, into] = [&branch, &base].map(|name| format!("refs/heads/{name}"));
-    if branch_is_merged(repo, &head, &into)? {
+    let head = format!("refs/heads/{branch}");
+    let is_merged = branch_is_merged(repo, &head, &base).unwrap_or(false);
+    if is_merged {
         return Ok(None);
+    }
+    if local_branch(repo, &base).is_none() {
+        return Ok(Some(Refusal::BaseBranchNotLocal {
+            base,
+            repo: repo.display().to_string(),
+        }));
     }
     if !own.is_known() {
         let merge = own.merge_by_hand(repo, &base);
@@ -708,9 +712,9 @@ fn checked_commit(
     let Some(passed) = PassedChecks::find(store, dod, item, Path::new(&worktree.path))? else {
         return Ok(None);
     };
-    let base = format!("refs/heads/{base}");
+    // Git resolves the Base Branch by whatever name it has.
     // Without an answer the finalizer tests, and says what is wrong.
-    let is_all = branch_is_merged(&target.repo, &base, &passed.commit).unwrap_or(false);
+    let is_all = branch_is_merged(&target.repo, base, &passed.commit).unwrap_or(false);
     Ok(is_all.then_some(passed.commit))
 }
 
@@ -856,7 +860,8 @@ fn new_on_branch(
     base: &str,
     accepted: Option<&str>,
 ) -> anyhow::Result<Option<String>> {
-    match (tip_of(repo, branch), tip_of(repo, base)) {
+    // Git resolves the Base Branch by whatever name it has.
+    match (tip_of(repo, branch), rev_parse(repo, base)) {
         (Some(own), Some(old)) => new_work(repo, branch, &own, accepted, &old),
         _ => Ok(None),
     }
@@ -1181,12 +1186,36 @@ fn merge_into_base(merging: &Merging<'_>) -> Result<Merged, MergeError> {
         tip,
     };
     let _turn = take_turn(repo)?;
-    let old = tip(base)?;
     let own = tip(head)?;
+    let local = local_branch(repo, base);
+    let old = match &local {
+        Some(local) => tip(local)?,
+        None => rev_parse(repo, base).ok_or_else(|| {
+            MergeError::Refused(
+                Refusal::BaseBranchNotLocal {
+                    base: base.to_string(),
+                    repo: repo.display().to_string(),
+                }
+                .into(),
+            )
+        })?,
+    };
     if branch_is_merged(repo, &own, &old)? {
         // An earlier round got this far, or a human merged it.
         return Ok(merged(old, own));
     }
+    // Work can only be merged into a local branch: a remote-tracking branch or a tag tells
+    // where it would go, but moving it would change or replace what it names.
+    let Some(local) = local.as_deref() else {
+        return Err(MergeError::Refused(
+            Refusal::BaseBranchNotLocal {
+                base: base.to_string(),
+                repo: repo.display().to_string(),
+            }
+            .into(),
+        ));
+    };
+    let base = local;
     let guard_accepted = |what: &str, commit: &str| {
         guard_foreign(repo, what, commit, &old, merging.built_on)?;
         match new_work(repo, what, commit, merging.accepted, &old)? {
@@ -2132,8 +2161,17 @@ pub fn branch_is_merged(repo: &Path, head: &str, base: &str) -> anyhow::Result<b
     ))
 }
 
+/// The short name of the local branch that `base` names, if it names one.
+fn local_branch(repo: &Path, base: &str) -> Option<String> {
+    let branch = base.strip_prefix("refs/heads/").unwrap_or(base);
+    local_branch_exists(repo, branch).then(|| branch.to_string())
+}
+
 /// The Base Branch of an item if that has all commits of its `branch`. `None` without a branch, and
 /// if Git cannot say. `configured` is the Base Branch in the settings of the board.
+///
+/// Git resolves the Base Branch by whatever name it has: a local branch, a remote-tracking branch
+/// or a tag. A name Git cannot resolve counts as not merged.
 pub(super) fn merged_into(
     repo: &Path,
     item: &Item,
@@ -2142,7 +2180,7 @@ pub(super) fn merged_into(
 ) -> Option<String> {
     let tip = rev_parse(repo, &format!("refs/heads/{branch}"))?;
     let base = started_base_branch(repo, item, branch, configured).ok()?;
-    let is_merged = branch_is_merged(repo, &tip, &format!("refs/heads/{base}"));
+    let is_merged = branch_is_merged(repo, &tip, &base);
     is_merged.unwrap_or(false).then_some(base)
 }
 
@@ -2312,6 +2350,94 @@ mod tests {
         assert!(branch_is_merged(&repo, "one", "main").expect("ancestry"));
         let text = git(&repo, &["show", "main:one"]).expect("show");
         assert_eq!(text, b"both\n");
+    }
+
+    /// The Base Branch is whatever Git resolves when it is asked whether the branch is merged:
+    /// a remote-tracking branch or a tag counts as well, and a name Git cannot resolve is not
+    /// merged.
+    #[test]
+    fn merged_into_resolves_the_base_branch_as_git_does() {
+        let (_dir, repo) = repository(&["one"]);
+        let work = rev_parse(&repo, "refs/heads/one").expect("work");
+        let main = rev_parse(&repo, "main").expect("main");
+        let mut store = Store::open_in_memory().expect("store");
+        let board = store
+            .get_or_create_board("demo", "Demo", Some(&repo))
+            .expect("board");
+        let item = store
+            .create_item(board.id, &new_item("work"), None)
+            .expect("item");
+        run(&repo, &["update-ref", "refs/remotes/origin/main", &main]);
+        run(&repo, &["tag", "v1", &main]);
+        let with_base = |base: &str| Item {
+            base_branch: Some(base.to_string()),
+            ..item.clone()
+        };
+        for base in ["origin/main", "v1"] {
+            assert_eq!(
+                merged_into(&repo, &with_base(base), "one", None),
+                None,
+                "{base} lacks the work"
+            );
+        }
+        assert_eq!(
+            merged_into(&repo, &with_base("no-such-base"), "one", None),
+            None
+        );
+
+        run(&repo, &["update-ref", "refs/remotes/origin/main", &work]);
+        run(&repo, &["tag", "-f", "v1", &work]);
+        for base in ["origin/main", "v1"] {
+            assert_eq!(
+                merged_into(&repo, &with_base(base), "one", None).as_deref(),
+                Some(base),
+                "{base} has the work"
+            );
+        }
+    }
+
+    /// Work can only be merged into a local branch: a remote-tracking branch or a tag is refused
+    /// and stays where it is, also when the work is already in it.
+    #[test]
+    fn work_is_merged_into_a_remote_branch_or_tag_but_never_moved_there() {
+        for (base, reference) in [
+            ("origin/main", "refs/remotes/origin/main"),
+            ("v1", "refs/tags/v1"),
+        ] {
+            let (_dir, repo) = repository(&["one"]);
+            let main = rev_parse(&repo, "main").expect("main");
+            let work = rev_parse(&repo, "one").expect("one");
+            let checkout = repo.with_file_name("one");
+            run(&repo, &["update-ref", reference, &main]);
+            let merge = |accepted: &str| {
+                merge_into_base(&Merging {
+                    repo: &repo,
+                    checkout: Some(&checkout),
+                    head: "one",
+                    base,
+                    ahead: None,
+                    accepted: Some(accepted),
+                    is_judged: false,
+                    built_on: &[],
+                    merge_args: &[],
+                })
+            };
+
+            let why = refused(merge(&work));
+            let says = format!("base branch {base} is not a local branch");
+            assert!(why.contains(&says), "{base}: {why}");
+            assert!(why.contains("[worktree] base_branch"), "{base}: {why}");
+            assert_eq!(rev_parse(&repo, reference), Some(main.clone()), "{base}");
+            assert_eq!(rev_parse(&repo, "main"), Some(main.clone()), "{base}");
+            assert_eq!(rev_parse(&repo, &format!("refs/heads/{base}")), None);
+
+            run(&repo, &["update-ref", reference, &work]);
+            let merged = merge(&work).expect("already merged there");
+            assert_eq!(merged.commit, work, "{base}");
+            assert_eq!(rev_parse(&repo, reference), Some(work.clone()), "{base}");
+            assert_eq!(rev_parse(&repo, "main"), Some(main), "{base}");
+            assert_eq!(rev_parse(&repo, &format!("refs/heads/{base}")), None);
+        }
     }
 
     /// Whoever has accepted it, and whether or not its agent has reported that.

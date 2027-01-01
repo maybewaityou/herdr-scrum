@@ -576,6 +576,26 @@ fn a_started_item_keeps_its_base_branch_when_the_config_changes() {
     assert_eq!(item.finalize()["base_ref"], "main");
 }
 
+/// An item starts from a remote-tracking branch or a tag, and a restart goes on from it.
+#[test]
+fn an_item_starts_from_a_remote_branch_or_tag() {
+    for (base, reference) in [
+        ("origin/main", "refs/remotes/origin/main"),
+        ("v1", "refs/tags/v1"),
+    ] {
+        let settings =
+            format!("workspace_mode = \"worktree\"\n[worktree]\nbase_branch = \"{base}\"\n");
+        let item = WorktreeItem::in_review_with(&settings, |project| {
+            let main = git(project, &["rev-parse", "main"]);
+            git_run(project, &["update-ref", reference, &main]);
+        });
+        item.json(&["item", "move", "S-1", "in-progress", "--json"]);
+        item.json(&["item", "move", "S-1", "ready", "--json"]);
+        let restarted = item.json(&["item", "start", "S-1", "--json"]);
+        assert_eq!(restarted["base_branch"], base);
+    }
+}
+
 #[test]
 fn without_a_configured_base_the_branch_at_the_start_counts() {
     let item = WorktreeItem::in_review_with(
@@ -1077,6 +1097,101 @@ fn an_item_is_not_merged_into_its_own_branch() {
         git_run(&item.project, &["switch", "--quiet", "main"]);
         let back = item.refused_to_merge();
         item.merge_after(&back);
+    }
+}
+
+fn base_ref_name(base: &str) -> &'static str {
+    match base {
+        "origin/main" => "refs/remotes/origin/main",
+        "v1" => "refs/tags/v1",
+        other => panic!("not a ref of the test: {other}"),
+    }
+}
+
+/// The Base Branch can be a remote-tracking branch or a tag. Once the work is there, accepting
+/// it changes neither, whether the worktree is still there or its work has been merged already.
+#[test]
+fn an_item_already_merged_into_a_remote_branch_or_tag_can_be_accepted() {
+    for base in ["origin/main", "v1"] {
+        for with_worktree in [true, false] {
+            let item = WorktreeItem::in_review();
+            let work = item.tip(WorktreeItem::BRANCH);
+            let main = item.tip("main");
+            let reference = base_ref_name(base);
+            git_run(&item.project, &["update-ref", reference, &work]);
+            item.change(&format!("UPDATE item SET base_branch = '{base}'"));
+            if !with_worktree {
+                item.remove_worktree();
+            }
+
+            item.json(&["item", "move", "S-1", "done", "--json"]);
+            assert_eq!(item.finalize()["base_ref"], base, "{base}");
+            let output = item.finish();
+
+            assert_eq!(
+                item.status(),
+                "done",
+                "{base}, worktree {with_worktree}: {output:?}"
+            );
+            assert!(!item.branch_exists(), "{base}, worktree {with_worktree}");
+            assert_eq!(
+                item.tip(reference),
+                work,
+                "{base}, worktree {with_worktree}"
+            );
+            assert_eq!(item.tip("main"), main, "{base}, worktree {with_worktree}");
+            assert_eq!(
+                git(&item.project, &["branch", "--list", base]),
+                "",
+                "{base}: a local branch was created"
+            );
+        }
+    }
+}
+
+/// Work can only be merged into a local branch. A remote-tracking branch or a tag is refused
+/// with what to set instead, and nothing moves there.
+#[test]
+fn an_item_to_merge_into_a_remote_branch_or_tag_is_refused() {
+    for base in ["origin/main", "v1", "no-such-base"] {
+        for with_worktree in [true, false] {
+            let item = WorktreeItem::in_review();
+            let main = item.tip("main");
+            let reference = (base != "no-such-base").then(|| base_ref_name(base));
+            if let Some(reference) = reference {
+                git_run(&item.project, &["update-ref", reference, &main]);
+            }
+            item.change(&format!("UPDATE item SET base_branch = '{base}'"));
+            if !with_worktree {
+                item.remove_worktree();
+            }
+
+            let calls = item.herdr_calls();
+            let output = item.run(&["item", "move", "S-1", "done", "--json"]);
+
+            let said = format!("{base}, worktree {with_worktree}: {output:?}");
+            assert_eq!(output.status.code(), Some(1), "{said}");
+            assert_eq!(item.status(), "review", "{said}");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let why = format!("base branch {base} is not a local branch");
+            assert!(stderr.contains(&why), "{said}: {stderr}");
+            assert!(
+                stderr.contains("[worktree] base_branch"),
+                "{said}: {stderr}"
+            );
+            let calls = item.herdr_calls().split_off(calls.len());
+            assert!(!calls.contains("agent start"), "{said}: {calls}");
+            if let Some(reference) = reference {
+                assert_eq!(item.tip(reference), main, "{said}");
+            }
+            assert_eq!(item.tip("main"), main, "{said}");
+            assert!(item.branch_exists(), "{said}");
+            assert_eq!(
+                git(&item.project, &["branch", "--list", base]),
+                "",
+                "{said}: a local branch was created"
+            );
+        }
     }
 }
 

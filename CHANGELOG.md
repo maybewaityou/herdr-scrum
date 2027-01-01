@@ -102,6 +102,16 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- When an item's Base Branch was a remote-tracking branch or a tag such as `origin/main`, an
+  item whose branch was already merged there was still treated as unmerged: accepting it was
+  refused, and items that depended on it kept waiting in the Start Queue. The checks looked for
+  `refs/heads/<base>` instead of letting Git resolve the name. They now resolve the Base Branch
+  as Git does, and a name Git cannot resolve counts as not merged. Starting an item also accepts
+  a Base Branch that Git resolves as a remote-tracking branch or a tag.
+- When the work of an item still had to be merged and its Base Branch was a remote-tracking
+  branch or a tag, accepting it started a Finalizer that failed at the merge or changed a local
+  ref of that name. Accepting and merging now refuse and say to set `[worktree] base_branch` to
+  the local branch to merge into; the remote-tracking branch or tag is never changed.
 - When two board windows had the push window (`>`) open while a push was under way and failed,
   closing the reason in one of them could leave the other showing `Pushing…` for good. The other
   window now shows the same failure and reason; closing a failure still forgets only the push that

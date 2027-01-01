@@ -398,6 +398,15 @@ pub enum Refusal {
     )]
     BaseBranchMissing { base: String, repo: String },
 
+    /// Work can only be merged into a local branch. The Base Branch is a remote-tracking branch
+    /// or a tag, or a name that does not exist.
+    #[error(
+        "base branch {base} is not a local branch in {repo} (it may be a remote-tracking branch \
+         or a tag), so nothing can be merged into it; set [worktree] base_branch to the local \
+         branch to merge into"
+    )]
+    BaseBranchNotLocal { base: String, repo: String },
+
     /// Without one on record or in the settings it is the branch of the main checkout, but that is
     /// the one of the item.
     #[error("{}", Self::own_base_branch(.key, .branch, .repo))]
