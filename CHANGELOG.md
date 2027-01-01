@@ -686,6 +686,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- `item check KEY` stops at the first check that fails, also on a timeout or when it cannot
+  run, instead of running the rest, unless `--all` is given. The output names the checks that
+  did not run and the one that stopped them, and gives the `--all` command. A check that did
+  not run has no result: it counts neither as passed nor as failed; `item show`, `item show
+  --json` (`check_passed: null`) and the details show it as `[ ]`. `item check --json` lists
+  them in `not_run`. Automatic Review's checks and those of accepting an item still run every
+  check, so that the item goes back to its agent with all failures at once. The task brief
+  says that `item check` stops at the first failure.
 - `q` now does the same as `Esc` wherever you are not typing: each press steps back one
   layer, and only the outermost layer quits the board. On the board it clears the marks, the
   filter, an expanded column or a closed sprint chosen from the sprint history (back to

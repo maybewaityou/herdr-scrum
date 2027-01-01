@@ -22,7 +22,7 @@ use crate::store::{IncomingReport, NewReport, Store, StoreError};
 use super::auto_review::{self, Notice};
 use super::badges::{refresh_after_link_change, refresh_item_badges, refresh_workspace_summary};
 use super::check_queue::{self, Runner};
-use super::dod::{Checks, PassedChecks};
+use super::dod::{Checks, OnFailure, PassedChecks};
 use super::finalize::{FinalizeOptions, Merge, request_finalize};
 use super::live_connection;
 use super::messages::name_of;
@@ -762,9 +762,12 @@ fn dod_gate(
                 } else {
                     None
                 };
-                let results = checks
-                    .run(&mut std::io::sink(), &mut wanted)
+                // Accepting still gives every failure in one go: the item goes back to its
+                // agent with all of them.
+                let ran = checks
+                    .run(&mut std::io::sink(), &mut wanted, OnFailure::Continue)
                     .ok_or_else(|| StoreError::AutoReviewOver(item.key.clone()))?;
+                let results = ran.results;
                 store.record_dod_check(board.id, &item.key, &results)?;
                 for result in results.iter().filter(|result| !result.passed) {
                     failures.push(own_warnings::dod_check_failure(result));
