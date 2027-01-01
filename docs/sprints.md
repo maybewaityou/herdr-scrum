@@ -168,7 +168,8 @@ file instead of a chat:
   [hard](machines.md#which-machines-get-new-items) for its machine, it is still saved; the
   preview, the applied plan and `warnings` of `--json` warn.
 - `--dry-run` validates and prints the preview without writing anything,
-  including which items would be reused and what each item waits for.
+  including which items would be reused and what each item waits for. It checks
+  the sprint name as applying would: trimmed, not empty and not already used.
 - The dry run, in text or with `--json`, and the board's plan preview show each item's
   `"id"` and dependencies. Applying with `--json` adds `depends_on` to items that wait for
   something, resolved to their keys.

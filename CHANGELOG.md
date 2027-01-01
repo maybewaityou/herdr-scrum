@@ -73,6 +73,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `plan --dry-run` now checks `--name` as applying does: a blank name or one already used
+  by another sprint is refused instead of printing a preview. A dry run shows the trimmed
+  name that applying would write.
 - `sprint edit` on a cancelled sprint now says that it is cancelled and cannot be edited,
   instead of calling it closed.
 - `standup --since` now refuses negative durations such as `-5h` and timestamps in the

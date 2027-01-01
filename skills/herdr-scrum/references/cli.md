@@ -1067,7 +1067,8 @@ in one SQLite transaction.
   `--mode append`.
 - `--mode new` (default) starts a new sprint; `--mode append` adds items to the
   active sprint without creating another one.
-- `--dry-run` validates and prints the preview; it writes nothing.
+- `--dry-run` validates and prints the preview; it writes nothing. It checks
+  `--name` as applying would: trimmed, not empty and not already used.
 - `--json` prints machine-readable output.
 
 ### Behaviour
