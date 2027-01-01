@@ -777,6 +777,28 @@ fn an_interrupted_start_keeps_nobody_waiting() {
     assert_eq!(ahead.files("main"), ["work-1", "work-2"]);
 }
 
+#[test]
+fn a_finalizer_that_waits_before_preparing_names_the_commands_in_the_tab() {
+    let ahead = Ahead::new(2, "");
+    ahead.test(1);
+    let state = PathBuf::from(format!("{}.state", ahead.queue.board.log.display()));
+    fs::write(state.join("agents_waiting"), "early").expect("write");
+    let command = ahead.queue.board.tab_commands().pop().expect("a tab");
+    assert!(
+        command.contains(" item finalize prepare S-2 --id "),
+        "{command}"
+    );
+    let transcript = succeeded(ahead.queue.board.run_tab());
+    assert!(
+        transcript.contains("S-2 is not prepared ahead:"),
+        "{transcript}"
+    );
+    assert!(transcript.contains("`item focus S-2`"), "{transcript}");
+    assert!(transcript.contains("`item move S-2 done`"), "{transcript}");
+    assert!(!transcript.contains("(`f`"), "{transcript}");
+    assert!(!transcript.contains("(`d`"), "{transcript}");
+}
+
 /// The new checkout lacks what Git ignores, as that of the item did.
 #[test]
 fn the_new_checkout_is_prepared_like_that_of_an_item() {
