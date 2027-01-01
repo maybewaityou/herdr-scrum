@@ -72,6 +72,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
   in the board's Sprint Review and Retrospective overlays wrap and scroll with the document, so both
   reasons and everything left on the board can be read in full. Any new message returns the overlay to
   the top, so it is visible however far the text was scrolled.
+- PgUp and PgDn scroll the board's Sprint Review while you type feedback, as in the forms, so a long
+  reason why the feedback was not saved can be read in a small window without the wheel or a finger.
 - The notes of a GitHub release, printed by `scripts/release-notes.sh`, link to the files
   of the repository under the tag of the version instead of relative paths, so that they
   open on the release page.
@@ -97,9 +99,20 @@ intends to follow [Semantic Versioning](https://semver.org/).
   has the recorded agent session, so a renamed agent, one in another tab, and one whose session
   Herdr restored after a restart still get it. If nothing confirms it, `item prompt` sends
   nothing and says why, and `item rework` starts a new agent and says why.
-- A card whose marks have no room behind its key shows the whole key alone. It ended in `…` right
-  behind the key, as at 80 columns with Cancelled and Archived shown, which looked like a longer key
-  that was cut.
+- A card in a very narrow column, as in a window of 40 cells or at 80 with Cancelled and Archived
+  shown, says whether it is marked. Where its marks have no room behind the key, the first of `✓`,
+  `⛓` and `◎` goes into the free cell before it, as in `▸✓S-372`. The key stays whole and at its
+  place. Until now it ended in `…`, which looked like a longer key that was cut.
+- Two columns no longer have the same title in a narrow window. Ready and Review could both be `Re…`,
+  and Cancelled and Archived both `已…` in Chinese. Where the beginning of the status is not enough,
+  the title has a short name, such as `Rdy (5)` and `Rev (4)`.
+  [More](https://github.com/maybewaityou/herdr-scrum/blob/main/docs/board.md#what-a-narrow-column-shortens).
+- Stopping the agent of an item follows the same identity rule. Finishing, cancelling or taking
+  back an item, or starting it again over an earlier agent, closes the pane of the confirmed
+  agent also after it was renamed and moved to another pane. Another agent that has taken its
+  name or pane is left alone; when nothing confirms the agent, no pane is closed. Without an
+  agent session on record, it still goes by the item's pane, or by the agent's name when the item
+  has no pane.
 
 ## [0.5.0] - 2027-01-01
 
