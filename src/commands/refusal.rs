@@ -129,6 +129,9 @@ fn explained(error: &anyhow::Error) -> Option<String> {
         Refusal::ChecksRunning { .. } => "; wait for them or stop them there, \
              or pass --force to accept without them (recorded)"
             .to_string(),
+        Refusal::NothingToMergeFrom { key, .. } => {
+            format!(", or leave its work unmerged with `item move {key} done --force`")
+        }
         Refusal::ChecksQueued { .. } => "; wait for them, \
              or pass --force to accept without them (recorded)"
             .to_string(),
@@ -195,6 +198,7 @@ fn explained(error: &anyhow::Error) -> Option<String> {
             format!("; `item show {key}` says when it has")
         }
         Refusal::OnMainMachine { .. }
+        | Refusal::WorkedOnHere { .. }
         | Refusal::MachineExcluded { .. }
         | Refusal::TooHard { .. }
         | Refusal::TooHardForAll { .. }

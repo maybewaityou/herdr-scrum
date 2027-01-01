@@ -756,12 +756,24 @@ fn a_board_goes_on_after_both_signals_from_a_script() {
 fn a_board_goes_on_after_a_sigcont_that_comes_before_it_has_stopped() {
     for start in [Start::First, Start::Untold] {
         let mut board = Board::open(start, "", "");
+        // In the middle of drawing it would wait for room, and not look for any signal. On a busy
+        // machine, S-1 is often there long before the rest. Each frame ends with hiding the cursor.
+        board.read_until("through with drawing", |board| {
+            let output = String::from_utf8_lossy(&board.output);
+            output.rfind("\x1b[?25l") > output.rfind("S-1")
+        });
         board.fill_terminal();
         board.output.clear();
         board.signal(Signal::TSTP);
-        // It writes after that, for which there is no room.
+        // It writes after that, for which there is no room. If it has just begun to draw once more,
+        // it only gets there when somebody reads that.
+        let begun = Instant::now();
         wait_until("the modes from before", || {
-            board.modes().contains(LocalModes::ICANON)
+            let has_them = board.modes().contains(LocalModes::ICANON);
+            if !has_them && begun.elapsed() > Duration::from_secs(2) {
+                board.read();
+            }
+            has_them
         });
         board.signal(Signal::CONT);
 

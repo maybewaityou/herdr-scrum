@@ -66,7 +66,7 @@ standup_at = "off"
 | 收尾 Agent [没有结果就停下](review-and-merge.zh-CN.md#收尾-agent-没有结果就停下) | `[notifications] enabled` |
 | [启动队列](working-with-agents.zh-CN.md#排队启动)里的工作项没能启动 | `[notifications] enabled` |
 | 工作项没能[在另一台机器上启动](machines.zh-CN.md#在另一台机器上启动工作项) | `[notifications] enabled` |
-| [同步服务](machines.zh-CN.md#出问题时)不再接受这台电脑,或者两者之一版本太旧 | `[notifications] enabled` |
+| [同步服务](machines.zh-CN.md#出问题时)不再接受这台电脑、直接拒绝请求、不是 herdr-scrum 的同步服务,或者两者之一版本太旧 | `[notifications] enabled` |
 | 机器之间的一条[消息](machines.zh-CN.md#机器之间的消息)在途中被改过、被同步服务拒绝,或者丢失了附带的文件 | `[notifications] enabled` |
 | [其他机器做完的工作项](machines.zh-CN.md#其他机器做完的工作项)要等待,或者无法使用 | `[notifications] enabled` |
 | 机器[离开](machines.zh-CN.md#带走一台机器)或[离线太久](machines.zh-CN.md#机器离线太久时),它的工作项转给了其他机器 | `[notifications] enabled` |
@@ -122,6 +122,7 @@ herdr-scrum watch install
 它是由 launchd 或 systemd 保持运行的一个进程:`herdr-scrum hub run`。它对同步服务做的事和定时任务一样,只是更早。它在运行时,定时任务就把这件事留给它;它没有运行时,仍由定时任务来做。
 
 - 连接断开,或一分钟没有收到任何内容时,它会自己重新连接。两次尝试之间,开始时等一秒,之后逐渐延长,最长一分钟。
+- 不会变好的回答不再重试:临时的以外的其他 4xx,或者回答的不是 herdr-scrum 的同步服务。它会停止询问,并在 `hub status` 里说明原因和该做什么;`hub connect`、`hub status` 或更新解决了问题以后,它会继续。
 - 更新以后,它几秒内就会结束,由 launchd 或 systemd 启动新版本。
 - `watch status` 显示它是否在运行、日志在哪里;[`hub status`](machines.zh-CN.md#查看机器) 显示它是否连着,以及最近一次出了什么问题。
 - 这台电脑在线但没有实时连接达到两分钟时,你的其他机器会[说明这一点](machines.zh-CN.md#查看机器)。

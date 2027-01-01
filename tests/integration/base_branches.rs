@@ -239,6 +239,70 @@ fn a_machine_that_was_off_catches_up_with_the_background_timer() {
 }
 
 #[test]
+fn commits_over_the_file_limit_are_not_sent_and_hub_status_says_what_to_do() {
+    let machines = Machines::new();
+    let live = machines.live();
+    machines.join();
+    machines.wait_for_all();
+    drop(live);
+
+    let tick = |home: &Home, limit: &str| {
+        let mut command = home.command(&["watch", "run"]);
+        command.env("HERDR_SCRUM_TEST_BASE_BUNDLE_BYTES", limit);
+        command.output().expect("run the timer")
+    };
+    let first = tick(&machines.mac, "1048576");
+    assert!(first.status.success(), "{first:?}");
+    let messages = machines.hub.messages().len();
+
+    // Data that Git cannot squeeze under the limit.
+    let mut bytes = vec![0u8; 1_500_000];
+    let mut state: u64 = 1;
+    for byte in &mut bytes {
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        *byte = (state >> 33) as u8;
+    }
+    let repo = machines.mac.path("demo");
+    fs::write(repo.join("big"), &bytes).expect("write");
+    git_run(&repo, &["add", "big"]);
+    git_run(&repo, &["commit", "--quiet", "-m", "big"]);
+
+    let output = tick(&machines.mac, "1048576");
+    assert!(output.status.success(), "{output:?}");
+    let shown = machines.mac.ok(&["hub", "status"]);
+    let warning = shown
+        .lines()
+        .find(|line| line.contains("main on mini: WARNING the message `base` to mini"))
+        .unwrap_or_else(|| panic!("{shown}"));
+    for part in ["are 2 MB", "takes 1 MB at most", "Git", "boards join"] {
+        assert!(warning.contains(part), "{part}: {warning}");
+    }
+    let json = status(&machines.mac);
+    let machines_json = json["shared_boards"][0]["base_branch"]["machines"]
+        .as_array()
+        .expect("machines");
+    let mini = machines_json
+        .iter()
+        .find(|machine| machine["machine"] == "mini")
+        .expect("mini");
+    let problem = mini["problem"].as_str().expect("a problem");
+    assert!(problem.contains("boards join"), "{problem}");
+    assert_eq!(machines.hub.messages().len(), messages, "nothing was sent");
+
+    // It is not packed and tried again while nothing has changed.
+    let before = machines.hub.requests().len();
+    let again = tick(&machines.mac, "1048576");
+    assert!(again.status.success(), "{again:?}");
+    let requests = &machines.hub.requests()[before..];
+    assert!(
+        !requests.iter().any(|name| name == "blobs.begin"),
+        "{requests:?}"
+    );
+}
+
+#[test]
 fn the_status_says_why_a_branch_stays_as_it_is() {
     let machines = Machines::new();
     let _live = machines.live();

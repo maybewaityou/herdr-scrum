@@ -570,6 +570,15 @@ impl TestHub {
         self.state().messages.retain(|it| !is_void(it));
     }
 
+    /// Have the Hub lose a board and all that it has of it, as when its data was cleared.
+    pub fn forget_board(&self, slug: &str) {
+        let mut state = self.state();
+        if let Some(index) = state.boards.iter().position(|board| board.slug == slug) {
+            let id = state.boards.remove(index).id;
+            state.messages.retain(|it| it.board != id);
+        }
+    }
+
     /// All messages that the Hub has got, in this order, also those that are done with.
     pub fn messages(&self) -> Vec<Message> {
         self.state().messages.clone()
@@ -860,11 +869,12 @@ fn serve(state: &Mutex<State>, mut stream: TcpStream) -> std::io::Result<()> {
             if std::mem::take(is_done) {
                 let _ = answer(&mut shared, &request);
             }
-            // Unlike after an error that is temporary, nobody asks again soon.
-            let text = "switched off";
+            // Unlike after an error that is temporary, nobody asks again soon. It is a known
+            // error, so the connection is not taken for a wrong address and stops for good.
+            let text = refused("MACHINE_NAME_TAKEN", "no", &Value::Null);
             return write!(
                 stream,
-                "HTTP/1.1 404 Status\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}",
+                "HTTP/1.1 409 Conflict\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}",
                 text.len()
             );
         }

@@ -203,6 +203,8 @@ mod tests {
     use super::*;
 
     use std::fs;
+    use std::thread;
+    use std::time::{Duration, Instant};
 
     use rusqlite::Connection;
 
@@ -211,7 +213,8 @@ mod tests {
     use crate::service::finished_elsewhere::{self, CleanedUp};
     use crate::service::hub::tests::{Computer, error};
     use crate::service::hub::{
-        connect, disconnect, disconnect_anyway, give_up_items, invite, revoke,
+        connect, disconnect, disconnect_anyway, give_up_items, hold_steps_within, invite,
+        lock_step, revoke,
     };
     use crate::service::joined_boards;
     use crate::service::shared_boards::tests::{add_item, main_machine};
@@ -230,6 +233,9 @@ case "$(cat "$here/state")" in
   ended) echo '{"error":{"code":"server_not_running","message":"no server"}}' >&2; exit 1 ;;
 esac
 case "$(cat "$here/state") $*" in
+  "slow pane close"*)
+    touch "$here/closing"
+    for _ in $(seq 400); do [ -e "$here/go-on" ] && break; sleep 0.05; done ;;
   "stuck pane close w1:p3") echo '{"error":{"code":"busy","message":"try again"}}' >&2; exit 1 ;;
 esac
 case "$1 $2" in
@@ -835,5 +841,99 @@ esac
         let shops = pair.mini.store.joined_boards().expect("list");
         assert_eq!(shops.len(), 1);
         assert_eq!(shops[0].slug, "shop");
+    }
+
+    /// The Live Connection has the `stop` message in its hands, and has yet to write down what it
+    /// says. The command waits for that, and then cleans up.
+    #[test]
+    fn a_stop_that_is_just_being_handled_counts_before_the_board_or_the_connection_ends() {
+        for (end, _) in WAYS_OUT {
+            let mut pair = Pair::new();
+            let board = pair.there().board_id;
+            let path = pair.mini.dir.path().join("scrum.db");
+            let step = lock_step(&pair.mini.store, Duration::ZERO);
+            let step = step.expect("lock").expect("nobody else has it");
+            let handles = thread::spawn(move || {
+                // Long enough for a command that does not wait to be refused.
+                thread::sleep(Duration::from_millis(100));
+                let finish = "UPDATE received_dispatch SET step = 'ended', stop_reason = 'done'";
+                let database = Connection::open(path).expect("open");
+                database.execute(finish, []).expect("finish");
+                drop(step);
+            });
+            end(&mut pair.mini.store).expect("cleaned up");
+            handles.join().expect("the other process");
+            assert_eq!(pair.closed().len(), 1);
+            let item = pair.mini.store.get_item(board, "S-1").expect("look up");
+            let item = item.expect("the item");
+            assert_eq!((item.status, item.linked_to()), (Status::Done, None));
+        }
+    }
+
+    /// Nobody would clean up after an item that comes and is finished when the command has
+    /// already looked for such items. So no step can begin from then on, and after it the
+    /// board is not joined any more.
+    #[test]
+    fn no_message_takes_effect_while_the_board_or_the_connection_ends() {
+        for (end, _) in WAYS_OUT {
+            let mut pair = Pair::new();
+            pair.take_back();
+            pair.herdr("busy");
+            pair.mini
+                .check_in()
+                .expect("the agent is still to be stopped");
+            let own = pair.there().board_id;
+            let own = pair.mini.store.board_by_id(own).expect("look up");
+            add_item(&mut pair.mini.store, &own.expect("a board"), "more work");
+
+            // The command has looked for what is to be done once it closes the pane of S-1.
+            pair.herdr("slow");
+            let dir = pair.mini.dir.path().to_path_buf();
+            let second = TestDispatch {
+                id: "0b0e5c1a-0000-4000-8000-000000000002".to_string(),
+                key: "S-2".to_string(),
+                ..pair.dispatch.clone()
+            };
+            let other = thread::spawn(move || {
+                let begun = Instant::now();
+                while !dir.join("closing").exists() {
+                    assert!(
+                        begun.elapsed() < Duration::from_secs(20),
+                        "no pane is closed"
+                    );
+                    thread::sleep(Duration::from_millis(5));
+                }
+                let store = Store::open(&dir.join("scrum.db")).expect("open");
+                let step = lock_step(&store, Duration::ZERO).expect("lock");
+                if step.is_some() {
+                    // What the messages `start` and `stop` do, and the agent in between.
+                    let database = Connection::open(dir.join("scrum.db")).expect("open");
+                    received(&database, &second);
+                    let finish = "UPDATE received_dispatch SET step = 'ended', stop_reason = 'done'
+                                  WHERE key = 'S-2'";
+                    database.execute(finish, []).expect("finish");
+                }
+                fs::write(dir.join("go-on"), "").expect("write");
+                step.is_some()
+            });
+            end(&mut pair.mini.store).expect("nobody is at work");
+            let could_begin = other.join().expect("the other process");
+            let left = pair.mini.store.finished_elsewhere().expect("list");
+            assert!(left.is_empty(), "nobody cleans up after {left:?}");
+            assert!(!could_begin);
+        }
+    }
+
+    /// The step of another process has a limit for each request, but a large copy takes many.
+    #[test]
+    fn a_step_that_does_not_end_keeps_the_board_and_the_connection() {
+        let pair = Pair::new();
+        let step = lock_step(&pair.mini.store, Duration::ZERO);
+        let _step = step.expect("lock").expect("nobody else has it");
+        let why = hold_steps_within(&pair.mini.store, "it cannot be left yet", Duration::ZERO);
+        let why = error(why.map(drop));
+        for part in ["it cannot be left yet, because", "run this again"] {
+            assert!(why.contains(part), "no {part:?} in {why}");
+        }
     }
 }

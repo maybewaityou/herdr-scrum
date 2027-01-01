@@ -9,6 +9,7 @@
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::json;
 
+use super::agents::this_server;
 use super::dispatches::{first_received, set_received_step};
 use super::error::StoreError;
 use super::items::query_item;
@@ -252,6 +253,19 @@ impl Store {
         )?;
         let ids = stmt.query_map([item_id, id], |row| row.get(0))?;
         Ok(ids.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The Herdr sessions, by their sockets, in which a process has begun to start an agent for
+    /// the item, other than the one that this process would ask. Such an agent can be there
+    /// without a link: whoever started it may have been killed.
+    pub fn other_sessions_of_starts(&self, item_id: i64) -> Result<Vec<String>, StoreError> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT DISTINCT herdr_socket FROM queued_start
+             WHERE item_id = ?1 AND opened_at IS NOT NULL AND herdr_socket <> ?2
+             ORDER BY herdr_socket",
+        )?;
+        let sockets = stmt.query_map(params![item_id, this_server()], |row| row.get(0))?;
+        Ok(sockets.collect::<rusqlite::Result<_>>()?)
     }
 }
 

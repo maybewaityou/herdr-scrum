@@ -2084,8 +2084,8 @@ fn tab_in(
 ///
 /// It goes to the item's own workspace: that of its worktree, which is opened again if it is
 /// closed, or in `per-item` mode the one of its agent. In `worktree` mode, an item without a
-/// worktree has none yet, and the tab goes to the workspace of the repository. Everything else is
-/// in the shared one.
+/// worktree has none yet, or not any more, and the tab goes to the workspace of the repository.
+/// Everything else is in the shared one.
 pub(crate) fn create_side_tab(
     store: &mut Store,
     herdr: &Herdr,
@@ -2097,6 +2097,10 @@ pub(crate) fn create_side_tab(
 ) -> anyhow::Result<StartTarget> {
     let repo = repository_or(board, cwd);
     let mode = configured.for_item(item);
+    // Whatever is on its branch by now is somebody else's.
+    let has_lost_worktree = store
+        .current_finalize(item.id)?
+        .is_some_and(|round| round.is_of_merged_branch());
     {
         let _opening = hold_workspaces(store, OPENING_LIMIT)?;
         let listed = match herdr.worktree_list(repo) {
@@ -2105,6 +2109,7 @@ pub(crate) fn create_side_tab(
             Err(error) => return Err(worktree_list_failure(repo, error)),
         };
         if let Some(listed) = &listed
+            && !has_lost_worktree
             && let Some(worktree) = worktree_of(listed, board, item)
         {
             return match own_workspace(store, herdr, listed, worktree)? {
@@ -2223,7 +2228,7 @@ pub(super) fn is_git_worktree(repo: &Path) -> bool {
 
 /// Turn Herdr's `not_git_worktree` failure into an actionable message. A board
 /// may legitimately point at a plain directory, which cannot host worktrees.
-fn worktree_list_failure(repo: &Path, error: HerdrError) -> anyhow::Error {
+pub(super) fn worktree_list_failure(repo: &Path, error: HerdrError) -> anyhow::Error {
     if error.is_not_git() {
         let repo = repo.display().to_string();
         return Refusal::NotGit { repo }.into();

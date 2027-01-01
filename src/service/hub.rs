@@ -25,7 +25,7 @@ use super::messages::stop::{end_all, end_unshared, give_up_all};
 use super::messages::{Exchange, Handler, Handlers, announce_shared};
 use super::notify::{notification_title, notify};
 use super::rework_elsewhere;
-use super::shared_boards::hand_over_copies;
+use super::shared_boards::{forget_pending, hand_over_copies};
 use super::steps_back;
 use super::take_back::{guard_agents_stopped, guard_nothing_elsewhere, guard_nothing_here};
 use crate::config::Config;
@@ -99,7 +99,7 @@ impl Standing {
             return Ok(Self::NotConnected);
         };
         let stop = store.hub()?.and_then(|link| link.stopped);
-        Ok(match stop.filter(|stop| !may_try_again(*stop)) {
+        Ok(match stop.filter(|stop| !may_try_again(stop)) {
             Some(stop) => Self::Stopped(stop),
             None => Self::Connected(credentials),
         })
@@ -307,6 +307,10 @@ pub struct Disconnected {
 /// one what becomes of it. Also refused while the agent of an item that was taken back or that is
 /// already finished cannot be stopped: nobody would try it again.
 pub fn disconnect(store: &mut Store, config: &Config) -> anyhow::Result<Disconnected> {
+    let _no_step = match store.hub()? {
+        Some(_) => Some(hold_steps(store, CANNOT_DISCONNECT)?),
+        None => None,
+    };
     guard_no_items(store)?;
     let mut finished = Vec::new();
     // Without a connection there is nothing to refuse. `disconnect_anyway` may have left an agent.
@@ -319,6 +323,11 @@ pub fn disconnect(store: &mut Store, config: &Config) -> anyhow::Result<Disconne
 
 /// The same after [`give_up_items`], whether or not that could stop all agents.
 pub fn disconnect_anyway(store: &mut Store) -> anyhow::Result<Option<HubLink>> {
+    // A step that takes longer than that does not stand in the way: the human wants this anyway.
+    let _no_step = match store.hub()? {
+        Some(_) => lock_step(store, limit() * 2)?,
+        None => None,
+    };
     guard_no_items(store)?;
     end_connection(store)
 }
@@ -340,6 +349,7 @@ fn end_connection(store: &mut Store) -> anyhow::Result<Option<HubLink>> {
     live_connection::forget(store);
     store.forget_hub()?;
     forget_copies(store);
+    forget_pending(store);
     Ok(link)
 }
 
@@ -443,7 +453,7 @@ pub(super) fn refresh(
 pub(super) fn record_stop(store: &mut Store, link: Option<&HubLink>, error: &HubError) {
     if let (Some(link), Some(stop)) = (link, error.stop()) {
         // Without it, the Background Timer finds out for itself.
-        let _ = store.stop_hub(&link.machine_id, stop);
+        let _ = store.stop_hub(&link.machine_id, &stop);
     }
 }
 
@@ -454,11 +464,12 @@ pub(super) fn is_revoked(link: Option<&HubLink>) -> bool {
 }
 
 /// Whether the Hub is to be asked again although there was a reason to stop.
-fn may_try_again(stop: HubStop) -> bool {
+fn may_try_again(stop: &HubStop) -> bool {
     match stop {
         HubStop::Revoked => false,
         // This build may speak a version that the Hub knows.
-        HubStop::Protocol(version) => version != PROTOCOL,
+        HubStop::Protocol(version) => *version != PROTOCOL,
+        HubStop::Unusable { .. } => false,
     }
 }
 
@@ -587,6 +598,29 @@ pub(super) fn lock_step(store: &Store, limit: Duration) -> anyhow::Result<Option
             Err(error).with_context(|| format!("lock {}", path.display()))
         }
     }
+}
+
+/// Keep all processes from a step until this is dropped. Only a step handles messages, so nothing
+/// that has arrived takes effect between what a command finds out about the items here and what it
+/// does then. Without that, an item could come and end in between, and nobody would clean up after
+/// it once this computer has left. `refused` says what cannot be done if another process does not
+/// finish its step in time.
+pub(super) fn hold_steps(store: &Store, refused: &str) -> anyhow::Result<FileLock> {
+    hold_steps_within(store, refused, limit() * 2)
+}
+
+/// The same with a time `limit` of its own for the step of another process.
+pub(super) fn hold_steps_within(
+    store: &Store,
+    refused: &str,
+    limit: Duration,
+) -> anyhow::Result<FileLock> {
+    lock_step(store, limit)?.ok_or_else(|| {
+        anyhow!(
+            "{refused}, because this computer is still exchanging data with the hub; run this \
+             again in a moment"
+        )
+    })
 }
 
 /// Ask the Hub now, whatever happened before, and record what it says. `None` if this
@@ -819,6 +853,12 @@ pub(crate) mod tests {
         for (code, http, says) in [
             ("MACHINE_REVOKED", 401, "hub connect CODE"),
             ("PROTOCOL_UNSUPPORTED", 400, "update herdr-scrum"),
+            (
+                "UNAUTHORIZED",
+                401,
+                "check the address in the connection code",
+            ),
+            ("NOT_FOUND", 404, "check the address in the connection code"),
         ] {
             let _ = fs::remove_file(&calls);
             hub.fail(Some(Fault::Error {
@@ -899,12 +939,40 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn what_is_not_a_hub_stops_and_says_what_to_do() {
+        let hub = TestHub::start();
+        let mut mac = Computer::first(&hub, "mac");
+        hub.fail(Some(Fault::Text(200, "<html>")));
+        let refused = error(check_in(&mut mac.store, &Config::default()));
+        assert!(refused.contains("not a hub"), "{refused}");
+        assert!(
+            refused.contains("check the address in the connection code"),
+            "{refused}"
+        );
+        let before = hub.requests().len();
+        check_in(&mut mac.store, &Config::default()).expect("it does not ask any more");
+        assert_eq!(hub.requests().len(), before);
+        let ask = status(&mut mac.store).expect("status").expect("connected");
+        assert!(
+            ask.problem
+                .as_ref()
+                .is_some_and(|problem| problem.to_string().contains("check the address")),
+            "{:?}",
+            ask.problem
+        );
+        hub.fail(None);
+        let ask = status(&mut mac.store).expect("status").expect("connected");
+        assert_eq!(ask.problem, None);
+        assert_eq!(mac.store.hub().expect("hub").expect("link").stopped, None);
+    }
+
+    #[test]
     fn a_build_with_another_protocol_tries_again_by_itself() {
         let hub = TestHub::start();
         let mut mac = Computer::first(&hub, "mac");
         let link = mac.store.hub().expect("hub").expect("a link");
         let older = HubStop::Protocol(PROTOCOL - 1);
-        mac.store.stop_hub(&link.machine_id, older).expect("stop");
+        mac.store.stop_hub(&link.machine_id, &older).expect("stop");
         mac.check_in().expect("check in");
         let link = mac.store.hub().expect("hub").expect("a link");
         assert_eq!(link.stopped, None);
