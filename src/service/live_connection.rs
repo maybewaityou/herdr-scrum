@@ -228,14 +228,19 @@ fn wake_path(database: &Path) -> PathBuf {
 }
 
 /// The step as the Background Timer does it: not if the Live Connection has just done it.
-pub fn check_in_unless_done(store: &mut Store, config: &Config) -> anyhow::Result<()> {
+/// `None` for settings that cannot be read just now, see [`hub::check_in_without_settings`].
+pub fn check_in_unless_done(store: &mut Store, config: Option<&Config>) -> anyhow::Result<()> {
     let is_done = store
         .path()
         .is_some_and(|database| runs(database) && Record::load(database).has_just_stepped());
     if is_done {
         return Ok(());
     }
-    hub::check_in(store, config).map(|_| ())
+    match config {
+        Some(config) => hub::check_in(store, config),
+        None => hub::check_in_without_settings(store),
+    }
+    .map(|_| ())
 }
 
 /// Stay connected to the Hub, and do the step whenever there may be something new.
@@ -247,7 +252,7 @@ pub fn check_in_unless_done(store: &mut Store, config: &Config) -> anyhow::Resul
 /// `say` gets what is worth a line in the log.
 pub fn run(
     store: &mut Store,
-    config: impl Fn() -> Config,
+    config: impl Fn() -> Option<Config>,
     is_replaced: impl Fn() -> bool,
     say: impl FnMut(&str),
 ) -> anyhow::Result<End> {
@@ -256,14 +261,20 @@ pub fn run(
 
 fn run_at(
     store: &mut Store,
-    config: impl Fn() -> Config,
+    config: impl Fn() -> Option<Config>,
     is_replaced: impl Fn() -> bool,
     say: impl FnMut(&str),
     pace: Pace,
 ) -> anyhow::Result<End> {
-    let step = |store: &mut Store| hub::check_in(store, &config());
+    let step = |store: &mut Store| match config() {
+        Some(config) => hub::check_in(store, &config),
+        None => hub::check_in_without_settings(store),
+    };
     let mut bases = BaseWatch::default();
-    let has_news = |store: &Store| bases.has_news(store, &config);
+    let has_news = |store: &Store| {
+        let current = || config().unwrap_or_default();
+        bases.has_news(store, &current)
+    };
     keep_connected(store, pace, step, has_news, is_replaced, say)
 }
 
@@ -281,7 +292,7 @@ pub(super) fn run_in_a_hurry(
         wake: Duration::from_millis(50),
         ..Pace::REAL
     };
-    run_at(store, Config::default, is_replaced, |_| {}, pace)
+    run_at(store, || Some(Config::default()), is_replaced, |_| {}, pace)
 }
 
 /// The pace of the real process. Integration tests make the minute long with
@@ -1072,7 +1083,7 @@ mod tests {
     #[test]
     fn there_is_only_one_and_the_timer_leaves_the_step_to_it() {
         let mac = Computer::new();
-        let timer = || check_in_unless_done(&mut mac.store(), &Config::default());
+        let timer = || check_in_unless_done(&mut mac.store(), Some(&Config::default()));
         let steps = || mac.hub.times("machines.checkIn").len();
         let before = steps();
         timer().expect("a step");

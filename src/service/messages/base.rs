@@ -164,8 +164,12 @@ fn send_base_branch(
                     .machine_name(&machine)?
                     .unwrap_or_else(|| machine.clone());
                 let text = not_sent_text(&base.branch, &name, size);
-                store.message_is_refused(&id, text.clone())?;
-                exchange.tell(&text);
+                store.message_is_refused(&id, text)?;
+                exchange.tell(&not_sent_text(
+                    &base.branch,
+                    exchange.config.display_name(&name),
+                    size,
+                ));
                 packed = Some((commits, Err(size)));
             }
         }

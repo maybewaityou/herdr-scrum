@@ -220,7 +220,7 @@ impl App {
                     let warnings: Vec<StatusText> = outcome
                         .warnings
                         .iter()
-                        .map(|warning| StatusText::in_config(&self.config, warning))
+                        .map(|warning| StatusText::in_board(&self.view, warning))
                         .collect();
                     message.push(StatusText::joined(&warnings, "; "));
                 }
@@ -320,7 +320,7 @@ impl App {
                     failed = true;
                     let failure = match error {
                         StoreError::Dispatched { machine, .. } => {
-                            let shown = self.config.display_name(&machine);
+                            let shown = self.view.display_name(&machine);
                             status_text!("{} dispatched to {}", key, shown)
                         }
                         error => {

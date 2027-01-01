@@ -118,6 +118,113 @@ fn the_human_shares_a_board_and_ends_that() {
     assert!(!mac.ok(&["boards"]).contains("shared"));
 }
 
+/// The aliases and colours that a copy says.
+type CopiedNames = (Vec<(String, String)>, Vec<(String, String)>);
+
+/// The aliases and colours in the newest copy of `slug`, as the other Machines see them.
+fn names_in_newest_copy(hub: &TestHub, slug: &str) -> CopiedNames {
+    let copy = hub.copies(slug).pop().expect("a copy");
+    let file = hub.file(slug, &copy.file);
+    let database = miniz_oxide::inflate::decompress_to_vec_zlib(&file).expect("zlib");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("copy.db");
+    fs::write(&path, database).expect("write");
+    let database = rusqlite::Connection::open(&path).expect("open");
+    let rows = |sql: &str| -> Vec<(String, String)> {
+        let mut statement = database.prepare(sql).expect("prepare");
+        let rows = statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .expect("query");
+        rows.map(Result::unwrap).collect()
+    };
+    (
+        rows("SELECT name, alias FROM machine_alias ORDER BY name"),
+        rows("SELECT name, color FROM machine_color ORDER BY name"),
+    )
+}
+
+/// A broken `config.toml` on the main machine makes neither the timer nor a live connection
+/// that starts send another copy or drop the names that the copies have. Once the file is
+/// readable again, a change gets there as before.
+#[test]
+fn a_broken_config_on_the_main_machine_keeps_the_names_in_the_copies() {
+    let hub = TestHub::start();
+    let mac = Home::new();
+    mac.ok(&["hub", "connect", &hub.first_code("mac")]);
+    let _root = repository(&mac.path("demo"));
+    mac.ok(&["boards", "share"]);
+    hub.watch("demo", true);
+    mac.ok(&["watch", "install"]);
+    let configure = |alias: &str, color: &str| {
+        let config = format!("[machines.mini]\nalias = \"{alias}\"\ncolor = \"{color}\"");
+        mac.configure(&config);
+    };
+    let expected = |alias: &str, color: &str| {
+        (
+            vec![("mini".to_string(), alias.to_string())],
+            vec![("mini".to_string(), color.to_string())],
+        )
+    };
+
+    configure("M6 主机", "violet");
+    let output = mac.tick();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(hub.copies("demo").len(), 1);
+    assert_eq!(
+        names_in_newest_copy(&hub, "demo"),
+        expected("M6 主机", "violet")
+    );
+
+    // The timer cannot read the file now: no copy, and the names stay.
+    fs::write(mac.path("config/config.toml"), "[machines.mini\nbroken = ").expect("break");
+    mac.wait_until_a_copy_may_follow();
+    let output = mac.tick();
+    assert!(
+        !output.status.success(),
+        "the sync reports the mistake: {output:?}"
+    );
+    assert_eq!(hub.copies("demo").len(), 1);
+    assert_eq!(
+        names_in_newest_copy(&hub, "demo"),
+        expected("M6 主机", "violet")
+    );
+
+    // Fixed, the new names get there with the next copy.
+    configure("M4", "#a98bfb");
+    mac.wait_until_a_copy_may_follow();
+    let output = mac.tick();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(hub.copies("demo").len(), 2);
+    assert_eq!(
+        names_in_newest_copy(&hub, "demo"),
+        expected("M4", "#a98bfb")
+    );
+
+    // A live connection that starts while the file is broken keeps what the copies say too.
+    fs::write(mac.path("config/config.toml"), "[machines.mini\nbroken = ").expect("break");
+    let mut command = mac.command(&["hub", "run"]);
+    command.env("HERDR_SCRUM_TEST_MINUTE_MS", "100");
+    let mut live = command
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("start hub run");
+    let steps = || hub.times("machines.checkIn").len();
+    let before = steps();
+    wait_until("two steps of the live connection", || steps() >= before + 2);
+    assert_eq!(hub.copies("demo").len(), 2);
+    assert_eq!(
+        names_in_newest_copy(&hub, "demo"),
+        expected("M4", "#a98bfb")
+    );
+
+    configure("New", "sky");
+    wait_until("the newest copy", || hub.copies("demo").len() == 3);
+    assert_eq!(names_in_newest_copy(&hub, "demo"), expected("New", "sky"));
+    let _ = live.kill();
+    let _ = live.wait();
+}
+
 /// Run the CLI next to the board that is open, with a stand-in for launchd and systemd.
 fn next_to(board: &Screen, args: &[&str]) -> Command {
     let path = |name: &str| board.root().join(name);
