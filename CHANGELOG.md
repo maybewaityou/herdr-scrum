@@ -20,6 +20,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
   Set a `color` only after the update, because an older version cannot read a configuration with it.
 ### Fixed
 
+- A machine name in the title of an item or in other text of a notification is no longer replaced
+  by the machine's alias. The alias appears only where the notification names a machine.
+- On a joined board, messages in the status line show the machines with the aliases from the copy,
+  as the rest of the board does, and not with those of this computer.
+- When `config.toml` on the main machine cannot be read for a moment, the background timer and the
+  live connection keep the aliases and colours that the copies already have and send no new copy
+  because of it. Once the file is readable again, a change arrives with the next copy.
 - `doctor` no longer says `no DoD checks to run before the Reviewer` based only on the global
   `[dod]`. It looks at the boards here that have Automatic Review on, names the ones with no
   checks, and leaves out archived boards and boards joined from another machine.

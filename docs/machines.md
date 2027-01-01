@@ -247,7 +247,8 @@ alias = "M6 主机"
   belongs to.
 - On the board, the alias takes the place of the name wherever the machine is shown to you: on
   cards, in the header and status line, in swimlanes and charts, in the details, in dialogs, in
-  the list of `M` and in desktop notifications.
+  the list of `M` and in desktop notifications. A notification uses the alias only where it names
+  a machine; the title of an item, a note and other text stay as they are.
 - The details and the item detail popup write `M6 主机 (next-m6)`, with the real name in
   parentheses, so that you know what to write in a command. The list of `M` writes the real name
   in the secondary colour after the alias. `hub status` writes `next-m6 (M6 主机)`, and
@@ -263,7 +264,9 @@ a board has them, so the board looks the same on every computer that has joined 
 with the next copy, and the board there need not be reopened. A joined board never goes by the
 aliases in the `config.toml` of the computer that shows it: those count for the boards of that
 computer itself, and for its `hub status` and notifications. If the main machine has an older
-herdr-scrum whose copies have no aliases, the board shows the real names.
+herdr-scrum whose copies have no aliases, the board shows the real names. If `config.toml` there
+cannot be read for a while, the copies keep the aliases and colours that they have and no new copy
+is sent because of it; once it can be read again, a change arrives with the next copy.
 
 ### Machine colours
 

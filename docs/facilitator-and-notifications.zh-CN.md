@@ -83,7 +83,7 @@ standup_at = "off"
 - 两个开关默认都关闭。`[facilitator]` 可以按看板设置,并且需要[有东西定期同步](#facilitator推动者)。
 - Agent 处于 Waiting for Approval 时,每次等待只通知一次:开启 Facilitator 时等它持续一段时间才通知,没有开启时马上通知,例如 `S-1 needs you: its Reviewer is Waiting for Approval`。
 - 同一件事只通知一次,不管最先发现它的是事件钩子、后台定时任务、TUI 还是 `sync`,也不管在哪个 Herdr 会话里。Agent 的沙箱不让它的命令发通知时,由下一次同步发出。
-- 需要你到另一台机器上处理时,通知会[写明那台机器](machines.zh-CN.md#agent-在另一台机器上工作时);机器设了[别名](machines.zh-CN.md#机器别名)时写别名。
+- 需要你到另一台机器上处理时,通知会[写明那台机器](machines.zh-CN.md#agent-在另一台机器上工作时);机器设了[别名](machines.zh-CN.md#机器别名)时写别名。通知里的工作项标题和其他文字照原样保留。
 - `sync --notify` 相当于只对这一次 `sync` 设置 `[notifications] enabled = true`。
 - 超过一天的事不再通知。
 - 通知标题为 `herdr-scrum · <看板>`,用 `[notifications] command` 发送;没有设置时,macOS 使用 `osascript`,Linux 使用 `notify-send`。发送失败时只有一条警告,其他事情照常进行。

@@ -260,7 +260,7 @@ impl App {
         self.view.marked.clear();
         let shown = machine
             .as_deref()
-            .map(|name| self.config.display_name(name).to_string());
+            .map(|name| self.view.display_name(name).to_string());
         self.view.info(match (&keys[..], machine.as_deref()) {
             ([key], Some(_)) => {
                 status_text!(

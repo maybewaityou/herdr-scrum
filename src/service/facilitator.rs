@@ -30,7 +30,35 @@ use super::sync::agent_statuses;
 pub struct Notice {
     pub board: String,
     pub kind: NoticeKind,
+    /// As the command line and the history write it, with the real names of the Machines.
     pub body: String,
+    /// The same with the aliases of the Machines, for the desktop notification.
+    #[serde(skip)]
+    pub shown: String,
+}
+
+/// The text of a notice in two forms: with the real names of the Machines and with their aliases.
+struct NoticeText {
+    body: String,
+    shown: String,
+}
+
+impl NoticeText {
+    /// A text that names no Machine, so both forms are the same.
+    fn plain(text: String) -> Self {
+        Self {
+            body: text.clone(),
+            shown: text,
+        }
+    }
+}
+
+/// Render `text` twice: with the real names of the Machines and with their aliases.
+fn in_two_words(config: &Config, text: impl Fn(&dyn Fn(&str) -> String) -> String) -> NoticeText {
+    NoticeText {
+        body: text(&|name| name.to_string()),
+        shown: text(&|name| config.display_name(name).to_string()),
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -70,7 +98,7 @@ pub fn facilitate(
 ) -> anyhow::Result<Vec<Notice>> {
     let _lock = super::sync::lock(store, "facilitator").context("lock the Facilitator")?;
     let mut notices = Vec::new();
-    escalate(store, board, settings, now, &mut notices)?;
+    escalate(store, board, settings, config, now, &mut notices)?;
     report_offline_machines(store, board, config, now, &mut notices)?;
 
     let local = now.to_zoned_datetime(tz.clone());
@@ -83,7 +111,7 @@ pub fn facilitate(
         &marks,
         active.is_some(),
     ) {
-        let digest = standup_digest(store, board, active.as_ref(), now, agents)?;
+        let digest = standup_digest(store, board, active.as_ref(), now, agents, config)?;
         let today = date_key(local.date());
         store.set_facilitator_mark(board.id, STANDUP_MARK, &today)?;
         marks.insert(STANDUP_MARK.to_string(), today);
@@ -107,7 +135,7 @@ pub fn facilitate(
         notices.push(notice(
             board,
             NoticeKind::Reminder,
-            reminder_text(&due.reminder),
+            NoticeText::plain(reminder_text(&due.reminder)),
         ));
     }
     Ok(notices)
@@ -117,6 +145,7 @@ fn escalate(
     store: &mut Store,
     board: &Board,
     settings: &FacilitatorSettings,
+    config: &Config,
     now: Timestamp,
     notices: &mut Vec<Notice>,
 ) -> anyhow::Result<()> {
@@ -151,7 +180,9 @@ fn escalate(
         notices.push(notice(
             board,
             NoticeKind::Escalation,
-            escalation_text(&item, &escalation, machine.as_deref()),
+            in_two_words(config, |display| {
+                escalation_text(&item, &escalation, machine.as_deref(), display)
+            }),
         ));
     }
     for waiting in store.waiting_agents(board.id)? {
@@ -168,8 +199,6 @@ fn escalate(
             role => role.as_str(),
         };
         let agent = wait.agent.as_deref().unwrap_or("-");
-        let there = wait.machine.as_deref().map(|name| format!(" on {name}"));
-        let there = there.unwrap_or_default();
         let lasted = format!(
             "{} for {}",
             EscalationKind::WaitingForApproval.as_str(),
@@ -177,10 +206,17 @@ fn escalate(
         );
         let note = format!("{role} {agent} {lasted}");
         store.record_item_event(board.id, key, EventKind::Escalated, Some(&note))?;
-        let text = format!(
-            "{key} {}: {role} {agent} has been {lasted}; answer its prompt in Herdr{there}",
-            waiting.title
-        );
+        let text = in_two_words(config, |display| {
+            let there = wait
+                .machine
+                .as_deref()
+                .map(|name| format!(" on {}", display(name)));
+            let there = there.unwrap_or_default();
+            format!(
+                "{key} {}: {role} {agent} has been {lasted}; answer its prompt in Herdr{there}",
+                waiting.title
+            )
+        });
         notices.push(notice(board, NoticeKind::Escalation, text));
     }
     Ok(())
@@ -211,11 +247,14 @@ fn report_offline_machines(
             }
             Some(OfflineStep::Tell(mark)) => {
                 store.set_facilitator_mark(board.id, &key, &mark)?;
-                let mut text = offline_text(&offline);
-                if let Some(next) = away::what_goes_on(store, board, config, &hub, offline.machine)?
-                {
-                    text += &format!("; {next}");
-                }
+                let next = away::what_goes_on(store, board, config, &hub, offline.machine)?;
+                let text = in_two_words(config, |display| {
+                    let mut text = offline_text(&offline, display);
+                    if let Some(next) = &next {
+                        text += &format!("; {next}");
+                    }
+                    text
+                });
                 notices.push(notice(board, NoticeKind::Reminder, text));
             }
             None => {}
@@ -224,7 +263,7 @@ fn report_offline_machines(
     Ok(())
 }
 
-fn offline_text(offline: &OfflineWork<'_>) -> String {
+fn offline_text(offline: &OfflineWork<'_>, display: &dyn Fn(&str) -> String) -> String {
     let (keys, waiting) = (offline.keys.join(", "), offline.waiting.join(", "));
     let work = match (keys.is_empty(), waiting.is_empty()) {
         (_, true) => format!("works on {keys}"),
@@ -233,14 +272,19 @@ fn offline_text(offline: &OfflineWork<'_>) -> String {
     };
     format!(
         "{}, which {work}, has been offline for {}; check whether it is on and connected",
-        offline.machine,
+        display(offline.machine),
         format_lasted(offline.lasted)
     )
 }
 
 /// Says how long it has lasted and what the human can do. The agent is at another `machine`,
 /// if there is one.
-fn escalation_text(item: &Item, escalation: &Escalation, machine: Option<&str>) -> String {
+fn escalation_text(
+    item: &Item,
+    escalation: &Escalation,
+    machine: Option<&str>,
+    display: &dyn Fn(&str) -> String,
+) -> String {
     let lasted = format_lasted(escalation.lasted);
     match escalation.kind {
         EscalationKind::WaitingForApproval => format!(
@@ -252,7 +296,7 @@ fn escalation_text(item: &Item, escalation: &Escalation, machine: Option<&str>) 
                 .map(|agent| format!(" (agent {agent})"))
                 .unwrap_or_default(),
             machine
-                .map(|machine| format!(" on {machine}"))
+                .map(|machine| format!(" on {}", display(machine)))
                 .unwrap_or_default()
         ),
         EscalationKind::Impediment => format!(
@@ -260,7 +304,7 @@ fn escalation_text(item: &Item, escalation: &Escalation, machine: Option<&str>) 
             item.key,
             item.title,
             machine
-                .map(|machine| format!(" (on {machine})"))
+                .map(|machine| format!(" (on {})", display(machine)))
                 .unwrap_or_default(),
             escalation
                 .reason
@@ -278,7 +322,8 @@ fn standup_digest(
     sprint: Option<&Sprint>,
     now: Timestamp,
     agents: &[Agent],
-) -> anyhow::Result<String> {
+    config: &Config,
+) -> anyhow::Result<NoticeText> {
     let items = store.list_items(
         board.id,
         ItemFilter {
@@ -297,10 +342,17 @@ fn standup_digest(
         .iter()
         .filter(|item| item.column() == Status::Review)
         .count();
-    Ok(render_digest(sprint, &report, review))
+    Ok(in_two_words(config, |display| {
+        render_digest(sprint, &report, review, display)
+    }))
 }
 
-fn render_digest(sprint: Option<&Sprint>, report: &StandupReport, review: usize) -> String {
+fn render_digest(
+    sprint: Option<&Sprint>,
+    report: &StandupReport,
+    review: usize,
+    display: &dyn Fn(&str) -> String,
+) -> String {
     let mut parts = Vec::new();
     match (&report.sprint_goal, sprint) {
         (Some(goal), _) => {
@@ -318,7 +370,7 @@ fn render_digest(sprint: Option<&Sprint>, report: &StandupReport, review: usize)
                         let key = item.key.as_str();
                         match (item.status, item.machine.as_deref()) {
                             (Status::Blocked, Some(machine)) => {
-                                format!("{key} (blocked, on {machine})")
+                                format!("{key} (blocked, on {})", display(machine))
                             }
                             (Status::Blocked, None) => format!("{key} (blocked)"),
                             _ => key.to_string(),
@@ -394,11 +446,12 @@ fn last_finished_sprint(store: &Store, board_id: i64) -> anyhow::Result<Option<S
         .max_by(|a, b| a.closed_at.cmp(&b.closed_at).then(a.id.cmp(&b.id))))
 }
 
-fn notice(board: &Board, kind: NoticeKind, body: String) -> Notice {
+fn notice(board: &Board, kind: NoticeKind, text: NoticeText) -> Notice {
     Notice {
         board: board.slug.clone(),
         kind,
-        body,
+        body: text.body,
+        shown: text.shown,
     }
 }
 
@@ -585,8 +638,9 @@ mod tests {
         told.expect("handle");
         let notices = |store: &mut Store, after: i64| -> [String; 2] {
             let now = Timestamp::now();
-            let digest = standup_digest(store, &board, Some(&sprint), now, &[]).expect("digest");
-            let digest = digest.lines().next().unwrap_or_default().to_string();
+            let digest = standup_digest(store, &board, Some(&sprint), now, &[], &Config::default())
+                .expect("digest");
+            let digest = digest.body.lines().next().unwrap_or_default().to_string();
             let notices = run(store, &board, now + SignedDuration::from_hours(after));
             let mut escalations = notices
                 .into_iter()
@@ -619,6 +673,60 @@ mod tests {
                 format!("{key} {title} has been blocked for {lasted}: why?"),
                 format!("S1 · goal items 0/1 done · open: {key} (blocked)"),
             ]
+        );
+    }
+
+    /// A title is free text: what it says about a machine stays as it is, while the machine that
+    /// the notice speaks about is shown by its alias.
+    #[test]
+    fn a_title_that_names_a_machine_keeps_it_while_the_machine_is_shown_by_its_alias() {
+        let (mut store, board) = fixture();
+        let key = dispatched_to_mini(&mut store, &board).key;
+        let edit = crate::store::ItemEdit {
+            title: Some("fix mini bug".to_string()),
+            kind: None,
+            priority: None,
+            points: None,
+            difficulty: None,
+            description: None,
+            acceptance: None,
+            labels: None,
+            external_ref: None,
+            due_on: None,
+            estimate_minutes: None,
+            spent_minutes: None,
+            machine: None,
+        };
+        store
+            .update_item(board.id, &key, &edit, None)
+            .expect("rename");
+        store
+            .block_item(board.id, &key, Some("waiting for mini"), None)
+            .expect("block");
+        let config: Config =
+            toml::from_str("[machines.mini]\nalias = \"M6 主机\"\n").expect("config");
+        let later = Timestamp::now() + SignedDuration::from_hours(5);
+        let notices = facilitate(
+            &mut store,
+            &board,
+            &settings(),
+            &config,
+            later,
+            &TimeZone::UTC,
+            &[],
+        )
+        .expect("facilitate");
+        let notice = notices
+            .iter()
+            .find(|it| it.kind == NoticeKind::Escalation)
+            .expect("an escalation");
+        assert_eq!(
+            notice.body,
+            format!("{key} fix mini bug has been blocked for 5h (on mini): waiting for mini")
+        );
+        assert_eq!(
+            notice.shown,
+            format!("{key} fix mini bug has been blocked for 5h (on M6 主机): waiting for mini")
         );
     }
 
