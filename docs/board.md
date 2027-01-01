@@ -527,8 +527,9 @@ the [machine](machines.md#start-an-item-on-another-machine) that it is assigned 
 their managed tabs/badges; on an archived card it restores instead. If one item of the
 batch cannot be archived, for example because it has been dispatched to another machine,
 the others are still archived and the board refreshes; its mark stays and the status line
-says which item stayed and why, and pressing `A` again leaves the items that were just
-archived where they are. Archiving a card that
+says which item stayed and why, such as `S-2 dispatched to mini`, before the count and any
+hint that a tab stays open in another Herdr session, so both fit an 80-column window; pressing
+`A` again leaves the items that were just archived where they are. Archiving a card that
 already entered the flow (Ready, In Progress, Blocked or Review) asks for confirmation,
 because it removes the item from sprint accounting. `P` moves all marked items into the
 active sprint, or back to the backlog if they are all in it already. Items that are Done,

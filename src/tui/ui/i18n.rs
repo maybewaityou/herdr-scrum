@@ -1707,6 +1707,7 @@ translations! {
         "archived {} item(s)" => "已归档 {} 个工作项",
         "restored {} item(s)" => "已恢复 {} 个工作项",
         "{} from closed sprint(s) returned to the backlog" => "其中 {} 个来自已关闭的冲刺，已返回 Backlog",
+        "{} dispatched to {}" => "{} 已派发给机器 {}",
         "archive {}: {}" => "归档 {}：{}",
         "restore {}: {}" => "恢复 {}：{}",
         "undid {} -> {}" => "已撤销移动：{} 回到“{}”",
