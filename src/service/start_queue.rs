@@ -316,12 +316,7 @@ fn try_advance(
         };
         if queued.awaits_work() && !queued.has_open_dependencies() {
             // It gets its place in a moment. The queue has kept that for one that it chooses for.
-            let is_for_here = queued.destination.is_none()
-                && match &queued.choice {
-                    Some(choice) => choice.now.as_deref() == here.as_deref(),
-                    None => true,
-                };
-            reserved += u32::from(is_for_here);
+            reserved += u32::from(queued.holds_place_here(here.as_deref()));
             continue;
         }
         if is_elsewhere || queued.is_starting() || queued.has_open_dependencies() {
@@ -525,7 +520,11 @@ pub fn run_turn(
                     }
                 }
                 Err(error) => {
-                    let _ = writeln!(out, "{key} was not started: {error:#}");
+                    let said = match error.downcast_ref::<crate::domain::Waiting>() {
+                        Some(waiting) => waiting.command_text(key),
+                        None => format!("{error:#}"),
+                    };
+                    let _ = writeln!(out, "{key} was not started: {said}");
                 }
             }
         }
@@ -541,7 +540,7 @@ pub fn run_turn(
     }
     let next = queue::advance(store, &Herdr::new(), board, config);
     for notice in &next.notices {
-        let _ = writeln!(out, "{notice}");
+        let _ = writeln!(out, "{}", notice.command_text());
     }
     let undelivered = announce(store, board, config, Undelivered::Drop);
     for warning in next.warnings.iter().chain(&undelivered) {

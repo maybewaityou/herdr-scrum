@@ -75,30 +75,16 @@ impl Item {
         }
     }
 
-    /// Run the command that `said` gives, like a human who pastes it into some shell.
-    fn reopen_as_told(&self, said: &str, how: Lost) {
+    /// Run the command that `said` gives, like a human who pastes it into some shell, and let
+    /// Herdr list the worktree again, as it follows what Git has.
+    fn reopen_as_told(&self, said: &str) {
         let (_, command) = said.split_once("open it again with `").expect("the way");
         let (command, _) = command.split_once('`').expect("the end of the command");
-        let program = match how {
-            Lost::Removed => "herdr worktree create ",
-            Lost::Deleted => "git -C ",
-        };
-        assert!(command.starts_with(program), "{how:?}: {command}");
-
-        let mut shell = with_git("sh");
-        let own = shell.get_envs().find(|(name, _)| *name == "PATH");
-        let own = own.and_then(|(_, path)| path.map(|path| path.to_os_string()));
-        let own = own.or_else(|| std::env::var_os("PATH")).expect("a PATH");
-        // The stand-in for `herdr` is there.
-        let programs = self.board.temp.path().to_path_buf();
-        let path = std::env::join_paths([programs].into_iter().chain(std::env::split_paths(&own)));
-        shell
-            .args(["-c", command])
-            .current_dir("/")
-            .env("PATH", path.expect("a PATH"))
-            .env("FAKE_HERDR_LOG", &self.board.log);
-        succeeded(shell.output().expect("run the command"));
+        assert!(command.starts_with("git -C "), "{command}");
+        run_as_a_human(&self.board, command);
         assert_eq!(git(&self.checkout, &["branch", "--show-current"]), BRANCH);
+        let listed = self.checkout.with_file_name("worktree_path");
+        fs::write(listed, self.checkout.to_str().expect("UTF-8")).expect("list it");
     }
 
     /// The workspace of the worktree is no longer open in Herdr, as after a restart of it.
@@ -209,6 +195,22 @@ fn run_in_shell(command: &str) {
     succeeded(shell.output().expect("run the command"));
 }
 
+/// The same with the stand-in for `herdr` on its `PATH`.
+fn run_as_a_human(board: &Board, command: &str) {
+    let mut shell = with_git("sh");
+    let own = shell.get_envs().find(|(name, _)| *name == "PATH");
+    let own = own.and_then(|(_, path)| path.map(|path| path.to_os_string()));
+    let own = own.or_else(|| std::env::var_os("PATH")).expect("a PATH");
+    let programs = board.temp.path().to_path_buf();
+    let path = std::env::join_paths([programs].into_iter().chain(std::env::split_paths(&own)));
+    shell
+        .args(["-c", command])
+        .current_dir("/")
+        .env("PATH", path.expect("a PATH"))
+        .env("FAKE_HERDR_LOG", &board.log);
+    succeeded(shell.output().expect("run the command"));
+}
+
 #[test]
 fn item_check_waits_until_the_worktree_is_back() {
     let item = Item::started("block", "");
@@ -219,7 +221,7 @@ fn item_check_waits_until_the_worktree_is_back() {
     assert!(is_refusal(&error), "{error}");
     assert!(ran(board).is_empty() && board.round().is_null());
 
-    item.reopen_as_told(&error, Lost::Removed);
+    item.reopen_as_told(&error);
     board.ok(&["item", "check", "S-1"]);
     assert_eq!(ran(board), [canonical(&item.checkout)]);
     assert_eq!(board.round()["commit"], item.commit);
@@ -244,6 +246,72 @@ fn a_deleted_worktree_is_created_again_for_checks() {
     assert_eq!(board.round()["commit"], item.commit);
 }
 
+/// Herdr has been told to create worktrees in another directory since the worktree was recorded,
+/// and the worktree was removed. The first command creates it again where it was recorded, so
+/// following it once is enough, also when that path has spaces, quotes and Chinese.
+#[test]
+fn a_removed_worktree_is_restored_to_its_recorded_place_after_herdr_moved_its_directory() {
+    let mut item = Item::started("block", "");
+    let board = &item.board;
+    let state = item
+        .checkout
+        .parent()
+        .expect("the fake herdr state")
+        .to_path_buf();
+    let recorded = board
+        .temp
+        .path()
+        .join("旧 place")
+        .join("it's \"odd\"")
+        .join("scrum-demo-s-1");
+    item.move_checkout(&recorded);
+    git(
+        &board.project,
+        &["worktree", "remove", recorded.to_str().expect("UTF-8")],
+    );
+    fs::remove_file(state.join("worktree_path")).expect("forget it");
+    item.checkout = recorded.clone();
+
+    let elsewhere = board.temp.path().join("new place").join("scrum-demo-s-1");
+    fs::create_dir_all(elsewhere.parent().expect("its parent")).expect("mkdir");
+    fs::write(
+        state.join("worktree_create_path"),
+        elsewhere.to_str().expect("UTF-8"),
+    )
+    .expect("write it");
+
+    let error = board.fails(&["item", "check", "S-1"]);
+    assert!(is_refusal(&error), "{error}");
+    let command = command_in(&error);
+    let real = fs::canonicalize(recorded.parent().expect("its parent"))
+        .expect("its real parent")
+        .join("scrum-demo-s-1");
+    let quoted = real.display().to_string().replace('\'', r"'\''");
+    assert!(
+        command.starts_with("git -C '") && command.contains(&quoted),
+        "{command}"
+    );
+    assert!(!command.contains("herdr worktree create"), "{command}");
+
+    run_as_a_human(board, &command);
+    fs::write(state.join("worktree_path"), real.to_str().expect("UTF-8")).expect("list it");
+    assert_eq!(git(&real, &["branch", "--show-current"]), BRANCH);
+    assert!(
+        !elsewhere.exists(),
+        "it was created at the new directory: {elsewhere:?}"
+    );
+    let listed = git(&board.project, &["worktree", "list", "--porcelain"]);
+    assert!(
+        listed.contains(&format!("worktree {}", real.display())),
+        "{listed}"
+    );
+    assert!(item.checkout.join("ok").is_file());
+
+    board.ok(&["item", "check", "S-1"]);
+    assert_eq!(ran(board), [real]);
+    assert_eq!(board.round()["commit"], item.commit);
+}
+
 #[test]
 fn accepting_waits_until_the_worktree_is_back() {
     let item = Item::started("block", "");
@@ -256,7 +324,7 @@ fn accepting_waits_until_the_worktree_is_back() {
     assert_eq!(status(board), "review");
     assert!(ran(board).is_empty());
 
-    item.reopen_as_told(&error, Lost::Removed);
+    item.reopen_as_told(&error);
     board.ok(&["item", "move", "S-1", "done"]);
     assert_eq!(status(board), "done");
     assert_eq!(ran(board), [canonical(&item.checkout)]);
@@ -326,7 +394,7 @@ fn automatic_review_leaves_the_item_to_the_human() {
     assert!(board.tab_commands().is_empty() && ran(board).is_empty());
 
     // It begins again with the next report.
-    item.reopen_as_told(&note, Lost::Removed);
+    item.reopen_as_told(&note);
     board.report();
     succeeded(board.run_tab());
     assert_eq!(board.step(), "reviewing");
@@ -474,7 +542,7 @@ fn an_item_that_always_has_a_worktree_says_the_same_on_any_board() {
 
     let error = board.fails(&["item", "check", "S-1"]);
     assert!(is_refusal(&error), "{error}");
-    item.reopen_as_told(&error, Lost::Removed);
+    item.reopen_as_told(&error);
     board.ok(&["item", "check", "S-1"]);
     assert_eq!(ran(board), [canonical(&item.checkout)]);
 }

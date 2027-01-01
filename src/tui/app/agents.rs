@@ -212,6 +212,7 @@ impl App {
     /// A notice of Automatic Review and the queues, with the aliases of the Machines.
     pub(super) fn notice(&self, notice: &crate::service::auto_review::Notice) -> StatusText {
         let text = notice.text_with(|name| self.view.display_name(name).to_string());
+        let text = ui::waiting_keys_in_text(&text, &self.view.keymap);
         StatusText::verbatim(text)
     }
 
@@ -1257,7 +1258,7 @@ mod tests {
 
     use super::{shortened, status_text};
     use crate::config::Config;
-    use crate::domain::{EventKind, Message, QueuedStart, Status, event_note};
+    use crate::domain::{Assignment, EventKind, Message, QueuedStart, Status, Waiting, event_note};
     use crate::service::{
         PreparationStep, PromptOutcome, QueueFor, QueuedAgent, Refusal, StartUpdate, prompt_item,
         queue_starts,
@@ -1265,7 +1266,7 @@ mod tests {
     use crate::store::Store;
     use crate::tui::app::forms::{DropdownTarget, StartField, StartForm, StartMode};
     use crate::tui::app::test_support::*;
-    use crate::tui::app::{App, SpawnKind, StartResult, WorkerUpdate};
+    use crate::tui::app::{App, Keymap, SpawnKind, StartResult, WorkerUpdate};
     use crate::tui::ui;
 
     /// A board with S-1 and S-2 in Ready and S-3 in the backlog.
@@ -2250,5 +2251,30 @@ mod tests {
         app.view.clear_status();
         app.reload();
         assert_eq!(app.view.status, "");
+    }
+
+    #[test]
+    fn a_notice_that_an_agent_waits_names_the_keys_from_the_config() {
+        let mut app = test_app();
+        let keys: std::collections::HashMap<String, String> = [("focus", "g"), ("review", "x")]
+            .map(|(name, key)| (name.to_string(), key.to_string()))
+            .into();
+        app.view.keymap = Keymap::from_config(&keys);
+        let waiting = Waiting {
+            assignment: Assignment::Review,
+            agent: "codex".to_string(),
+            repo: "~/demo".to_string(),
+        };
+        let notice = crate::service::auto_review::Notice::Stopped {
+            key: "S-1".to_string(),
+            why: waiting.to_string(),
+        };
+        let text = app.notice(&notice);
+        assert!(text.contains("(`g` on the board)"), "{text}");
+        assert!(text.contains("(`x`)"), "{text}");
+        assert!(!text.contains("(`f`"), "{text}");
+        let chinese = ui::in_chinese(|| app.notice(&notice).to_string());
+        assert!(chinese.contains("看板上按 `g`"), "{chinese}");
+        assert!(chinese.contains("（`x`）"), "{chinese}");
     }
 }

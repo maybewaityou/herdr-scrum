@@ -1305,7 +1305,9 @@ asks. Without a terminal it needs `--yes`.
   machine](#let-the-queue-choose-the-machine), whatever your settings say. The agent there is
   stopped. The next one, of the same kind, goes on from the [saved
   progress](#unfinished-work-is-saved-here), including what was not committed. If the machine is
-  online, the item first waits for the last of that, for two minutes at most. If nothing was
+  online, the item first waits for the last of that, for two minutes at most; while it waits,
+  the place that it has in the queue stays kept for it, and an item queued later waits for room
+  instead of taking that place. Once the wait is over, the queue goes on as usual. If nothing was
   saved, the work begins anew.
 - **What is in Review** stays, because its commits are here. If it is returned for Rework while the
   machine is away, another machine does that and gets the reason.

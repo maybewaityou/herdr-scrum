@@ -105,7 +105,7 @@ pub use self::machines::{MachineChoice, MachinePicker};
 pub use self::motion::{CardPlace, Gliding, ShownCards, light_phase};
 pub use self::push::{PushDialog, PushField, PushShows};
 pub use self::take_back::TakeBackDialog;
-pub use self::targets::{FormField, Target};
+pub use self::targets::{FormField, FormView, Target};
 #[cfg(test)]
 pub use self::view::BoardList;
 pub use self::view::{
@@ -787,8 +787,7 @@ impl App {
                 }
                 progress.append(queue::advance(store, herdr, board, config));
                 // The cards show what goes well.
-                let notices = progress.notices.iter().filter(|it| it.is_problem());
-                problems.extend(notices.map(|it| StatusText::verbatim(it.to_string())));
+                problems.extend(self.problem_notices(&progress.notices));
                 let warnings = progress
                     .warnings
                     .iter()
@@ -828,6 +827,12 @@ impl App {
             Err(error) => problems.push(status_text!("timebox: {}", format_args!("{error:#}"))),
         }
         agents
+    }
+
+    /// The notices of a sync that ask for the human, as the status line shows them.
+    fn problem_notices(&self, notices: &[crate::service::auto_review::Notice]) -> Vec<StatusText> {
+        let notices = notices.iter().filter(|it| it.is_problem());
+        notices.map(|it| self.notice(it)).collect()
     }
 
     /// Read everything that is on the screen. `agents` are those that Herdr has.

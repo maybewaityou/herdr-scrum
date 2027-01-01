@@ -66,7 +66,9 @@ mod wheel_tests;
 pub use self::board::{BoardPart, part_at, sprint_view_label};
 #[cfg(test)]
 pub use self::i18n::in_chinese;
-pub use self::i18n::{fill, is_translated, set_locale, status_label, tr, translate};
+pub use self::i18n::{
+    fill, is_translated, set_locale, status_label, tr, translate, waiting_keys_in_text,
+};
 pub use self::joined::joined_label;
 pub use self::marks::difficulty_label;
 pub use self::push::commit_count;
@@ -122,15 +124,20 @@ pub fn draw(frame: &mut Frame, view: &BoardView) {
     let open = view.open_modals();
     let top = open.first().copied();
     view.targets.borrow_mut().clear();
+    *view.form_view.borrow_mut() = None;
     // The next time that a list opens, it starts at its top.
     let mut list_tops = view.list_tops.borrow_mut();
     list_tops.retain(|modal, _| open.contains(modal));
     drop(list_tops);
+    view.form_scroll
+        .borrow_mut()
+        .retain(|modal, _| open.contains(modal));
     let mut lit_bars = Vec::new();
     // The planner takes the place of the board, and so does the news that it is deleted.
     if !view.planner_open && !view.is_deleted {
         let layout = board_layout(view, frame.area());
-        draw_header(frame, view, layout.header);
+        let details_too_low = view.show_details && layout.details.is_none();
+        draw_header(frame, view, layout.header, details_too_low);
         let moving = draw_columns(frame, view, &layout.columns);
         if let Some(area) = layout.details {
             draw_details(frame, view, area);
@@ -159,6 +166,7 @@ pub fn draw(frame: &mut Frame, view: &BoardView) {
     for modal in open.into_iter().rev() {
         // A click only hits what is in the overlay on top.
         view.targets.borrow_mut().clear();
+        *view.form_view.borrow_mut() = None;
         scrolls = draw_modal(frame, view, modal, area);
     }
     // Behind an overlay, nobody sees the light.
