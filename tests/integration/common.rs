@@ -1134,6 +1134,13 @@ pub fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&output.stdout).trim().to_string()
 }
 
+/// Whether the Git here can make a merge again. An older one finds no Extra Changes.
+pub fn can_merge_again() -> bool {
+    let help = with_git("git").args(["merge-tree", "-h"]).output();
+    let help = help.expect("run git");
+    String::from_utf8_lossy(&[help.stdout, help.stderr].concat()).contains("--write-tree")
+}
+
 /// The configuration of a planner that ignores its input and prints `reply`. Do not write one
 /// by hand: if it is invalid, the plugin falls back to its defaults and runs the real `pi`.
 pub fn fake_planner(dir: &Path, reply: &str) -> String {

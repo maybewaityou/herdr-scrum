@@ -28,8 +28,9 @@ use super::{
 use super::{translate_in, translate_in_full};
 use crate::domain::{
     Acceptance, Assignment, AutoReview, CheckRound, Completion, CurrentRework, DodStatus,
-    EditedField, EventKind, FinalizeState, Item, ItemEvent, ItemFinalize, ItemReview, Message,
-    OpenCheck, ReviewState, Status, Value, Waiting, automatic_acceptance, reworks_since_acceptance,
+    EditedField, EventKind, ExtraChanges, FinalizeState, Item, ItemEvent, ItemFinalize, ItemReview,
+    Message, OpenCheck, ReviewState, Status, Value, Waiting, automatic_acceptance,
+    reworks_since_acceptance,
 };
 use crate::service::saved_progress::standing;
 use crate::store::ProgressElsewhere;
@@ -428,6 +429,16 @@ fn item_info(view: &BoardView, item: &Item, events: &[ItemEvent]) -> Vec<Info> {
     }
     if let Some((text, note)) = finalize_text(view, item.id) {
         infos.push(Info::section("finalize", "Finalizer", text, plain).with_note(note.as_deref()));
+    }
+    let extra = ExtraChanges::in_history(events);
+    if !extra.is_empty() {
+        let extra: Vec<Message> = extra.into_iter().map(ExtraChanges::summary).collect();
+        infos.push(Info::section(
+            "extra files",
+            "Extra Changes",
+            joined(&extra, "; "),
+            plain,
+        ));
     }
     if let Some((checks, color)) = checks_text(view, item.id) {
         infos.push(Info::section(
@@ -1068,8 +1079,9 @@ mod tests {
     use crate::domain::{
         AgentRole, AheadState, Assignment, AutoReview, AutoReviewStep, BlockedBy, CheckRound,
         CheckState, Completion, DodCheckResult, DodItem, DodStatus, Enforce, EventKind,
-        FinalizeState, ItemEvent, ItemReview, Message, OpenCheck, ReviewStages, ReviewState,
-        ReworkBy, ReworkDetail, ReworkKind, StageState, Status, Steps, StopCause, Waiting,
+        ExtraChanges, FinalizeState, ItemEvent, ItemReview, Message, OpenCheck, ReviewStages,
+        ReviewState, ReworkBy, ReworkDetail, ReworkKind, StageState, Status, Steps, StopCause,
+        Waiting,
     };
     use crate::service::{ArrivedReport, KeptText};
     use crate::store::ProgressElsewhere;
@@ -1267,6 +1279,7 @@ mod tests {
                 to_status: Some(Status::Blocked),
                 note: Some("need API key".to_string()),
                 edit: None,
+                extra_changes: None,
                 rework: None,
             }],
             scroll: Default::default(),
@@ -1303,6 +1316,7 @@ mod tests {
             to_status: Some(Status::Ready),
             note: None,
             edit: None,
+            extra_changes: None,
             rework: None,
         }];
         view.events.insert(1, events.clone());
@@ -1340,6 +1354,7 @@ mod tests {
             to_status: None,
             note: Some(note.to_string()),
             edit: None,
+            extra_changes: None,
             rework: None,
         };
         let events = vec![
@@ -1472,6 +1487,7 @@ mod tests {
             to_status: None,
             note: Some("reviewer codex approved commit 0a1b2c3".to_string()),
             edit: None,
+            extra_changes: None,
             rework: None,
         }];
         let accepted = "automatically · reviewer codex approved commit 0a1b2c3";
@@ -1658,6 +1674,7 @@ mod tests {
             to_status: None,
             note: Some(note.to_string()),
             edit: None,
+            extra_changes: None,
             rework: None,
         })
         .collect::<Vec<_>>();
@@ -1787,6 +1804,7 @@ mod tests {
                 to_status: None,
                 note: Some(note.to_string()),
                 edit: None,
+                extra_changes: None,
                 rework: None,
             };
             note_text(&view, &event, note)
@@ -1900,6 +1918,71 @@ mod tests {
                 assert!(!shown.contains("finalizing"), "{shown}");
                 assert!(!squeeze(shown).contains("收尾中"), "{shown}");
             }
+        }
+    }
+
+    #[test]
+    fn what_merge_commits_also_change_is_one_field_of_both_detail_views() {
+        let mut view = sample_view();
+        view.items[0].status = Status::Done;
+        view.selected_col = 5;
+        view.show_details = true;
+        let files = |count: usize| (1..=count).map(|number| format!("f{number}")).collect();
+        let extra = [("1a2b3c4d5e6f", 2), ("2b3c4d5e6f70", 9)].map(|(commit, count)| {
+            let command = format!("git -C /demo show --remerge-diff {commit}");
+            ExtraChanges::new(commit.to_string(), files(count), command)
+        });
+        let events = extra.map(|extra| ItemEvent {
+            id: 1,
+            item_id: 1,
+            at: "2026-12-10T00:05:00Z".to_string(),
+            kind: EventKind::ExtraChanges.to_string(),
+            from_status: None,
+            to_status: None,
+            note: Some(extra.note().to_string()),
+            rework: None,
+            edit: None,
+            extra_changes: Some(extra),
+        });
+        for (locale, label, text) in [
+            (
+                Locale::En,
+                "extra files:",
+                "1a2b3c4 · f1, f2; 2b3c4d5 · f1, f2, f3, f4, f5, f6, f7, f8 and 1 more",
+            ),
+            (
+                Locale::Zh,
+                "额外改动:",
+                "1a2b3c4 · f1, f2; 2b3c4d5 · f1, f2, f3, f4, f5, f6, f7, f8，另有 1 个",
+            ),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            let squeeze = |text: &str| text.replace(' ', "");
+            view.item_detail = None;
+            view.events.insert(1, Vec::new());
+            assert!(!panel(&mut view).concat().contains(label));
+            view.events.insert(1, events.to_vec());
+            let rows = panel(&mut view);
+            let fields = rows
+                .iter()
+                .filter(|row| squeeze(row).contains(&squeeze(label)));
+            assert_eq!(fields.count(), 1, "{rows:#?}");
+            assert!(
+                squeeze(&rows.concat()).contains(&squeeze(text)),
+                "{rows:#?}"
+            );
+
+            view.item_detail = Some(ItemDetailView {
+                item: view.items[0].clone(),
+                events: events.to_vec(),
+                scroll: Default::default(),
+            });
+            // Its lines are broken, and the board is beside them.
+            let overlay = squeeze(&render(&mut view, 60));
+            let (begins, _) = text.split_once(", f3").expect("two commits");
+            assert!(overlay.contains(&squeeze(begins)), "{overlay}");
+            // The history below says how to look at it.
+            assert_eq!(overlay.matches("--remerge-diff").count(), 2, "{overlay}");
         }
     }
 
@@ -2273,6 +2356,7 @@ mod tests {
             to_status: None,
             note: Some(note.to_string()),
             edit: None,
+            extra_changes: None,
             rework: None,
         };
         let reason = "The merge into `main` failed:\n2 tests fail";
@@ -2388,6 +2472,7 @@ mod tests {
                     to_status: None,
                     note: Some(text.to_string()),
                     edit: None,
+                    extra_changes: None,
                     rework: None,
                 }],
             );
@@ -2531,6 +2616,7 @@ mod tests {
             to_status: None,
             note: Some(note.to_string()),
             edit: None,
+            extra_changes: None,
             rework: None,
         };
         let events = vec![
@@ -2567,6 +2653,7 @@ mod tests {
             to_status: None,
             note: review.note.clone(),
             edit: None,
+            extra_changes: None,
             rework: None,
         };
         let earlier = ItemEvent {
@@ -2684,6 +2771,7 @@ mod tests {
             to_status: None,
             note: Some(note.clone()),
             edit: None,
+            extra_changes: None,
             rework: None,
         };
         view.reviews.insert(
@@ -2822,6 +2910,7 @@ mod tests {
                 to_status: None,
                 note: Some(note.to_string()),
                 edit: None,
+                extra_changes: None,
                 rework: None,
             };
             let view = sample_view();
@@ -2845,6 +2934,7 @@ mod tests {
             to_status: None,
             note: Some(note.to_string()),
             edit: None,
+            extra_changes: None,
             rework: None,
         };
         for (note, chinese) in [
@@ -3264,6 +3354,7 @@ mod tests {
                 to_status: Some(Status::Blocked),
                 note: Some("need API key".to_string()),
                 edit: None,
+                extra_changes: None,
                 rework: None,
             }],
         );
@@ -3307,6 +3398,7 @@ mod tests {
             to_status: Some(Status::InProgress),
             note: Some(note.to_string()),
             edit: None,
+            extra_changes: None,
             rework: (kind.is_some() || agent_kind.is_some()).then(|| ReworkDetail {
                 kind,
                 agent_kind: agent_kind.map(str::to_string),

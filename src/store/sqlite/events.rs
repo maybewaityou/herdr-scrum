@@ -11,8 +11,8 @@ use super::error::StoreError;
 use super::turns::mark_own;
 use super::{Store, now_rfc3339, parse_rfc3339};
 use crate::domain::{
-    CurrentRework, EditDetail, EventKind, ItemEvent, Message, Rework, ReworkDetail, Status,
-    event_note, reworks_since_acceptance,
+    CurrentRework, EditDetail, EventKind, EventPayload, ExtraChanges, ItemEvent, Message, Rework,
+    ReworkDetail, Status, event_note, reworks_since_acceptance,
 };
 
 fn map_event(row: &Row<'_>) -> rusqlite::Result<ItemEvent> {
@@ -41,6 +41,13 @@ fn map_event(row: &Row<'_>) -> rusqlite::Result<ItemEvent> {
         _ => None,
     };
 
+    let extra_changes = match EventKind::parse(&kind) {
+        Some(EventKind::ExtraChanges) => payload
+            .as_deref()
+            .and_then(|payload| serde_json::from_str(payload).ok()),
+        _ => None,
+    };
+
     Ok(ItemEvent {
         id: row.get("id")?,
         item_id: row.get("item_id")?,
@@ -51,6 +58,7 @@ fn map_event(row: &Row<'_>) -> rusqlite::Result<ItemEvent> {
         note: row.get("note")?,
         rework,
         edit,
+        extra_changes,
     })
 }
 
@@ -98,8 +106,34 @@ impl Store {
             to_status: None,
             note: note.map(str::to_string),
             edit: None,
+            extra_changes: None,
             rework: None,
         })
+    }
+
+    /// Record the Extra Changes of merge commits in the history of an item, one event for each.
+    pub fn record_extra_changes(
+        &mut self,
+        item_id: i64,
+        extra: &[ExtraChanges],
+    ) -> Result<(), StoreError> {
+        let tx = self.write_tx()?;
+        let now = now_rfc3339();
+        for changes in extra {
+            tx.execute(
+                "INSERT INTO item_event (item_id, at, kind, note, payload_json)
+                 VALUES (?1, ?2, 'extra_changes', ?3, ?4)",
+                params![
+                    item_id,
+                    now,
+                    changes.note().to_string(),
+                    EventPayload::ExtraChanges(changes.clone())
+                        .to_json_for(EventKind::ExtraChanges)
+                ],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     /// Record a push in the history of all items whose work it has brought to the remote: `who`

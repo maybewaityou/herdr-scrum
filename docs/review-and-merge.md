@@ -441,6 +441,17 @@ The Base Branch only moves in that command, after the tests:
   when it brings in the Base Branch and resolves conflicts. What a merge brings in from elsewhere
   does count. An item that was accepted before herdr-scrum kept a record of that commit has to be
   accepted once more.
+- <a id="extra-changes"></a>If such a merge commit also changes files that had no conflict, it is
+  merged all the same, and you can see which files these are. `finish` makes every merge commit
+  since the acceptance again in memory and compares the two. What differs is often in order: a
+  migration got another number, or code follows a rename on the other side. So nothing waits for you,
+  and you are not notified. The history of the item names the commit, up to eight of the files and
+  how many more there are, and the command that shows them, such as
+  `git -C ~/demo show --remerge-diff 1a2b3c4d5e6f`. That also shows how the conflicts were resolved,
+  which are not listed. The details have the files under `Extra Changes`; `item finalize finish`,
+  `item finalize show` and `item show` print them too, with `--json` in `extra_changes`. This needs
+  [Git 2.38 or newer](machines.md#supported-systems); without it, or if Git fails or takes longer
+  than 5 seconds, the item is merged as usual.
 - A checkout that is on the Base Branch, usually the main one, is
   fast-forwarded. If that would overwrite uncommitted or ignored files, nothing
   moves, they stay as they are and the finalize fails. Checkouts on other

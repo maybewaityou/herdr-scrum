@@ -6,6 +6,17 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- A merge commit that also changes files without a conflict is no longer merged unnoticed. Since only
+  accepted commits are merged, such a commit could still bring in something else. `item finalize
+  finish` now makes every merge commit that is newer than the acceptance again in memory and compares
+  the two. The item is merged as before; its history, the details on the board, `item finalize show`
+  and `extra_changes` in `item show --json` name the commit, up to eight files and the Git command
+  that shows them. Nobody is notified, because most of these changes are in order. This needs Git 2.38
+  or newer, and `doctor` says so if yours is older. See [Accept and
+  merge](https://github.com/maybewaityou/herdr-scrum/blob/main/docs/review-and-merge.md#extra-changes).
+
 ## [0.5.0] - 2027-01-01
 
 What is new since 0.4.0, in short:

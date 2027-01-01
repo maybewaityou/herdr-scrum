@@ -1742,6 +1742,18 @@ needs the human:
 - `item move <key> done`, `item rework` and `item review start`, which fail while the
   agent is at work, cancel the round and go on. `finish` and `fail` fail from then on.
 
+<a id="extra-changes"></a>A merge commit that is newer than the acceptance can change files that had no
+conflict. `finish` merges it all the same and says which files these are:
+
+- It prints a line for each such commit, and its history gets an `extra_changes` event with the same
+  text: `merge commit 1a2b3c4 also changes files that had no conflict: a.rs, b.rs; see` and a Git
+  command that shows them. `item finalize show` prints that line too.
+- `extra_changes` in `item finalize finish --json`, `item finalize show --json` and `item show --json`
+  is a list, empty if there are none: `[{"commit", "files", "more", "command"}]`. `files` has at most
+  eight of them, and `more` is the number of the others. The event in `events` has the same object.
+- It needs nobody: no notification, and not the human's turn. If Git is older than 2.38, nothing is
+  looked for and `doctor` says so. If Git fails or takes longer than 5 seconds, `warnings` says so.
+
 <a id="finalizer-tests"></a>A finalizer that has ended its turn until its tests are through has
 not stopped, if it runs them with `item finalize test <key> --token T -- COMMAND...`:
 

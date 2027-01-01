@@ -19,6 +19,7 @@ pub mod edit;
 pub mod event;
 pub mod event_note;
 pub mod event_payload;
+pub mod extra_changes;
 pub mod facilitator;
 pub mod failure;
 pub mod finalize;
@@ -77,6 +78,7 @@ pub use event_payload::{
     MachinePayload, PromptNotDeliveredPayload, PromptedPayload, ReviewRequestedPayload,
     ReworkPayload, ScopePayload, WaitPayload,
 };
+pub use extra_changes::ExtraChanges;
 pub use failure::{Failure, FailureKind};
 pub use finalize::{ChosenAgent, FinalizeState, ItemFinalize};
 pub use focus_request::{
