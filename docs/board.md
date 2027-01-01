@@ -702,6 +702,12 @@ your text. The full details of the item (`Enter`) show the reason and the file u
 then. To discard the text, empty the file. Once it is saved, the file is removed. In the
 forms of the board, your text stays in the form if the editor fails.
 
+Only the fields of the item that you have changed are saved. What an agent or somebody else
+changes in the others while your editor is open stays. If a field that you have changed has got
+another value on the board in the meantime, nothing is saved: the message names these fields, and
+your text is kept as above. Edit the item again to decide. What you save then replaces the value
+on the board; to keep that one, write it into the field.
+
 ## What goes on in the background
 
 Start, review, Rework and finalize runs and messages to an agent happen on background

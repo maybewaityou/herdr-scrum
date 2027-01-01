@@ -46,6 +46,7 @@ mod messages;
 mod metrics;
 mod prompts;
 mod received;
+mod refine;
 mod relations;
 mod report_attempts;
 mod restore;
@@ -73,6 +74,8 @@ mod waiting;
 
 #[cfg(test)]
 mod test_support;
+#[cfg(test)]
+mod upgrading;
 
 pub use self::agent_tests::Tester;
 pub use self::agents::{AgentStateUpdate, AgentSyncChange, RecordedAgent};

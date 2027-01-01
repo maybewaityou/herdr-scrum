@@ -209,6 +209,10 @@ herdr-scrum item edit S-12 --points 5 \
 
 Pass at least one field flag to `item edit`.
 
+If you change the description or the acceptance criteria of the item that you work on, say why in
+your `--summary`. The history records that an agent did it and keeps the earlier text, and the
+Reviewer gets both. Without a reason that can be verified, it judges your work by the earlier text.
+
 ### File new work
 
 ```bash

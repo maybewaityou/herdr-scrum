@@ -8,6 +8,12 @@ use super::{
     QueuedStart, Shortage, StopCause, Undeliverable, Value, agent_sync,
 };
 
+/// An edit that has changed nothing, and every edit from before the next two were written.
+pub const FIELDS_UPDATED: &str = "fields updated";
+/// The [`EditedField`](super::EditedField)s that an edit has changed, with a comma between them.
+pub const CHANGED: &str = "changed: {}";
+/// The same if it came from an agent that works for a board.
+pub const CHANGED_BY_AGENT: &str = "changed by an agent: {}";
 pub const VERDICT: &str = "reviewer {}";
 pub const VERDICT_WITH_NOTE: &str = "reviewer {}: {}";
 pub const REVIEWER_EXITED: &str = "reviewer {} exited without a verdict";
@@ -183,6 +189,7 @@ impl EventKind {
     /// begins like another comes before it.
     pub fn note_templates(self) -> Vec<&'static str> {
         match self {
+            Self::Edited => vec![CHANGED_BY_AGENT, CHANGED],
             Self::AgentSync => agent_sync::NOTES.to_vec(),
             Self::AgentWaiting => AgentRole::ALL.map(AgentRole::waiting).to_vec(),
             Self::AgentWaitOver => AgentRole::ALL.map(AgentRole::wait_over).to_vec(),

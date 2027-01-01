@@ -190,6 +190,7 @@ fn refused_by_store(error: &StoreError, keymap: &Keymap) -> Option<StatusText> {
         | StoreError::DuplicateDependency(..) => return None,
         // Other changes to an item.
         StoreError::Domain(_)
+        | StoreError::ChangedMeanwhile(_)
         | StoreError::FollowUpNotFound(_)
         | StoreError::FollowUpFiled { .. }
         | StoreError::ItemNotBlocked(_)
