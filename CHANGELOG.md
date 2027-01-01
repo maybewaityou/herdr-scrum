@@ -24,12 +24,18 @@ intends to follow [Semantic Versioning](https://semver.org/).
   Review count as review, as in the stage times.
 - `herdr-scrum push` pushes what is merged into the Base Branch. It asks the remote where its branch
   is, lists the commits, the items and where they go, asks once, and pushes exactly the commit that
-  it has shown; what is merged meanwhile stays for the next time. `--dry-run` only shows it, `--yes`
-  does not ask, and `--json` is for scripts. It never forces a push and merges nothing: if the remote
-  has other commits, or Git has no remote for the branch, it says what to do. Git asks for no
-  password, each step has a limit, and a user name or password in the address is never shown. The
-  history of each item says who pushed it, when and up to which commit. Neither the board nor an
-  agent pushes by itself, and [ADR 0007](docs/adr/0007-a-human-confirms-every-push.md) says why.
+  it has shown; what is merged meanwhile stays for the next time. Where Git sets a `pushurl`, it asks
+  that address instead of the one it fetches from; with several push addresses the first is the one
+  compared with, and the output says so. `--dry-run` only shows it, `--yes` does not ask, and
+  `--json` is for scripts. It never forces a push and merges nothing: if the remote has other
+  commits, or Git has no remote for the branch, it says what to do. Git asks for no password, each
+  step has a limit, and a user name or password in the address is never shown. The advice about a
+  missing password follows only when Git could not log in: when your `pre-push` hook or the remote
+  refuses the push, or when that cannot be told, only what Git says is shown. To tell the two apart,
+  Git is asked again in English (`LC_ALL=C`) with `--dry-run --no-verify`, so no hook runs then and
+  the hook of the push keeps the environment that you gave it. The history of each item says who
+  pushed it, when and up to which commit. Neither the board nor an agent pushes by itself, and
+  [ADR 0007](docs/adr/0007-a-human-confirms-every-push.md) says why.
 - The board says in the border of the header how much is merged and not pushed yet, such as
   `3 items not pushed (>)`, without asking the remote. `>`, or one click or tap there, shows where it
   goes, how many commits and which items, and asks; **Cancel** is chosen, and nothing is pushed
@@ -37,8 +43,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
   close the board. The line above the columns says what has come of it, and after a failure `>` shows
   the whole reason, with all that Git and your `pre-push` hook have written, however long that is.
   All of it works with taps alone and in a narrow window: what does not fit has buttons that turn its
-  pages, and a long reason also has a scroll bar. The board of another machine does not show it. The key is `push` under `[keys]`; if you have bound another
-  action to `>`, that one keeps it.
+  pages, and a long reason also has a scroll bar. The board of another machine does not show it. The
+  key is `push` under `[keys]`; if you have bound another action to `>`, that one keeps it.
 - Facilitator: `[facilitator] aging_after_hours` (default 48, `0` turns it off, and a board can
   override it) reminds the human once per visit when an item has stayed In Progress or in Review
   for too long, with the same time in status as `report aging`. It stays quiet while a review,
@@ -48,9 +54,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   override it) reminds the human once a day when fewer Ready items can start than that while
   the Backlog has items. With an active sprint it counts what `item list --ready` shows and
   leaves out items in the start queue, names how many Ready items can start and how many items
-  are in the Backlog, tells how many of them miss the Definition of Ready, and lists the three
-  highest-priority Backlog items with their key, title and what each misses. It only goes to
-  boards with activity in the last 7 days, never to an archived one, and changes no item.
+  are in the Backlog, and lists the three highest-priority Backlog items with their key and
+  title. When a Definition of Ready is configured, it also tells how many Backlog items do not
+  meet it and what each of those three misses. It only goes to boards with activity in the last
+  7 days, never to an archived one, and changes no item.
 - A sprint plan can write what its items depend on. An item may have a short `id` that only
   the plan knows, and `depends_on` lists what it waits for: ids in the plan or keys of items
   already on the board, such as `["csv", "S-20"]`. An item reused with `existing_key` keeps
@@ -67,7 +74,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
   ignores. A wrong one is refused with the name of the machine and what it can be. Machines without
   a `color` keep the one they had, also when others get one. It counts on cards, in the details, in
   the list of `M` and in the preview of a sprint plan, from the next refresh of an open board on.
-  A new `config.toml`, which `,` opens, lists all names in a section for machines.
+  The template for a new `config.toml`, which `,` opens when there is none yet, lists all names in a
+  section for machines.
 - The colours need to be set only on the main machine, like the aliases: its copies of a board have
   them, and a joined board goes by these and not by its own `config.toml`. The database moves to
   schema v74, so update the plugin on all machines: an older version cannot open the new copies.
@@ -78,13 +86,22 @@ intends to follow [Semantic Versioning](https://semver.org/).
   `--color`, `--clear-alias` and `--clear-color`, shows what is set without them, and has `--json`.
   Only these two settings change: comments, order and everything else in the file stay as they are,
   and a link to a file elsewhere stays one. What is wrong, or already was, is refused with the
-  reason. On a joined board both point to its main machine.
+  reason; a wrong alias or colour names the machine too. On a joined board both point to its main
+  machine.
 - The list of `M` can be used without a keyboard: with a hub, or once an item is assigned to a
   machine, the last line of the board has `M Machines`, which opens it with one tap, and there are
   buttons below the list.
 
 ### Fixed
 
+- `report flow` and the Flow window now keep a row for each machine even when one machine's alias
+  is the name of another machine, instead of joining the two into one row.
+- The Flow window wraps lines that are wider than its frame, so in a narrow window the longest
+  column and the machine headings are not cut off and can be reached by scrolling.
+- `hub machine` names the machine when it refuses an alias or a colour, as the settings do.
+- When two board windows have the push question open and one of them pushes, confirming the other
+  one's old question no longer starts another push or writes a second history event; it closes the
+  question and shows what has arrived.
 - A Reviewer of an item whose worktree Herdr created without naming its path now gets the
   worktree and its commit in the brief, instead of the main checkout. The same path is named by
   `item start --dry-run` and `item review start --dry-run` when the item already has a worktree.
@@ -100,15 +117,6 @@ intends to follow [Semantic Versioning](https://semver.org/).
   as the main machine does. Copies of a board left out which machines were away and which
   had been handed over, so joined machines showed these items as ready to start once another
   machine had room.
-
-- `herdr-scrum push`, and the question before a push on the board, ask a remote's `pushurl` where
-  the branch is instead of the address it fetches from, so the commits listed and pushed are those
-  that the push target lacks. With several push addresses the first is the one compared with, and
-  the output says so; user names and passwords in an address stay hidden.
-- The advice about a missing password after a push failure appears only when Git could not log in.
-  When a `pre-push` hook or the remote refuses the push, or when that cannot be told, only what Git
-  says is shown. Git is asked again in English (`LC_ALL=C`) with `--dry-run --no-verify` to tell,
-  so no hook runs then and the hook of the push keeps the environment that you gave it.
 - Confirming the return of marked items to the backlog now looks at the items again: items
   that became Done or Cancelled, were archived, or left the sprint while the question was open
   are skipped and named in the message, and the rest return to the backlog; the direction never
