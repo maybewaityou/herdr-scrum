@@ -566,7 +566,10 @@ impl App {
                     mistake
                 )
             }
-            _ => status_text!("config: {}; keeping the previous config; dispatch paused", error),
+            _ => status_text!(
+                "config: {}; keeping the previous config; dispatch paused",
+                error
+            ),
         };
         self.push_key_to_correct(&mut text);
         text

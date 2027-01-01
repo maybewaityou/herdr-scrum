@@ -911,7 +911,8 @@ fn messages_go_both_ways_and_the_computer_stays_online_without_settings() {
         settings_unreadable: true,
         ..Config::default()
     };
-    pair.hub.last_seen("mac", jiff::SignedDuration::from_mins(5));
+    pair.hub
+        .last_seen("mac", jiff::SignedDuration::from_mins(5));
     let id = pair.write("ping", "S-1");
     check_in_with(&mut pair.mac.store, &fallback, &Handlers).expect("a step");
     let seen = pair.hub.last_seen_at("mac").expect("heard");
