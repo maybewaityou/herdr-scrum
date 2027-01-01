@@ -14,6 +14,7 @@ use anyhow::bail;
 use rustix::process::Signal;
 
 use super::bundle::{git, is_commit_id, line_of};
+use super::finalize::rev_parse;
 use super::shell::output_file;
 use crate::domain::test_setting;
 use crate::process::Running;
@@ -32,6 +33,80 @@ const TIDY_UP: Duration = Duration::from_secs(2);
 const LIVE_INTERVAL: Duration = Duration::from_millis(50);
 
 const HEADS: &str = "refs/heads/";
+/// Where Git keeps what it knows of the branches of its remotes. Nobody else writes there.
+const REMOTES: &str = "refs/remotes/";
+
+/// What the settings of Git call the remote that `branch` is pushed to, and the full name of the
+/// branch there. `None` if nothing is set.
+fn push_settings(repo: &Path, branch: &str) -> anyhow::Result<Option<(String, String)>> {
+    let format = "--format=%(push:remotename)%0a%(push:remoteref)%0a\
+                  %(upstream:remotename)%0a%(upstream:remoteref)";
+    let settings = git(repo, &["for-each-ref", format, &format!("{HEADS}{branch}")])?;
+    let settings = String::from_utf8_lossy(&settings);
+    let mut settings = settings.lines().map(str::to_string);
+    let mut next = || settings.next().unwrap_or_default();
+    let (name, by_refspec, upstream, upstream_branch) = (next(), next(), next(), next());
+    // With a dot, the upstream is another branch of this repository.
+    if name.is_empty() || name == "." {
+        return Ok(None);
+    }
+    let target = if !by_refspec.is_empty() {
+        by_refspec
+    } else if upstream == name && !upstream_branch.is_empty() {
+        upstream_branch
+    } else {
+        format!("{HEADS}{branch}")
+    };
+    Ok(Some((name, target)))
+}
+
+/// The branch here in which Git keeps where the one that `branch` is pushed to was when it last
+/// heard of it, such as `refs/remotes/origin/main`. That one need not be there yet. `None` if
+/// nothing says where to push, or if Git keeps nothing for that remote, such as one that is only
+/// an address. No remote is asked for this.
+pub(super) fn tracking_branch(repo: &Path, branch: &str) -> anyhow::Result<Option<String>> {
+    let Some((name, target)) = push_settings(repo, branch)? else {
+        return Ok(None);
+    };
+    Ok(kept_in(repo, &name, &target).map(|kept| kept.place))
+}
+
+/// Where a fetch puts a branch of a remote.
+struct Kept {
+    place: String,
+    /// The settings have a `+` there: it also moves if that takes commits away from it.
+    is_forced: bool,
+}
+
+/// Where a fetch from the remote `name` puts its branch `target`.
+fn kept_in(repo: &Path, name: &str, target: &str) -> Option<Kept> {
+    // Git fails if there is no such setting.
+    let refspecs = git(
+        repo,
+        &["config", "--get-all", &format!("remote.{name}.fetch")],
+    )
+    .ok()?;
+    let refspecs = String::from_utf8_lossy(&refspecs);
+    let places = refspecs.lines().filter_map(|refspec| {
+        let forced = refspec.strip_prefix('+');
+        let (from, to) = forced.unwrap_or(refspec).split_once(':')?;
+        let place = match from.split_once('*') {
+            Some((before, after)) => {
+                let middle = target.strip_prefix(before)?.strip_suffix(after)?;
+                to.replacen('*', middle, 1)
+            }
+            None => (from == target).then(|| to.to_string())?,
+        };
+        let is_forced = forced.is_some();
+        // In a mirror it is the branch here itself, which says nothing about the remote.
+        let is_kept = place.starts_with("refs/") && !place.starts_with(HEADS);
+        is_kept.then_some(Kept { place, is_forced })
+    });
+    let places: Vec<Kept> = places.collect();
+    let is_usual = |kept: &Kept| kept.place.starts_with(REMOTES);
+    let usual = places.iter().position(is_usual);
+    places.into_iter().nth(usual.unwrap_or(0))
+}
 
 /// Why a command that talks to a remote did not do what it should.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -62,6 +137,8 @@ pub(super) struct Remote {
     secrets: Secrets,
     /// The user has said how Git is to run `ssh`.
     has_own_ssh: bool,
+    /// What is started has no terminal, see [`Self::without_terminal`].
+    is_apart: bool,
 }
 
 /// Without the name, which may be an address.
@@ -76,23 +153,8 @@ impl Remote {
     /// the remote of its upstream. There it is the upstream if that is on the same remote, and the
     /// branch of the same name otherwise. `None` if nothing is set.
     pub fn of(repo: &Path, branch: &str) -> anyhow::Result<Option<Self>> {
-        let format = "--format=%(push:remotename)%0a%(push:remoteref)%0a\
-                      %(upstream:remotename)%0a%(upstream:remoteref)";
-        let settings = git(repo, &["for-each-ref", format, &format!("{HEADS}{branch}")])?;
-        let settings = String::from_utf8_lossy(&settings);
-        let mut settings = settings.lines().map(str::to_string);
-        let mut next = || settings.next().unwrap_or_default();
-        let (name, by_refspec, upstream, upstream_branch) = (next(), next(), next(), next());
-        // With a dot, the upstream is another branch of this repository.
-        if name.is_empty() || name == "." {
+        let Some((name, target)) = push_settings(repo, branch)? else {
             return Ok(None);
-        }
-        let target = if !by_refspec.is_empty() {
-            by_refspec
-        } else if upstream == name && !upstream_branch.is_empty() {
-            upstream_branch
-        } else {
-            format!("{HEADS}{branch}")
         };
 
         // Git only knows a remote by this command if it has a name.
@@ -121,8 +183,17 @@ impl Remote {
             addresses: pushed_to.iter().map(|it| without_user_info(it)).collect(),
             secrets,
             has_own_ssh: !lines(&["config", "--get", "core.sshCommand"]).is_empty(),
+            is_apart: false,
             name,
         }))
+    }
+
+    /// Have all that is started for this remote run without a terminal: nobody can answer what Git,
+    /// `ssh` or a hook asks there while the board is on the screen, and it would take the keys of
+    /// the board. It ends with this process, like every [helper](crate::process::Running::helper).
+    pub fn without_terminal(mut self) -> Self {
+        self.is_apart = true;
+        self
     }
 
     /// Its name, or its address without the user.
@@ -150,13 +221,44 @@ impl Remote {
         Ok(found.map(|(commit, _)| commit.to_string()))
     }
 
-    /// Get the commits of the branch there, which also moves `refs/remotes/`.
+    /// Have Git keep that the branch there is at `commit`, which is here, as a fetch does.
+    ///
+    /// This is done for a human who only looks, so nothing but what Git knows of its remotes ever
+    /// moves. The settings can also name a tag or anything else of the user. A fetch takes care of
+    /// those, and of commits that only a `+` may take away, but `update-ref` does not.
+    pub fn note(&self, commit: &str) -> anyhow::Result<()> {
+        let target = format!("{HEADS}{}", self.branch);
+        let kept = kept_in(&self.repo, &self.name, &target);
+        let Some(kept) = kept.filter(|kept| kept.place.starts_with(REMOTES)) else {
+            return Ok(());
+        };
+        let before = rev_parse(&self.repo, &kept.place);
+        if let Some(before) = &before
+            && !kept.is_forced
+        {
+            let lost = format!("{commit}..{before}");
+            let lost = git(&self.repo, &["rev-list", "--max-count=1", &lost])?;
+            if !lost.is_empty() {
+                return Ok(());
+            }
+        }
+        // Without a commit before, there must be none. It can be another name for a branch here.
+        let before = before.unwrap_or_default();
+        let note = ["update-ref", "--no-deref", "-m", "push: asked"];
+        let args = [&note[..], &[&kept.place, commit, &before]].concat();
+        git(&self.repo, &args)?;
+        Ok(())
+    }
+
+    /// Get the commits of the branch there. No branch or tag moves here, whatever the settings say
+    /// about a fetch.
     pub fn fetch(&self) -> Result<(), Failure> {
         let full_name = format!("{HEADS}{}", self.branch);
         let args = [
             "fetch",
             "--quiet",
             "--no-tags",
+            "--refmap=",
             "--no-recurse-submodules",
             "--",
             &self.name,
@@ -198,7 +300,7 @@ impl Remote {
         let mut command = Command::new("git");
         command.arg("-C").arg(&self.repo).args(args);
         let is_set = |name: &str| env::var_os(name).is_some();
-        if !is_set("GIT_TERMINAL_PROMPT") {
+        if self.is_apart || !is_set("GIT_TERMINAL_PROMPT") {
             command.env("GIT_TERMINAL_PROMPT", "0");
         }
         if !self.has_own_ssh && !is_set("GIT_SSH_COMMAND") && !is_set("GIT_SSH") {
@@ -212,7 +314,8 @@ impl Remote {
         let (answer, mut answered) = output_file()?;
         let (errors, mut said) = output_file()?;
         command.stdout(answer).stderr(errors);
-        let status = run(command, limit, || {})?.ok_or(Failure::TimeIsUp(limit))?;
+        let status = self.run(command, limit, || {})?;
+        let status = status.ok_or(Failure::TimeIsUp(limit))?;
         let read = |file: &mut File| -> io::Result<String> {
             let mut bytes = Vec::new();
             file.read_to_end(&mut bytes)?;
@@ -244,12 +347,39 @@ impl Remote {
             secrets: &self.secrets,
             live,
         };
-        let status = run(command, limit, || written.pass_on(false))?;
+        let status = self.run(command, limit, || written.pass_on(false))?;
         written.pass_on(true);
         match status.ok_or(Failure::TimeIsUp(limit))? {
             status if status.success() => Ok(()),
             status => Err(Failure::Git(ended_with(status))),
         }
+    }
+
+    /// Run `command` without any input. Unless this is [`Self::without_terminal`], it has the
+    /// terminal of this process: a hook can ask the user there, and Ctrl-C ends all of it. `None`
+    /// if it did not end within `limit`; then it is ended with all that it has started. Its output
+    /// has to go to files, because a pipe could be held open for longer.
+    fn run(
+        &self,
+        mut command: Command,
+        limit: Duration,
+        mut now_and_then: impl FnMut(),
+    ) -> io::Result<Option<ExitStatus>> {
+        let command = command.stdin(Stdio::null());
+        let mut running = match self.is_apart {
+            true => Running::helper(command)?,
+            false => Running::spawn(command)?,
+        };
+        let started = Instant::now();
+        while let Some(left) = limit.checked_sub(started.elapsed()) {
+            let status = running.wait_for(left.min(LIVE_INTERVAL))?;
+            now_and_then();
+            if status.is_some() {
+                return Ok(status);
+            }
+        }
+        end(&mut running);
+        Ok(None)
     }
 }
 
@@ -257,29 +387,8 @@ fn ended_with(status: ExitStatus) -> String {
     format!("git ended with {status}")
 }
 
-/// Run `command` without any input, in the terminal of this process: a hook can ask the user there,
-/// and Ctrl-C ends all of it. `None` if it did not end within `limit`; then it is ended with all that
-/// it has started. Its output has to go to files, because a pipe could be held open for longer.
-fn run(
-    mut command: Command,
-    limit: Duration,
-    mut now_and_then: impl FnMut(),
-) -> io::Result<Option<ExitStatus>> {
-    let mut running = Running::spawn(command.stdin(Stdio::null()))?;
-    let started = Instant::now();
-    while let Some(left) = limit.checked_sub(started.elapsed()) {
-        let status = running.wait_for(left.min(LIVE_INTERVAL))?;
-        now_and_then();
-        if status.is_some() {
-            return Ok(status);
-        }
-    }
-    end(&mut running);
-    Ok(None)
-}
-
-/// End Git with what it has started, such as `ssh` or a hook. They are in the same process group as
-/// this process, so that cannot be told to end.
+/// End Git with what it has started, such as `ssh` or a hook. They can be in the same process group
+/// as this process, so that cannot be told to end.
 fn end(running: &mut Running) {
     let all = process_list::list();
     let tree = with_descendants(HashSet::from([running.id()]), &all);
@@ -488,6 +597,22 @@ pub(super) fn own_name(repo: &Path) -> Option<String> {
 }
 
 #[cfg(test)]
+impl Remote {
+    /// `main` of `origin`, for a plan that nobody carries out.
+    pub fn sample(address: &str) -> Self {
+        Self {
+            repo: "/nonexistent".into(),
+            name: "origin".to_string(),
+            branch: "main".to_string(),
+            addresses: vec![address.to_string()],
+            secrets: Secrets::default(),
+            has_own_ssh: false,
+            is_apart: true,
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -623,6 +748,54 @@ mod tests {
         set("remote.origin.push", "refs/heads/main:refs/for/main");
         let refused = Remote::of(&repo, "main").expect_err("no branch");
         assert!(refused.to_string().contains("to refs/for/main on origin"));
+    }
+
+    #[test]
+    fn the_settings_of_git_say_where_it_keeps_what_it_knows_of_the_remote() {
+        let (_dir, repo) = repository();
+        let kept = || tracking_branch(&repo, "main").expect("the settings");
+        let set = |name: &str, value: &str| git(&repo, &["config", name, value]);
+        assert_eq!(kept(), None, "nothing says where to push");
+        set("branch.main.remote", "origin");
+        set("branch.main.merge", "refs/heads/team/trunk");
+        let usual = Some("refs/remotes/origin/team/trunk");
+        assert_eq!(kept().as_deref(), usual);
+
+        let fetch = "remote.origin.fetch";
+        for (refspecs, place) in [
+            (
+                vec![
+                    "+refs/heads/main:refs/remotes/origin/main",
+                    "refs/heads/team/trunk:refs/mine/trunk",
+                ],
+                Some("refs/mine/trunk"),
+            ),
+            (
+                vec!["+refs/heads/team/*:refs/team/*"],
+                Some("refs/team/trunk"),
+            ),
+            (vec!["+refs/*:refs/*"], None),
+            (
+                vec![
+                    "refs/heads/team/trunk:refs/tags/stable",
+                    "+refs/heads/*:refs/remotes/origin/*",
+                ],
+                usual,
+            ),
+            (Vec::new(), None),
+        ] {
+            git(&repo, &["config", "--unset-all", fetch]);
+            // So that there is something to remove the next time.
+            git(&repo, &["config", "--add", fetch, "refs/heads/x:refs/x"]);
+            for refspec in &refspecs {
+                git(&repo, &["config", "--add", fetch, refspec]);
+            }
+            assert_eq!(kept().as_deref(), place, "{refspecs:?}");
+        }
+
+        // Git keeps nothing for one without a name.
+        set("branch.main.pushRemote", "https://host/fork");
+        assert_eq!(kept(), None);
     }
 
     #[test]

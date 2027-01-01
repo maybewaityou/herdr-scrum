@@ -81,6 +81,38 @@ committed. `report cycle` lists Done items with lead time (`created_at` →
 completion) and cycle time (first In Progress → completion), plus average and
 median, as Markdown or JSON.
 
+## Flow report
+
+`report flow [--sprint NAME] [--json] [--out FILE]` breaks a sprint's Done items into stages,
+using only their history. Without `--sprint` it uses the active sprint, then the most recently
+closed one. Cancelled items are not listed; archived Done items are.
+
+For every Done item it shows the development from the first In Progress to the first Completion
+Report, review and rework from there to the last approval, merge and queue from that approval
+to Done, the total from the first In Progress to Done (the same cycle time as `report cycle`),
+the number of Reworks, the Machine and the points. A stage an item did not go through is `-`
+and does not count in the averages. Time an agent spends Waiting for Approval in Review counts
+as review and rework, as in the stage times (ADR 0006): the stages follow the history as it is.
+
+The summary gives the median, average and longest of each stage, with the item that was
+longest. Another table has one row per Machine with its number of completed items and, for each
+stage, the median, average and longest, with the longest item. The Markdown shows a Machine by
+its [alias](machines.md#machine-aliases); the JSON of each item and Machine has both `machine`
+and `machine_alias` (the alias is `null` when there is none), and each Machine has the full
+median, average and longest of every stage.
+
+Merge capacity is measured between consecutive merges of the sprint when the later item was
+already waiting in the Merge Queue: the average gap between those merges, how many merges that
+is per hour, and the average number of items In Progress during those gaps, weighted by the
+actual overlap in seconds. Only an item whose Finalizer actually merged a branch counts as a
+merge: one whose merge was cancelled and was then moved to Done, or whose Finalizer only
+cleaned up without a branch, has no merge stage and is left out of the merge count and
+capacity. It is `-` when no merge was measured that way.
+
+In the TUI, `Q` opens the summary as a Flow window, placed and styled like the burndown and
+cumulative flow windows. It shows the same stage summary, the statistics of each Machine and
+the merge capacity; `↑`/`↓` scroll when there is more than fits, and Esc or `q` closes it.
+
 ## Aging and Impediments
 
 - **WIP aging**: `report aging [--hours 48] [--stale]` lists In Progress, Blocked and

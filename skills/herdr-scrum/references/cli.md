@@ -1123,6 +1123,7 @@ in one SQLite transaction.
 | `report cfd [--sprint NAME] [--format md\|json] [--out FILE]` | Cumulative flow: items per status per day |
 | `report velocity [--last N] [--format md\|json] [--out FILE]` | Recent closed sprints: committed, done, completion |
 | `report cycle [--format md\|json] [--out FILE]` | Lead/cycle time for Done items |
+| `report flow [--sprint NAME] [--json] [--out FILE]` | Stage times of Done items by machine, rework counts and merge capacity |
 | `report aging [--hours N] [--stale] [--format md\|json] [--out FILE]` | In-flight items by time in their status |
 | `report impediments [--sprint NAME] [--format md\|json] [--out FILE]` | Blocked periods with reason, raiser, duration, resolution |
 | `retro write [--sprint NAME] [--draft\|--from FILE] [--out FILE] [--force] [--edit] [--json]` | Write a sprint's Retrospective; `--draft` lets the planner draft the notes |
@@ -1298,6 +1299,60 @@ closed before the column was introduced.
 `{ "items": [{ "key": "S-1", "lead_minutes": 120, "cycle_minutes": 60 }], "summary": { "count": 1, "average_lead_minutes": 120, "median_lead_minutes": 120, "average_cycle_minutes": 60, "median_cycle_minutes": 60 } }`.
 Lead runs from `created_at` to completion; cycle from the first `in_progress`
 event to completion.
+
+`report flow --json` returns the stage times of a sprint's Done items:
+
+```json
+{
+  "sprint": { "name": "s1", ... },
+  "items": [
+    { "key": "S-1", "development_minutes": 30, "review_minutes": 60,
+      "merge_minutes": 30, "total_minutes": 120, "reworks": 1,
+      "machine": "mini", "machine_alias": "M6 主机", "points": 3 }
+  ],
+  "summary": {
+    "completed": 1,
+    "development": { "count": 1, "median_minutes": 30, "average_minutes": 30,
+                     "longest_minutes": 30, "longest_key": "S-1" },
+    "review": { "count": 1, "median_minutes": 60, "average_minutes": 60,
+                "longest_minutes": 60, "longest_key": "S-1" },
+    "merge": { "count": 1, "median_minutes": 30, "average_minutes": 30,
+               "longest_minutes": 30, "longest_key": "S-1" },
+    "total": { "count": 1, "median_minutes": 120, "average_minutes": 120,
+               "longest_minutes": 120, "longest_key": "S-1" }
+  },
+  "machines": [
+    { "machine": "mini", "machine_alias": "M6 主机", "completed": 1,
+      "development": { ... }, "review": { ... }, "merge": { ... }, "total": { ... } }
+  ],
+  "merge_capacity": {
+    "merges": 3, "gaps": 2, "average_gap_minutes": 30.0,
+    "merges_per_hour": 2.0, "average_in_progress": 1.5
+  }
+}
+```
+
+Without `--sprint` it uses the active sprint, then the most recently closed one. Only Done
+items of the sprint are listed; Cancelled items are left out and archived Done items count.
+Development runs from the first In Progress to the first Completion Report; review and rework
+from there to the last approval; merge and queue from that approval to Done, and is `null` for
+an item that did not go through a merge step; total from the first In Progress to Done (the
+cycle time). A stage with nothing to measure is `null` and does not count in its statistics.
+`reworks` counts the Rework events in the item's history. The Markdown shows a Machine by its
+alias; JSON has both `machine` and `machine_alias` (`null` if there is no alias), and the same
+median, average and longest statistics per stage for each Machine. Time an agent waits for
+approval in Review counts as review and rework, as in the stage times (ADR 0006). The stages
+and summaries follow the rules of `report flow` in `docs/reports.md`.
+
+`merge_capacity` measures consecutive merges of the sprint's items for which the later item was
+already waiting in the Merge Queue when the earlier one completed: `gaps` such pairs,
+`average_gap_minutes`, `merges_per_hour` (gaps per hour of those gaps) and
+`average_in_progress`, the average number of items In Progress during those gaps, weighted by
+their actual overlap in seconds. The values are `null` when there is no such pair (`gaps` is
+`0`); `merges` is the number of completed items whose Finalizer actually merged a branch. An
+item whose merge was cancelled and was then moved to Done, or whose Finalizer only cleaned up
+without a branch, has no merge stage and does not count as a merge. `report flow` also accepts
+`--out FILE`; without `--json` it prints Markdown.
 
 ### `standup --json` shape
 
@@ -1719,8 +1774,8 @@ merges and tests the next item on top of the commit of the current one, in a che
 ### `push`
 
 Sends the commits of the Base Branch that the remote lacks. It is the user's decision each time, and
-`--yes` does not change that: pass it only if they have asked for this push. Nothing else of
-herdr-scrum pushes.
+`--yes` does not change that: pass it only if they have asked for this push. They can also confirm
+it themselves with `>` on the board on the screen. Nothing else of herdr-scrum pushes.
 
 - It asks the remote where its branch is, then prints the commits, the items and where they go.
   `--dry-run` ends there. Without `--yes` it asks once in the terminal; without a terminal it

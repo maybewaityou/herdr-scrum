@@ -747,6 +747,8 @@ pub struct PendingArchive {
     pub keys: Vec<String>,
     /// The keys whose status triggered the confirmation.
     pub active: Vec<(String, Status)>,
+    /// The keys that were archived already when `A` was pressed, and are restored now.
+    pub restoring: Vec<String>,
 }
 
 /// Confirmation shown before work that already entered the flow leaves the sprint,

@@ -20,6 +20,7 @@ use super::i18n::{
 use super::joined::{copy_is_current, joined_label, joined_problem};
 use super::machines::{chosen_on_card, machine_color, machine_on_card, offline_machines};
 use super::marks::{GOAL, MACHINE, MARKED, NEEDS_YOU, REWORK, WAITS, agent_mark, difficulty_mark};
+use super::push::{add_push_target, push_labels};
 use super::theme::{
     accent, bar_color, dimmed, gray, green, muted_border, muted_text, on_accent, priority_color,
     red, yellow,
@@ -130,9 +131,23 @@ pub(super) fn draw_header(frame: &mut Frame, view: &BoardView, area: Rect) {
     let mut block = Block::default()
         .borders(Borders::ALL)
         .title(title_line(view, width));
+    // Both are in the border, where they take no room from results and errors.
+    let mut room = width;
+    let mut labels = push_labels(view);
+    if let Some(shortest) = labels.pop() {
+        let news = match view.new_version {
+            true => shortest_new_version(view).width(),
+            false => 0,
+        };
+        let mut labels = labels.into_iter();
+        let label = labels.find(|label| label.width() + news <= width);
+        let label = fit_line(label.unwrap_or(shortest), width);
+        room -= label.width();
+        add_push_target(view, area, label.width() as u16);
+        block = block.title_bottom(label.right_aligned());
+    }
     if view.new_version {
-        // In the border, where it takes no room from results and errors.
-        block = block.title_bottom(new_version_line(view, width));
+        block = block.title_bottom(new_version_line(view, room));
     }
     let status = Paragraph::new(fit_line(status_line(view, width), width)).block(block);
     frame.render_widget(status, area);
@@ -402,23 +417,26 @@ fn turns_elsewhere(view: &BoardView, room: usize, wanted: [usize; 2]) -> Span<'s
 /// The board does not restart itself: something in it may not be finished. A narrow
 /// pane gets fewer words, but always the key and what to do after it.
 fn new_version_line(view: &BoardView, width: usize) -> Line<'static> {
-    let key = key_label(view, KeyAction::Quit);
-    let style = Style::default().fg(yellow()).add_modifier(Modifier::BOLD);
-    let line = |template| {
-        let text = fill(template, &[&key]);
-        Line::from(Span::styled(format!(" {text} "), style))
-    };
-    // For a key with a long name: Space.
-    let shortest = line("New: {}, reopen");
     [
         "New version · press {} and reopen the board",
         "New version: {}, then reopen",
         "New: {}, then reopen",
     ]
     .into_iter()
-    .map(line)
+    .map(|template| news_of_version(view, template))
     .find(|line| line.width() <= width)
-    .unwrap_or_else(|| fit_line(shortest, width))
+    .unwrap_or_else(|| fit_line(shortest_new_version(view), width))
+}
+
+/// For a key with a long name: Space.
+fn shortest_new_version(view: &BoardView) -> Line<'static> {
+    news_of_version(view, "New: {}, reopen")
+}
+
+fn news_of_version(view: &BoardView, template: &'static str) -> Line<'static> {
+    let style = Style::default().fg(yellow()).add_modifier(Modifier::BOLD);
+    let text = fill(template, &[&key_label(view, KeyAction::Quit)]);
+    Line::from(Span::styled(format!(" {text} "), style))
 }
 
 /// What the last action came to, then what is true at the moment. The end is
