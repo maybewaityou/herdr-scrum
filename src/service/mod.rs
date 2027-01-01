@@ -173,7 +173,9 @@ pub use rework::{Recipient, ReworkOutcome, rework_item, rework_recipient, sugges
 pub use running_build::RunningBuild;
 #[cfg(test)]
 pub use running_build::test_support::install as install_plugin;
-pub use scope::{ScopeChange, ScopeSkip, apply_scope_change, scope_change};
+pub use scope::{
+    ScopeChange, ScopeSkip, apply_scope_change, scope_change, scope_change_to_backlog,
+};
 pub use shown_aliases::aliases_in_copy;
 pub use shown_colors::colors_in_copy;
 pub use skills::detect_workflow;

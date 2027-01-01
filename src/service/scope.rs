@@ -12,6 +12,8 @@ pub enum ScopeSkip {
     /// Done or Cancelled, which counts for the Sprint it ended in.
     Finished(Status),
     Archived,
+    /// It was already moved out of the sprint since the change was prepared.
+    NotInSprint,
 }
 
 /// What becomes of several items: they join the active Sprint, or go back to the
@@ -50,6 +52,26 @@ impl ScopeChange {
         change
     }
 
+    /// What becomes of these items when they go back to the Product Backlog now.
+    /// Done, Cancelled, archived and items no longer in the sprint are skipped,
+    /// and the direction never turns into joining the sprint.
+    pub fn returning<'a>(items: impl IntoIterator<Item = &'a Item>, sprint: &Sprint) -> Self {
+        let mut change = Self::default();
+        for item in items {
+            let skip = match item.status {
+                _ if item.archived_at.is_some() => ScopeSkip::Archived,
+                Status::Done | Status::Cancelled => ScopeSkip::Finished(item.status),
+                _ if item.sprint_id != Some(sprint.id) => ScopeSkip::NotInSprint,
+                _ => {
+                    change.items.push(item.clone());
+                    continue;
+                }
+            };
+            change.skipped.push((item.key.clone(), skip));
+        }
+        change
+    }
+
     /// The items already in the flow that would leave the Sprint. Its figures change
     /// without them, so the human is asked first, as before they are archived.
     pub fn in_flight_leaving(&self) -> Vec<(String, Status)> {
@@ -68,13 +90,30 @@ pub fn scope_change(
     sprint: &Sprint,
     keys: &[String],
 ) -> Result<ScopeChange, StoreError> {
+    let items = load_items(store, board, keys)?;
+    Ok(ScopeChange::of(&items, sprint))
+}
+
+/// What would become of the items with these keys now, going back to the
+/// Product Backlog. The direction stays to the backlog, whatever happened
+/// while the human was asked.
+pub fn scope_change_to_backlog(
+    store: &Store,
+    board: &Board,
+    sprint: &Sprint,
+    keys: &[String],
+) -> Result<ScopeChange, StoreError> {
+    let items = load_items(store, board, keys)?;
+    Ok(ScopeChange::returning(&items, sprint))
+}
+
+fn load_items(store: &Store, board: &Board, keys: &[String]) -> Result<Vec<Item>, StoreError> {
     let items = keys.iter().map(|key| {
         store
             .get_item(board.id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.clone()))
     });
-    let items = items.collect::<Result<Vec<Item>, StoreError>>()?;
-    Ok(ScopeChange::of(&items, sprint))
+    items.collect()
 }
 
 /// Carry it out for all of its items, or for none of them if one is refused.
@@ -202,6 +241,33 @@ mod tests {
         let ready = ("S-1".to_string(), Status::Ready);
         assert_eq!(asked(&store, &["S-1"]), [ready]);
         assert_eq!(asked(&store, &["S-1", "S-3"]), []);
+    }
+
+    #[test]
+    fn returning_skips_finished_archived_and_absent_items_and_keeps_the_direction() {
+        use ScopeSkip::{Archived, Finished, NotInSprint};
+        let (mut store, board, sprint) = setup();
+        let marked = keys(&["S-1", "S-2", "S-3", "S-4"]);
+        let change = scope_change_to_backlog(&store, &board, &sprint, &marked).unwrap();
+        assert!(!change.to_sprint);
+        let items: Vec<&str> = change.items.iter().map(|item| item.key.as_str()).collect();
+        assert_eq!(items, ["S-1"]);
+        let done = Finished(Status::Done);
+        let skipped: Vec<(&str, ScopeSkip)> = change
+            .skipped
+            .iter()
+            .map(|(key, why)| (key.as_str(), *why))
+            .collect();
+        assert_eq!(
+            skipped,
+            [("S-2", done), ("S-3", NotInSprint), ("S-4", done),]
+        );
+
+        store.archive_item(board.id, "S-1").unwrap();
+        let change = scope_change_to_backlog(&store, &board, &sprint, &marked).unwrap();
+        assert!(!change.to_sprint);
+        assert!(change.items.is_empty());
+        assert_eq!(change.skipped[0], ("S-1".to_string(), Archived));
     }
 
     #[test]

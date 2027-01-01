@@ -1907,6 +1907,7 @@ translations! {
         "already in the sprint ({})" => "已在冲刺里（{}）",
         "{} ({})" => "{}（{}）",
         "archived ({})" => "已归档（{}）",
+        "not in the sprint ({})" => "不在冲刺里（{}）",
         "none of the marked items can be planned: {}" => "标记的工作项都不能加入或移出冲刺：{}",
         "{} returned to backlog" => "{} 已返回 Backlog",
         "plan: {}" => "加入冲刺：{}",

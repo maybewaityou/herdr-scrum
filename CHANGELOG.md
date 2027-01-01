@@ -73,6 +73,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Confirming the return of marked items to the backlog now looks at the items again: items
+  that became Done or Cancelled, were archived, or left the sprint while the question was open
+  are skipped and named in the message, and the rest return to the backlog; the direction never
+  turns into joining the sprint.
+- Quitting the board with a built-in form open after restoring its draft and changing it back to
+  the values it opened with removes the old draft, so the form opens empty next time. Drafts of
+  other forms stay.
 - `Ctrl-Z` no longer changes the status of an item that another process archived since its
   move; it says to restore the item first.
 - Feedback in the Sprint Review that cannot be saved stays in the input with the reason, so
