@@ -178,7 +178,8 @@ file instead of a chat:
   `docs/requirements` and `docs` if the plan created them. New mode rejects an
   active sprint; append mode requires one.
 - `--name` defaults to `sprint-YYYY-MM-DD`; `--days` overrides the plan's `days`.
-  Append mode takes neither.
+  Append mode takes neither. A sprint name is trimmed and must not be empty or already used
+  by another sprint, whether a sprint is started, scheduled, edited or started from a plan.
 
 ## Product Goal
 
