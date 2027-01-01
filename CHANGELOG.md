@@ -40,6 +40,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
   has the rules.
 - Every question of the board has buttons for its answers, such as `[ Accept ]` and `[ No ]`. Taking
   an item back from another machine, which only `y` could do, is one of them.
+- `item edit KEY --base-branch BRANCH` records the Base Branch of an item, and
+  `--clear-base-branch` forgets it so the setting applies again. The item's branch and the work on
+  it stay; the next start or dispatch continues from the new Base Branch.
 
 ### Changed
 
@@ -61,6 +64,20 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `hub status` said `no base branch to send: there is no branch origin/main here` when
+  `[worktree] base_branch` named a remote-tracking branch or a tag, without saying what to set.
+  It now gives the same message as dispatching: set `[worktree] base_branch` to the local branch
+  to follow, or to another local branch when the branch does not exist.
+- A Base Branch written as a revision such as `main~1` or `main^{commit}` was taken for a local
+  branch, because `git rev-parse refs/heads/...` resolves it. Dispatching and the Start Queue now
+  check that the branch really exists (`git show-ref --verify`), so they refuse it with what to
+  set instead of sending an invalid branch name.
+- Dispatching an item that was started from a remote-tracking branch or a tag and whose branch
+  still exists refused with only the advice to change `[worktree] base_branch`, which did not
+  apply to it. The refusal now says that the item still records its first Base Branch while its
+  branch exists, and gives the command `herdr-scrum item edit KEY --base-branch BRANCH` to keep
+  the work on that branch and continue from the local branch. The CLI and the board say the same
+  thing, in English and Chinese.
 - `herdr-scrum config list --board` now reads the settings of a joined board under the slug it has on
   this computer or the one it has on its main machine, as an item dispatched there does: the value
   under its own slug here wins when both set it, and the list names the section that it read.
