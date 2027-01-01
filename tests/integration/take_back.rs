@@ -17,7 +17,7 @@ use crate::watch::Home;
 
 const BRANCH: &str = "scrum/demo/s-1";
 /// Named as Herdr does it, or it would be a checkout that the board has not created.
-const WORKTREE: &str = "scrum-demo-s-1";
+pub const WORKTREE: &str = "scrum-demo-s-1";
 
 /// The computers `mac`, `mini` and `vps`. S-1 of `mac` is at `mini`, whose agent has made one
 /// commit there and is about to make another one.
