@@ -29,6 +29,16 @@ impl Handling<'_> {
         let commits = serde_json::to_string(commits)?;
         let code = not_followed.map(|it| it.code.as_str());
         is_told_of_sent_base(&self.0, hub_board_id, machine_id, &commits, code)?;
+        // A message that was refused is over once the Machine has what it was to bring.
+        self.0.execute(
+            "DELETE FROM outgoing_message
+             WHERE refused = 1 AND id IN (
+               SELECT s.message_id FROM sent_base s
+               WHERE s.hub_board_id = ?1 AND s.machine_id = ?2
+                 AND s.head IN (SELECT value FROM json_each(?3))
+             )",
+            params![hub_board_id, machine_id, &commits],
+        )?;
         let not_followed = not_followed.map(serde_json::to_string).transpose()?;
         self.0.execute(
             "INSERT OR REPLACE INTO machine_commits
