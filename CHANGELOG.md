@@ -94,6 +94,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
   has the recorded agent session, so a renamed agent, one in another tab, and one whose session
   Herdr restored after a restart still get it. If nothing confirms it, `item prompt` sends
   nothing and says why, and `item rework` starts a new agent and says why.
+- Stopping the agent of an item follows the same identity rule. Finishing, cancelling or taking
+  back an item, or starting it again over an earlier agent, closes the pane of the confirmed
+  agent also after it was renamed and moved to another pane. Another agent that has taken its
+  name or pane is left alone; when nothing confirms the agent, no pane is closed. Without an
+  agent session on record, it still goes by the item's pane, or by the agent's name when the item
+  has no pane.
 - A card whose marks have no room behind its key shows the whole key alone. It ended in `…` right
   behind the key, as at 80 columns with Cancelled and Archived shown, which looked like a longer key
   that was cut.
