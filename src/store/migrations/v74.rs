@@ -1,15 +1,25 @@
-//! v74 (M20) records where the board has created the worktree of an item, so that it never removes
-//! one that somebody else has made.
+//! v74 has the copies of a board say which colours the human has chosen for the Machines on its
+//! Main Machine.
 //!
-//! `item.worktree_path` is a directory of this computer. It is NULL for an item whose worktree an
-//! older version has created; that one is known by its name, which Herdr gives it. A backup leaves
-//! the path out, and a restored item is known in the same way. Copies have the column, and nobody
-//! reads it there.
+//! `machine_color.color` is a name such as `violet`, or `#rrggbb`. Whoever shows the copy makes a
+//! colour of its own theme out of it. A Machine can have a colour without an alias, so this is not
+//! a column of `machine_alias`.
+//!
+//! As with the aliases, it is what the settings there said when the last copy was made. They
+//! belong to the computer and not to a board, so every copy has all of them, and deleting a board
+//! changes nothing. The settings are not backed up or restored, and neither is this.
+//!
+//! Without a rowid, the same colours make the same bytes, in whatever order they were written.
 
 use rusqlite::Connection;
 
-use super::add_columns;
-
 pub(super) fn upgrade(conn: &Connection) -> Result<(), rusqlite::Error> {
-    add_columns(conn, &[("item", "worktree_path", "TEXT")])
+    conn.execute_batch(
+        "
+CREATE TABLE IF NOT EXISTS machine_color (
+  name TEXT PRIMARY KEY,
+  color TEXT NOT NULL
+) WITHOUT ROWID;
+",
+    )
 }

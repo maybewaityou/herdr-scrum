@@ -544,7 +544,7 @@ mod tests {
 
     use serde_json::json;
 
-    use crate::domain::HubLink;
+    use crate::domain::{HubLink, HubStop};
     use crate::process;
     use crate::test_hub::{Fault, STREAM, TestHub};
 
@@ -565,6 +565,8 @@ mod tests {
             silence: LONG,
             first_pause: Duration::from_millis(5),
             longest_pause: Duration::from_millis(20),
+            permanent_first_pause: Duration::from_secs(30),
+            permanent_longest_pause: Duration::from_secs(60),
         },
     };
 
@@ -954,6 +956,69 @@ mod tests {
         let mut store = mac.store();
         let ended = keep_connected(&mut store, PACE, |_| Ok(None), |_| false, || false, |_| {});
         assert_eq!(ended.expect("run"), End::NotConnected);
+    }
+
+    /// A refusal that concerns only the event stream does not stop the connection, and the
+    /// stream comes back by itself once it works again.
+    #[test]
+    fn the_event_stream_comes_back_by_itself_when_only_it_is_refused() {
+        let mac = Computer::new();
+        thread::scope(|scope| {
+            let mut pace = PACE;
+            pace.stream.permanent_first_pause = Duration::from_millis(20);
+            pace.stream.permanent_longest_pause = Duration::from_millis(80);
+            let running = mac.run(scope, pace);
+            running.wait_for_a_step();
+            assert_eq!(mac.live().state, LiveState::Connected);
+
+            mac.hub.fail_streams(Some(Fault::Text(404, "")));
+            mac.hub.close_streams();
+            mac.wait_until("refused", || mac.problem().contains("HTTP 404"));
+            assert_eq!(mac.live().state, LiveState::Disconnected);
+            assert_eq!(mac.link().stopped, None, "the rest of the hub works");
+
+            mac.wait_until("tried again", || mac.hub.times(STREAM).len() >= 2);
+            mac.hub.fail_streams(None);
+            mac.wait_until("connected again", || {
+                mac.live().state == LiveState::Connected && mac.hub.streams() == 1
+            });
+            mac.stop();
+            assert_eq!(running.end(), End::Replaced);
+        });
+    }
+
+    #[test]
+    fn a_new_build_tries_again_after_an_unusable_stop() {
+        let mac = Computer::new();
+        thread::scope(|scope| {
+            let running = mac.run(scope, PACE);
+            running.wait_for_a_step();
+            mac.hub.fail(Some(Fault::Text(200, "<html>")));
+            mac.hub.close_streams();
+            mac.wait_until("stopped", || {
+                mac.link().stopped.is_some() && mac.problem().contains("not a hub")
+            });
+            assert_eq!(mac.live().state, LiveState::Disconnected);
+            let asked = mac.hub.requests().len();
+            mac.hub.fail(None);
+            thread::sleep(PACE.look * 15);
+            assert_eq!(mac.hub.requests().len(), asked, "the same build waits");
+
+            // Another build compares its version with the one that stopped.
+            let mut store = mac.store();
+            let link = store.hub().expect("hub").expect("a link");
+            let stop = HubStop::Unusable {
+                reason: "the hub refused".to_string(),
+            };
+            store
+                .stop_hub(&link.machine_id, &stop, "0.3.0")
+                .expect("stop");
+            mac.wait_until("connected again", || {
+                mac.link().stopped.is_none() && mac.live().state == LiveState::Connected
+            });
+            assert!(mac.hub.requests().len() > asked, "it tried once more");
+            mac.stop();
+        });
     }
 
     #[test]

@@ -3026,6 +3026,7 @@ mod tests {
             rework: (kind.is_some() || agent_kind.is_some()).then(|| ReworkDetail {
                 kind,
                 agent_kind: agent_kind.map(str::to_string),
+                commit: None,
             }),
         }
     }
