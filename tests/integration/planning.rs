@@ -4,7 +4,11 @@ use std::fs;
 
 use serde_json::Value;
 
-use crate::common::{scrum, scrum_json, scrum_with_stdin};
+use crate::common::{
+    fake_herdr, herdr_scrum, path_with_git, scrum, scrum_json, scrum_json_with_fake,
+    scrum_with_stdin, write_script,
+};
+use crate::screen::Screen;
 
 const PLAN_JSON: &str = r#"{
   "goal": "ship the plan command",
@@ -1197,4 +1201,100 @@ fn a_plan_dry_run_refuses_reuse_keys_that_applying_refuses() {
 
     let current = scrum_json(&state, &config, &project, &["sprint", "current", "--json"]);
     assert!(current["sprint"].is_null(), "{current}");
+}
+
+/// A Codex turn that fails after creating its thread must not make the next turn start a new
+/// conversation, which would forget what the human had asked before.
+#[test]
+fn a_codex_planner_turn_that_did_not_answer_still_keeps_its_thread() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let path = |name: &str| root.path().join(name);
+    let (project, state, config) = (path("project"), path("state"), path("config"));
+    let (bin, codex_home) = (path("bin"), path("codex-home"));
+    for dir in [&project, &state, &config, &bin, &codex_home] {
+        fs::create_dir_all(dir).expect("dir");
+    }
+    fs::write(
+        config.join("config.toml"),
+        "[sprint_planner]\nbackend = \"codex\"\ntimeout_secs = 5\n",
+    )
+    .expect("config");
+    let (herdr, herdr_log) = fake_herdr(root.path());
+    scrum_json_with_fake(
+        &state,
+        &config,
+        &project,
+        &herdr,
+        &herdr_log,
+        None,
+        &["item", "new", "first", "--json"],
+    );
+
+    let log = path("codex.log");
+    let marker = path("answered-once");
+    let sessions = codex_home.join("sessions/2026/01/01");
+    let rollout = sessions.join("rollout-test.jsonl");
+    write_script(
+        bin.join("codex"),
+        format!(
+            "#!/bin/sh\n\
+             printf 'TURN\\n' >> '{log}'\n\
+             for arg in \"$@\"; do printf '%s\\n' \"$arg\" >> '{log}'; done\n\
+             if [ -f '{marker}' ]; then printf 'answer'; exit 0; fi\n\
+             mkdir -p '{sessions}'\n\
+             printf '{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"thread-1\",\"cwd\":\"%s\"}}}}\\n' \
+             \"$(pwd -P)\" > '{rollout}'\n\
+             : > '{marker}'\n\
+             echo 'no answer' >&2\n\
+             exit 1\n",
+            log = log.display(),
+            marker = marker.display(),
+            sessions = sessions.display(),
+            rollout = rollout.display(),
+        ),
+    );
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        path_with_git(&std::env::var("PATH").unwrap_or_default())
+    );
+    let mut command = herdr_scrum();
+    command
+        .arg("board")
+        .current_dir(&project)
+        .env("HERDR_PLUGIN_STATE_DIR", &state)
+        .env("HERDR_PLUGIN_CONFIG_DIR", &config)
+        .env("HERDR_BIN_PATH", &herdr)
+        .env("FAKE_HERDR_LOG", &herdr_log)
+        .env("CODEX_HOME", &codex_home)
+        .env("PATH", path)
+        .env_remove("HERDR_PANE_ID")
+        .env_remove("HERDR_PLUGIN_CONTEXT_JSON")
+        .env_remove("NO_COLOR");
+    let mut screen = Screen::show(command, root.path());
+    screen.wait_to_see("▸ S-1");
+    screen.send("G");
+    screen.wait_to_see("describe requirements");
+    screen.send("\x1b[200~Add a login page\x1b[201~");
+    screen.wait_to_see("> Add a login page_");
+    screen.send("\r");
+    screen.wait_until("the first planner error", |shown| {
+        shown.contains("planner error")
+    });
+    screen.send("\x1b[200~and a logout page\x1b[201~");
+    screen.wait_to_see("> and a logout page_");
+    screen.send("\r");
+    screen.wait_until("the second planner turn", |_| {
+        fs::read_to_string(&log)
+            .map(|text| text.lines().filter(|line| *line == "TURN").count() >= 2)
+            .unwrap_or(false)
+    });
+
+    let written = fs::read_to_string(&log).expect("the log of codex");
+    let arguments: Vec<&str> = written.lines().collect();
+    assert!(
+        arguments.contains(&"resume"),
+        "the second turn must resume the thread, not begin a new one: {written}"
+    );
+    assert!(arguments.contains(&"thread-1"), "{written}");
 }

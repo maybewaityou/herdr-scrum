@@ -29,7 +29,7 @@ standup_at = "off"
 它们可以同时运行,不会重复提醒。如果某个看板开启了 Facilitator,却既没有定时任务也没有
 `sync --watch` 在运行它,`doctor` 会给出警告。
 
-不管 `[notifications] enabled` 是否开启,它都会发出自己的[通知](#通知)。
+不管 `[notifications] enabled` 是否开启,它都会发出自己的[通知](#通知)。归档的看板不再收到 Facilitator 的提醒,也不再收到关于其工作项的桌面通知。
 
 - **Escalation(障碍升级)**:Agent 处于 Waiting for Approval 满 10 分钟时升级,每段等待只通知一次
   (Agent 恢复后重新计时)。它可以是 Developer Agent、审核者或 Finalizer,工作项这时

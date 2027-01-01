@@ -672,3 +672,28 @@ fn backlog_refinement_is_off_at_zero_and_without_an_active_sprint() {
         assert!(!sent.contains("the Backlog has"), "{settings}: {sent}");
     }
 }
+
+#[test]
+fn doctor_shows_the_facilitator_settings_of_a_board_that_turns_it_on() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo");
+    fs::create_dir_all(&project).expect("project dir");
+    write_config(
+        &config,
+        "[boards.demo.facilitator]\nenabled = true\nstandup_at = \"off\"\n\
+         aging_after_hours = 0\nrefine_below = 0\n",
+    );
+    let output = scrum(&state, &config, &project, &["doctor"]);
+    assert!(output.status.success(), "{output:?}");
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        text.contains(
+            "facilitator: on for demo (no standup digest; waiting for approval after 10m; \
+             impediments after 4h; no aging reminder; no refinement reminder)"
+        ),
+        "{text}"
+    );
+    assert!(!text.contains("standup at 09:00"), "{text}");
+}

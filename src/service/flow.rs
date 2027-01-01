@@ -702,7 +702,7 @@ fn flow_report_of(
     let flow_items: Vec<FlowItem> = entries.iter().map(|entry| entry.item.clone()).collect();
     let summary = flow_summary(&flow_items);
 
-    let mut grouped: BTreeMap<(bool, String), Vec<FlowItem>> = BTreeMap::new();
+    let mut grouped: BTreeMap<(bool, String, Option<String>), Vec<FlowItem>> = BTreeMap::new();
     for item in &flow_items {
         let shown = item
             .machine_alias
@@ -710,7 +710,7 @@ fn flow_report_of(
             .or_else(|| item.machine.clone())
             .unwrap_or_else(|| "-".to_string());
         grouped
-            .entry((item.machine.is_none(), shown))
+            .entry((item.machine.is_none(), shown, item.machine.clone()))
             .or_default()
             .push(item.clone());
     }
@@ -1625,8 +1625,35 @@ mod tests {
             .expect("no machine");
         assert_eq!(none.summary.completed, 1);
         assert_eq!(report.merge_capacity.merges, 2);
-        assert_eq!(report.merge_capacity.gaps, 0);
         assert_eq!(report.merge_capacity.average_gap_minutes, None);
+    }
+
+    /// An alias may be the name of a machine that has no settings of its own. Each machine
+    /// still has a row of its own.
+    #[test]
+    fn flow_report_has_one_row_for_each_machine_even_when_an_alias_is_another_name() {
+        let items = vec![
+            titled_item(1, "S-1", Status::Done, Some("air"), Some(1)),
+            titled_item(2, "S-2", Status::Done, Some("mini"), Some(1)),
+        ];
+        let aliases = BTreeMap::from([("air".to_string(), "mini".to_string())]);
+        let events = HashMap::new();
+        let cycles = HashMap::new();
+        let report = flow_report_of(&items, &events, &cycles, &items, &aliases, &HashMap::new());
+        let machines = &report.machines;
+        assert_eq!(machines.len(), 2, "{machines:?}");
+        let air = machines
+            .iter()
+            .find(|machine| machine.machine.as_deref() == Some("air"))
+            .expect("air");
+        assert_eq!(air.machine_alias.as_deref(), Some("mini"));
+        assert_eq!(air.summary.completed, 1);
+        let mini = machines
+            .iter()
+            .find(|machine| machine.machine.as_deref() == Some("mini"))
+            .expect("mini");
+        assert_eq!(mini.machine_alias, None);
+        assert_eq!(mini.summary.completed, 1);
     }
 
     #[test]

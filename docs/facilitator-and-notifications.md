@@ -34,7 +34,8 @@ Facilitator once. They can run at the same time without repeating a reminder.
 `sync --watch` runs it.
 
 It sends its [notifications](#notifications) whether or not `[notifications]
-enabled` is set.
+enabled` is set. An archived board gets neither the Facilitator's reminders nor
+desktop notifications about its items.
 
 - **Escalations**: an agent that has been Waiting for Approval for 10 minutes is
   escalated once per wait (the clock restarts when the agent resumes). That can
