@@ -305,3 +305,51 @@ fn unblocking_past_the_limit_warns_in_both_languages() {
         "已解除 S-2 的阻塞 · “进行中”有 2 个工作项；WIP 上限是 1"
     );
 }
+
+/// A machine counts what was dispatched to it on the board as well.
+#[test]
+fn work_on_its_way_counts_in_the_status_line() {
+    use crate::domain::dispatch::{NewDispatch, StartPayload};
+    use crate::store::connect_to_sample_hub;
+    use crate::test_dispatch::TestDispatch;
+
+    let dir = tempfile::tempdir().expect("dir");
+    let say = || {
+        herdr_running(dir.path(), r#"echo '{"result":{"agents":[]}}'"#);
+        let mut app = board();
+        connect_to_sample_hub(&mut app.store);
+        let board_id = app.board.id;
+        app.store.share_board(board_id, "b_1").unwrap();
+        let air = ["S-2", "S-3"].map(String::from);
+        app.store.assign_items(board_id, &air, Some("air")).unwrap();
+        let mut new = sample_new_item("on its way");
+        new.machine = Some("air".to_string());
+        let sent = app.store.create_item(board_id, &new, None).unwrap();
+        app.store
+            .move_item(board_id, &sent.key, Status::Ready)
+            .unwrap();
+        let start = TestDispatch {
+            key: sent.key,
+            ..TestDispatch::default()
+        };
+        let start: StartPayload = serde_json::from_value(start.start()).unwrap();
+        app.store
+            .in_one_transaction(|handling| {
+                handling.dispatch(NewDispatch {
+                    board_id,
+                    machine: "air",
+                    start: &start,
+                    file: None,
+                    replaces: None,
+                    turn: None,
+                })
+            })
+            .expect("dispatch");
+        let limits = "[wip_limits]\nin_progress = 5\n[wip_limits.machines]\nair = 2";
+        app.config = toml::from_str::<Config>(limits).unwrap();
+        app.reload();
+        app.view.notice.to_string()
+    };
+    assert_eq!(say(), "WIP over: In Progress air 3/2");
+    assert_eq!(ui::in_chinese(say), "超过 WIP 上限：进行中 air 3/2");
+}

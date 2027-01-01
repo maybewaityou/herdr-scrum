@@ -956,4 +956,63 @@ mod tests {
         assert_eq!(told_of_machines(&mut copy, &board), [""; 0]);
         assert_eq!(told_of_machines(&mut store, &board).len(), 1);
     }
+
+    /// What was dispatched to another Machine and has not started there counts for its limit,
+    /// as the Facilitator's step sees it.
+    #[test]
+    fn a_machine_counts_what_is_on_its_way_to_it() {
+        use crate::domain::dispatch::{NewDispatch, StartPayload};
+        use crate::store::connect_to_sample_hub;
+        use crate::test_dispatch::TestDispatch;
+
+        let (mut store, board) = fixture();
+        connect_to_sample_hub(&mut store);
+        store.share_board(board.id, "b_1").expect("share");
+        assign(
+            &mut store,
+            &board,
+            &[("air", IN_PROGRESS), ("air", IN_PROGRESS)],
+        );
+        let mut new = new_item("on its way");
+        new.machine = Some("air".to_string());
+        let sent = store.create_item(board.id, &new, None).expect("item");
+        store
+            .move_item(board.id, &sent.key, Status::Ready)
+            .expect("ready");
+        let start = TestDispatch {
+            key: sent.key,
+            ..TestDispatch::default()
+        };
+        let start: StartPayload = serde_json::from_value(start.start()).expect("a start");
+        store
+            .in_one_transaction(|handling| {
+                handling.dispatch(NewDispatch {
+                    board_id: board.id,
+                    machine: "air",
+                    start: &start,
+                    file: None,
+                    replaces: None,
+                    turn: None,
+                })
+            })
+            .expect("dispatch");
+        let config: Config =
+            toml::from_str("[wip_limits]\nin_progress = 5\n[wip_limits.machines]\nair = 2")
+                .expect("config");
+        let exceeded = exceeded_limits(&store, &board, &config).expect("limits");
+        assert_eq!(exceeded.len(), 1);
+        assert_eq!(
+            (
+                exceeded[0].machine.as_deref(),
+                exceeded[0].count,
+                exceeded[0].limit,
+                exceeded[0].includes_dispatched,
+            ),
+            (Some("air"), 3, 2, true)
+        );
+        assert_eq!(
+            exceeded[0].warning().to_string(),
+            "air has 3 item(s) In Progress or on their way; the WIP limit there is 2"
+        );
+    }
 }

@@ -178,10 +178,11 @@ saved ones, it stays as it is, and `warning` names the reference of the others.
 #### Start queue
 
 `item start <key>... --queue` starts what can start now and queues the rest. A queued item
-starts by itself once all its dependencies are Done and fewer items are In Progress on this
-computer than [`[wip_limits] in_progress`](#capacity-and-wip-warnings); without that limit
-only the dependencies count. The first in the queue starts first, but one that waits for a
-dependency lets later ones pass. Nothing starts that a human has not queued.
+starts by itself once all its dependencies are Done and fewer items are at work on this
+computer than [`[wip_limits] in_progress`](#capacity-and-wip-warnings) allows: In Progress,
+plus those whose agent the queue is starting. Without that limit only the dependencies count.
+The first in the queue starts first, but one that waits for a dependency lets later ones pass.
+Nothing starts that a human has not queued.
 
 On a board without `[finalize] agent`, a dependency that is Done may not be merged yet. Then the
 item waits until every commit of that branch is in the Base Branch it would start from: `S-2:
@@ -1189,15 +1190,18 @@ bypassing the DoD, with `reason`), `unfinished`, `feedback`,
   still succeeds. Only the [start queue](#start-queue) keeps to `in_progress`. The TUI
   shows `WIP over: ...` in its status line, and the warning after a start or unblock in
   its status line too. Archived items are not counted.
-- `in_progress` counts the items on each [machine](#machines) by itself, and
-  `[wip_limits.machines]` can give one another number. Items without a machine count for this
-  computer. A move only warns about the machine of its item: `In Progress has 3 item(s) on
-  mini; the WIP limit there is 2`. `item start`, `item start --on` and `item unblock` warn
-  about the machines of their items, once for each machine in a batch; for another machine
-  they also count items that were dispatched there and have not started:
-  `mini has 2 item(s) In Progress or on their way; the WIP limit there is 1`. On the
-  machine that an item was dispatched to, `item unblock` does not warn: its main machine
-  keeps the count. `review` counts the whole board.
+- `in_progress` counts the items at work on each [machine](#machines) by itself, and
+  `[wip_limits.machines]` can give one another number. Everywhere the count is the same: the
+  items In Progress on a machine, plus those that will be in a moment — on this computer
+  those whose agent the start queue is starting, and on another machine those dispatched
+  there that have not started yet. Items without a machine count for this computer. A move
+  only warns about the machine of its item: `In Progress has 3 item(s) on mini; the WIP limit
+  there is 2`. `item start`, `item start --on` and `item unblock` warn about the machines of
+  their items, once for each machine in a batch. When the count includes items that have not
+  started yet, the warning says so: `mini has 2 item(s) In Progress or on their way; the WIP
+  limit there is 1`, or here `In Progress has 2 item(s), including those still starting; the
+  WIP limit is 1`. On the machine that an item was dispatched to, `item unblock` does not
+  warn: its main machine keeps the count. `review` counts the whole board.
 
 ### `report` shapes
 

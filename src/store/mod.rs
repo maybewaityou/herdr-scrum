@@ -4,14 +4,15 @@ pub mod migrations;
 pub mod sqlite;
 
 pub use sqlite::{
-    AgentPane, AgentStateUpdate, AgentSyncChange, AheadAgent, ArrivedProgress, BuiltOn, CycleTime,
-    DueProgress, EntryVerdicts, FirstStep, FocusedDispatch, HandOver, Handling, IncomingReport,
-    ItemDependency, ItemEdit, ItemElsewhere, ItemFilter, ItemHere, ItemTiming, KnownProgress,
-    LastRework, NewAgentLink, NewFinalize, NewJoin, NewMerge, NewMergeAhead, NewQueuedStart,
-    NewReport, NewReview, NewRework, NewStarts, NextStep, NotThere, OpenRework, ProgressElsewhere,
-    ReceivedPrompt, ReceivedRework, RecordedAgent, RecordedReport, ReorderTarget, RestorePayload,
-    ReusedItem, SprintCloseSummary, SprintEdit, SprintFilter, StartAt, Starting, Store, StoreError,
-    TakeOver, Tester, Told, Unmerged, UnusedTab, WentOn, WorkGoesOn,
+    AgentPane, AgentStateUpdate, AgentSyncChange, AheadAgent, ArrivedProgress, AtWork, BuiltOn,
+    CycleTime, DueProgress, EntryVerdicts, FirstStep, FocusedDispatch, HandOver, Handling,
+    IncomingReport, ItemDependency, ItemEdit, ItemElsewhere, ItemFilter, ItemHere, ItemTiming,
+    KnownProgress, LastRework, NewAgentLink, NewFinalize, NewJoin, NewMerge, NewMergeAhead,
+    NewQueuedStart, NewReport, NewReview, NewRework, NewStarts, NextStep, NotThere, OpenRework,
+    ProgressElsewhere, ReceivedPrompt, ReceivedRework, RecordedAgent, RecordedReport,
+    ReorderTarget, RestorePayload, ReusedItem, SprintCloseSummary, SprintEdit, SprintFilter,
+    StartAt, Starting, Store, StoreError, TakeOver, Tester, Told, Unmerged, UnusedTab, WentOn,
+    WorkGoesOn,
 };
 #[cfg(test)]
 pub use sqlite::{

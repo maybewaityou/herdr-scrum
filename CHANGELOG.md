@@ -1023,6 +1023,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The WIP limit `[wip_limits] in_progress` is counted the same way everywhere now: the items
+  In Progress on a machine, plus those that will be in a moment. On this computer those are the
+  items whose agent the start queue is starting; on another machine, the items dispatched there
+  that have not started yet. So `item move`, a Rework, a plain `item start`, `item unblock`, the
+  status line of the board and the start queue give the same answer. The warning says that items
+  not started are included only when there are some: `mini has 3 item(s) In Progress or on their
+  way; the WIP limit there is 2`, or `In Progress has 2 item(s), including those still starting;
+  the WIP limit is 1`. The limit for Review and when the start queue starts an item do not
+  change.
 - When the short grace period after a Reviewer, a Finalizer or an agent began to run out, the
   board could miss the stop if it ended while the event hook was at work: the hook judged it
   once more before the end and worked out how long to wait afterwards, and then it expected no

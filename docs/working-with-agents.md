@@ -84,10 +84,11 @@ the items and press `s`: the dialog says which of them start now and what each o
 waits for, and confirming it queues those. Nothing is ever started that you have not chosen
 ([ADR 0004](adr/0004-queued-items-start-by-themselves.md)).
 
-- An item starts when everything it [depends on](commands.md#dependencies) is Done and fewer
-  items are In Progress on this computer than [`[wip_limits]
-  in_progress`](sprints.md#capacity-and-wip-limits) allows. Items of other machines take up
-  no room here, and wait for [room there](machines.md#queue-items-for-other-machines) instead.
+- An item starts when everything it [depends on](commands.md#dependencies) is Done and
+  [fewer items are at work](sprints.md#capacity-and-wip-limits) on this computer than
+  `[wip_limits] in_progress` allows: In Progress, plus those whose agent the queue is
+  starting. Items of other machines take up no room here, and wait for [room
+  there](machines.md#queue-items-for-other-machines) instead.
   If you have several machines, you can also [let the queue
   choose](machines.md#let-the-queue-choose-the-machine) which one starts an item.
   Without that limit only the dependencies count. To start an item past the

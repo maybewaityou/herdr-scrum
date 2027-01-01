@@ -665,10 +665,10 @@ An item is sent once everything it depends on is Done and
 machine has room. It begins at the commit that the base branch here is at by then, so its worktree there
 has the merged work it depends on, wherever that was done.
 
-- **Room** is counted for [each machine by itself](sprints.md#capacity-and-wip-limits). An item
-  that is on its way takes up a place there from that moment on, before its agent works. A
-  machine that is full or offline only holds up its own items: those for other machines and for
-  this computer go on.
+- **Room** is counted for [each machine by itself](sprints.md#capacity-and-wip-limits), with the
+  same count as everywhere: In Progress, plus items on their way. An item that is dispatched
+  there takes up a place from that moment on, before its agent works. A machine that is full or
+  offline only holds up its own items: those for other machines and for this computer go on.
 - **While its machine is offline**, an item waits, for days if necessary. Nothing has failed, and
   it is not your turn. It is sent by itself once the machine is back.
 - **What an item waits for** is in the details, in `item show` and in the dialog: `queued to start
