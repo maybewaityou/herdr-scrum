@@ -156,7 +156,7 @@ enum Stopped {
     Later(anyhow::Error),
     /// They could not be stopped, either because waiting does not help or because
     /// [`STOP_RETRY_WITHIN`] has passed since the first failure.
-    NotStopped { error: anyhow::Error, overdue: bool },
+    Failed { error: anyhow::Error, overdue: bool },
 }
 
 /// Try to stop the earlier agents of `item` for the start `queued`.
@@ -179,19 +179,19 @@ fn stop_earlier_agents(
         .downcast_ref::<HerdrError>()
         .is_some_and(HerdrError::is_temporary);
     if !may_work_later {
-        return Ok(Stopped::NotStopped {
+        return Ok(Stopped::Failed {
             error,
             overdue: false,
         });
     }
     let Some(since) = store.stop_failed_since(queued.id)? else {
-        return Ok(Stopped::NotStopped {
+        return Ok(Stopped::Failed {
             error,
             overdue: false,
         });
     };
     if stop_retry_overdue(&since) {
-        return Ok(Stopped::NotStopped {
+        return Ok(Stopped::Failed {
             error,
             overdue: true,
         });
@@ -240,7 +240,7 @@ fn go_on(
         return match stop_earlier_agents(store, herdr, board, &item, queued)? {
             Stopped::Closed(_) => end_interrupted(store, board, queued),
             Stopped::Later(error) => Err(error),
-            Stopped::NotStopped { error, overdue } => {
+            Stopped::Failed { error, overdue } => {
                 // The earlier agent may still be running in the session that does not answer.
                 // Leave it and its link alone; the human closes its pane.
                 let why =
@@ -267,7 +267,7 @@ fn go_on(
             Stopped::Closed(true) => store.unlink_item(board.id, &item.key)?,
             Stopped::Closed(false) => item,
             Stopped::Later(error) => return Err(error),
-            Stopped::NotStopped { error, overdue } => {
+            Stopped::Failed { error, overdue } => {
                 let why = stop_failed_note("", &error, overdue);
                 store.fail_queued_start(queued.id, &why)?;
                 return Ok(());
