@@ -128,6 +128,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
   work, as before, and the queue counts the item in the number of items ahead.
 - A Reviewer stays with the worktree of an item whose branch is there, also after the board's
   `workspace_mode` was changed from `worktree` to `shared`.
+- When `workspace_mode` was changed from `worktree` to `shared` or `per-item` after the item's
+  worktree had been removed, a Reviewer or the new agent of a Rework started in the main
+  checkout even though the item's branch still had commits that the Base Branch lacks. They now
+  work on the branch again and create the worktree again if it is gone; once the branch has no
+  commits or its commits are merged, they follow the new mode. Your own checkouts are left as
+  they are.
 - The Start Queue of a joined machine now shows an item whose machine was sent away as waiting
   until that machine is back, and an item handed over from it as waiting for the last work from it,
   as the main machine does. Copies of a board left out which machines were away and which
