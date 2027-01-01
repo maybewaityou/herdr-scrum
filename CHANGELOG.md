@@ -1091,7 +1091,7 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - When the quota of the configured Reviewer ran out during an Automatic Review and was renewed
   before the board looked, for example after the computer slept for hours, the review stopped
   without a verdict and waited for the human. The configured Reviewer now reviews the same commit
-  once more; if it gives no verdict again, the human decides. The database moves to schema v70.
+  once more; if it gives no verdict again, the human decides. The database moves to schema v71.
 - If an item was dispatched again to a computer on which `herdr-scrum watch install` had been run
   in two Herdr sessions, an earlier agent in the first session was not closed, and worked on in the
   same worktree next to the new one. It is closed in every session in which an agent of the item
