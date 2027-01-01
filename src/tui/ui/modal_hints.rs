@@ -1075,7 +1075,7 @@ pub(super) mod tests {
             PushShows::Plan(Box::new(plan))
         };
         let failed = || PushShows::Failed {
-            place: None,
+            push: None,
             why: "no answer".to_string(),
             said: Said::default(),
         };

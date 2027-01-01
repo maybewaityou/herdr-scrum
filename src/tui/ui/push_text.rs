@@ -254,7 +254,7 @@ fn part_lines(dialog: &PushDialog, part: u64, inner_width: usize) -> Vec<Line<'s
                 inner_width,
             )
         }
-        PushShows::Failed { place, why, said } => {
+        PushShows::Failed { push, why, said } => {
             let wrote = match said.part(part) {
                 // Blank lines at the end of all of it say nothing.
                 Ok(wrote) if part + 1 >= said.parts() => wrote.trim_end().to_string(),
@@ -264,8 +264,8 @@ fn part_lines(dialog: &PushDialog, part: u64, inner_width: usize) -> Vec<Line<'s
             if part > 0 {
                 return wrapped(plain(&wrote), inner_width);
             }
-            let title = match place {
-                Some(place) => fill("The push to {} has failed", &[place]),
+            let title = match push {
+                Some(push) => fill("The push to {} has failed", &[push.confirmed.place()]),
                 None => tr("This cannot be pushed").to_string(),
             };
             let mut lines = vec![heading(&title, red()), Line::from("")];
@@ -372,7 +372,7 @@ mod tests {
 
     fn failed(text: &str) -> PushDialog {
         PushDialog::new(PushShows::Failed {
-            place: None,
+            push: None,
             why: "no".to_string(),
             said: Said::sample(text),
         })

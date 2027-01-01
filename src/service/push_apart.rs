@@ -5,18 +5,23 @@
 //! board. So another window sees the push as well, and one that opens later still learns why it has
 //! failed. What Git and the hook write is in a second file, all of it: the line that says what is
 //! wrong can be the first one of thousands.
+//!
+//! Each push has a [`PushId`]. What one window shows can be over while another one has pushed again,
+//! so whoever has seen a push says which one that was.
 
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Write};
 use std::os::unix::fs::FileExt;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{Context, anyhow, bail};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use super::auto_review::tab::Alive;
+use super::file_lock::FileLock;
 use super::push::{Confirmed, NotPushed, PushPlan, push};
 use super::whole_file::write_whole_file;
 use crate::domain::Board;
@@ -25,16 +30,45 @@ use crate::store::Store;
 /// How long the process may take to begin. A computer on which many agents work needs seconds.
 const BEGINS_WITHIN: SignedDuration = SignedDuration::from_secs(60);
 
+/// How long to wait for somebody who begins or forgets a push. That takes moments.
+const GUARD_WITHIN: Duration = Duration::from_secs(5);
+
 /// About how many bytes of what Git and the hook have written are read at once.
 const PART: u64 = 16 * 1024;
+
+/// Tells a push from every other one, also from one of the same commits to the same place.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PushId(String);
+
+impl PushId {
+    /// For a push that this process begins at that time. It never begins two at once.
+    fn of(began_at: Timestamp) -> Self {
+        Self(format!("{began_at} {}", std::process::id()))
+    }
+}
 
 /// The last push that was confirmed on a board on the screen.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoardPush {
+    pub id: PushId,
     pub confirmed: Confirmed,
     pub began_at: Timestamp,
     /// `None` while it goes on.
     pub outcome: Option<Outcome>,
+}
+
+#[cfg(test)]
+impl BoardPush {
+    /// A push that nobody carries out.
+    pub fn sample(plan: &PushPlan, outcome: Option<Outcome>) -> Self {
+        let began_at = Timestamp::now();
+        Self {
+            id: PushId::of(began_at),
+            confirmed: Confirmed::of(plan),
+            began_at,
+            outcome,
+        }
+    }
 }
 
 /// What has become of a push.
@@ -139,6 +173,7 @@ impl Said {
 /// What is in the file.
 #[derive(Debug, Serialize, Deserialize)]
 struct Record {
+    id: PushId,
     /// A new board can get the id of a deleted one.
     board: String,
     board_created_at: String,
@@ -195,18 +230,34 @@ fn beside(store: &Store, board: &Board, kind: &str) -> Option<PathBuf> {
     Some(store.path()?.with_extension(name))
 }
 
+/// As long as this is held, nobody else puts a new push in the place of the last one, or takes that
+/// away. So what was looked at is still what is there.
+///
+/// This is not the lock of the process that pushes: who only forgets a push must not look like one.
+fn guard(store: &Store, board: &Board) -> anyhow::Result<FileLock> {
+    let path = beside(store, board, "guard").context("the database has no file")?;
+    let mut options = File::options();
+    let opened = options.create(true).write(true).truncate(false).open(&path);
+    let file = opened.with_context(|| format!("open {}", path.display()))?;
+    FileLock::exclusive_within(file, GUARD_WITHIN)
+        .with_context(|| format!("lock {}", path.display()))
+}
+
 /// Push what the `plan` says, which the human has confirmed, in a process of its own. [`last`]
 /// tells how that goes on.
 pub fn begin(store: &Store, board: &Board, plan: &PushPlan) -> anyhow::Result<()> {
+    let _guard = guard(store, board)?;
     if let Some(last) = last(store, board).filter(|last| last.outcome.is_none()) {
         let place = last.confirmed.place();
         return Err(NotPushed::UnderWay { place }.into());
     }
+    let began_at = Timestamp::now();
     let record = Record {
+        id: PushId::of(began_at),
         board: board.slug.clone(),
         board_created_at: board.created_at.clone(),
         confirmed: Confirmed::of(plan),
-        began_at: Timestamp::now().to_string(),
+        began_at: began_at.to_string(),
         is_at_work: false,
         outcome: None,
     };
@@ -240,12 +291,15 @@ fn start(store: &Store, board: &Board) -> anyhow::Result<()> {
 /// Do what was confirmed with [`begin`]. `caller_pane` is that of the board on the screen.
 pub fn run(store: &mut Store, board: &Board, caller_pane: Option<&str>) -> anyhow::Result<()> {
     let alive = Alive::hold_in_turn(store, &lock(board)).context("lock the push")?;
+    // Somebody may be about to forget it, because it has not begun for so long.
+    let guard = guard(store, board)?;
     let record = Record::read(store, board).filter(|record| record.outcome.is_none());
     let (Some(_alive), Some(mut record)) = (alive, record) else {
         bail!("nothing was confirmed on the board that is not pushed yet or under way");
     };
     record.is_at_work = true;
     record.write(store, board)?;
+    drop(guard);
 
     let log = beside(store, board, "log").context("the database has no file")?;
     let said = File::create(&log).with_context(|| format!("write {}", log.display()));
@@ -292,6 +346,7 @@ pub fn last(store: &Store, board: &Board) -> Option<BoardPush> {
         Outcome::Failed(Why::NotPushed(NotPushed::Interrupted { place }))
     });
     Some(BoardPush {
+        id: record.id,
         began_at: record.began_at.parse().ok()?,
         outcome: record.outcome.or(ended),
         confirmed: record.confirmed,
@@ -306,9 +361,14 @@ pub fn said(store: &Store, board: &Board) -> Said {
         .unwrap_or_default()
 }
 
-/// The human knows what has become of the last push. One that goes on is not forgotten.
-pub fn forget(store: &Store, board: &Board) {
-    if last(store, board).is_some_and(|last| last.outcome.is_some())
+/// The human knows what has become of the push `seen`. If that is not the last one any more, they
+/// do not know of that yet, so it stays. One that goes on is not forgotten either.
+pub fn forget(store: &Store, board: &Board, seen: &PushId) {
+    // Without the guard, another push could begin after the look.
+    let Ok(_guard) = guard(store, board) else {
+        return;
+    };
+    if last(store, board).is_some_and(|last| last.id == *seen && last.outcome.is_some())
         && let Some(record) = Record::read(store, board)
     {
         record.remove(store, board);
@@ -368,8 +428,8 @@ mod tests {
         assert_eq!(desk.history("S-1"), [note]);
 
         let (store, board) = (&desk.store, &desk.board);
-        assert!(last(store, board).is_some(), "until somebody has seen it");
-        forget(store, board);
+        let arrived = last(store, board).expect("until somebody has seen it");
+        forget(store, board, &arrived.id);
         assert_eq!(last(store, board), None);
     }
 
@@ -470,6 +530,86 @@ mod tests {
         }
     }
 
+    /// Another window has tried it again meanwhile, and nobody has seen what came of that.
+    #[test]
+    fn only_the_push_that_somebody_has_seen_is_forgotten() {
+        let desk = Desk::new(&[]);
+        commit(&desk.repo(), "ours");
+        let plan = desk.plan().expect("a plan");
+        let hook = desk.repo().join(".git/hooks/pre-push");
+        let (store, board) = (&desk.store, &desk.board);
+        let fail = |text: &str| {
+            write_fake(&hook, format!("#!/bin/sh\necho {text}\nexit 1\n"));
+            pushed(&desk, &plan);
+            last(store, board).expect("the push")
+        };
+        let first = fail("FIRST_FAILURE");
+        let second = fail("SECOND_FAILURE");
+        assert_ne!(first.id, second.id);
+
+        forget(store, board, &first.id);
+        assert_eq!(last(store, board).as_ref(), Some(&second));
+        assert!(all(&said(store, board)).starts_with("SECOND_FAILURE\n"));
+        forget(store, board, &second.id);
+        assert_eq!(last(store, board), None);
+        assert_eq!(said(store, board).parts(), 0);
+    }
+
+    /// Between the look whether it is still the same push and the end of its files, and between
+    /// the look whether one is under way and the files of the next one.
+    #[test]
+    fn nobody_comes_between_when_a_push_is_forgotten_or_begun() {
+        let desk = Desk::new(&[]);
+        commit(&desk.repo(), "ours");
+        write_fake(
+            desk.repo().join(".git/hooks/pre-push"),
+            "#!/bin/sh\nexit 1\n",
+        );
+        let plan = desk.plan().expect("a plan");
+        pushed(&desk, &plan);
+        let (store, board) = (&desk.store, &desk.board);
+        let path = store.path().expect("a file").to_path_buf();
+        // Have another window do `work` while somebody has the guard and does something as well.
+        let in_turn = |work: &(dyn Fn(&Store) + Sync), meanwhile: &dyn Fn()| {
+            let before = last(store, board);
+            let held = guard(store, board).expect("the guard");
+            let (sender, begun) = std::sync::mpsc::channel();
+            std::thread::scope(|scope| {
+                let other = scope.spawn(|| {
+                    let store = Store::open(&path).expect("open");
+                    sender.send(()).expect("send");
+                    work(&store);
+                });
+                begun.recv().expect("it has begun");
+                sleep(Duration::from_millis(50));
+                assert_eq!(last(store, board), before, "it has not waited");
+                meanwhile();
+                drop(held);
+                other.join().expect("no panic");
+            });
+        };
+
+        let first = last(store, board).expect("the push").id;
+        let next = PushId::of(Timestamp::now());
+        let log = beside(store, board, "log").expect("a path");
+        in_turn(&|store| forget(store, board, &first), &|| {
+            let mut record = Record::read(store, board).expect("the record");
+            record.id = next.clone();
+            record.write(store, board).expect("write");
+            fs::write(&log, "SECOND_FAILURE\n").expect("write");
+        });
+        assert_eq!(last(store, board).expect("the next push").id, next);
+        assert_eq!(all(&said(store, board)), "SECOND_FAILURE\n");
+
+        in_turn(&|store| begin(store, board, &plan).expect("begin"), &|| {});
+        assert_ne!(last(store, board).expect("the third push").id, next);
+        let began = Instant::now();
+        while last(store, board).is_some_and(|last| last.outcome.is_none()) {
+            assert!(began.elapsed() < Duration::from_secs(60), "it goes on");
+            sleep(Duration::from_millis(5));
+        }
+    }
+
     #[test]
     fn a_remote_that_has_changed_since_gets_nothing() {
         let desk = Desk::new(&[]);
@@ -498,6 +638,7 @@ mod tests {
             (true, Timestamp::now(), false),
         ] {
             let record = Record {
+                id: PushId::of(began_at),
                 board: board.slug.clone(),
                 board_created_at: board.created_at.clone(),
                 confirmed: Confirmed::of(&desk.plan().expect("a plan")),
@@ -508,11 +649,11 @@ mod tests {
             record.write(store, board).expect("write");
             let log = beside(store, board, "log").expect("a path");
             fs::write(&log, "test 1\n").expect("write");
-            let outcome = last(store, board).expect("the push").outcome;
+            let BoardPush { id, outcome, .. } = last(store, board).expect("the push");
             assert_eq!(all(&said(store, board)), "test 1\n", "up to its end");
             let case = format!("{is_at_work} {began_at}");
             assert_eq!(outcome.is_none(), goes_on, "{case}");
-            forget(store, board);
+            forget(store, board, &id);
             assert_eq!(last(store, board).is_some(), goes_on, "{case}");
             assert_eq!(log.exists(), goes_on, "{case}");
             if let Some(outcome) = outcome {

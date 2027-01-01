@@ -70,8 +70,8 @@ pub enum PushShows {
     /// The last push goes on.
     UnderWay(Box<BoardPush>),
     Failed {
-        /// Where the commits were to go. `None` if it did not even come to the question.
-        place: Option<String>,
+        /// `None` if it did not even come to the question.
+        push: Option<Box<BoardPush>>,
         /// In the language of the board.
         why: String,
         /// What Git and the `pre-push` hook have written.
@@ -203,7 +203,7 @@ impl App {
         let was_under_way = is_under_way(&before);
         let is_same = |last: &BoardPush| {
             let before = before.as_ref();
-            before.is_some_and(|before| before.began_at == last.began_at)
+            before.is_some_and(|before| before.id == last.id)
         };
         // What has ended before this window knew of it is no news.
         if let Some(last) = last.filter(|last| was_under_way && is_same(last)) {
@@ -262,7 +262,7 @@ impl App {
             _ => String::new(),
         };
         PushShows::Failed {
-            place: Some(push.confirmed.place()),
+            push: Some(Box::new(push.clone())),
             why,
             said: push_apart::said(&self.store, &self.board),
         }
@@ -317,7 +317,7 @@ impl App {
 
     fn not_possible(&self, error: &anyhow::Error) -> PushShows {
         PushShows::Failed {
-            place: None,
+            push: None,
             why: self.explain(error),
             said: Said::default(),
         }
@@ -365,14 +365,16 @@ impl App {
                 self.view.info(status_text!("nothing was pushed"));
             }
             // The human knows now, so the board counts again what is left.
-            PushShows::Failed { place: Some(_), .. } => {
-                push_apart::forget(&self.store, &self.board);
+            PushShows::Failed {
+                push: Some(push), ..
+            } => {
+                push_apart::forget(&self.store, &self.board, &push.id);
                 self.follow_push();
             }
             PushShows::Asking
             | PushShows::Plan(_)
             | PushShows::UnderWay(_)
-            | PushShows::Failed { place: None, .. } => {}
+            | PushShows::Failed { push: None, .. } => {}
         }
     }
 
@@ -386,7 +388,13 @@ impl App {
             return;
         }
         let PushShows::Plan(plan) = &dialog.shows else {
-            push_apart::forget(&self.store, &self.board);
+            if let PushShows::Failed {
+                push: Some(push), ..
+            } = &dialog.shows
+            {
+                push_apart::forget(&self.store, &self.board, &push.id);
+            }
+            // If another window has pushed meanwhile, this shows what has become of that.
             self.open_push();
             return;
         };
@@ -812,6 +820,81 @@ mod tests {
 
         press(&mut later, KeyCode::Esc);
         assert_eq!(later.view.push, None);
+    }
+
+    /// Two windows show the same failure. One of them tries it again, and that fails as well, before
+    /// the other one is done with the first. Nobody has seen the second failure yet.
+    #[test]
+    fn who_is_done_with_an_old_failure_does_not_lose_the_next_one() {
+        let desk = Desk::new(&["one"]);
+        desk.merge("S-1", "--no-ff");
+        let hook = desk.repo().join(".git/hooks/pre-push");
+        let refuse = |text: &str| write_fake(&hook, format!("#!/bin/sh\necho {text}\nexit 1\n"));
+        let fail = |app: &mut App, text| {
+            refuse(text);
+            press(app, KeyCode::Char('y'));
+            wait_for_end(app);
+        };
+        let (close, again) = (KeyCode::Esc, KeyCode::Char('r'));
+        let mut app = window(&desk);
+        ask(&mut app);
+        for (old, new, key) in [
+            ("FIRST_FAILURE", "SECOND_FAILURE", close),
+            ("THIRD_FAILURE", "FOURTH_FAILURE", again),
+        ] {
+            fail(&mut app, old);
+            let mut other = window(&desk);
+            press(&mut other, KeyCode::Char('>'));
+            assert!(shown(&other).contains(old), "{old}");
+            press(&mut app, KeyCode::Char('>'));
+            press(&mut app, again);
+            wait_for_answer(&mut app);
+            fail(&mut app, new);
+
+            press(&mut other, key);
+            if key == close {
+                assert_eq!(other.view.active_modal(), None);
+                assert!(shown(&other).contains("push failed (>)"));
+                press(&mut other, KeyCode::Char('>'));
+            }
+            for app in [&mut other, &mut app] {
+                if app.view.active_modal().is_none() {
+                    press(app, KeyCode::Char('>'));
+                }
+                let shown = shown(app);
+                assert!(shown.contains(new) && !shown.contains(old), "{shown}");
+            }
+
+            // Now somebody has seen it.
+            press(&mut other, again);
+            wait_for_answer(&mut other);
+            assert_eq!(push_apart::last(&app.store, &app.board), None);
+            press(&mut app, again);
+            wait_for_answer(&mut app);
+        }
+    }
+
+    /// The question of this window got no answer, and another window has pushed since.
+    #[test]
+    fn who_asks_again_without_an_answer_does_not_lose_a_failure() {
+        let desk = Desk::new(&["one"]);
+        desk.merge("S-1", "--no-ff");
+        let mut app = window(&desk);
+        ask(&mut app);
+        let mut other = window(&desk);
+        let away = desk.dir.path().join("away");
+        std::fs::rename(desk.origin(), &away).expect("take the remote away");
+        ask(&mut other);
+        assert!(shown(&other).contains("This cannot be pushed"));
+        std::fs::rename(&away, desk.origin()).expect("bring it back");
+
+        let hook = desk.repo().join(".git/hooks/pre-push");
+        write_fake(&hook, "#!/bin/sh\necho FIRST_FAILURE\nexit 1\n");
+        press(&mut app, KeyCode::Char('y'));
+        wait_for_end(&mut app);
+        press(&mut other, KeyCode::Char('r'));
+        let shown = shown(&other);
+        assert!(shown.contains("FIRST_FAILURE"), "{shown}");
     }
 
     #[test]

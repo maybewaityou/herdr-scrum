@@ -28,7 +28,7 @@ use crate::service::flow::Impediment;
 use crate::service::increment::{ExcludedEntry, FeedbackEntry, IncrementEntry, UnfinishedEntry};
 use crate::service::joined_boards::CopyTrouble;
 use crate::service::live_connection::LiveState;
-use crate::service::push::{Confirmed, NotPushed, PushPlan};
+use crate::service::push::{NotPushed, PushPlan};
 use crate::service::push_apart::{BoardPush, Outcome, Said, Why};
 use crate::service::retro::{NewAction, ProposedAction, RetroRework, add_action, build_retro};
 use crate::service::standup::{Block, StandupGoal};
@@ -1375,11 +1375,7 @@ fn push_dialogs(screens: &mut Screens) {
         change(&mut plan);
         PushShows::Plan(Box::new(plan))
     };
-    let began = |plan: &PushPlan| BoardPush {
-        confirmed: Confirmed::of(plan),
-        began_at: Timestamp::now(),
-        outcome: None,
-    };
+    let began = |plan: &PushPlan| BoardPush::sample(plan, None);
     let sample = PushPlan::sample("/远程/演示", unpushed(1));
     let mut shown = vec![
         ("asking", PushShows::Asking),
@@ -1439,13 +1435,13 @@ fn push_dialogs(screens: &mut Screens) {
         },
     ] {
         let why = explain_in(&BoardView::default(), &why.into(), &Keymap::default());
-        for place in [None, Some(place.clone())] {
-            let said = match place {
+        for push in [None, Some(Box::new(began(&sample)))] {
+            let said = match push {
                 Some(_) => Said::sample("校验失败\n"),
                 None => Said::default(),
             };
             let why = why.clone();
-            shown.push(("failed", PushShows::Failed { place, why, said }));
+            shown.push(("failed", PushShows::Failed { push, why, said }));
         }
     }
     for (name, shows) in shown {

@@ -262,9 +262,7 @@ fn draw_buttons(frame: &mut Frame, view: &BoardView, dialog: &PushDialog, area: 
 mod tests {
     use super::*;
 
-    use jiff::Timestamp;
-
-    use crate::service::push::{Confirmed, PushPlan};
+    use crate::service::push::PushPlan;
     use crate::service::push_apart::{BoardPush, Outcome, Said, Why};
     use crate::tui::app::Modal;
     use crate::tui::ui::modal_hints::tests::{open, unpushed};
@@ -272,11 +270,7 @@ mod tests {
     use crate::tui::ui::{draw, in_chinese};
 
     fn last_push(outcome: Option<Outcome>) -> BoardPush {
-        BoardPush {
-            confirmed: Confirmed::of(&PushPlan::sample("/origin.git", unpushed(3))),
-            began_at: Timestamp::now(),
-            outcome,
-        }
+        BoardPush::sample(&PushPlan::sample("/origin.git", unpushed(3)), outcome)
     }
 
     fn rows(view: &BoardView, width: u16, height: u16) -> Vec<String> {
@@ -445,7 +439,7 @@ mod tests {
         let failed = |lines: usize| {
             let text: String = (1..=lines).map(|line| format!("test {line}\n")).collect();
             Some(PushDialog::new(PushShows::Failed {
-                place: Some("origin/main".to_string()),
+                push: Some(Box::new(last_push(None))),
                 why: "no".to_string(),
                 said: Said::sample(&text),
             }))
