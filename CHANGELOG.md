@@ -13,8 +13,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   `review` for Reviewers and `finalize` for Finalizers. So easy items can do with a lower reasoning
   effort or another model. They come after the ones of `[agent_args]`. Each item of a start gets
   its own, by the difficulty that it has when its agent starts, and `--agent-arg` replaces both
-  tables. On another machine, the tables there and the difficulty of the item count. Without the
-  new table, all agents get the same arguments as before.
+  tables. On another machine, the tables there and the difficulty of the item count. A list or a
+  string written directly under `[extra_agent_args]`, such as `claude = ["--effort", "high"]`, is
+  reported with its line and says to write a `[extra_agent_args.claude]` section with those keys.
+  Without the new table, all agents get the same arguments as before.
 - When the board ends an agent, the programs that it has left running in the background end with
   it, also those without a terminal: when an item is taken back, here or on another machine, when
   it is cancelled or Done, and when the tab of a Reviewer or Finalizer closes. Until now they could

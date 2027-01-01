@@ -1847,6 +1847,11 @@ translations! {
         "`[{}]` has no setting `{}`; move it above the first `[...]`" => {
             "`[{}]` 里没有 `{}` 这个设置，请把它移到第一个 `[...]` 之前"
         }
+        "`[extra_agent_args]` has no setting `{}`; write a section `[extra_agent_args.{}]` with \
+         `easy`, `medium`, `hard`, `review` or `finalize`" => {
+            "`[extra_agent_args]` 里没有 `{}` 这个设置；请写成 `[extra_agent_args.{}]` 小节，\
+             里面可以写 `easy`、`medium`、`hard`、`review` 或 `finalize`"
+        }
         "`[keys] {} = {}` has no effect: a key is a single character" => {
             "`[keys] {} = {}` 不生效：按键只能是一个字符"
         }

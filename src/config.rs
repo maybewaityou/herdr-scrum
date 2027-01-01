@@ -57,12 +57,21 @@ fn line_of_its_own(message: Option<&Message>) -> String {
 fn mistake(raw: &str, error: &toml::de::Error) -> (Option<Range<usize>>, Option<Message>) {
     let span = error.span();
     let file = span.as_ref().and_then(|_| DeTable::parse(raw).ok());
+    let field = unknown_field(error);
+    // A list or a string where a kind has its section is a type mistake, not a name that is no
+    // setting there.
+    if field.is_none()
+        && let (Some(file), Some(span)) = (file.as_ref(), span.as_ref())
+        && let Some(message) = extra_agent_args_without_a_section(raw, file.get_ref(), span)
+    {
+        return (Some(span.clone()), Some(message));
+    }
     let place = file.as_ref().zip(span.as_ref()).and_then(|(file, span)| {
         let file = file.get_ref();
         let limit = misnamed_limit(file, span).and_then(|name| entry_at(raw, file, &name));
         limit.or_else(|| entry_at(raw, file, span))
     });
-    let unknown = unknown_setting(raw, unknown_field(error), place.clone());
+    let unknown = unknown_setting(raw, field, place.clone());
     let named = place.filter(|_| unknown.is_some()).map(|(_, key)| key);
     (named.or(span), unknown)
 }
@@ -111,6 +120,33 @@ fn no_setting(section: &str, name: &str, is_misplaced: bool) -> Message {
         "`[{}]` has no setting `{}`"
     };
     Message::new(template, [section.to_string(), name.to_string()])
+}
+
+/// A kind of agent written as a list or a string right under `[extra_agent_args]`, as
+/// `[agent_args]` takes it, instead of in a section of its own: what to say instead. `span` is
+/// where the mistake is.
+fn extra_agent_args_without_a_section(
+    raw: &str,
+    file: &DeTable<'_>,
+    span: &Range<usize>,
+) -> Option<Message> {
+    let extra = file.get("extra_agent_args")?.get_ref().as_table()?;
+    extra.iter().find_map(|(key, value)| {
+        let value_span = value.span();
+        let at_value = value_span.start <= span.start && span.end <= value_span.end;
+        let is_list_or_string = matches!(value.get_ref(), DeValue::Array(_) | DeValue::String(_));
+        // A setting of the whole file that ended up here is told where to move, not how to write
+        // its kind.
+        if !(at_value && is_list_or_string) || is_misplaced(raw, &key.span()) {
+            return None;
+        }
+        let kind = raw.get(key.span())?;
+        Some(Message::new(
+            "`[extra_agent_args]` has no setting `{}`; write a section `[extra_agent_args.{}]` with \
+             `easy`, `medium`, `hard`, `review` or `finalize`",
+            [kind.to_string(), kind.to_string()],
+        ))
+    })
 }
 
 /// The names in `[keys]` that could be a setting of the whole file in the wrong place.
@@ -3142,6 +3178,94 @@ mod tests {
             config.start_prompt_template().expect("file").as_deref(),
             Some("custom {key}\n")
         );
+    }
+
+    /// `[extra_agent_args]` has a section per kind, unlike `[agent_args]`; a list or a string
+    /// written where the section goes is told so, with its line.
+    #[test]
+    fn a_kind_written_directly_under_extra_agent_args_is_told_to_use_a_section() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        let expected = "`[extra_agent_args]` has no setting `claude`; write a section \
+                        `[extra_agent_args.claude]` with `easy`, `medium`, `hard`, `review` or \
+                        `finalize`";
+        for (text, line) in [
+            ("[extra_agent_args]\nclaude = [\"--effort\", \"high\"]\n", 2),
+            ("[extra_agent_args]\nclaude = \"--effort high\"\n", 2),
+            (
+                "# mine\n[ui]\ntheme = \"dark\"\n\n[extra_agent_args]\nclaude = [\n  \
+                 \"--effort\",\n  \"high\",\n]\n",
+                7,
+            ),
+        ] {
+            std::fs::write(&path, text).expect("write");
+            let error = Config::load_from(&path).expect_err("a list or a string");
+            let ConfigError::Parse {
+                line: found,
+                unknown,
+                ..
+            } = &error
+            else {
+                panic!("{error}");
+            };
+            assert_eq!(*found, Some(line), "{text}");
+            assert_eq!(
+                unknown.as_ref().map(ToString::to_string),
+                Some(expected.to_string()),
+                "{text}\n{error}"
+            );
+            let details = format!("TOML parse error at line {line}, ");
+            assert!(error.to_string().contains(&details), "{text}\n{error}");
+        }
+
+        // The kind is named as the human wrote it, also when it needs quoting.
+        let quoted = "[extra_agent_args]\n\"my kind\" = [\"--x\"]\n";
+        std::fs::write(&path, quoted).expect("write");
+        let error = Config::load_from(&path).expect_err("a list");
+        let said = error.to_string();
+        assert!(
+            said.contains(
+                "`[extra_agent_args]` has no setting `\"my kind\"`; write a section \
+                 `[extra_agent_args.\"my kind\"]`"
+            ),
+            "{said}"
+        );
+
+        // Other mistakes keep what serde says, and the right form parses as before.
+        for (text, line, message) in [
+            (
+                "[extra_agent_args]\nclaude = 3\n",
+                2,
+                "invalid type: integer `3`, expected struct ExtraAgentArgs",
+            ),
+            (
+                "[extra_agent_args.claude]\neasy = \"--effort\"\n",
+                2,
+                "invalid type: string \"--effort\", expected a sequence",
+            ),
+        ] {
+            std::fs::write(&path, text).expect("write");
+            let error = Config::load_from(&path).expect_err("a wrong value");
+            let ConfigError::Parse {
+                line: found,
+                unknown,
+                source,
+                ..
+            } = &error
+            else {
+                panic!("{error}");
+            };
+            assert_eq!(*found, Some(line), "{text}");
+            assert_eq!(*unknown, None, "{text}");
+            assert_eq!(source.message(), message, "{text}");
+        }
+        let correct = "[extra_agent_args.claude]\neasy = [\"--effort\", \"low\"]\n\
+                       [extra_agent_args.pi]\nreview = [\"--thinking\", \"high\"]\n";
+        let config: Config = toml::from_str(correct).expect("the right form");
+        let easy = config.agent_args_for("claude", AgentRole::Developer(Difficulty::Easy));
+        assert_eq!(easy.join(" "), "--effort low");
+        let review = config.agent_args_for("pi", AgentRole::Reviewer);
+        assert_eq!(review.join(" "), "--thinking high");
     }
 
     #[test]
