@@ -9,13 +9,14 @@ use crate::domain::{Difficulty, DodCheckResult, Message, Status};
 use crate::service::warnings::{
     TEMPLATES, auto_review_did_not_start, auto_review_failed, auto_review_step_failed, combine,
     criteria_json_ignored, dod_bypassed, dod_check_failure, dod_coverage_missing,
-    dod_coverage_unmet, dod_json_ignored, dod_no_worktree, dod_not_met, dod_skipped_no_checkout,
-    hand_back_unknown, handed_back_blocked, handed_back_exited, hub_not_have_dispatch,
-    incoming_branch_left_behind, incoming_worktree_replaced, merge_queue_failed,
-    no_listener_for_answer, no_listener_to_hub, not_copied, not_ready, not_ready_bypassed,
-    notification_failed, notifications_failed, other_work_not_begun, other_work_stays_here,
-    reviewer_failure, rework_offline, round_cleanup_failed, start_queue_failed, timebox_failed,
-    too_hard_by_now, uncommitted_review, wip_limit, with_key, worktree_mode_fallback,
+    dod_coverage_unmet, dod_json_ignored, dod_no_worktree, dod_not_met, dod_skipped_merged,
+    dod_skipped_no_checkout, hand_back_unknown, handed_back_blocked, handed_back_exited,
+    hub_not_have_dispatch, incoming_branch_left_behind, incoming_worktree_replaced,
+    merge_queue_failed, no_listener_for_answer, no_listener_to_hub, not_copied, not_ready,
+    not_ready_bypassed, notification_failed, notifications_failed, other_work_not_begun,
+    other_work_stays_here, reviewer_failure, rework_offline, round_cleanup_failed,
+    start_queue_failed, timebox_failed, too_hard_by_now, uncommitted_review, wip_limit, with_key,
+    worktree_mode_fallback,
 };
 
 /// The English to display and the Chinese on the board.
@@ -89,6 +90,11 @@ fn the_definition_of_done_is_skipped_or_bypassed() {
         dod_skipped_no_checkout("S-1"),
         "S-1: Definition of Done checks skipped; the board has no repository checkout",
         "S-1：已跳过完成定义校验；看板没有仓库检出目录",
+    );
+    both(
+        dod_skipped_merged("S-1", "main"),
+        "S-1: Definition of Done checks skipped; all commits of its branch are in main already",
+        "S-1：已跳过完成定义校验；它的分支的提交都已经在 main 里",
     );
     both(
         dod_no_worktree("S-1"),

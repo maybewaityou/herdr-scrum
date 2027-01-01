@@ -102,8 +102,8 @@ pub(super) struct DoneEvidence<'a> {
     pub dod: Option<&'a DodStatus>,
     /// What there is to say about checks that are not over, see [`BoardView::open_checks`].
     pub open_checks: Option<&'static str>,
-    /// Why the checks cannot run, see [`BoardView::done_uncheckable`].
-    pub uncheckable: Option<&'a str>,
+    /// Why the item cannot be accepted as it is, see [`BoardView::done_obstacle`].
+    pub obstacle: Option<&'a str>,
 }
 
 pub(super) fn draw_done_modal(
@@ -120,7 +120,7 @@ pub(super) fn draw_done_modal(
         acceptance,
         dod,
         open_checks,
-        uncheckable,
+        obstacle,
     } = evidence;
     let width = area.width.saturating_sub(4).min(72);
     let inner_width = usize::from(width.saturating_sub(2)).max(1);
@@ -165,17 +165,20 @@ pub(super) fn draw_done_modal(
             }
         }
         if dod.entries.iter().any(|entry| entry.check.is_some()) {
-            let (hint, color) = match (open_checks, uncheckable) {
-                (Some(state), _) => (tr(state), yellow()),
-                (None, Some(why)) => (*why, yellow()),
-                (None, None) => (
+            let hint = match (open_checks, obstacle) {
+                (Some(state), _) => Some((tr(state), yellow())),
+                (None, Some(_)) => None,
+                (None, None) => Some((
                     tr("accepting runs the checks not yet passed on this commit"),
                     muted_text(),
-                ),
+                )),
             };
-            let hint = Span::styled(hint.to_string(), Style::default().fg(color));
-            lines.push(Line::from(hint));
+            lines.extend(hint.map(|(hint, color)| Line::styled(hint, Style::default().fg(color))));
         }
+    }
+    if let (None, Some(why)) = (open_checks, obstacle) {
+        lines.push(Line::from(""));
+        lines.push(Line::styled(*why, Style::default().fg(yellow())));
     }
 
     let lines = wrapped(lines, inner_width);

@@ -6,7 +6,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use super::finalize::git;
+use super::finalize::{git, merged_into};
 use super::start::worktree_branch;
 use super::tips::Tips;
 use super::worktree::{BranchCheckout, branch_checkout, branch_tip};
@@ -77,13 +77,7 @@ fn check_dir_by(
             BranchCheckout::Main => return Ok(Some(repo)),
             BranchCheckout::Deleted { path, locked } => {
                 if let Some(reason) = locked {
-                    let unlock = super::worktree::unlock_command(&repo, &path);
-                    return Err(Refusal::WorktreeLocked {
-                        key: key(),
-                        path: path.display().to_string(),
-                        reason: (!reason.is_empty()).then_some(reason),
-                        unlock,
-                    });
+                    return Err(Refusal::locked(&repo, &item.key, &path, reason));
                 }
                 return Ok(Some(path));
             }
@@ -182,8 +176,8 @@ pub fn work_commits(
 
 /// Why the checks that an item still needs for Done cannot run, if so.
 ///
-/// What has passed on the commit of its branch does not run again, so it does not matter
-/// then whether that is checked out.
+/// What has passed on the commit of its branch does not run again, and what is
+/// [`merged`] needs no checks, so it does not matter then whether the branch is checked out.
 pub fn why_uncheckable(
     store: &Store,
     config: &Config,
@@ -198,7 +192,18 @@ pub fn why_uncheckable(
         return Ok(None);
     };
     let passed = PassedChecks::on_branch(store, &dod.items, board, item)?;
-    Ok(passed.is_none().then_some(refusal))
+    let needs_checks = passed.is_none() && merged(config, board, item).is_none();
+    Ok(needs_checks.then_some(refusal))
+}
+
+/// The Base Branch of an item if that already has all commits of its branch: an earlier acceptance
+/// was interrupted after the merge, or a human has merged it. Its worktree need not come back for
+/// the checks then. They could not keep anything out of the Base Branch any more.
+pub(super) fn merged(config: &Config, board: &Board, item: &Item) -> Option<String> {
+    let repo = board.repo_root.as_deref().map(Path::new)?;
+    let configured = config.base_branch_for(&board.slug);
+    let branch = worktree_branch(board, item);
+    merged_into(repo, item, &branch, configured.as_deref())
 }
 
 /// The checks of an item, and which of them the checkout has passed as it is.

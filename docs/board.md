@@ -632,8 +632,9 @@ board that is open, never the config file.
 The Details panel (`i`) shows the last ten events and any event notes (block reasons,
 unblock notes), with times in your local time zone. `J` / `K` (or PageDown / PageUp) and
 Home / End scroll it when the content is taller than the panel; they do nothing while it
-is hidden, and it always appears from the top. Press Enter on a card to open the same
-information as a read-only popup with the full event history, timestamps and wrapped
+is hidden, and it always appears from the top. Press Enter on a card to open a read-only
+popup with the same information as the panel, laid out in sections: every field of the panel
+is there, also when the panel is hidden, with timestamps, the full event history and wrapped
 description/acceptance text; `j`/`k`, PageUp/PageDown and Home/End scroll it, `r` reloads
 the snapshot in place (keeping the scroll position), and Esc, `q` or Enter closes it. Background
 refreshes leave the popup untouched so the text does not shift while it is being read,

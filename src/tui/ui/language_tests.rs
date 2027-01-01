@@ -1582,7 +1582,7 @@ fn dialogs(screens: &mut Screens) {
         view.dod.insert(1, dod());
         let values = ["S-1", "命令"].map(String::from);
         let why = Message::new(CheckRound::WORKTREE_GONE, values);
-        view.done_uncheckable = Some(translate(&why));
+        view.done_obstacle = Some(translate(&why));
     });
 }
 

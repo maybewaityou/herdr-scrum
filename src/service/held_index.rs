@@ -32,7 +32,7 @@ impl HeldIndex {
         let held = Self {
             index: mark.with_file_name("index"),
             lock,
-            own: own_of(mark),
+            own: Self::own_of(mark),
         };
         // An earlier Git may have left it.
         let _ = fs::remove_file(lock_file(&held.own));
@@ -61,13 +61,18 @@ impl HeldIndex {
         fs::rename(&self.own, &self.index).with_context(context)
     }
 
+    /// Where the copy of a [`HeldIndex`] with this `mark` is, see [`Self::own`].
+    pub fn own_of(mark: &Path) -> PathBuf {
+        mark.with_extension("index")
+    }
+
     /// Remove what is left of a [`HeldIndex`] with this `mark` if its process was killed.
     pub fn tidy_up(mark: &Path) -> anyhow::Result<()> {
         let lock = lock_of(mark);
         if is_locked_with(mark, &lock) {
             fs::remove_file(&lock).with_context(|| format!("remove {}", lock.display()))?;
         }
-        remove_own(&own_of(mark));
+        remove_own(&Self::own_of(mark));
         Ok(())
     }
 }
@@ -89,10 +94,6 @@ fn in_use(lock: &Path) -> anyhow::Error {
 
 fn lock_of(mark: &Path) -> PathBuf {
     mark.with_file_name("index.lock")
-}
-
-fn own_of(mark: &Path) -> PathBuf {
-    mark.with_extension("index")
 }
 
 /// What Git creates while it writes the `index`.
