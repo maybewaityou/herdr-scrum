@@ -366,3 +366,56 @@ fn a_report_while_a_finalizer_is_at_work_does_not_start_an_automatic_review() {
     let review = store.current_auto_review(item.id).expect("look up");
     assert!(review.is_none(), "{review:?}");
 }
+
+/// The Reviewer records its verdict and the process is killed before it can go on with it;
+/// the next sync finds the verdict and goes on.
+#[test]
+fn a_verdict_recorded_before_the_process_was_killed_still_counts() {
+    let mut case = Reviewing::new();
+    let agents = case.agents(AgentStatus::Idle);
+    let after = case.opened + review_settle_grace() + SignedDuration::from_secs(1);
+    advance_at(
+        &mut case.store,
+        &Herdr::new(),
+        &case.board,
+        &case.config,
+        &agents,
+        after,
+    )
+    .expect("advance");
+    assert_eq!(case.step(), AutoReviewStep::Stopped);
+
+    let round = case
+        .store
+        .current_review(case.item.id)
+        .expect("look up")
+        .expect("review round");
+    case.store
+        .finish_review(
+            case.board.id,
+            &case.item.key,
+            crate::domain::ReviewVerdict::Approved,
+            Some("fine"),
+            &round.token,
+            false,
+            crate::store::EntryVerdicts::default(),
+        )
+        .expect("verdict");
+
+    // Nobody ran what follows from the verdict, as the process was killed.
+    advance_at(
+        &mut case.store,
+        &Herdr::new(),
+        &case.board,
+        &case.config,
+        &agents,
+        after + SignedDuration::from_secs(1),
+    )
+    .expect("advance again");
+    let now = case
+        .store
+        .current_auto_review(case.item.id)
+        .expect("look up")
+        .expect("automatic review");
+    assert_eq!(now.step, AutoReviewStep::Approved, "{now:?}");
+}

@@ -862,6 +862,16 @@ impl<'a> Conductor<'a> {
             if !self.goes_on(&review)? || self.has_to_wait(&item, &review)? {
                 return Ok(None);
             }
+            // The verdict arrived after the Reviewer was taken for stopped, and the process
+            // that recorded it was killed before it could go on: its verdict still counts.
+            if review.step == AutoReviewStep::Stopped
+                && review.stop_cause == Some(StopCause::NoVerdict)
+                && let Some(round) = self.round_of(&review)?
+                && matches!(round.state, ReviewState::Approved | ReviewState::Rejected)
+            {
+                self.store.resume_auto_review(round.id)?;
+                continue;
+            }
             if self.leave_step(&item, &review, Caller::Passing(agents))? {
                 moved = true;
                 continue;
