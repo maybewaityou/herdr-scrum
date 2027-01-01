@@ -292,7 +292,7 @@ herdr-scrum doctor
 
 ### 编辑工作项
 
-`item edit` 可以修改任何状态的工作项,用参数或者在[你的编辑器](board.zh-CN.md#使用编辑器)里改;看板上按 `e` 也会打开编辑器。每次编辑改了什么,`item show` 和详情的历史里都有:
+`item edit` 可以修改任何状态的工作项,用参数或者在[你的编辑器](board.zh-CN.md#使用编辑器)里改;看板上按 `e` 也会打开编辑器。一个字段和它的 `--clear-*` 参数不能在同一次编辑里同时给出。每次编辑改了什么,`item show` 和详情的历史里都有:
 
 - `changed: points, acceptance` 写明改了哪些字段(中文界面为 `修改了:点数、验收标准`)。`changed by an agent: acceptance`(`由 Agent 修改:验收标准`)表示这次编辑来自为看板工作的 Agent 的 Herdr 窗格:为工作项启动的 Agent、审核 Agent 或收尾 Agent。其他的编辑都算你做的,包括你让自己的 Agent 做的。
 - 描述或验收标准变了时,历史会保留改之前的原文。在 `item show KEY --json` 里,它在这个事件的 `edit.before` 中,原来没有内容时是 `null`;`edit.by_human` 说明这次编辑算不算你做的。[备份](#备份与恢复)里两者都有。

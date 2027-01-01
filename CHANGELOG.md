@@ -102,6 +102,21 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Turning the wheel between two clicks makes the second one a new click even where the wheel
+  scrolled nothing, such as at the end of a list or over an empty column, so it no longer acts
+  as a double click that expands a column or moves an item.
+- A second tap right after a button that acts at once, the push label of the header or the
+  chosen button of the push question, does nothing more instead of scrolling the reason,
+  closing the next question or selecting what is behind it.
+- The form for a machine's alias and colour keeps showing why a value was not saved in a low
+  window instead of dropping the reason when there are only a few rows.
+- `item edit` now refuses a field together with its `--clear-*` flag, such as `--points 5
+  --clear-points`, instead of clearing the field and silently ignoring the value; the other fields
+  already did.
+- `sync --watch --interval` now refuses an interval shorter than 1s instead of silently using 1s,
+  and its help and error examples no longer suggest 500ms.
+- `sprint review --print --json` always has `tag`, `null` when the sprint has no tag, instead of
+  leaving the field out.
 - `report flow` and the Flow window now keep a row for each machine even when one machine's alias
   is the name of another machine, instead of joining the two into one row.
 - The Flow window wraps lines that are wider than its frame, so in a narrow window the longest

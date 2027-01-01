@@ -231,8 +231,8 @@ when it does not run.
 
 ### `sync --watch`
 
-`sync --watch` does the same while it runs, on an interval of your choice (default 10s;
-`--interval 5s`, `1m`, `1h`), and shows what happens: it reports every change that
+`sync --watch` does the same while it runs, on an interval of your choice (default 10s,
+minimum 1s; `--interval 5s`, `1m`, `1h`), and shows what happens: it reports every change that
 agents caused since its previous poll, including those the hook or the TUI got to
 first. It ends when nobody reads its output any more, as with `sync --watch | head`,
 even if nothing happens on the board. If the board is [deleted](commands.md#delete-a-board),
