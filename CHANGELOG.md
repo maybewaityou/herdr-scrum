@@ -6,6 +6,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Facilitator: `[facilitator] aging_after_hours` (default 48, `0` turns it off, and a board can
+  override it) reminds the human once per visit when an item has stayed In Progress or in Review
+  for too long, with the same time in status as `report aging`. It stays quiet while a review,
+  checks or merge is underway or queued for the item, names the item, its status, how long it
+  has lasted and the machine (by alias in notifications), and changes neither status nor order.
+
 ## [0.4.0] - 2027-01-01
 
 What is new since 0.3.0, in short:

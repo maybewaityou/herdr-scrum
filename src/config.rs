@@ -553,11 +553,15 @@ pub struct FacilitatorConfig {
     pub approval_after_mins: Option<u64>,
     /// Escalate an Impediment after this many hours (default 4).
     pub impediment_after_hours: Option<u64>,
+    /// Remind once when an item stays In Progress or in Review for this many hours
+    /// (default 48); `0` disables the reminder.
+    pub aging_after_hours: Option<u64>,
 }
 
 const DEFAULT_STANDUP_AT: jiff::civil::Time = jiff::civil::time(9, 0, 0, 0);
 const DEFAULT_APPROVAL_AFTER_MINS: u64 = 10;
 const DEFAULT_IMPEDIMENT_AFTER_HOURS: u64 = 4;
+const DEFAULT_AGING_AFTER_HOURS: u64 = 48;
 
 impl FacilitatorConfig {
     /// `self` with every unset field taken from `base`.
@@ -567,6 +571,7 @@ impl FacilitatorConfig {
             standup_at: self.standup_at.clone().or_else(|| base.standup_at.clone()),
             approval_after_mins: self.approval_after_mins.or(base.approval_after_mins),
             impediment_after_hours: self.impediment_after_hours.or(base.impediment_after_hours),
+            aging_after_hours: self.aging_after_hours.or(base.aging_after_hours),
         }
     }
 
@@ -622,6 +627,13 @@ impl FacilitatorConfig {
                     .unwrap_or(DEFAULT_IMPEDIMENT_AFTER_HOURS)
                     .min(30 * 24) as i64,
             ),
+            aging_after: match self.aging_after_hours {
+                Some(0) => None,
+                Some(hours) => Some(jiff::SignedDuration::from_hours(hours.min(30 * 24) as i64)),
+                None => Some(jiff::SignedDuration::from_hours(
+                    DEFAULT_AGING_AFTER_HOURS as i64,
+                )),
+            },
         }
     }
 }
@@ -634,6 +646,9 @@ pub struct FacilitatorSettings {
     pub standup_at: Option<jiff::civil::Time>,
     pub approval_after: jiff::SignedDuration,
     pub impediment_after: jiff::SignedDuration,
+    /// How long an item may stay In Progress or in Review before the human is reminded
+    /// once; `None` when disabled (0 hours).
+    pub aging_after: Option<jiff::SignedDuration>,
 }
 
 /// The Definition of Ready: what an item needs before it may enter Ready.
@@ -2117,6 +2132,10 @@ mod tests {
             settings.impediment_after,
             jiff::SignedDuration::from_hours(4)
         );
+        assert_eq!(
+            settings.aging_after,
+            Some(jiff::SignedDuration::from_hours(48))
+        );
         assert!(Config::default().facilitator.problems().is_empty());
     }
 
@@ -2132,9 +2151,11 @@ mod tests {
             [boards.docs.facilitator]
             standup_at = "off"
             impediment_after_hours = 1
+            aging_after_hours = 0
 
             [boards.quiet.facilitator]
             enabled = false
+            aging_after_hours = 12
             "#,
         )
         .expect("config");
@@ -2143,14 +2164,23 @@ mod tests {
         assert!(global.enabled);
         assert_eq!(global.standup_at, Some(jiff::civil::time(8, 45, 0, 0)));
         assert_eq!(global.approval_after, jiff::SignedDuration::from_mins(5));
+        assert_eq!(
+            global.aging_after,
+            Some(jiff::SignedDuration::from_hours(48))
+        );
 
         let docs = config.facilitator_for("docs");
         assert!(docs.enabled, "an override that omits `enabled` inherits it");
         assert_eq!(docs.standup_at, None, "\"off\" disables the daily standup");
         assert_eq!(docs.approval_after, jiff::SignedDuration::from_mins(5));
         assert_eq!(docs.impediment_after, jiff::SignedDuration::from_hours(1));
+        assert_eq!(docs.aging_after, None, "0 turns the aging reminder off");
 
         assert!(!config.facilitator_for("quiet").enabled);
+        assert_eq!(
+            config.facilitator_for("quiet").aging_after,
+            Some(jiff::SignedDuration::from_hours(12))
+        );
     }
 
     #[test]
@@ -2174,6 +2204,17 @@ mod tests {
         assert_eq!(
             settings.impediment_after,
             jiff::SignedDuration::from_hours(4)
+        );
+        assert_eq!(
+            settings.aging_after,
+            Some(jiff::SignedDuration::from_hours(48))
+        );
+        assert!(
+            config
+                .facilitator
+                .problems()
+                .iter()
+                .all(|it| !it.contains("aging"))
         );
     }
 
