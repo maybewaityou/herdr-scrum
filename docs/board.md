@@ -137,9 +137,9 @@ that is remembered and not its place, so it stays the same after `C` or `H`.
 Every column needs room for the longest key on the board and for the number of items in its title.
 With keys such as `S-372` that is 9 cells, with the frame. As long as the window has this for every
 column, it shows all of them; 80 cells are enough for six columns. In a narrower window, the board
-shows only those that have room, next to each other and equally wide, and their titles also keep the
-beginning of the status. Of six columns, that is four in 40 cells and three in 34; in Chinese, whose
-characters are wider, it can be one less.
+shows only those that have room, next to each other and equally wide, and their titles also say
+[which status it is](#what-a-narrow-column-shortens). Of six columns, that is four in 40 cells and
+three in 34; in Chinese, whose characters are wider, it can be one less.
 
 The selected column is always among them. They move only when the selection goes to a hidden
 column, be it with `h` or `l`, `y`, the filter or a click, and only as far as it takes to show that
@@ -354,17 +354,26 @@ a minute. It never changes and does not count as waiting for anything. An item t
 never In Progress has none, and neither does one in Cancelled or Archived. A card of the
 [board of another machine](machines.md#open-a-board-on-another-machine) shows it as well.
 
+#### What a narrow column shortens
+
 A narrow column shortens the first line, to `5·P1·12m`. If that does not fit either, the
 time is left out, and then the points. A Done card tries those forms with its two-unit time
 first, then with the one-unit time, such as `5·P1·1h`, and only then leaves the time out
 and shortens the points in the same order. If the priority does not fit next to the difficulty
 mark, the difficulty mark gives way to it first; if the priority has no room without the
-mark either, the mark stays. The key is never cut, and `✓`, `⛓` and `◎` keep their order; where
-there is only room for the key, the marks are left out.
+mark either, the mark stays. The key is never cut, and `✓`, `⛓` and `◎` keep their order. Where
+not even the first of them has room behind the key, it goes into the free cell before it, as in
+`✓S-372`, or `▸✓S-372` on the selected card. So you always see which cards are marked. What else
+there is stays behind the key if it fits; otherwise `…` stands for it, or nothing if the column has
+no room for that either. The difficulty never goes before the key.
+
 `diff: +1310 -366` becomes `diff: +1310-366`, then
 `+1310 -366` without the label, `+1310-366` and at last `+1k-366`. Where a bar would have fewer
 than four cells, only its number is left. A kind that does not fit into one line is left out. In
-its title a narrow column shortens the status and keeps the number of items: `In Pr… (12)`.
+its title a narrow column shortens the status and keeps the number of items: `In Pr… (12)`. Where
+the beginning that is left could also be that of another column, the title has a short name instead,
+so Ready and Review are `Rdy (5)` and `Rev (4)` and never both `Re…`. The blank before the number
+can be left out for it: `Rdy(12)`.
 
 ### Cards in an expanded column
 
