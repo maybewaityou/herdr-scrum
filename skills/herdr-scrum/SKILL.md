@@ -18,7 +18,7 @@ machine-readable output on stdout, and exit non-zero with the error on stderr.
 This skill ships a wrapper that finds the binary:
 
 ```bash
-sh scripts/scrum.sh item list --json
+sh scripts/scrum.sh item list --sprint current --json
 ```
 
 `scripts/scrum.sh` is relative to this `SKILL.md`. It resolves, in order:
@@ -36,20 +36,22 @@ on `PATH`.
 ```bash
 herdr-scrum boards --json
 herdr-scrum sprint current --json
-herdr-scrum item list --json
+herdr-scrum item list --sprint backlog --json
 herdr-scrum item list --sprint current --status ready --json
 herdr-scrum item show S-12 --json
 ```
 
-- `item list --json` returns every item with `key`, `title`, `status`,
+- `item list` with `--json` returns each item with `key`, `title`, `status`,
   `priority`, `points`, `sprint_id`, `machine`, `queued_start` and link fields, a
   `difficulty` if somebody has set it, a `dispatch` if it is at another machine, and
-  `steps` (`{"done": 2, "total": 5}`) if its agent has said how far it is.
+  `steps` (`{"done": 2, "total": 5}`) if its agent has said how far it is. Without a
+  filter it lists every item, also all Done ones: narrow it with `--sprint current`,
+  `--sprint backlog`, `--text` or `--limit`.
 - `item show --json` returns `{ "item": ..., "events": [...] }`; events carry
   block/unblock notes and the full status history. For an item in Review, `stages` says how far
   it is. `arrived_report` says whether its report from another machine still waits, and why.
 - `sprint current --json` returns `{ "sprint": ..., "items": [...],
-  "last_sprint": ... }`, with the items as in `item list --json`. `sprint` is `null` when no
+  "last_sprint": ... }`, with the items as in `item list`. `sprint` is `null` when no
   sprint is active.
 
 ## Choose the board
@@ -62,7 +64,7 @@ says how each board stands: the active `sprint` with its `progress` and `days_le
 `in_progress`, `blocked`, and in `your_turn` how many items wait for the human.
 
 - `--board` is a **global** flag and must come before the subcommand:
-  `herdr-scrum --board demo item list --json`.
+  `herdr-scrum --board demo sprint current --json`.
 - In a linked git worktree the CLI uses the board of the main checkout, unless
   the worktree has a board of its own from an earlier version. When unsure, pin
   `--board <slug>`.
@@ -108,8 +110,8 @@ If `boards --json` has `joined` for a board, it is the board of another machine:
 5. **Blockers go through `item block`.** It records `--reason` in the item's
    event history. Clear it with `item unblock --note`. Do not use
    `item move ... blocked`, which records no reason.
-6. **Search before creating.** List items and compare titles; do not file
-   duplicates.
+6. **Search before creating.** Search with `item list --text Q --json` and
+   compare titles; do not file duplicates.
 7. **Stay non-interactive.** Never run the `board` TUI, or an `item edit` without flags (it
    opens `$EDITOR` and hangs).
 8. **Check the exit status.** JSON goes to stdout only; errors go to stderr
@@ -136,7 +138,7 @@ as `watch install`.
 | `item prompt` | if it answers `sent to MACHINE`, the agent gets the message there later: do not send it again |
 | `item focus` | switches what the user sees in Herdr |
 | `item link`, `item unlink` | Herdr's workflow takes care of the links |
-| `--machine`, `--clear-machine`, `machine` in a plan | you may propose machines: `hub status --json` says which there are, which are online and which one this computer is. Use only names from there, from `item list --json` or from the user. Do not clear an assignment to do the item here |
+| `--machine`, `--clear-machine`, `machine` in a plan | you may propose machines: `hub status --json` says which there are, which are online and which one this computer is. Use only names from there, from `sprint current` or from the user. Do not clear an assignment to do the item here |
 | `--parent`, `--clear-parent` | changes which item an item belongs to |
 | `--force` | overrides a refusal, such as the one for an open dependency |
 | `item transfer` | archives the source item, unless it is a `--copy` |
@@ -350,7 +352,7 @@ the board, it can only be changed on its main machine: ask the user to go on the
    ```bash
    herdr-scrum hub status --json
    herdr-scrum sprint current --json
-   herdr-scrum item list --json
+   herdr-scrum item list --sprint backlog --json
    herdr-scrum watch status --json
    herdr-scrum doctor                # has the path of config.toml
    ```

@@ -446,6 +446,74 @@ fn backup_round_trips_through_restore() {
 }
 
 #[test]
+fn restore_refuses_a_slug_or_item_key_of_another_shape() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let (state, config) = (temp.path().join("state"), temp.path().join("config"));
+    let project = temp.path().join("demo");
+    fs::create_dir(&project).expect("project");
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "first", "--json"],
+    );
+    let backup = scrum_json(&state, &config, &project, &["backup", "--json"]);
+    let backup_path = temp.path().join("backup.json");
+    fs::write(&backup_path, backup.to_string()).expect("write");
+    let backup_path = backup_path.to_str().expect("path");
+    let restore_state = temp.path().join("restore-state");
+    let restore_config = temp.path().join("restore-config");
+    let boards = || {
+        scrum_json(
+            &restore_state,
+            &restore_config,
+            &project,
+            &["boards", "--json"],
+        )
+    };
+    let restore = |slug: &str, file: &str, dry: bool| {
+        let mut args = vec!["restore", "--from", file, "--as-slug", slug];
+        if dry {
+            args.push("--dry-run");
+        }
+        scrum(&restore_state, &restore_config, &project, &args)
+    };
+
+    for dry in [false, true] {
+        let output = restore("Bad_Slug", backup_path, dry);
+        assert!(!output.status.success(), "slug accepted: {output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("Bad_Slug") && stderr.contains("slug"),
+            "{stderr}"
+        );
+        assert!(
+            boards().as_array().expect("boards").is_empty(),
+            "dry={dry}: the slug was written"
+        );
+    }
+
+    let mut broken = backup;
+    broken["items"][0]["key"] = "bad key".into();
+    let broken_path = temp.path().join("broken-key.json");
+    fs::write(&broken_path, broken.to_string()).expect("write");
+    let broken_path = broken_path.to_str().expect("path");
+    for dry in [false, true] {
+        let output = restore("restored", broken_path, dry);
+        assert!(!output.status.success(), "key accepted: {output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("bad key") && stderr.contains("item key"),
+            "{stderr}"
+        );
+        assert!(
+            boards().as_array().expect("boards").is_empty(),
+            "dry={dry}: the item was written"
+        );
+    }
+}
+
+#[test]
 fn m7_backup_round_trips_dependencies() {
     let temp = tempfile::tempdir().expect("tempdir");
     let state = temp.path().join("state");

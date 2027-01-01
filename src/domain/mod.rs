@@ -59,7 +59,7 @@ pub use agent_wait::{AgentRole, AgentWait, WaitsInHistory};
 pub use assignment::{Assignment, Waiting};
 pub use auto_review::{AutoReview, AutoReviewStep, StopCause, automatic_acceptance};
 pub use base_branch::{MachineCommits, NotFollowed, ReceivedBase, SentBase, not_followed};
-pub use board::Board;
+pub use board::{Board, is_valid_board_slug};
 pub use check::{CheckRound, CheckState, OpenCheck, short_commit};
 pub use completion::{Completion, REPORT, ReportPayload, ReportedCheck};
 pub use difficulty::Difficulty;
@@ -74,7 +74,7 @@ pub use focus_request::{
     FocusEnd, FocusPayload, FocusProblem, FocusRequest, NOT_FOCUSED, NotFocused, is_about_focus,
 };
 pub use follow_up::{FollowUp, FollowUpSource, FollowUpState};
-pub use item::{BlockedBy, DomainError, Item, ItemKind, NewItem, ShownItem};
+pub use item::{BlockedBy, DomainError, Item, ItemKind, NewItem, ShownItem, is_valid_item_key};
 pub use joined_board::JoinedBoard;
 pub use machine::{HubLink, HubStop, Machine, Presence, machine_name};
 pub use machine_choice::{MachineRule, MachineRules, QueueChoice};
