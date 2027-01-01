@@ -200,6 +200,23 @@ impl App {
                     return;
                 };
 
+                // The item may have changed while the picker was open.
+                let current = self
+                    .store
+                    .get_item(self.board.id, &picker.item_key)
+                    .ok()
+                    .flatten();
+                if let Some(item) = &current
+                    && item.archived_at.is_some()
+                {
+                    self.view.error(status_text!(
+                        "{} is archived; restore it first (Space · A)",
+                        item.key
+                    ));
+                    return;
+                }
+                let from = current.as_ref().map_or(picker.from, |item| item.status);
+
                 // Unblocking goes through the note prompt rather than the
                 // move service, so check open dependencies before asking.
                 let key = &picker.item_key;
@@ -209,7 +226,7 @@ impl App {
                     return;
                 }
 
-                if let Some(action) = note_action_for_move(picker.from, target) {
+                if let Some(action) = note_action_for_move(from, target) {
                     let key = picker.item_key.clone();
                     let mut form = NoteForm {
                         item_key: key.clone(),
@@ -248,7 +265,7 @@ impl App {
                         };
                         self.last_move = Some(UndoMove {
                             key: item.key.clone(),
-                            from: picker.from,
+                            from,
                             to: item.status,
                         });
                         let mut message =

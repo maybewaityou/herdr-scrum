@@ -840,6 +840,106 @@ mod tests {
         assert!(!app.view.status_is_error, "{}", app.view.status);
     }
 
+    #[test]
+    fn the_move_picker_follows_the_item_as_it_is_now() {
+        let mut app = test_app();
+        app.store
+            .create_item(app.board.id, &sample_new_item("work"), None)
+            .expect("item");
+        app.store
+            .move_item(app.board.id, "S-1", Status::Ready)
+            .expect("ready");
+        load_all_items(&mut app);
+        app.select_item("S-1");
+        app.handle_key(KeyCode::Char('m'), KeyModifiers::NONE);
+        assert_eq!(
+            app.view.move_picker.as_ref().expect("picker").from,
+            Status::Ready
+        );
+
+        // Another process blocks it while the picker is open.
+        for status in [Status::InProgress, Status::Blocked] {
+            app.store.move_item(app.board.id, "S-1", status).unwrap();
+        }
+        let picker = app.view.move_picker.as_mut().expect("picker");
+        picker.selected = picker
+            .options
+            .iter()
+            .position(|status| *status == Status::InProgress)
+            .expect("move to In Progress");
+        app.handle_key(KeyCode::Enter, KeyModifiers::NONE);
+
+        let form = app.view.note_form.as_ref().expect("unblock note");
+        assert_eq!(form.action, crate::tui::app::forms::NoteAction::Unblock);
+        let item = app.store.get_item(app.board.id, "S-1").unwrap().unwrap();
+        assert_eq!(item.status, Status::Blocked, "it waits for the note");
+
+        // Another process archives it while the picker is open.
+        let mut app = test_app();
+        app.store
+            .create_item(app.board.id, &sample_new_item("work"), None)
+            .expect("item");
+        app.store
+            .move_item(app.board.id, "S-1", Status::Ready)
+            .expect("ready");
+        load_all_items(&mut app);
+        app.select_item("S-1");
+        app.handle_key(KeyCode::Char('m'), KeyModifiers::NONE);
+        app.store.archive_item(app.board.id, "S-1").unwrap();
+        let picker = app.view.move_picker.as_mut().expect("picker");
+        picker.selected = picker
+            .options
+            .iter()
+            .position(|status| *status == Status::Backlog)
+            .expect("move to Backlog");
+        app.handle_key(KeyCode::Enter, KeyModifiers::NONE);
+
+        assert!(app.view.status_is_error, "{}", app.view.status);
+        assert!(app.view.status.contains("archived"), "{}", app.view.status);
+        let item = app.store.get_item(app.board.id, "S-1").unwrap().unwrap();
+        assert_eq!(item.status, Status::Ready, "an archived item is frozen");
+        assert!(item.archived_at.is_some());
+
+        // A move from a changed status can be undone to that status.
+        let mut app = test_app();
+        app.store
+            .create_item(app.board.id, &sample_new_item("work"), None)
+            .expect("item");
+        app.store
+            .move_item(app.board.id, "S-1", Status::Ready)
+            .expect("ready");
+        load_all_items(&mut app);
+        app.select_item("S-1");
+        app.handle_key(KeyCode::Char('m'), KeyModifiers::NONE);
+        for status in [Status::InProgress, Status::Review] {
+            app.store.move_item(app.board.id, "S-1", status).unwrap();
+        }
+        let picker = app.view.move_picker.as_mut().expect("picker");
+        picker.selected = picker
+            .options
+            .iter()
+            .position(|status| *status == Status::InProgress)
+            .expect("move to In Progress");
+        app.handle_key(KeyCode::Enter, KeyModifiers::NONE);
+        assert_eq!(
+            app.store
+                .get_item(app.board.id, "S-1")
+                .unwrap()
+                .unwrap()
+                .status,
+            Status::InProgress
+        );
+        app.handle_key(KeyCode::Char('z'), KeyModifiers::CONTROL);
+        assert_eq!(
+            app.store
+                .get_item(app.board.id, "S-1")
+                .unwrap()
+                .unwrap()
+                .status,
+            Status::Review
+        );
+    }
+
     /// An undo skips the same rules as `--force`, but nobody has overridden them.
     #[test]
     fn ctrl_z_is_an_undo_in_the_history_and_not_forced() {

@@ -35,6 +35,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The `m` move picker now follows the item as it is when the move is chosen: if another
+  process blocked it meanwhile, moving it back to In Progress asks for the unblock note; an
+  item archived meanwhile is refused; and undo returns to the state it had when it was moved.
 - Confirming the archive of marked items no longer restores an item that another process
   archived while the question was open: the item stays archived. Marked items that were
   archived already are still restored as before.
