@@ -1735,6 +1735,8 @@ translations! {
         "{} dispatched to {}" => "{} 已派发给机器 {}",
         "archive {}: {}" => "归档 {}：{}",
         "restore {}: {}" => "恢复 {}：{}",
+        "failed: {}" => "失败：{}",
+        "{} archived, but clearing its link failed: {}" => "{} 已归档，但清除关联失败：{}",
         "undid {} -> {}" => "已撤销移动：{} 回到“{}”",
         "undo: {}" => "撤销：{}",
         "cannot undo: {} is now {}" => "无法撤销：{} 现在处于“{}”状态",
