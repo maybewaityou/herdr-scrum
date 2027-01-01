@@ -307,6 +307,10 @@ pub struct Disconnected {
 /// one what becomes of it. Also refused while the agent of an item that was taken back or that is
 /// already finished cannot be stopped: nobody would try it again.
 pub fn disconnect(store: &mut Store, config: &Config) -> anyhow::Result<Disconnected> {
+    let _no_step = match store.hub()? {
+        Some(_) => Some(hold_steps(store, CANNOT_DISCONNECT)?),
+        None => None,
+    };
     guard_no_items(store)?;
     let mut finished = Vec::new();
     // Without a connection there is nothing to refuse. `disconnect_anyway` may have left an agent.
@@ -319,6 +323,11 @@ pub fn disconnect(store: &mut Store, config: &Config) -> anyhow::Result<Disconne
 
 /// The same after [`give_up_items`], whether or not that could stop all agents.
 pub fn disconnect_anyway(store: &mut Store) -> anyhow::Result<Option<HubLink>> {
+    // A step that takes longer than that does not stand in the way: the human wants this anyway.
+    let _no_step = match store.hub()? {
+        Some(_) => lock_step(store, limit() * 2)?,
+        None => None,
+    };
     guard_no_items(store)?;
     end_connection(store)
 }
@@ -587,6 +596,29 @@ pub(super) fn lock_step(store: &Store, limit: Duration) -> anyhow::Result<Option
             Err(error).with_context(|| format!("lock {}", path.display()))
         }
     }
+}
+
+/// Keep all processes from a step until this is dropped. Only a step handles messages, so nothing
+/// that has arrived takes effect between what a command finds out about the items here and what it
+/// does then. Without that, an item could come and end in between, and nobody would clean up after
+/// it once this computer has left. `refused` says what cannot be done if another process does not
+/// finish its step in time.
+pub(super) fn hold_steps(store: &Store, refused: &str) -> anyhow::Result<FileLock> {
+    hold_steps_within(store, refused, limit() * 2)
+}
+
+/// The same with a time `limit` of its own for the step of another process.
+pub(super) fn hold_steps_within(
+    store: &Store,
+    refused: &str,
+    limit: Duration,
+) -> anyhow::Result<FileLock> {
+    lock_step(store, limit)?.ok_or_else(|| {
+        anyhow!(
+            "{refused}, because this computer is still exchanging data with the hub; run this \
+             again in a moment"
+        )
+    })
 }
 
 /// Ask the Hub now, whatever happened before, and record what it says. `None` if this
