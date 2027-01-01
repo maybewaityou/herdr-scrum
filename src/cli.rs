@@ -1167,6 +1167,23 @@ pub enum ReportCommand {
     Aging(ReportAgingArgs),
     /// List blocked periods with reasons and durations
     Impediments(ReportImpedimentsArgs),
+    /// Show how long the stages of completed items took, by machine and merge capacity
+    Flow(ReportFlowArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct ReportFlowArgs {
+    /// Sprint name (default: the active sprint, then the most recently closed)
+    #[arg(long, value_name = "NAME")]
+    pub sprint: Option<String>,
+
+    /// Print JSON instead of Markdown
+    #[arg(long)]
+    pub json: bool,
+
+    /// Write the report to a file instead of stdout
+    #[arg(long)]
+    pub out: Option<String>,
 }
 
 #[derive(Debug, Args)]
@@ -1690,6 +1707,10 @@ pub struct PushArgs {
     /// Do not ask; for an agent, only if the user has asked for this push
     #[arg(long)]
     pub yes: bool,
+
+    /// Push what the user has confirmed on the board on the screen, which starts this
+    #[arg(long, hide = true, conflicts_with_all = ["dry_run", "yes", "json"])]
+    pub confirmed: bool,
 
     #[arg(long)]
     pub json: bool,

@@ -20,6 +20,7 @@ use super::i18n::{
 use super::joined::{copy_is_current, joined_label, joined_problem};
 use super::machines::{chosen_on_card, machine_color, machine_on_card, offline_machines};
 use super::marks::{GOAL, MACHINE, MARKED, NEEDS_YOU, REWORK, WAITS, agent_mark, difficulty_mark};
+use super::push::{add_push_target, push_labels};
 use super::theme::{
     accent, bar_color, dimmed, gray, green, muted_border, muted_text, on_accent, priority_color,
     red, yellow,
@@ -130,9 +131,23 @@ pub(super) fn draw_header(frame: &mut Frame, view: &BoardView, area: Rect) {
     let mut block = Block::default()
         .borders(Borders::ALL)
         .title(title_line(view, width));
+    // Both are in the border, where they take no room from results and errors.
+    let mut room = width;
+    let mut labels = push_labels(view);
+    if let Some(shortest) = labels.pop() {
+        let news = match view.new_version {
+            true => shortest_new_version(view).width(),
+            false => 0,
+        };
+        let mut labels = labels.into_iter();
+        let label = labels.find(|label| label.width() + news <= width);
+        let label = fit_line(label.unwrap_or(shortest), width);
+        room -= label.width();
+        add_push_target(view, area, label.width() as u16);
+        block = block.title_bottom(label.right_aligned());
+    }
     if view.new_version {
-        // In the border, where it takes no room from results and errors.
-        block = block.title_bottom(new_version_line(view, width));
+        block = block.title_bottom(new_version_line(view, room));
     }
     let status = Paragraph::new(fit_line(status_line(view, width), width)).block(block);
     frame.render_widget(status, area);
@@ -289,7 +304,10 @@ fn title_line(view: &BoardView, width: usize) -> Line<'static> {
         shown
     };
     let close = overdue.filter(|_| view.joined.is_none());
-    let close = close.and_then(|_| room.take_whole(tr("X to close"), dot));
+    let close = close.and_then(|_| {
+        let key = view.keymap.key(KeyAction::SprintClose)?;
+        room.take_whole(&fill("{} to close", &[key]), dot)
+    });
     // The view of a sprint names it already.
     let named = sprint.filter(|_| !matches!(view.sprint_view, SprintView::Sprint(_)));
     let name = named.and_then(|sprint| room.take(&sprint.name, dot, LEAST));
@@ -399,23 +417,26 @@ fn turns_elsewhere(view: &BoardView, room: usize, wanted: [usize; 2]) -> Span<'s
 /// The board does not restart itself: something in it may not be finished. A narrow
 /// pane gets fewer words, but always the key and what to do after it.
 fn new_version_line(view: &BoardView, width: usize) -> Line<'static> {
-    let key = key_label(view, KeyAction::Quit);
-    let style = Style::default().fg(yellow()).add_modifier(Modifier::BOLD);
-    let line = |template| {
-        let text = fill(template, &[&key]);
-        Line::from(Span::styled(format!(" {text} "), style))
-    };
-    // For a key with a long name: Space.
-    let shortest = line("New: {}, reopen");
     [
         "New version · press {} and reopen the board",
         "New version: {}, then reopen",
         "New: {}, then reopen",
     ]
     .into_iter()
-    .map(line)
+    .map(|template| news_of_version(view, template))
     .find(|line| line.width() <= width)
-    .unwrap_or_else(|| fit_line(shortest, width))
+    .unwrap_or_else(|| fit_line(shortest_new_version(view), width))
+}
+
+/// For a key with a long name: Space.
+fn shortest_new_version(view: &BoardView) -> Line<'static> {
+    news_of_version(view, "New: {}, reopen")
+}
+
+fn news_of_version(view: &BoardView, template: &'static str) -> Line<'static> {
+    let style = Style::default().fg(yellow()).add_modifier(Modifier::BOLD);
+    let text = fill(template, &[&key_label(view, KeyAction::Quit)]);
+    Line::from(Span::styled(format!(" {text} "), style))
 }
 
 /// What the last action came to, then what is true at the moment. The end is
@@ -1215,14 +1236,25 @@ fn card_warnings(view: &BoardView, item: &Item) -> Vec<StateLine> {
     // It says so once, whatever else needs the human.
     if let Some(review) = auto_review.filter(|review| !review.needs_process()) {
         let text = match review.waiting_agent() {
-            Some(waiting) => fill(
-                "{} waits for you in {}: f, then {}",
-                &[
-                    waiting.agent.as_str(),
-                    waiting.repo_name(),
-                    waiting.assignment.key(),
-                ],
-            ),
+            Some(waiting) => {
+                let focus = view.keymap.label(KeyAction::Focus);
+                let then = match waiting.assignment.key() {
+                    "s" => KeyAction::Start,
+                    "w" => KeyAction::Rework,
+                    "v" => KeyAction::Review,
+                    _ => KeyAction::Done,
+                };
+                let then = view.keymap.label(then);
+                fill(
+                    "{} waits for you in {}: {}, then {}",
+                    &[
+                        waiting.agent.as_str(),
+                        waiting.repo_name(),
+                        focus.as_str(),
+                        then.as_str(),
+                    ],
+                )
+            }
             None => tr(review.step.label()).to_string(),
         };
         states.push((WARNING, text, yellow(), Pace::Waits));
@@ -2153,6 +2185,31 @@ pub(super) mod tests {
                 lines.map(|it| format!("Scrum   {it}"))
             );
         }
+    }
+
+    #[test]
+    fn the_header_names_the_key_that_closes_an_overdue_sprint() {
+        TEST_LOCALE.set(Some(Locale::En));
+        let mut view = sprint_board(GOALS[0].1, -1);
+        assert!(title(&view, 200).contains("X to close"));
+        let bind = |key: &str| {
+            let keys = [("sprint_close".to_string(), key.to_string())];
+            Keymap::from_config(&keys.into())
+        };
+        view.keymap = bind("K");
+        let shown = title(&view, 200);
+        assert!(shown.contains("K to close"), "{shown}");
+        assert!(!shown.contains("X to close"), "{shown}");
+        TEST_LOCALE.set(Some(Locale::Zh));
+        let shown = title(&view, 200);
+        assert!(shown.contains("按 K 关闭"), "{shown}");
+        assert!(!shown.contains("按 X 关闭"), "{shown}");
+
+        TEST_LOCALE.set(Some(Locale::En));
+        view.keymap = bind("\t");
+        let shown = title(&view, 200);
+        assert!(!shown.contains("to close"), "{shown}");
+        TEST_LOCALE.set(None);
     }
 
     #[test]
@@ -4181,6 +4238,51 @@ pub(super) mod tests {
             states(&view),
             ["    ⚠ codex 在 demo 等你确认：先按 f，再按 v"]
         );
+    }
+
+    #[test]
+    fn a_card_names_the_keys_from_the_config_that_answer_a_waiter() {
+        let keys = [
+            ("focus", "g"),
+            ("start", "h"),
+            ("rework", "k"),
+            ("review", "x"),
+            ("done", "l"),
+        ]
+        .map(|(name, key)| (name.to_string(), key.to_string()));
+        for (assignment, then) in [
+            (Assignment::Start, "h"),
+            (Assignment::Rework, "k"),
+            (Assignment::Review, "x"),
+            (Assignment::Finalize, "l"),
+        ] {
+            let mut view = sample_view();
+            view.items[0].status = Status::Review;
+            let mut review = auto_review(1, AutoReviewStep::Stopped);
+            review.stop_cause = Some(StopCause::Failed);
+            let waiting = Waiting {
+                assignment,
+                agent: "codex".to_string(),
+                repo: "~/work/demo".to_string(),
+            };
+            review.note = Some(waiting.to_string());
+            view.auto_reviews.insert(1, review);
+            view.keymap = Keymap::from_config(&keys.clone().into());
+
+            TEST_LOCALE.set(Some(Locale::En));
+            assert_eq!(
+                states(&view),
+                [format!("    ⚠ codex waits for you in demo: g, then {then}")],
+                "{assignment:?}"
+            );
+            TEST_LOCALE.set(Some(Locale::Zh));
+            assert_eq!(
+                states(&view),
+                [format!("    ⚠ codex 在 demo 等你确认：先按 g，再按 {then}")],
+                "{assignment:?}"
+            );
+        }
+        TEST_LOCALE.set(None);
     }
 
     #[test]

@@ -8,6 +8,17 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `report flow [--sprint NAME] [--json]` breaks a sprint's Done items into development, review
+  and rework, merge and queue, and total, and lists the rework count, machine (shown by alias;
+  both name and alias in JSON) and points. It summarizes the median, average and longest of
+  each stage, compares machines with their completed item count and each stage's median,
+  average and longest, and measures merge capacity when another item waits in the Merge Queue:
+  average gap, merges per hour and average items In Progress meanwhile, weighted by their actual
+  overlap in seconds. Only completed Finalizer rounds that merged a branch count as merges;
+  cancelled merges or branchless cleanup have no merge stage. A stage an item did not go through
+  is `-` and stays out of the averages; cancelled items are not listed. The board's `Q` opens
+  the same summary in a scrollable chart window in the style and place of the burndown and
+  cumulative flow windows. Waits for approval in Review count as review, as in the stage times.
 - `herdr-scrum push` pushes what is merged into the Base Branch. It asks the remote where its branch
   is, lists the commits, the items and where they go, asks once, and pushes exactly the commit that
   it has shown; what is merged meanwhile stays for the next time. `--dry-run` only shows it, `--yes`
@@ -16,6 +27,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
   password, each step has a limit, and a user name or password in the address is never shown. The
   history of each item says who pushed it, when and up to which commit. Neither the board nor an
   agent pushes by itself, and [ADR 0007](docs/adr/0007-a-human-confirms-every-push.md) says why.
+- The board says in the border of the header how much is merged and not pushed yet, such as
+  `3 items not pushed (>)`, without asking the remote. `>`, or one click or tap there, shows where it
+  goes, how many commits and which items, and asks; **Cancel** is chosen, and nothing is pushed
+  before you have confirmed it. The push runs in the background and is done to its end even if you
+  close the board. The line above the columns says what has come of it, and after a failure `>` shows
+  the whole reason, with all that Git and your `pre-push` hook have written, however long that is.
+  All of it works with taps alone and in a narrow window: what does not fit has buttons that turn its
+  pages, and a long reason also has a scroll bar. The board of another machine does not show it. The key is `push` under `[keys]`; if you have bound another
+  action to `>`, that one keeps it.
 - Facilitator: `[facilitator] aging_after_hours` (default 48, `0` turns it off, and a board can
   override it) reminds the human once per visit when an item has stayed In Progress or in Review
   for too long, with the same time in status as `report aging`. It stays quiet while a review,
@@ -62,6 +82,35 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The form for starting one item no longer disappears in a window of 40 columns or narrower:
+  it keeps the room for its fields, the agent and the button. The form for linking an item is
+  also wide enough for its values there, instead of shrinking to a column of labels.
+- The preview of a description or acceptance text in the new-item form is cut by display
+  columns, so Chinese and emoji end in `…` like English text instead of being cut off by the
+  form without an ellipsis.
+- The header hint that closes an overdue sprint and the line on a card that says how to answer
+  an agent waiting for the human use the keys bound in `[keys]` instead of `X`, `f` and the
+  other default keys, and leave the hint out when the action has no key.
+- The Chinese message for an item that no machine takes says that no machine accepts it,
+  instead of saying that there is no machine to choose.
+- `item edit` with other fields and `--parent` or `--clear-parent` now writes either all of
+  them or none. A refused parent, such as the item itself or one that would close a cycle,
+  no longer leaves the other changes applied.
+- The heading of the `standup` document now names the local date of the report, as the
+  file the board writes already did, instead of the UTC date. In the evening west of UTC,
+  for example at UTC-5, it no longer shows the next day.
+- `standup --since` with a malformed value such as `1天` or `中` now reports the usual
+  `invalid --since` error instead of panicking.
+- `item list --not-ready` now lists only Backlog and Ready items that miss a Definition of
+  Ready rule, as the board and documentation say, instead of every unfinished or finished
+  item that has no acceptance criteria or points.
+- `item list --overdue` no longer lists Done or Cancelled items, as the documentation says
+  and as the board already behaved.
+- `sprint start` and a new sprint from `plan` now refuse an empty or already used sprint
+  name, as `sprint schedule` and `sprint edit` already did. Starting a second sprint with
+  the same name after closing one, or with the default name on the same day, no longer
+  creates two sprints that `--sprint NAME`, the review and retro documents and feedback
+  could not tell apart.
 - `Ctrl-Z` no longer changes the status of an item that another process archived since its
   move; it says to restore the item first.
 - Feedback in the Sprint Review that cannot be saved stays in the input with the reason, so

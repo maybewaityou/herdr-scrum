@@ -1088,3 +1088,125 @@ fn a_description_and_acceptance_criteria_can_start_with_a_dash() {
     assert_eq!(edited["description"], "--why");
     assert_eq!(edited["acceptance"], "-- faster");
 }
+
+#[test]
+fn overdue_hides_done_and_cancelled_items() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    let run = |args: &[&str]| scrum_json(&state, &config, &project, args);
+
+    for title in ["open", "finished", "dropped"] {
+        run(&["item", "new", title, "--due", "2020-01-01", "--json"]);
+    }
+    for status in ["ready", "in-progress", "review", "done"] {
+        run(&["item", "move", "S-2", status, "--json"]);
+    }
+    run(&["item", "move", "S-3", "cancelled", "--json"]);
+
+    let overdue = run(&["item", "list", "--overdue", "--json"]);
+    let keys: Vec<&str> = overdue
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|item| item["key"].as_str().expect("key"))
+        .collect();
+    assert_eq!(keys, ["S-1"], "{overdue}");
+}
+
+#[test]
+fn not_ready_lists_only_backlog_and_ready_items() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    fs::create_dir_all(&config).expect("config dir");
+    fs::write(
+        config.join("config.toml"),
+        "[dor]\nrequire_acceptance = true\n",
+    )
+    .expect("config");
+    let json = |args: &[&str]| scrum_json(&state, &config, &project, args);
+    let run = |args: &[&str]| scrum(&state, &config, &project, args);
+
+    for title in ["backlog", "ready", "working", "finished", "dropped"] {
+        json(&["item", "new", title, "--json"]);
+    }
+    assert!(
+        run(&["item", "move", "S-2", "ready"]).status.success(),
+        "warn keeps the move allowed"
+    );
+    for status in ["ready", "in-progress"] {
+        json(&["item", "move", "S-3", status, "--json"]);
+    }
+    for status in ["ready", "in-progress", "review", "done"] {
+        json(&["item", "move", "S-4", status, "--json"]);
+    }
+    json(&["item", "move", "S-5", "cancelled", "--json"]);
+
+    let not_ready = json(&["item", "list", "--not-ready", "--json"]);
+    let keys: Vec<&str> = not_ready
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|item| item["key"].as_str().expect("key"))
+        .collect();
+    assert_eq!(keys, ["S-1", "S-2"], "{not_ready}");
+}
+
+#[test]
+fn a_refused_parent_leaves_the_other_edits_unwritten() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    let json = |args: &[&str]| scrum_json(&state, &config, &project, args);
+    let run = |args: &[&str]| scrum(&state, &config, &project, args);
+    json(&["item", "new", "one", "--json"]);
+    json(&["item", "new", "two", "--json"]);
+
+    let itself = run(&[
+        "item", "edit", "S-1", "--title", "changed", "--parent", "S-1",
+    ]);
+    assert!(!itself.status.success(), "{itself:?}");
+    let stderr = String::from_utf8_lossy(&itself.stderr);
+    assert!(stderr.contains("cannot be its own parent"), "{stderr}");
+    let shown = json(&["item", "show", "S-1", "--json"]);
+    assert_eq!(shown["item"]["title"], "one", "{shown}");
+    assert!(shown["hierarchy"]["parent"].is_null(), "{shown}");
+
+    json(&["item", "edit", "S-1", "--parent", "S-2", "--json"]);
+    let cycle = run(&[
+        "item", "edit", "S-2", "--title", "changed", "--parent", "S-1",
+    ]);
+    assert!(!cycle.status.success(), "{cycle:?}");
+    let stderr = String::from_utf8_lossy(&cycle.stderr);
+    assert!(stderr.contains("cycle"), "{stderr}");
+    let shown = json(&["item", "show", "S-2", "--json"]);
+    assert_eq!(shown["item"]["title"], "two", "{shown}");
+    assert!(shown["hierarchy"]["parent"].is_null(), "{shown}");
+
+    json(&["item", "edit", "S-1", "--clear-parent", "--json"]);
+    let both = json(&[
+        "item", "edit", "S-2", "--title", "child", "--parent", "S-1", "--json",
+    ]);
+    assert_eq!(both["title"], "child", "{both}");
+    let shown = json(&["item", "show", "S-2", "--json"]);
+    assert_eq!(shown["hierarchy"]["parent"], "S-1", "{shown}");
+    let cleared = json(&[
+        "item",
+        "edit",
+        "S-2",
+        "--title",
+        "free",
+        "--clear-parent",
+        "--json",
+    ]);
+    assert_eq!(cleared["title"], "free", "{cleared}");
+    let shown = json(&["item", "show", "S-2", "--json"]);
+    assert!(shown["hierarchy"]["parent"].is_null(), "{shown}");
+}
