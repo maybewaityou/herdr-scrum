@@ -483,8 +483,13 @@ fn report_facilitator(config: &config::Config) {
         .standup_at
         .map(|at| format!("standup at {}", at.strftime("%H:%M")))
         .unwrap_or_else(|| "no standup digest".to_string());
+    let aging = match global.aging_after {
+        Some(after) => format!("aging after {}h", after.as_hours()),
+        None => "no aging reminder".to_string(),
+    };
     println!(
-        "facilitator: on{} ({standup}; waiting for approval after {}m; impediments after {}h)",
+        "facilitator: on{} ({standup}; waiting for approval after {}m; impediments after {}h; \
+         {aging})",
         if global.enabled {
             String::new()
         } else {
