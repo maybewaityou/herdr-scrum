@@ -1383,6 +1383,13 @@ fn push_dialogs(screens: &mut Screens) {
         ("nothing", plan(0, |_| {})),
         ("no item", plan(0, |plan| plan.unpushed.commits = 1)),
         ("new branch", plan(2, |plan| plan.remote_commit = None)),
+        (
+            "several addresses",
+            plan(1, |plan| {
+                plan.addresses.push("/远程/另一个".to_string());
+                plan.compared_with = Some("/远程/演示".to_string());
+            }),
+        ),
         ("under way", PushShows::UnderWay(Box::new(began(&sample)))),
     ];
     let (branch, remote, place) = (text("主干"), text("远程"), text("远程/主干"));
@@ -1427,6 +1434,13 @@ fn push_dialogs(screens: &mut Screens) {
             branch: branch.clone(),
             remote: remote.clone(),
             how: text("状态 1"),
+            needs_password: false,
+        },
+        NotPushed::Refused {
+            branch: branch.clone(),
+            remote: remote.clone(),
+            how: text("状态 1"),
+            needs_password: true,
         },
         NotPushed::TookTooLong {
             branch,

@@ -85,6 +85,20 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The Start Queue of a joined machine now shows an item whose machine was sent away as waiting
+  until that machine is back, and an item handed over from it as waiting for the last work from it,
+  as the main machine does. Copies of a board left out which machines were away and which
+  had been handed over, so joined machines showed these items as ready to start once another
+  machine had room.
+
+- `herdr-scrum push`, and the question before a push on the board, ask a remote's `pushurl` where
+  the branch is instead of the address it fetches from, so the commits listed and pushed are those
+  that the push target lacks. With several push addresses the first is the one compared with, and
+  the output says so; user names and passwords in an address stay hidden.
+- The advice about a missing password after a push failure appears only when Git could not log in.
+  When a `pre-push` hook or the remote refuses the push, or when that cannot be told, only what Git
+  says is shown. Git is asked again in English (`LC_ALL=C`) with `--dry-run --no-verify` to tell,
+  so no hook runs then and the hook of the push keeps the environment that you gave it.
 - Confirming the return of marked items to the backlog now looks at the items again: items
   that became Done or Cancelled, were archived, or left the sprint while the question was open
   are skipped and named in the message, and the rest return to the backlog; the direction never
@@ -282,6 +296,17 @@ intends to follow [Semantic Versioning](https://semver.org/).
   commit too.
 - When Git fails to move the Base Branch and is then stuck a second time, the old files are back
   after 2 seconds, as documented. Until now they could wait for Git to end, for more than a minute.
+- On a board with only one column, the footer no longer shows the `z` hint to expand a column,
+  which does nothing there.
+- The line above the columns counts its separators by display width, so the hidden columns and
+  their counts fit whole one column longer before they are shortened.
+- The Chinese board says `恢复全部列` for restoring columns, `清除过滤` for clearing the filter and
+  `收尾 Agent` for the Finalizer in every message and in the Chinese Finalizer brief. The help now
+  says which layers the quit key leaves, and the start queue hint says that the machine it chooses
+  takes new items and can accept the item. Other messages use `这台电脑` for this computer, `评审`
+  for Review, `等待你确认` for Waiting for Approval, `报告了完工` for reporting completion,
+  `匹配过滤条件` for matching the filter, `跳过，直接整理回顾` for skipping to the Retrospective, and
+  `解除阻塞`/`解除关联` in the key help.
 
 ## [0.4.0] - 2027-01-01
 
