@@ -656,6 +656,9 @@ pub struct BoardView {
     /// The Machines that items of the board are assigned to, in this view or not. Their
     /// colours depend on all of them.
     pub machines: BTreeSet<String>,
+    /// What the Machines are called on the board, by their names. A joined board shows the
+    /// real names.
+    pub machine_aliases: BTreeMap<String, String>,
     /// The connection of this computer to the Hub, which knows all Machines there are.
     pub hub: Option<HubLink>,
     /// The keys of the items that are being worked on on each Machine, in this view or not.
@@ -843,6 +846,28 @@ pub enum Modal {
 }
 
 impl BoardView {
+    /// The alias of the Machine `name`, if it has one and this is not the board of another
+    /// Machine.
+    pub fn machine_alias(&self, name: &str) -> Option<&str> {
+        if self.joined.is_some() {
+            return None;
+        }
+        self.machine_aliases.get(name).map(String::as_str)
+    }
+
+    /// How the Machine `name` is shown to the human: its alias if it has one, otherwise its name.
+    pub fn display_name<'a>(&'a self, name: &'a str) -> &'a str {
+        crate::domain::machine_display_name(name, self.machine_alias(name))
+    }
+
+    /// The alias and the real name in parentheses, for the details and the list of Machines.
+    pub fn display_name_with_name(&self, name: &str) -> String {
+        match self.machine_alias(name) {
+            Some(alias) => format!("{alias} ({name})"),
+            None => name.to_string(),
+        }
+    }
+
     /// Take what belongs to the window and not to a board from the view that was in it
     /// before.
     pub(super) fn take_window_from(&mut self, before: &Self) {
@@ -1830,6 +1855,10 @@ impl BoardView {
             || matches(item.acceptance.as_deref())
             || matches(item.external_ref.as_deref())
             || matches(item.machine.as_deref())
+            || item.machine.as_deref().is_some_and(|name| {
+                self.machine_alias(name)
+                    .is_some_and(|alias| alias.to_ascii_lowercase().contains(&query))
+            })
             || item
                 .labels
                 .iter()

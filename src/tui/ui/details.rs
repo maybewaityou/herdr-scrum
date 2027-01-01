@@ -15,7 +15,7 @@ use super::i18n::{
     lasted_label, rework_header, tr, translate,
 };
 use super::joined::clock;
-use super::machines::{machine_color, machine_state};
+use super::machines::{machine_color, machine_detail_state};
 use super::marks::{GOAL, agent_mark, difficulty_label};
 use super::refusal::joined;
 use super::theme::{accent, gray, muted_text, priority_color, yellow};
@@ -24,6 +24,7 @@ use super::{
     centered_rect_fixed, clear_popup, keep_in_range, max_scroll, padded, pending_label,
     points_label,
 };
+use super::{translate_in, translate_in_full};
 use crate::domain::{
     AutoReview, CheckRound, Completion, CurrentRework, DodStatus, EditedField, EventKind,
     FinalizeState, Item, ItemEvent, ItemFinalize, ItemReview, Message, OpenCheck, ReviewState,
@@ -152,7 +153,7 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
         }
         if let Some(dod) = view.dod.get(&item.id).filter(|dod| !dod.is_empty()) {
             lines.extend(field("DoD", &dod.summary(), plain));
-            push_dod_entries(&mut lines, dod, BoardView::FAILURE_LINES, width);
+            push_dod_entries(&mut lines, view, dod, BoardView::FAILURE_LINES, width);
         }
         if let Some(problems) = view.not_ready.get(&item.id) {
             lines.extend(field("not ready", &joined(problems, ", "), warning));
@@ -227,7 +228,11 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
         }
         if let Some(machine) = &item.machine {
             let style = Style::default().fg(machine_color(view, machine));
-            lines.extend(field("machine", &machine_state(view, machine), style));
+            lines.extend(field(
+                "machine",
+                &machine_detail_state(view, machine),
+                style,
+            ));
         }
         if let Some(chosen) = chosen_text(view, item.id) {
             lines.extend(field("machine", &chosen, plain));
@@ -455,7 +460,7 @@ pub(super) fn draw_item_detail(
         )));
     }
     if let Some(dod) = dod {
-        push_dod_entries(&mut lines, dod, usize::MAX, text_width);
+        push_dod_entries(&mut lines, view, dod, usize::MAX, text_width);
     }
 
     detail_section(&mut lines, "Meta");
@@ -479,7 +484,7 @@ pub(super) fn draw_item_detail(
         lines.extend(field("external_ref", external_ref));
     }
     if let Some(machine) = &item.machine {
-        lines.extend(field("machine", &machine_state(view, machine)));
+        lines.extend(field("machine", &machine_detail_state(view, machine)));
     }
     if let Some(chosen) = chosen_text(view, item.id) {
         lines.extend(field("machine", &chosen));
@@ -557,11 +562,17 @@ pub(super) fn draw_item_detail(
 
 /// The entries of the Definition of Done, each failed check with the last
 /// `count` lines of its output.
-fn push_dod_entries(lines: &mut Vec<Line<'static>>, dod: &DodStatus, count: usize, width: usize) {
+fn push_dod_entries(
+    lines: &mut Vec<Line<'static>>,
+    view: &BoardView,
+    dod: &DodStatus,
+    count: usize,
+    width: usize,
+) {
     for entry in &dod.entries {
-        lines.extend(dod_entry_lines(entry, width));
+        lines.extend(dod_entry_lines(view, entry, width));
         if let Some(failure) = &entry.check_failure {
-            lines.extend(check_failure_lines(failure, count, width));
+            lines.extend(check_failure_lines(view, failure, count, width, true));
         }
     }
 }
@@ -576,7 +587,7 @@ fn checks_text(view: &BoardView, item_id: i64) -> Option<(String, Color)> {
         ));
     }
     if let Some(round) = view.checks.get(&item_id) {
-        return Some((check_text(round), check_color(round)));
+        return Some((check_text(view, round), check_color(round)));
     }
     let checks = view.checks_elsewhere(item_id)?;
     let color = match checks {
@@ -586,10 +597,13 @@ fn checks_text(view: &BoardView, item_id: i64) -> Option<(String, Color)> {
     Some((with_detail(checks.label(), checks.detail()), color))
 }
 
-fn check_text(round: &CheckRound) -> String {
+fn check_text(view: &BoardView, round: &CheckRound) -> String {
     let detail = round.detail().map(|(template, value)| {
         let note = EventKind::DodCheckInterrupted.read_note(&value);
-        (template, note.map_or(value, |note| translate(&note)))
+        (
+            template,
+            note.map_or(value, |note| translate_in(view, &note)),
+        )
     });
     with_detail(round.label(), detail)
 }
@@ -625,7 +639,10 @@ fn dispatch_text(view: &BoardView, item: &Item) -> Option<String> {
     let dispatch = view.starting_elsewhere(item)?;
     let since = view.now.duration_since(dispatch.dispatched_at);
     let lasted = lasted_label(Lasted::of(since));
-    Some(fill("starting on {} · {}", &[&dispatch.machine, &lasted]))
+    {
+        let shown = view.display_name_with_name(&dispatch.machine);
+        Some(fill("starting on {} · {}", &[&shown, &lasted]))
+    }
 }
 
 /// How far the work on an item at another Machine is saved here. The copy of a board from its
@@ -638,7 +655,7 @@ fn progress_text(view: &BoardView, item: &Item) -> Option<String> {
     let elsewhere = view.elsewhere.get(&item.id).unwrap_or(&none);
     let local = |at| clock(at, view.now);
     let standing = standing(elsewhere, view.dispatches.get(&item.id), local);
-    standing.as_ref().map(translate)
+    standing.as_ref().map(|it| translate_in_full(view, it))
 }
 
 /// What an item in the Start Queue waits for, and the agent that it is for.
@@ -646,7 +663,7 @@ fn queued_start_text(view: &BoardView, item_id: i64) -> Option<String> {
     let queued = view.queued_starts.get(&item_id)?;
     Some(format!(
         "{} · {}",
-        translate(&queued.standing()),
+        translate_in_full(view, &queued.standing()),
         queued.agent
     ))
 }
@@ -654,13 +671,16 @@ fn queued_start_text(view: &BoardView, item_id: i64) -> Option<String> {
 /// What to do if an item in the Start Queue waits for a merge that Git cannot see.
 fn unseen_merge_text(view: &BoardView, item: &Item) -> Option<String> {
     let queued = view.queued_starts.get(&item.id)?;
-    queued.if_merged_unseen(&item.key).as_ref().map(translate)
+    queued
+        .if_merged_unseen(&item.key)
+        .as_ref()
+        .map(|it| translate_in(view, it))
 }
 
 /// That the queue chooses the Machine of the item, which has none then.
 fn chosen_text(view: &BoardView, item_id: i64) -> Option<String> {
     let chosen = view.queued_starts.get(&item_id)?.chosen()?;
-    Some(translate(&chosen))
+    Some(translate_in_full(view, &chosen))
 }
 
 /// How it goes with a report from another machine that the item is not in Review with yet, and
@@ -669,7 +689,10 @@ fn arrived_report_text(view: &BoardView, item_id: i64) -> Option<(String, bool)>
     let report = view.arrived_reports.get(&item_id)?;
     Some(match &report.problem {
         Some(problem) => (problem.clone(), true),
-        None => (fill(TAKEN_IN_NOW, &[&report.machine]), false),
+        None => {
+            let shown = view.display_name_with_name(&report.machine);
+            (fill(TAKEN_IN_NOW, &[&shown]), false)
+        }
     })
 }
 
@@ -677,7 +700,7 @@ fn arrived_report_text(view: &BoardView, item_id: i64) -> Option<(String, bool)>
 fn stage_text(view: &BoardView, item: &Item) -> Option<String> {
     let stages = view.stages.get(&item.id).filter(|_| item.is_in_review())?;
     let progress = stages.at(view.commit(item.id));
-    Some(translate(&progress.standing()))
+    Some(translate_in_full(view, &progress.standing()))
 }
 
 /// How much an item in Review changes.
@@ -698,7 +721,7 @@ fn review_text(view: &BoardView, item_id: i64) -> Option<(String, Option<&str>)>
     let state = tr(review.state.label());
     let mut verdict = format!("{state} · {}", review.reviewer());
     if let Some(shortage) = &review.instead_of {
-        verdict = format!("{verdict} · {}", translate(&shortage.message()));
+        verdict = format!("{verdict} · {}", translate_in(view, &shortage.message()));
     }
     Some((verdict, review.note.as_deref()))
 }
@@ -707,7 +730,7 @@ fn review_text(view: &BoardView, item_id: i64) -> Option<(String, Option<&str>)>
 fn finalize_text(view: &BoardView, item_id: i64) -> Option<(String, Option<&str>)> {
     let cancelled = |finalize: &&ItemFinalize| finalize.state == FinalizeState::Cancelled;
     let finalize = view.finalize(item_id).filter(|it| !cancelled(it))?;
-    let mut outcome = translate(&finalize.standing());
+    let mut outcome = translate_in(view, &finalize.standing());
     // It has none before its turn unless it is Prepared Ahead, or if that did not come to
     // anything.
     let prepared = finalize.waits_prepared();
@@ -1445,7 +1468,10 @@ mod tests {
             ..check_round(CheckState::Cancelled, "")
         };
         in_chinese(|| {
-            assert_eq!(check_text(&round), format!("校验被中断 · {chinese}"));
+            assert_eq!(
+                check_text(&sample_view(), &round),
+                format!("校验被中断 · {chinese}")
+            );
             assert_eq!(event(EventKind::DodCheckInterrupted, &note), chinese);
         });
     }
@@ -2536,6 +2562,51 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_check_on_another_machine_shows_the_alias_and_the_real_name() {
+        let mut view = sample_view();
+        view.selected_col = 1; // Ready column, where the sample item lives
+        view.machine_aliases
+            .insert("mini".to_string(), "M6 主机".to_string());
+        let results = [DodCheckResult {
+            text: "tests pass".to_string(),
+            command: "cargo test".to_string(),
+            passed: false,
+            exit_code: None,
+            output: "boom".to_string(),
+            commit: None,
+            machine: Some("mini".to_string()),
+        }];
+        let entries = [DodItem {
+            text: "tests pass".to_string(),
+            check: Some("cargo test".to_string()),
+        }];
+        let checks = Some(("2026-12-10T00:01:00Z", &results[..]));
+        view.dod
+            .insert(1, DodStatus::build(&entries, Enforce::Block, &[], checks));
+        for (locale, expected) in [
+            (Locale::En, "`cargo test` failed on M6 主机 (mini)"),
+            (Locale::Zh, "`cargo test` 失败，机器：M6 主机 (mini)"),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            let squeeze = |text: &str| text.replace(' ', "");
+            let pane = squeeze(&panel(&view).join("\n"));
+            assert!(pane.contains(&squeeze(expected)), "{locale:?}: {pane}");
+            view.item_detail = Some(ItemDetailView {
+                item: view.items[0].clone(),
+                events: Vec::new(),
+                scroll: Default::default(),
+            });
+            let overlay = squeeze(&render(&view, 60));
+            assert!(
+                overlay.contains(&squeeze(expected)),
+                "{locale:?}: {overlay}"
+            );
+            view.item_detail = None;
+        }
+        TEST_LOCALE.set(None);
+    }
+
+    #[test]
     fn both_detail_views_show_the_machine() {
         let mut view = sample_view();
         view.show_details = true;
@@ -2564,6 +2635,12 @@ mod tests {
                 view.items[0].machine = Some("mini".to_string());
                 view.item_detail = overlay.then(|| detail(&view));
                 assert!(row(&view).is_some(), "{label}: {}", shown(&view));
+                view.machine_aliases
+                    .insert("mini".to_string(), "M6 主机".to_string());
+                view.item_detail = overlay.then(|| detail(&view));
+                let line = row(&view).expect("the machine row");
+                assert!(line.contains("M6 主机 (mini)"), "{label}: {line}");
+                view.machine_aliases.clear();
             }
             view.item_detail = None;
         }

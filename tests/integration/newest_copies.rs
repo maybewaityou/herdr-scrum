@@ -11,7 +11,7 @@ use jiff::SignedDuration;
 use rusqlite::Connection;
 use serde_json::Value;
 
-use crate::common::{COPY_INTERVAL, wait_until};
+use crate::common::{PATIENCE, wait_until};
 use crate::joined_boards::{
     LiveConnection, Machines, json_of, open_board, problem_until_confirmed,
 };
@@ -46,41 +46,55 @@ fn a_command_shows_what_has_just_changed_on_the_main_machine() {
     let Machines { mac, mini, .. } = &machines;
     // Nothing on `mini` gets new copies by itself.
     drop(mini_live);
-    // What is wrong with what `command` says right after `change`, which has it show `shows`.
+    // A command waits for the main machine for three seconds and polls the hub meanwhile. At
+    // the pace of a release build it stays below the hub's 600 calls of a minute, however often
+    // it has to be run again; the faster pace of other tests would use them up.
+    let run = |command: &[&str]| {
+        mini.command(command)
+            .env("HERDR_SCRUM_TEST_POLL_MS", "250")
+            .output()
+            .expect("run herdr-scrum")
+    };
+    // Have `command` show `shows` right after `change` on the main machine.
     let problem = |change: &[&str], command: &[&str], shows: &str| {
         forget_the_last_question(&machines);
-        // By then the main machine knows that nobody is waiting for a copy.
-        sleep(COPY_INTERVAL + Duration::from_millis(500));
         mac.wait_until_a_copy_may_follow();
         mac.ok(change);
-        let [shown, says] = texts(mini.run(command));
-        let is_right = if command == ["boards"] {
-            shown.contains(" · on mac, up to date\n") && says.is_empty()
-        } else {
-            let note = "note: this is board demo of mac, up to date: nothing has changed there \
-                        since ";
-            says.starts_with(note) && !says.contains("warning")
-        };
-        (!is_right || !shown.contains(shows)).then(|| format!("{command:?}: {shown}{says}"))
-    };
-    // A command waits for three seconds. The main machine may be busy with something else for
-    // as long as that, but not every time.
-    let is_shown = |change: &dyn Fn(&str) -> Option<String>| {
-        let mut problems = Vec::new();
-        for name in (0..10).map(|attempt| format!("changed-{attempt}")) {
-            match change(&name) {
-                Some(problem) => problems.push(problem),
-                None => return,
+        let begun = Instant::now();
+        loop {
+            let [shown, says] = texts(run(command));
+            let is_right = if command == ["boards"] {
+                shown.contains(" · on mac, up to date\n") && says.is_empty()
+            } else {
+                let note = "note: this is board demo of mac, up to date: nothing has changed there \
+                            since ";
+                says.starts_with(note) && !says.contains("warning")
+            };
+            if is_right {
+                assert!(shown.contains(shows), "{command:?}: {shown}{says}");
+                return;
             }
+            // The main machine may be busy and has not said in time whether anything changed.
+            // The product says to run the command again, and the test does.
+            let again = says.contains("; run the command again in a few seconds");
+            // PATIENCE only keeps a main machine that never answers from hanging the test.
+            if !again || begun.elapsed() >= PATIENCE {
+                panic!("{command:?}: {shown}{says}");
+            }
+            forget_the_last_question(&machines);
         }
-        panic!("{}", problems.join("\n"));
     };
-    is_shown(&|name| problem(&["item", "new", name], &["item", "list"], name));
-    is_shown(&|name| {
-        let edit = ["item", "edit", "S-2", "--title", name];
-        problem(&edit, &["item", "show", "S-2"], name)
-    });
-    is_shown(&|name| problem(&["sprint", "edit", "--name", name], &["boards"], name));
+    problem(&["item", "new", "changed"], &["item", "list"], "changed");
+    problem(
+        &["item", "edit", "S-2", "--title", "renamed"],
+        &["item", "show", "S-2"],
+        "renamed",
+    );
+    problem(
+        &["sprint", "edit", "--name", "renamed"],
+        &["boards"],
+        "renamed",
+    );
 }
 
 /// Only what the main machine has said after a command began counts for it. This does not measure

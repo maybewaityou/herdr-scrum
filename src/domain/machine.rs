@@ -18,6 +18,11 @@ const LIST_IS_RECENT: SignedDuration = SignedDuration::from_secs(30);
 /// hears of it. An update of the plugin interrupts it for some seconds.
 const SHORT_BREAK: SignedDuration = SignedDuration::from_mins(2);
 
+/// How a Machine is shown to the human: its alias if it has one, otherwise its name.
+pub fn machine_display_name<'a>(name: &'a str, alias: Option<&'a str>) -> &'a str {
+    alias.unwrap_or(name)
+}
+
 /// The name of a Machine as somebody wrote it, or what is wrong with it.
 pub fn machine_name(text: &str) -> Result<String, DomainError> {
     let name = text.trim();
@@ -68,12 +73,15 @@ pub struct HubLink {
 }
 
 /// What does not get better by trying again.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HubStop {
     /// The Hub does not accept the token of this Machine (any more).
     Revoked,
     /// The Hub does not know this version of the protocol, which this computer spoke then.
     Protocol(u32),
+    /// The Hub refused what this computer asked for good, or what answers is not a Hub for
+    /// herdr-scrum, such as another 4xx than a temporary one or another address.
+    Unusable { reason: String },
 }
 
 /// Where a Machine is, for somebody who wants to give it work.

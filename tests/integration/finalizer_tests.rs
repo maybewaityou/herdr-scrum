@@ -7,7 +7,7 @@ use std::process::{Child, Command, Stdio};
 use serde_json::{Value, json};
 
 use crate::auto_review::{Board, slow, succeeded};
-use crate::common::{for_at_most, is_running, write_config};
+use crate::common::{for_at_most, is_running, start, write_config};
 use crate::merge_queue::Queue;
 
 /// Two accepted items. The Finalizer of S-1 had its brief a while ago, and S-2 waits.
@@ -212,7 +212,7 @@ fn what_a_test_leaves_running_does_not_count() {
     merging.finalizer_is("idle");
     merging.assert_waits_for_the_human();
     let pid = fs::read_to_string(pid).expect("a pid");
-    let killed = Command::new("kill").arg(pid.trim()).status();
+    let killed = start("kill").arg(pid.trim()).status();
     assert!(killed.expect("kill").success());
 }
 

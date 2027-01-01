@@ -333,6 +333,7 @@ impl App {
                 board_name: board.name.clone(),
                 keymap: Keymap::from_config(&config.keys),
                 animations: config.ui.animations_enabled(),
+                machine_aliases: config.machine_aliases(),
                 ..BoardView::default()
             },
             store,
@@ -475,6 +476,7 @@ impl App {
                 self.view.keymap = Keymap::from_config(&config.keys);
                 self.view.ignored_keys = self.ignored_keys(&config);
                 self.view.animations = config.ui.animations_enabled();
+                self.view.machine_aliases = config.machine_aliases();
                 self.config = config;
                 None
             }
@@ -603,7 +605,7 @@ impl App {
         let describe = |over: &ExceededLimit| {
             let column = ui::status_label(over.status);
             let place = match &over.machine {
-                Some(machine) => format!("{column} {machine}"),
+                Some(machine) => format!("{column} {}", self.config.display_name(machine)),
                 None => column.to_string(),
             };
             format!("{place} {}/{}", over.count, over.limit)
@@ -640,6 +642,7 @@ impl App {
         if let Some(problem) = self.reload_config() {
             problems.push(problem);
         }
+        self.view.machine_aliases = self.config.machine_aliases();
 
         let agents = if self.is_joined() {
             // All that belongs to its agents happens on the Main Machine. The panes here can
@@ -746,7 +749,10 @@ impl App {
                 // The cards show what goes well.
                 let notices = progress.notices.iter().filter(|it| it.is_problem());
                 problems.extend(notices.map(|it| StatusText::verbatim(it.to_string())));
-                let warnings = progress.warnings.iter().map(StatusText::from);
+                let warnings = progress
+                    .warnings
+                    .iter()
+                    .map(|it| StatusText::in_config(&self.config, it));
                 problems.extend(warnings);
                 sync.agents
             }
@@ -756,7 +762,9 @@ impl App {
             }
         };
         let undelivered = announce(&self.store, &self.board, &self.config, Undelivered::Drop);
-        let undelivered = undelivered.iter().map(StatusText::from);
+        let undelivered = undelivered
+            .iter()
+            .map(|it| StatusText::in_config(&self.config, it));
         problems.extend(undelivered);
 
         match crate::service::flow::enforce_timebox(
@@ -1029,6 +1037,19 @@ mod tests {
             app.config.workspace_mode_for("demo"),
             crate::config::WorkspaceMode::PerItem
         );
+    }
+
+    #[test]
+    fn an_alias_counts_with_the_next_reload_without_reopening() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        let mut app = test_app();
+        app.config_path = Some(path.clone());
+        assert_eq!(app.view.display_name("mini"), "mini");
+        std::fs::write(&path, "[machines.mini]\nalias = \"M6 主机\"\n").expect("write config");
+        app.reload();
+        assert_eq!(app.view.display_name("mini"), "M6 主机");
+        assert_eq!(app.view.machine_alias("mini"), Some("M6 主机"));
     }
 
     /// Press the key for the config file, and have `text` in it when the human is back.
@@ -1620,7 +1641,7 @@ mod tests {
                 ..MoveOptions::default()
             },
         );
-        let update = agents::accepted("S-3".to_string(), moved, &app.view.keymap);
+        let update = agents::accepted("S-3".to_string(), moved, &app.config, &app.view.keymap);
         app.start_tx.send(update).expect("send");
         app.poll_start_results();
         app.reload();

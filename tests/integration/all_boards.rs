@@ -40,6 +40,24 @@ fn a_start_goes_on_while_the_human_is_on_another_board() {
     board.wait_to_see("Start S-1");
     board.send("\t\t\r");
     board.wait_to_see("starting S-1");
+    // Herdr lists the agent as at work once it has its brief. The stand-in lists none unless
+    // the test says so, and without it the board would take the fresh link for a stop when
+    // the settle grace is over.
+    let agent = "scrum-project-s-1";
+    let mut pane = String::new();
+    wait_until("the agent to start", || {
+        let log = fs::read_to_string(board.herdr_log()).unwrap_or_default();
+        let started = |line: &&str| line.starts_with(&format!("agent start {agent} "));
+        pane = log
+            .lines()
+            .find(started)
+            .and_then(|line| line.split_once(" --pane "))
+            .and_then(|(_, rest)| rest.split_whitespace().next())
+            .unwrap_or_default()
+            .to_string();
+        !pane.is_empty()
+    });
+    list_agents(&board.herdr_log(), &[(agent, pane.as_str(), "working")]);
 
     switch(&mut board, "web");
     let shown = board.shown();

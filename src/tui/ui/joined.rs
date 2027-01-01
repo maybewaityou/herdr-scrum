@@ -32,8 +32,8 @@ pub struct JoinedLabel {
 }
 
 fn supply(joined: &JoinedView, now: Timestamp) -> Supply {
-    let stop = joined.hub.as_ref().and_then(|hub| hub.stopped);
-    if joined.trouble.is_some() || stop.is_some() || nobody_asks(joined) {
+    let stopped = joined.hub.as_ref().is_some_and(|hub| hub.stopped.is_some());
+    if joined.trouble.is_some() || stopped || nobody_asks(joined) {
         return Supply::Stopped;
     }
     let since = |at: Option<Timestamp>| at.map(|at| now.duration_since(at));
@@ -131,7 +131,11 @@ pub(super) fn clock(at: Timestamp, now: Timestamp) -> String {
 /// What has to be done here before there is anything new.
 pub(super) fn joined_problem(joined: &JoinedView) -> Option<StatusText> {
     let machine = &joined.main_machine;
-    match joined.hub.as_ref().and_then(|hub: &HubLink| hub.stopped) {
+    match joined
+        .hub
+        .as_ref()
+        .and_then(|hub: &HubLink| hub.stopped.as_ref())
+    {
         Some(HubStop::Revoked) => {
             return Some(status_text!(
                 "the hub does not accept this computer any more; run `herdr-scrum hub connect` \
@@ -142,6 +146,11 @@ pub(super) fn joined_problem(joined: &JoinedView) -> Option<StatusText> {
             return Some(status_text!(
                 "the hub does not know this version of herdr-scrum; `herdr-scrum hub status` \
                  says more"
+            ));
+        }
+        Some(HubStop::Unusable { .. }) => {
+            return Some(status_text!(
+                "the hub cannot be used any more; `herdr-scrum hub status` says what to do"
             ));
         }
         None => {}

@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use crate::common::{
     fake_herdr, git_init, herdr_scrum, list_agent, list_agents, output_within, scrum_json,
-    scrum_json_with_fake, wait_until, while_test_runs, write_config, write_script,
+    scrum_json_with_fake, start, wait_until, while_test_runs, write_config, write_script,
 };
 
 const AGENT: &str = "dev";
@@ -303,7 +303,7 @@ fn has_open(pid: u32, file: &Path) -> bool {
         let mut files = files.into_iter().flatten().flatten();
         return files.any(|open| fs::read_link(open.path()).is_ok_and(|path| path == file));
     }
-    let lsof = Command::new("/usr/sbin/lsof")
+    let lsof = start("/usr/sbin/lsof")
         .args(["-w", "-Fn", "-p", &pid.to_string()])
         .output()
         .expect("run lsof");

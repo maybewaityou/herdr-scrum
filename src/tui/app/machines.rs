@@ -77,7 +77,12 @@ impl MachinePicker {
     pub fn choices(&self) -> Vec<MachineChoice<'_>> {
         let text = self.input.trim();
         let part = text.to_lowercase();
-        let known = self.known.iter().filter(|name| name.contains(&part));
+        let known = self.known.iter().filter(|name| {
+            name.contains(&part)
+                || self
+                    .alias(name)
+                    .is_some_and(|alias| alias.to_lowercase().contains(&part))
+        });
         let mut choices: Vec<_> = known.map(|name| MachineChoice::Known(name)).collect();
         if text.is_empty() {
             if !self.current.is_empty() {
@@ -86,10 +91,19 @@ impl MachinePicker {
         } else if !self.only_known
             && machine_name(text).is_ok()
             && !self.known.iter().any(|name| name == text)
+            && !self.known.iter().any(|name| {
+                self.alias(name)
+                    .is_some_and(|alias| alias.eq_ignore_ascii_case(text))
+            })
         {
             choices.push(MachineChoice::New(text));
         }
         choices
+    }
+
+    /// The alias of the Machine `name`, if it has one in the settings of the list.
+    fn alias(&self, name: &str) -> Option<&str> {
+        self.settings.get(name)?.alias.as_deref()
     }
 
     /// The Machine that is selected, if it is not a new one.
@@ -117,7 +131,12 @@ impl MachinePicker {
         let name = self.input.trim();
         let choices = self.choices();
         let row = choices.iter().position(|choice| match choice {
-            MachineChoice::Known(known) => known.eq_ignore_ascii_case(name),
+            MachineChoice::Known(known) => {
+                known.eq_ignore_ascii_case(name)
+                    || self
+                        .alias(known)
+                        .is_some_and(|alias| alias.eq_ignore_ascii_case(name))
+            }
             MachineChoice::New(_) | MachineChoice::Nobody => false,
         });
         self.selected = row.unwrap_or(0);
@@ -239,12 +258,23 @@ impl App {
             return;
         }
         self.view.marked.clear();
-        self.view.info(match (&keys[..], machine) {
-            ([key], Some(machine)) => status_text!("{} is assigned to {}", key, machine),
-            ([key], None) => status_text!("{} is not assigned to a machine any more", key),
-            (keys, Some(machine)) => {
-                status_text!("{} item(s) assigned to {}", keys.len(), machine)
+        let shown = machine
+            .as_deref()
+            .map(|name| self.config.display_name(name).to_string());
+        self.view.info(match (&keys[..], machine.as_deref()) {
+            ([key], Some(_)) => {
+                status_text!(
+                    "{} is assigned to {}",
+                    key,
+                    shown.as_deref().unwrap_or_default()
+                )
             }
+            ([key], None) => status_text!("{} is not assigned to a machine any more", key),
+            (keys, Some(_)) => status_text!(
+                "{} item(s) assigned to {}",
+                keys.len(),
+                shown.as_deref().unwrap_or_default()
+            ),
             (keys, None) => status_text!(
                 "{} item(s) are not assigned to a machine any more",
                 keys.len()
@@ -446,6 +476,44 @@ mod tests {
         press(&mut app, KeyCode::Enter);
         assert_eq!(app.view.active_modal(), Some(Modal::Machines));
         assert_eq!(machines(&app), named(&["m4-mini", "mini", "vps"]));
+    }
+
+    #[test]
+    fn assigning_says_the_alias_and_keeps_the_real_name_on_the_item() {
+        let mut app = board(&[None]);
+        app.config = toml::from_str("[machines.air]\nalias = \"主机\"\n").expect("config");
+        app.reload();
+        press(&mut app, KeyCode::Char('M'));
+        write(&mut app, "air");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.view.status, "S-1 is assigned to 主机");
+        assert_eq!(machines(&app), named(&["air"]));
+        let history = app
+            .store
+            .events_for_item(app.view.items[0].id)
+            .expect("history");
+        let note = history.last().and_then(|event| event.note.as_deref());
+        assert_eq!(note, Some("assigned to air"));
+    }
+
+    #[test]
+    fn typing_finds_a_machine_by_its_alias() {
+        use MachineChoice::Known;
+
+        let mut app = board(&[Some("m4-mini"), Some("mini"), Some("vps")]);
+        app.config = toml::from_str("[machines.mini]\nalias = \"M6 主机\"\n").expect("config");
+        app.reload();
+        press(&mut app, KeyCode::Char('M'));
+        for (text, choices, selected) in [
+            ("主机", &[Known("mini")][..], 0),
+            ("M6", &[Known("mini")], 0),
+            ("mini", &[Known("m4-mini"), Known("mini")], 1),
+        ] {
+            write(&mut app, text);
+            assert_eq!(picker(&app).choices(), choices, "{text}");
+            assert_eq!(picker(&app).selected, selected, "{text}");
+            app.handle_key(KeyCode::Char('u'), KeyModifiers::CONTROL);
+        }
     }
 
     #[test]
@@ -685,6 +753,23 @@ mod tests {
             .collect();
         found.sort_unstable();
         assert_eq!(found, ["S-1"]);
+
+        // The alias finds it as well, and the real name still does.
+        app.config = toml::from_str("[machines.mini]\nalias = \"M6 主机\"\n").expect("config");
+        app.reload();
+        for query in ["M6", "主机", "MIN"] {
+            app.view.filter = query.to_string();
+            let found: Vec<&str> = app
+                .view
+                .items
+                .iter()
+                .filter(|item| app.view.matches_filter(item))
+                .map(|item| item.key.as_str())
+                .collect();
+            assert_eq!(found, ["S-1"], "{query}");
+        }
+        app.view.filter = "air 主机".to_string();
+        assert!(!app.view.matches_filter(&app.view.items[0]));
     }
 
     #[test]

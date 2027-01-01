@@ -25,7 +25,7 @@ use super::messages::stop::{end_all, end_unshared, give_up_all};
 use super::messages::{Exchange, Handler, Handlers, announce_shared};
 use super::notify::{notification_title, notify};
 use super::rework_elsewhere;
-use super::shared_boards::hand_over_copies;
+use super::shared_boards::{forget_pending, hand_over_copies};
 use super::steps_back;
 use super::take_back::{guard_agents_stopped, guard_nothing_elsewhere, guard_nothing_here};
 use crate::config::Config;
@@ -99,7 +99,7 @@ impl Standing {
             return Ok(Self::NotConnected);
         };
         let stop = store.hub()?.and_then(|link| link.stopped);
-        Ok(match stop.filter(|stop| !may_try_again(*stop)) {
+        Ok(match stop.filter(|stop| !may_try_again(stop)) {
             Some(stop) => Self::Stopped(stop),
             None => Self::Connected(credentials),
         })
@@ -349,6 +349,7 @@ fn end_connection(store: &mut Store) -> anyhow::Result<Option<HubLink>> {
     live_connection::forget(store);
     store.forget_hub()?;
     forget_copies(store);
+    forget_pending(store);
     Ok(link)
 }
 
@@ -452,7 +453,7 @@ pub(super) fn refresh(
 pub(super) fn record_stop(store: &mut Store, link: Option<&HubLink>, error: &HubError) {
     if let (Some(link), Some(stop)) = (link, error.stop()) {
         // Without it, the Background Timer finds out for itself.
-        let _ = store.stop_hub(&link.machine_id, stop);
+        let _ = store.stop_hub(&link.machine_id, &stop);
     }
 }
 
@@ -463,11 +464,12 @@ pub(super) fn is_revoked(link: Option<&HubLink>) -> bool {
 }
 
 /// Whether the Hub is to be asked again although there was a reason to stop.
-fn may_try_again(stop: HubStop) -> bool {
+fn may_try_again(stop: &HubStop) -> bool {
     match stop {
         HubStop::Revoked => false,
         // This build may speak a version that the Hub knows.
-        HubStop::Protocol(version) => version != PROTOCOL,
+        HubStop::Protocol(version) => *version != PROTOCOL,
+        HubStop::Unusable { .. } => false,
     }
 }
 
@@ -546,7 +548,7 @@ pub(super) fn check_in_with(
                 let _ = give_up_all(store);
             }
             if error.stop().is_some() && config.notifications.enabled {
-                let text = error.to_string();
+                let text = super::notify::with_aliases(&error.to_string(), config);
                 // The log has it as well.
                 let _ = notify(&config.notifications, &notification_title(None), &text);
             }
@@ -851,6 +853,12 @@ pub(crate) mod tests {
         for (code, http, says) in [
             ("MACHINE_REVOKED", 401, "hub connect CODE"),
             ("PROTOCOL_UNSUPPORTED", 400, "update herdr-scrum"),
+            (
+                "UNAUTHORIZED",
+                401,
+                "check the address in the connection code",
+            ),
+            ("NOT_FOUND", 404, "check the address in the connection code"),
         ] {
             let _ = fs::remove_file(&calls);
             hub.fail(Some(Fault::Error {
@@ -931,12 +939,40 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn what_is_not_a_hub_stops_and_says_what_to_do() {
+        let hub = TestHub::start();
+        let mut mac = Computer::first(&hub, "mac");
+        hub.fail(Some(Fault::Text(200, "<html>")));
+        let refused = error(check_in(&mut mac.store, &Config::default()));
+        assert!(refused.contains("not a hub"), "{refused}");
+        assert!(
+            refused.contains("check the address in the connection code"),
+            "{refused}"
+        );
+        let before = hub.requests().len();
+        check_in(&mut mac.store, &Config::default()).expect("it does not ask any more");
+        assert_eq!(hub.requests().len(), before);
+        let ask = status(&mut mac.store).expect("status").expect("connected");
+        assert!(
+            ask.problem
+                .as_ref()
+                .is_some_and(|problem| problem.to_string().contains("check the address")),
+            "{:?}",
+            ask.problem
+        );
+        hub.fail(None);
+        let ask = status(&mut mac.store).expect("status").expect("connected");
+        assert_eq!(ask.problem, None);
+        assert_eq!(mac.store.hub().expect("hub").expect("link").stopped, None);
+    }
+
+    #[test]
     fn a_build_with_another_protocol_tries_again_by_itself() {
         let hub = TestHub::start();
         let mut mac = Computer::first(&hub, "mac");
         let link = mac.store.hub().expect("hub").expect("a link");
         let older = HubStop::Protocol(PROTOCOL - 1);
-        mac.store.stop_hub(&link.machine_id, older).expect("stop");
+        mac.store.stop_hub(&link.machine_id, &older).expect("stop");
         mac.check_in().expect("check in");
         let link = mac.store.hub().expect("hub").expect("a link");
         assert_eq!(link.stopped, None);

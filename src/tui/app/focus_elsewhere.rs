@@ -5,7 +5,7 @@ use super::{App, WorkerUpdate};
 use crate::service::focus::Nowhere;
 use crate::service::focus_elsewhere::{NotShown, ShownElsewhere, wait};
 use crate::store::Store;
-use crate::tui::ui::{StatusText, status_text};
+use crate::tui::ui::status_text;
 
 impl App {
     /// Ask the Machine that the agent of the item `key` is on, as `nowhere` says. What becomes of
@@ -13,14 +13,22 @@ impl App {
     pub(super) fn focus_elsewhere(&mut self, key: &str, nowhere: Nowhere) {
         if let Some(asking) = self.asking.get(key) {
             // It has an answer within the minute, and would only move the focus twice.
-            self.view.info(StatusText::from(&asking.message()));
+            let text = self.message(&asking.message());
+            self.view.info(text);
             return;
         }
         let asking = match self.ask_to_focus(nowhere) {
             Ok(asking) => asking,
-            Err(error) => return self.view.error(not_shown(&error)),
+            Err(error) => {
+                let text = match error.downcast_ref::<NotShown>() {
+                    Some(why) => self.message(&why.message()),
+                    None => status_text!("focus: {}", format_args!("{error:#}")),
+                };
+                return self.view.error(text);
+            }
         };
-        self.view.info(StatusText::from(&asking.message()));
+        let text = self.message(&asking.message());
+        self.view.info(text);
         self.asking.insert(key.to_string(), asking.clone());
 
         // A copy has no part in this. A database in memory is that of a test.
@@ -42,15 +50,17 @@ impl App {
     ) {
         self.asking.remove(key);
         match result {
-            Ok(shown) => self.report(StatusText::from(&shown.message()), false),
-            Err(error) => self.report(not_shown(&error), true),
+            Ok(shown) => {
+                let text = self.message(&shown.message());
+                self.report(text, false);
+            }
+            Err(error) => {
+                let text = match error.downcast_ref::<NotShown>() {
+                    Some(why) => self.message(&why.message()),
+                    None => status_text!("focus: {}", format_args!("{error:#}")),
+                };
+                self.report(text, true);
+            }
         }
-    }
-}
-
-fn not_shown(error: &anyhow::Error) -> StatusText {
-    match error.downcast_ref::<NotShown>() {
-        Some(why) => StatusText::from(&why.message()),
-        None => status_text!("focus: {}", format_args!("{error:#}")),
     }
 }

@@ -39,7 +39,7 @@ impl App {
     pub fn edited(&mut self, edited: &EditedItem) {
         let mut message = status_text!("{} updated", edited.item.key);
         if let Some(warning) = &edited.warning {
-            message.push(StatusText::from(warning));
+            message.push(self.message(warning));
         }
         self.view.info(message);
     }
@@ -481,7 +481,7 @@ impl App {
             .map(|outcome| {
                 let mut message = status_text!("{} unblocked", key);
                 for warning in &outcome.warnings {
-                    message.push(StatusText::from(warning));
+                    message.push(StatusText::in_config(&self.config, warning));
                 }
                 message
             }),
@@ -518,12 +518,16 @@ impl App {
         let copy = self.joined.as_deref_mut().map(Joined::copy_here);
         let result = focus_item(&mut self.store, &Herdr::new(), &self.board, key, copy);
         match result {
-            Ok(focused) => self.view.info(StatusText::from(&focused.message())),
+            Ok(focused) => {
+                let text = self.message(&focused.message());
+                self.view.info(text);
+            }
             Err(FocusError::Nowhere(reason)) if reason.is_elsewhere() => {
                 self.focus_elsewhere(key, reason);
             }
             Err(FocusError::Nowhere(reason)) => {
-                self.view.error(StatusText::from(&reason.message()));
+                let text = self.message(&reason.message());
+                self.view.error(text);
             }
             Err(error) => self.view.error(status_text!("focus: {}", error)),
         }
