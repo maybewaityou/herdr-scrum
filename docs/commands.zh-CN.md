@@ -40,6 +40,7 @@ herdr-scrum item move S-1 review --summary-file -   # 从标准输入读取总�
 herdr-scrum item move S-1 review --summary "..." --follow-up "超过 1 GB 的上传很慢"
 herdr-scrum item steps S-1 2/5          # Agent 做到了第几步(见 working-with-agents.zh-CN.md)
 herdr-scrum item check S-1              # 运行完成定义的校验(In Progress 或 Review)
+herdr-scrum item test S-1 -- ./measure.sh   # Agent 在等这条命令(见 working-with-agents.zh-CN.md)
 herdr-scrum item move S-1 done
 herdr-scrum item block S-1 --reason "need API key"
 herdr-scrum item unblock S-1

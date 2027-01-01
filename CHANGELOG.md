@@ -1249,6 +1249,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
   the new `item review test KEY --token T -- COMMAND`, and the review goes on with the same rules
   as a merge. The database moves to schema v67. If your Reviewer may only run certain commands,
   allow it this one.
+- The same goes for the agent that works on an item and waits for a command of its own in the
+  background, such as a long measurement. The item went to Review as having no Completion Report
+  and became your turn, although the agent went on and reported later. Its brief now has it run
+  such a command with the new `item test KEY -- COMMAND`. The item then stays In Progress, and the
+  board says that the agent is `working`, until a minute after the command has ended or was killed,
+  and for an hour at most. This also counts on the main machine if the agent is on another one. The
+  command runs in any case, with its own output and exit code. The database moves to schema v69. If
+  your agent may only run certain commands, allow it this one.
 - `plan`, including the board's sprint planner preview, warns like `item edit` when it changes
   the difficulty of a reused item so that it is too hard for the machine that it is assigned
   to. The plan is still saved. The warning is in the preview, on stderr, and in `warnings` of

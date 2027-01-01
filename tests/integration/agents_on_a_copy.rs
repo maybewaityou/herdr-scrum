@@ -166,6 +166,16 @@ fn a_joined_board_shows_the_agents_of_the_main_machine_as_they_are_there() {
 
     session.agent_is(Some("blocked"));
     both_say(json!("blocked"));
+    // The copy does not have what an agent at rest waits for, so it says that it is at work.
+    hold("test");
+    let wait = r#"touch "$HOME/test"; while test -f "$HOME/hold-test"; do sleep 0.02; done"#;
+    let test = ["item", "test", "S-1", "--", "sh", "-c", wait];
+    let mut test = Process::start(session.command(&test));
+    wait_until("the command of S-1", || mac.path("test").exists());
+    session.agent_is(Some("idle"));
+    both_say(json!("working"));
+    let_go("test");
+    wait_until("the end of the command", || test.has_ended());
     session.agent_is(Some("working"));
     both_say(json!("working"));
 

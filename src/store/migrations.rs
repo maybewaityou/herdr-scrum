@@ -2,7 +2,7 @@
 
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 68;
+pub const SCHEMA_VERSION: i64 = 69;
 
 pub fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -415,6 +415,18 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
         add_columns(conn, SCHEMA_V68_COLUMNS)?;
         conn.execute_batch(SCHEMA_V68)?;
         conn.pragma_update(None, "user_version", 68)?;
+    }
+
+    if version < 69 {
+        add_columns(conn, SCHEMA_V69_COLUMNS)?;
+        widen_check(
+            conn,
+            "finalizer_test",
+            "CHECK((review_id IS NULL) <> (finalize_id IS NULL))",
+            "CHECK((review_id IS NULL) + (finalize_id IS NULL) + (item_id IS NULL) = 2)",
+        )?;
+        conn.execute_batch(SCHEMA_V69)?;
+        conn.pragma_update(None, "user_version", 69)?;
     }
 
     Ok(())
@@ -1924,3 +1936,17 @@ CREATE TABLE IF NOT EXISTS shown_agent (
   last_event INTEGER NOT NULL
 );
 "#;
+
+/// v69 (M19) records what a Developer Agent runs with `item test` in the table of the tests of
+/// Reviewers and Finalizers, see v63 and v67. Each one belongs to an item, a review round or a merge.
+///
+/// That of an item has no round of its own. `superseded_at` says that another round of work has
+/// begun since, whose agent does not wait for it. It is NULL for the tests of the others.
+const SCHEMA_V69_COLUMNS: &[(&str, &str, &str)] = &[
+    ("finalizer_test", "item_id", "INTEGER REFERENCES item(id)"),
+    ("finalizer_test", "superseded_at", "TEXT"),
+];
+
+const SCHEMA_V69: &str = "
+CREATE INDEX IF NOT EXISTS idx_finalizer_test_item ON finalizer_test(item_id);
+";

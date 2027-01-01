@@ -1,0 +1,253 @@
+//! `item test`: a Developer Agent that ends its turn until a command of its own is through has not
+//! stopped, and its item stays In Progress. `own_checks.rs` has the same for `item check`, and
+//! `finalizer_tests.rs` what all commands that run tests have in common.
+
+use std::fs;
+use std::io::Write;
+use std::process::{Child, Command, Output, Stdio};
+use std::thread;
+use std::time::Duration;
+
+use serde_json::json;
+
+use crate::auto_review::{Board, PANE, slow, succeeded};
+use crate::common::{list_agent, write_config};
+use crate::notifications::everybody_syncs;
+use crate::own_checks::{
+    STOPPED, agent_is, agent_status, in_progress, in_review_for_the_human, state,
+};
+
+/// S-1 in progress. Its agent was started a while ago and is at work.
+fn at_work() -> Board {
+    let board = Board::new("");
+    agent_is(&board, "working");
+    board
+}
+
+/// What the agent runs, in its checkout.
+fn test(board: &Board, key: &str, command: &[&str]) -> Command {
+    let mut test = board.command(&[&["item", "test", key, "--"], command].concat());
+    test.env("HERDR_PANE_ID", PANE);
+    test
+}
+
+/// The agent has started a command that goes on until [`let_it_end`].
+fn slow_test(board: &Board) -> Child {
+    fs::write(board.temp.path().join("hold"), "").expect("hold the test");
+    let mut test = test(board, "S-1", &["sh", "-c", &slow()]);
+    let test = test.stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+    let test = test.expect("start the test");
+    board.wait_until_ran("begin");
+    test
+}
+
+fn let_it_end(board: &Board) {
+    fs::remove_file(board.temp.path().join("hold")).expect("let it end");
+}
+
+/// The test has ended so long ago that the agent would have gone on by now.
+fn let_grace_pass(board: &Board) {
+    board.age("finalizer_test", "ended_at", 60);
+}
+
+#[track_caller]
+fn assert_goes_on(board: &Board) {
+    assert_eq!(state(board), in_progress());
+    assert_eq!(board.events("agent_sync"), 0);
+    assert_eq!(board.notifications(), "");
+}
+
+/// It is marked as having no Completion Report, and the human was told so once, however many
+/// processes look at it.
+#[track_caller]
+fn assert_stopped(board: &Board) {
+    everybody_syncs(board);
+    assert_eq!(state(board), in_review_for_the_human());
+    assert_eq!(board.show()["completion_report"]["state"], "missing");
+    let told = board.notifications();
+    assert_eq!(told.matches(STOPPED).count(), 1, "{told}");
+    assert_eq!(told.lines().count(), 1, "{told}");
+}
+
+#[test]
+fn an_agent_that_waits_for_its_own_command_has_not_stopped() {
+    for rest in ["done", "idle"] {
+        let board = at_work();
+        let mut test = slow_test(&board);
+        agent_is(&board, rest);
+        assert_goes_on(&board);
+        assert_eq!(agent_status(&board), "working");
+
+        // It has yet to notice that the command is through.
+        let_it_end(&board);
+        assert!(test.wait().expect("wait").success());
+        agent_is(&board, rest);
+        assert_goes_on(&board);
+        assert_eq!(agent_status(&board), rest);
+
+        agent_is(&board, "working");
+        let_grace_pass(&board);
+        agent_is(&board, "working");
+        assert_goes_on(&board);
+        board.report();
+        agent_is(&board, rest);
+        let shown = board.show();
+        assert_eq!(shown["completion_report"]["state"], "reported", "{shown}");
+        assert!(!board.notifications().contains(STOPPED));
+    }
+}
+
+#[test]
+fn an_agent_that_does_not_go_on_after_its_command_has_stopped() {
+    let board = at_work();
+    let mut test = slow_test(&board);
+    agent_is(&board, "idle");
+    let_it_end(&board);
+    test.wait().expect("wait");
+    agent_is(&board, "idle");
+    assert_goes_on(&board);
+    let_grace_pass(&board);
+    agent_is(&board, "idle");
+    assert_stopped(&board);
+}
+
+/// The database still says that the command goes on, as after a restart of the computer.
+#[test]
+fn an_agent_does_not_wait_for_a_command_that_was_killed() {
+    let board = at_work();
+    let mut test = slow_test(&board);
+    agent_is(&board, "idle");
+    test.kill().expect("kill");
+    test.wait().expect("wait");
+    assert_eq!(agent_status(&board), "idle", "nobody runs it");
+    // It may start over.
+    agent_is(&board, "idle");
+    assert_goes_on(&board);
+    let_grace_pass(&board);
+    agent_is(&board, "idle");
+    assert_stopped(&board);
+    let_it_end(&board);
+}
+
+#[test]
+fn a_command_that_does_not_end_does_not_keep_the_item_in_progress_forever() {
+    let board = at_work();
+    let mut test = slow_test(&board);
+    agent_is(&board, "idle");
+    assert_goes_on(&board);
+    board.age("finalizer_test", "started_at", 60 * 60);
+    assert_eq!(agent_status(&board), "idle");
+    agent_is(&board, "idle");
+    assert_stopped(&board);
+
+    // Its end alone is no sign that anybody goes on.
+    let_it_end(&board);
+    assert!(test.wait().expect("wait").success());
+    agent_is(&board, "idle");
+    assert_stopped(&board);
+}
+
+/// Herdr says that the agent has stopped, and nothing when its command is through.
+#[test]
+fn the_event_hook_waits_for_the_command_and_looks_again() {
+    let board = at_work();
+    let mut test = slow_test(&board);
+    list_agent(&board.log, "dev", PANE, "done");
+    let event = json!({
+        "event": "pane_agent_status_changed",
+        "data": { "pane_id": PANE, "agent_status": "done" },
+    });
+    let mut hook = board.command(&["agent-event"]);
+    hook.env("HERDR_PLUGIN_EVENT_JSON", event.to_string());
+    hook.env("HERDR_SCRUM_TEST_CHECKS_GRACE_MS", "300");
+    let mut hook = hook.stdout(Stdio::piped()).spawn().expect("run the hook");
+    // It looks several times.
+    thread::sleep(Duration::from_secs(1));
+    assert!(hook.try_wait().expect("look").is_none(), "the hook is gone");
+    assert_goes_on(&board);
+    let_it_end(&board);
+    test.wait().expect("wait");
+    let said = succeeded(hook.wait_with_output().expect("wait"));
+    assert!(said.contains("S-1: In Progress -> Review"), "{said}");
+    assert_stopped(&board);
+}
+
+/// Run a command that reads its input, and compare all that can be seen of it.
+#[track_caller]
+fn assert_runs_as_usual(mut test: Command, why: &str) {
+    let test = test.stdin(Stdio::piped()).stdout(Stdio::piped());
+    let mut test = test.stderr(Stdio::piped()).spawn().expect("run a test");
+    let mut input = test.stdin.take().expect("piped");
+    input.write_all(b"in\n").expect("write");
+    drop(input);
+    let Output {
+        status,
+        stdout,
+        stderr,
+    } = test.wait_with_output().expect("wait");
+    let said = [stdout, stderr].map(|said| String::from_utf8_lossy(&said).into_owned());
+    assert_eq!(said, ["in\nout\n", "why\n"], "{why}");
+    assert_eq!(status.code(), Some(3), "{why}");
+}
+
+const COMMAND: [&str; 3] = ["sh", "-c", "cat; echo out; echo why >&2; exit 3"];
+
+/// It is a part of the work, whatever the board says.
+#[test]
+fn the_command_runs_as_usual_also_if_the_board_cannot_take_it_down() {
+    let board = at_work();
+    let taken_down = || -> i64 {
+        let database = rusqlite::Connection::open(board.temp.path().join("state/scrum.db"));
+        let count = "SELECT COUNT(*) FROM finalizer_test";
+        let count = database
+            .expect("open")
+            .query_row(count, [], |row| row.get(0));
+        count.expect("count")
+    };
+    assert_runs_as_usual(test(&board, "S-1", &COMMAND), "an item in progress");
+    assert_eq!(taken_down(), 1);
+
+    assert_runs_as_usual(test(&board, "S-9", &COMMAND), "no such item");
+    let mut elsewhere = Command::new(env!("CARGO_BIN_EXE_herdr-scrum"));
+    elsewhere.args(["--board", "nowhere", "item", "test", "S-1", "--"]);
+    let state = board.temp.path().join("state");
+    elsewhere
+        .args(COMMAND)
+        .env("HERDR_PLUGIN_STATE_DIR", &state)
+        .env("HERDR_PLUGIN_CONFIG_DIR", board.temp.path().join("config"));
+    assert_runs_as_usual(elsewhere, "no such board");
+
+    let other = board.temp.path().join("other");
+    let in_other = || {
+        let mut test = test(&board, "S-1", &COMMAND);
+        test.env("HERDR_PLUGIN_STATE_DIR", &other);
+        test
+    };
+    assert_runs_as_usual(in_other(), "no database");
+    assert!(!other.join("scrum.db").exists(), "nothing was created");
+    fs::create_dir_all(&other).expect("a directory");
+    fs::write(other.join("scrum.db"), "no database".repeat(100)).expect("write");
+    assert_runs_as_usual(in_other(), "no readable database");
+
+    board.report();
+    assert_runs_as_usual(test(&board, "S-1", &COMMAND), "an item in Review");
+    assert_eq!(taken_down(), 1, "nobody works on it");
+}
+
+#[test]
+fn the_brief_says_how_to_wait_for_a_command() {
+    for (language, before) in [
+        ("en", "Start a background command that you will wait for"),
+        ("zh", "放到后台、并且要等它结束的命令这样运行"),
+    ] {
+        let board = Board::with_an_item("");
+        let config = format!("agent_language = \"{language}\"\n");
+        write_config(&board.temp.path().join("config"), &config);
+        let brief = board.ok(&["item", "start", "S-1", "--agent", "claude", "--dry-run"]);
+        let command = "--board demo item test S-1 -- <";
+        assert_eq!(brief.matches(command).count(), 1, "{brief}");
+        let (rule, _) = brief.split_once(command).expect("the command");
+        let rule = rule.lines().rev().nth(1).expect("the line before");
+        assert!(rule.contains(before), "{brief}");
+    }
+}

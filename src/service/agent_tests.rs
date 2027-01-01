@@ -1,5 +1,6 @@
-//! `item review test` and `item finalize test`: how a Reviewer and a Finalizer run their tests, so
-//! that the board knows that they wait for them (ADR 0002 and ADR 0003).
+//! `item review test`, `item finalize test` and `item test`: how a Reviewer, a Finalizer and a
+//! Developer Agent run what they wait for, so that the board knows that they do (ADR 0002 and ADR
+//! 0003).
 //!
 //! An agent can run a command in the background and end its turn until that has ended. Herdr then
 //! says the same as for one that has stopped. What else goes on in its pane does not tell them
@@ -8,6 +9,7 @@
 //! So the process that runs the test holds a lock, which the system releases however that process
 //! ends. What the test leaves running does not have the lock.
 
+use std::collections::HashSet;
 use std::process::{Command, ExitStatus};
 
 use anyhow::{Context, anyhow};
@@ -18,7 +20,7 @@ use crate::config::{AgentLanguage, Config};
 use crate::domain::Board;
 use crate::herdr::Herdr;
 use crate::process;
-use crate::store::{Store, Tester};
+use crate::store::{AgentStateUpdate, Store, StoreError, Tester};
 
 /// Like the table, it is named after the Finalizer, which was the first to have tests. One that
 /// goes on during an update still counts, because the name has stayed.
@@ -26,8 +28,29 @@ fn lock_name(test: i64) -> String {
     format!("finalizer-test-{test}")
 }
 
-/// Run a test of the agent that has the `token`, to its end. It has the input, the output and the
-/// directory of this process.
+/// The test counts from now on, until [`end`] or the end of this process.
+fn begin(store: &Store, test: i64) -> anyhow::Result<Alive> {
+    // In this order: a test that goes on without the lock looks like one that was killed.
+    let alive = Alive::hold(store, &lock_name(test))
+        .context("lock the test")?
+        .ok_or_else(|| anyhow!("another process has the lock of this test"))?;
+    store.begin_agent_test(test)?;
+    Ok(alive)
+}
+
+fn end(store: &Store, test: i64, alive: Alive) {
+    // If this fails, the next sync finds that nobody has the lock.
+    let _ = store.end_agent_test(test);
+    drop(alive);
+}
+
+/// Run a command to its end, with the input, the output and the directory of this process.
+fn execute(command: &[String]) -> anyhow::Result<ExitStatus> {
+    // `env` takes settings such as `RUST_TEST_THREADS=6` before the command, as a shell does.
+    process::status(Command::new("env").arg("--").args(command)).context("run the test")
+}
+
+/// Run a test of the agent that has the `token`, as [`execute`] does.
 ///
 /// It is when the first one of a merge begins that the next item of the Merge Queue can be
 /// Prepared Ahead.
@@ -41,21 +64,52 @@ pub fn run(
     command: &[String],
 ) -> anyhow::Result<ExitStatus> {
     let test = store.new_agent_test(board.id, tester, key, token)?;
-    // In this order: a test that goes on without the lock looks like one that was killed.
-    let alive = Alive::hold(store, &lock_name(test))
-        .context("lock the test")?
-        .ok_or_else(|| anyhow!("another process has the lock of this test"))?;
-    store.begin_agent_test(test)?;
+    let alive = begin(store, test)?;
     if tester == Tester::Finalizer {
         // Its sandbox may not allow that. Then it is up to the next sync.
         let _ = prepare_ahead::prepare_next(store, &Herdr::new(), board, config);
     }
-    // `env` takes settings such as `RUST_TEST_THREADS=6` before the command, as a shell does.
-    let status = process::status(Command::new("env").arg("--").args(command));
-    // If this fails, the next sync finds that nobody has the lock.
-    let _ = store.end_agent_test(test);
-    drop(alive);
-    status.context("run the test")
+    let status = execute(command);
+    end(store, test, alive);
+    status
+}
+
+/// Run what the Developer Agent of the item `key` waits for, as [`execute`] does. `place` is the
+/// board, if that could be opened.
+///
+/// The command is part of the work, whatever the board says. So it runs without a word if nobody
+/// can take it down, as in a sandbox, or if nobody works on the item. The agent then counts as
+/// stopped when it ends its turn, as it would without this.
+pub fn run_for_item(
+    place: Option<(Store, Board)>,
+    key: &str,
+    command: &[String],
+) -> anyhow::Result<ExitStatus> {
+    let begun = place.and_then(|(mut store, board)| {
+        let test = store.new_item_test(board.id, key).ok()??;
+        let alive = begin(&store, test).ok()?;
+        Some((store, test, alive))
+    });
+    let status = execute(command);
+    if let Some((store, test, alive)) = begun {
+        end(&store, test, alive);
+    }
+    status
+}
+
+/// The items of a board whose Developer Agents, which Herdr lists like this now, have ended their
+/// turn to wait for what they run with [`run_for_item`].
+pub(super) fn awaited_by_developers(
+    store: &Store,
+    board: &Board,
+    updates: &[AgentStateUpdate],
+) -> Result<HashSet<i64>, StoreError> {
+    let tests = store.agents_waiting_for_tests(board.id, updates)?;
+    // No sync may have seen yet that a process is gone.
+    let running = tests
+        .into_iter()
+        .filter(|(_, test)| Alive::is_held(store, &lock_name(*test)));
+    Ok(running.map(|(item_id, _)| item_id).collect())
 }
 
 /// End the tests whose process is gone. In the database they go on, and their agent would seem to

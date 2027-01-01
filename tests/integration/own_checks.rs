@@ -95,30 +95,30 @@ impl Slow {
 
 /// The agent of S-1 is like this from now on. Nothing has happened to the item for a while, and a
 /// sync looks at both. Returns what that says.
-fn agent_is(board: &Board, status: &str) -> String {
+pub fn agent_is(board: &Board, status: &str) -> String {
     list_agent(&board.log, "dev", PANE, status);
     board.age("item", "updated_at", 60);
     board.ok(&["sync"])
 }
 
 /// The status of S-1, and how many items wait for the human.
-fn state(board: &Board) -> (String, i64) {
+pub fn state(board: &Board) -> (String, i64) {
     let status = board.show()["item"]["status"].clone();
     let boards: Value = serde_json::from_str(&board.ok(&["boards", "--json"])).expect("json");
     let turns = boards[0]["your_turn"].as_i64().expect("your_turn");
     (status.as_str().expect("status").to_string(), turns)
 }
 
-fn in_progress() -> (String, i64) {
+pub fn in_progress() -> (String, i64) {
     ("in_progress".to_string(), 0)
 }
 
-fn in_review_for_the_human() -> (String, i64) {
+pub fn in_review_for_the_human() -> (String, i64) {
     ("review".to_string(), 1)
 }
 
 /// What the board says about the agent of S-1.
-fn agent_status(board: &Board) -> Value {
+pub fn agent_status(board: &Board) -> Value {
     let standup: Value = serde_json::from_str(&board.ok(&["standup", "--json"])).expect("json");
     standup["today"][0]["agent_status"].clone()
 }
@@ -128,7 +128,7 @@ fn let_grace_pass(board: &Board) {
     board.age("item_check", "finished_at", 60);
 }
 
-const STOPPED: &str = "S-1 needs you: agent stopped without a Completion Report";
+pub const STOPPED: &str = "S-1 needs you: agent stopped without a Completion Report";
 
 #[test]
 fn only_what_is_in_progress_or_in_review_can_be_checked() {

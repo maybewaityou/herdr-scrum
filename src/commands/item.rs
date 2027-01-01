@@ -70,6 +70,7 @@ pub fn run(args: ItemArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         ItemCommand::TakeIn(args) => take_in(args, ctx),
         ItemCommand::Review(args) => crate::commands::review::run(args, ctx),
         ItemCommand::Check(args) => check(args, ctx),
+        ItemCommand::Test(args) => crate::commands::agent_test::run_for_item(args, ctx),
         ItemCommand::Finalize(args) => crate::commands::finalize::run(args, ctx),
         ItemCommand::Rework(args) => rework(args, ctx),
         ItemCommand::Prompt(args) => prompt(args, ctx),
