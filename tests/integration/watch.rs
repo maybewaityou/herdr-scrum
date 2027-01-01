@@ -128,7 +128,7 @@ impl Home {
     /// computer was slow with the last one.
     pub fn wait_until_a_copy_may_follow(&self) {
         let store = Connection::open(self.path("state/scrum.db")).expect("open");
-        let next: String = store
+        let next: Option<String> = store
             .query_row(
                 "SELECT s.next_copy_at FROM shared_board s
                  JOIN board b ON b.id = s.board_id WHERE b.slug = 'demo'",
@@ -136,6 +136,8 @@ impl Home {
                 |row| row.get(0),
             )
             .expect("a copy");
+        // Before the first copy is recorded, one may follow at once.
+        let Some(next) = next else { return };
         let next: Timestamp = next.parse().expect("a time");
         let left = Duration::try_from(next.duration_since(Timestamp::now()));
         std::thread::sleep(left.unwrap_or_default());
