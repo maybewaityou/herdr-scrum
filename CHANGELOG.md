@@ -85,6 +85,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The Start Queue of a joined machine now shows an item whose machine was sent away as waiting
+  until that machine is back, and an item handed over from it as waiting for the last work from it,
+  as the main machine does. Copies of a board left out which machines were away and which
+  had been handed over, so joined machines showed these items as ready to start once another
+  machine had room.
+
 - `herdr-scrum push`, and the question before a push on the board, ask a remote's `pushurl` where
   the branch is instead of the address it fetches from, so the commits listed and pushed are those
   that the push target lacks. With several push addresses the first is the one compared with, and
