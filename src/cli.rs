@@ -1177,9 +1177,8 @@ pub struct ReportFlowArgs {
     #[arg(long, value_name = "NAME")]
     pub sprint: Option<String>,
 
-    /// Print JSON instead of Markdown
-    #[arg(long)]
-    pub json: bool,
+    #[arg(long, value_enum, default_value_t = ReportFormat::Md)]
+    pub format: ReportFormat,
 
     /// Write the report to a file instead of stdout
     #[arg(long)]

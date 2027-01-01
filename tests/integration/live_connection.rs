@@ -29,6 +29,11 @@ impl Process {
         self.0.try_wait().expect("ask").is_some()
     }
 
+    /// The process id of the program that it runs.
+    pub fn id(&self) -> u32 {
+        self.0.id()
+    }
+
     /// What it has printed. It has to have ended, or this waits for that.
     fn output(&mut self) -> String {
         let mut text = String::new();

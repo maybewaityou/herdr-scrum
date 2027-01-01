@@ -358,7 +358,10 @@ each piece of stakeholder feedback into a Product Backlog story (`external_ref =
 review:<sprint>`, label `feedback`). *Follow-ups* lists what agents left for later on the
 items of the sprint and you have not [decided about](review-and-merge.md#follow-ups). The
 TUI `I` key opens the same review; `a` adds feedback and `w` writes the document, asking
-first if there is one already. With
+first if there is one already. The document and the feedback it adds to the Product Backlog
+change together or not at all: if either the document or the board cannot be written, neither
+changes, an existing document stays as it was, and writing again does not add the same
+feedback twice. With
 
 ```toml
 [sprint_review]
@@ -378,7 +381,10 @@ Rework and Impediment with its reason, and the time in each stage. A cancelled
 sprint records no velocity, so its Retrospective has no Velocity line. The sections
 "What went well / What to improve / Action items" are for your notes. An existing
 file is not overwritten unless `--force`; `--edit` opens it in [your
-editor](board.md#your-editor) when running in a terminal.
+editor](board.md#your-editor) when running in a terminal. The document and the
+selected actions it puts into the Product Backlog change together or not at all: if
+either the document or the board cannot be written, neither changes, an existing
+document stays as it was, and writing again does not add the same action twice.
 
 With `--draft` the planner backend (`[sprint_planner]`) drafts these notes from
 the board's records. It opens them in your editor and writes the document only

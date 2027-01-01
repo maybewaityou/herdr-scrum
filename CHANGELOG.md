@@ -8,17 +8,20 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- `report flow [--sprint NAME] [--json]` breaks a sprint's Done items into development, review
-  and rework, merge and queue, and total, and lists the rework count, machine (shown by alias;
-  both name and alias in JSON) and points. It summarizes the median, average and longest of
-  each stage, compares machines with their completed item count and each stage's median,
-  average and longest, and measures merge capacity when another item waits in the Merge Queue:
-  average gap, merges per hour and average items In Progress meanwhile, weighted by their actual
-  overlap in seconds. Only completed Finalizer rounds that merged a branch count as merges;
-  cancelled merges or branchless cleanup have no merge stage. A stage an item did not go through
-  is `-` and stays out of the averages; cancelled items are not listed. The board's `Q` opens
-  the same summary in a scrollable chart window in the style and place of the burndown and
-  cumulative flow windows. Waits for approval in Review count as review, as in the stage times.
+- `report flow [--sprint NAME] [--format md|json] [--out FILE]` breaks a sprint's Done items
+  into development, review and rework, merge and queue, and total, and lists the rework count,
+  machine (shown by alias; JSON keeps the real name in `machine` and the alias in
+  `machine_alias`, taken from the copy on a joined board as the board does) and points. It
+  summarizes the median, average and longest of each stage, compares machines with their
+  completed item count and each stage's median, average and longest, and measures merge
+  capacity when another item waits in the Merge Queue: average gap, merges per hour and
+  average items In Progress meanwhile, weighted by their actual overlap in seconds. Only
+  completed Finalizer rounds that merged a branch count as merges; cancelled merges or
+  branchless cleanup have no merge stage. A stage an item did not go through is `-` and stays
+  out of the averages; cancelled items are not listed. The board's `Q` opens the same summary
+  in a scrollable chart window in the style and place of the burndown and cumulative flow
+  windows; `↑`/`↓`, the wheel or touch scroll it when it does not fit. Waits for approval in
+  Review count as review, as in the stage times.
 - `herdr-scrum push` pushes what is merged into the Base Branch. It asks the remote where its branch
   is, lists the commits, the items and where they go, asks once, and pushes exactly the commit that
   it has shown; what is merged meanwhile stays for the next time. `--dry-run` only shows it, `--yes`
@@ -87,6 +90,19 @@ intends to follow [Semantic Versioning](https://semver.org/).
   notes how much is needed with a margin in `scrum-follow-room` and no longer writes the files
   again every minute until there is that much. Once there is room it goes on by itself. Failures
   for other reasons are retried as before.
+- A review that ends while the sync is handling its Reviewer's exit is no longer written down
+  as a Reviewer that exited without a verdict, and the human is not told so after the review
+  was approved.
+- Accepting an item no longer takes Definition of Done checks as passed when the checkout got
+  another commit while they ran. With `enforce = "block"` the item stays in Review; with
+  `warn` it moves on with a warning that says to run the checks again.
+- `retro write` and `sprint review` now write the document as a whole through a temporary file,
+  and the document and the items it creates on the board (action items and feedback) change
+  together or not at all: if the file cannot be written, the board is left as it was and an
+  existing document stays byte for byte; if the board cannot be written, no new document is
+  left and an existing one stays byte for byte. Writing them again after a failure does not
+  create duplicate action items or feedback. The board's Retrospective and Sprint Review use
+  the same path.
 - `plan --dry-run` now checks `--name` as applying does: a blank name or one already used
   by another sprint is refused instead of printing a preview. A dry run shows the trimmed
   name that applying would write.
