@@ -945,9 +945,7 @@ impl<'a> Conductor<'a> {
             AutoReviewStep::Asking
                 if self.round_of(review)?.is_some() && self.start_is_gone(review) =>
             {
-                let commit = self
-                    .round_of(review)?
-                    .and_then(|round| round.commit);
+                let commit = self.round_of(review)?.and_then(|round| round.commit);
                 let next = NextStep::Reviewing {
                     commit: commit.as_deref(),
                 };

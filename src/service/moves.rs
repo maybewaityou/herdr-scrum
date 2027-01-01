@@ -773,10 +773,8 @@ fn dod_gate(
                     .ok_or_else(|| StoreError::AutoReviewOver(item.key.clone()))?;
                 let results = ran.results;
                 // Somebody committed while the checks ran, so they are not about any commit.
-                let moved = planned.is_some()
-                    && results
-                        .iter()
-                        .any(|result| result.commit != planned);
+                let moved =
+                    planned.is_some() && results.iter().any(|result| result.commit != planned);
                 store.record_dod_check(board.id, &item.key, &results)?;
                 for result in results.iter().filter(|result| !result.passed) {
                     failures.push(own_warnings::dod_check_failure(result));
@@ -1404,10 +1402,7 @@ pub(super) mod tests {
         identify(&repo);
         git(&repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
         let (mut store, board, item) = setup(&repo);
-        let config = config(
-            Enforce::Block,
-            "git commit -q --allow-empty -m meanwhile",
-        );
+        let config = config(Enforce::Block, "git commit -q --allow-empty -m meanwhile");
 
         let error = move_one(
             &mut store,

@@ -1196,7 +1196,9 @@ mod tests {
                 .abort_stale_reviews(board_id, &[])
                 .expect("abort stale reviews")
         });
-        blocked_rx.recv().expect("the exit wait reaches the write lock");
+        blocked_rx
+            .recv()
+            .expect("the exit wait reaches the write lock");
         store
             .conn
             .execute(
