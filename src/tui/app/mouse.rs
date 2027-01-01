@@ -1,8 +1,8 @@
 //! The mouse: a click selects what is under the pointer, a double click expands the column
 //! there, opens the details of a card in the expanded column or does what Enter does in an
-//! overlay, and the wheel scrolls what is under the pointer.
+//! overlay, and the wheel scrolls what is under the pointer. A few buttons need only one click.
 //!
-//! Only a double click that opens an overlay or acts in one is a key. All else leaves the
+//! Only these and a double click that opens an overlay or acts in one are a key. All else leaves the
 //! result of the last action on the screen, and the wheel also leaves the question whether to
 //! discard what was entered.
 
@@ -171,7 +171,13 @@ impl App {
         };
         let column = target.column();
         let was_expanded = column.is_some_and(|column| self.view.is_expanded(column));
-        let changed = self.view.select_target(target);
+        let changed = match target {
+            Target::Key(code, modifiers) => {
+                self.handle_key(code, modifiers);
+                true
+            }
+            _ => self.view.select_target(target),
+        };
         self.last_click = Some(Click {
             x,
             y,
@@ -210,6 +216,9 @@ impl App {
             (Target::Entry(_), Some(Modal::Dependencies | Modal::Retro)) => KeyCode::Char(' '),
             (Target::Entry(_), Some(Modal::FollowUps)) => return false,
             (Target::Field(field), _) if field.is_typed_into() => return false,
+            // Who is used to two clicks means it once. What has opened may have something else
+            // in this place.
+            (Target::Key(..), _) => return false,
             (Target::Entry(_) | Target::Field(_), _) => KeyCode::Enter,
         };
         self.handle_key(key, KeyModifiers::NONE);
@@ -404,6 +413,8 @@ impl BoardView {
                 // As with a key, the human goes on with the form.
                 changed = std::mem::take(&mut self.asks_to_discard);
             }
+            // It selects nothing.
+            Target::Key(..) => {}
         }
         if let Some(column) = target.column()
             && self.expanded_column().is_some()
@@ -421,6 +432,7 @@ impl BoardView {
             FormField::NewItem(field) => self.new_item.as_mut()?.field = field,
             FormField::Sprint(field) => self.sprint_form.as_mut()?.field = field,
             FormField::SprintEdit(field) => self.sprint_edit_form.as_mut()?.field = field,
+            FormField::Machine(field) => self.machine_form.as_mut()?.field = field,
         }
         Some(())
     }
@@ -445,6 +457,7 @@ impl BoardView {
             Modal::NewItem => FormField::NewItem(self.new_item.as_ref()?.field),
             Modal::SprintForm => FormField::Sprint(self.sprint_form.as_ref()?.field),
             Modal::SprintEditForm => FormField::SprintEdit(self.sprint_edit_form.as_ref()?.field),
+            Modal::MachineForm => FormField::Machine(self.machine_form.as_ref()?.field),
             _ => {
                 let (row, _) = self.list_in(overlay)?;
                 return Some(match overlay {

@@ -25,6 +25,8 @@ impl App {
             KeyAction::Diff => self.guard_work_is_here(),
             // On a Board Copy, `service::focus` jumps here only to what this computer has.
             KeyAction::Focus => false,
+            // It has more to say about this.
+            KeyAction::Assign => self.guard_machines_are_here(),
             action => !action.only_shows() && self.guard_on_main_machine(),
         };
         if is_refused {
@@ -208,6 +210,7 @@ impl App {
             Some(Modal::MovePicker) => self.key_move_picker(code),
             Some(Modal::Dependencies) => self.key_dependencies(code, modifiers),
             Some(Modal::Machines) => self.key_machines(code, modifiers),
+            Some(Modal::MachineForm) => self.key_machine_form(code),
             Some(Modal::TakeBack) => self.key_take_back(code, modifiers),
             Some(Modal::Away) => self.key_away(code),
             Some(Modal::Dropdown) => self.key_dropdown(code),

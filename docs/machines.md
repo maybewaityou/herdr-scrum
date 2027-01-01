@@ -257,7 +257,8 @@ alias = "M6 主机"
   item, task briefs and messages between machines keep the real name, and take no alias as
   input. An alias does not change the [colour](#machine-colours) of a machine, and the filter `/`
   finds items by both the alias and the real name.
-- A change to the alias counts at the next refresh of an open board, without reopening it.
+- A change to the alias counts at the next refresh of an open board, without reopening it. The board
+  and a command can [set it for you](#set-an-alias-or-a-colour).
 
 **With several computers, set the aliases only on the main machine.** Each [copy](#share-a-board) of
 a board has them, so the board looks the same on every computer that has joined it. A change arrives
@@ -279,10 +280,32 @@ alias = "Mac M6"
 color = "violet"      # or "#a98bfb"
 ```
 
-- `cyan`, `sky`, `blue`, `violet`, `lavender` and `pink` are the six colours that the board itself
-  gives to machines. They can be read on a dark and on a light background, because each
-  [theme](configuration.md#theme) has its own shade of them. The theme `mono` takes the nearest
-  colour of your terminal, where `lavender` and `pink` are the same.
+These colours have a name:
+
+| Name | Colour |
+|---|---|
+| `cyan` | cyan, between blue and green |
+| `sky` | sky blue |
+| `blue` | blue |
+| `violet` | blue-violet |
+| `lavender` | pale purple |
+| `pink` | pink with some purple |
+| `teal` | blue-green |
+| `mint` | mint green |
+| `indigo` | indigo, between blue and violet |
+| `purple` | deep purple |
+| `magenta` | purplish red |
+| `rose` | rosy pink |
+| `coral` | coral, between pink and orange |
+| `orange` | orange |
+| `brown` | brown |
+| `silver` | silver grey |
+
+- They can be read on a dark and on a light background, because each
+  [theme](configuration.md#theme) has its own shade of them: on a light background all are dark.
+  The theme `mono` takes the nearest colour of your terminal, where several names look the same.
+- The first six, from `cyan` to `pink`, are those that the board itself gives to machines. It uses
+  the others only if you choose them.
 - `#rrggbb` is shown exactly as you write it in the dark and the light theme, so see for yourself
   that it can be read on both if you use both. With `mono`, which only has the colours of the
   terminal, the machine looks as if nothing were set.
@@ -293,13 +316,42 @@ color = "violet"      # or "#a98bfb"
   Two machines may have the same.
 - The colour is the same wherever the board shows the machine in one: on cards, in the details and
   the item detail popup, in the list of `M`, and in the preview of a sprint plan.
-- A change counts at the next refresh of an open board, without reopening it.
+- A change counts at the next refresh of an open board, without reopening it. The board and a command
+  can [set it for you](#set-an-alias-or-a-colour).
 
 **With several computers, set the colours only on the main machine.** They come with each copy of a
 board, as the [aliases](#machine-aliases) do, and a change arrives with the next copy. A joined board
 never goes by the colours in the `config.toml` of the computer that shows it, but each computer shows
 a name such as `violet` in its own theme. If the main machine has an older herdr-scrum whose copies
 have no colours, the machines look as if nothing were set.
+
+### Set an alias or a colour
+
+You need not write either into `config.toml` yourself. The board and a command do it for you, on the
+main machine:
+
+- **On the board**, press `M`, select the machine and press `Ctrl-E`. If the item is at another
+  machine, press it in the question that `M` asks then. In the form, `Enter` or `Space` on the colour
+  opens a list where each colour has its look: first `automatic`, which leaves it to the board, then
+  the names, and last `#rrggbb`, after which you type the six digits. Below the fields you see the
+  machine as the cards will show it. An empty alias takes it away. Once you save, the board shows
+  the change at once. Without a keyboard, tap `M Machines` at the bottom of the board and then [the
+  buttons](board.md#mouse-undo-and-refresh).
+- **With a command**, which shows what is set if you only give the name. `--json` prints that for
+  programs:
+
+  ```bash
+  herdr-scrum hub machine next-m6
+  herdr-scrum hub machine next-m6 --alias "Mac M6" --color violet
+  herdr-scrum hub machine next-m6 --clear-alias --clear-color
+  ```
+
+Both change only `alias` and `color` of this one machine, and add its section if there is none yet.
+Your comments, the order and all other settings stay as they are, and if `config.toml` is a link, for
+example into your dotfiles, it stays one. Nothing is written if the alias or the colour is wrong, if
+another machine has the alias already, or if `config.toml` has a mistake already; the message says
+what is wrong. On a computer that shows the board of another machine, both say that you have to do
+this on its main machine, and leave the settings here alone.
 
 ### While a machine is offline
 
@@ -1022,7 +1074,8 @@ item is in Review, and all that follows is as if its agent had worked here.
   well](review-and-merge.md#checks-of-another-machine).
 
 **When it has to wait.** If Herdr does not run on the main machine, for example, or the worktree
-there has changes that are not committed, the item stays where it is. The details and `item
+there has changes that are not committed, or the branch is in [a checkout of your
+own](working-with-agents.md#checkout-of-your-own), the item stays where it is. The details and `item
 show` say why, you are [told once](facilitator-and-notifications.md#notifications), and the main
 machine tries again by itself, at least every minute or two. To try at once:
 

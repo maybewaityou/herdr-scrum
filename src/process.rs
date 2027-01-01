@@ -286,6 +286,11 @@ impl Running {
         })
     }
 
+    /// Nobody else gets it until this has been waited for.
+    pub fn id(&self) -> u32 {
+        self.child.id()
+    }
+
     pub fn take_stdin(&mut self) -> Option<ChildStdin> {
         self.child.stdin.take()
     }

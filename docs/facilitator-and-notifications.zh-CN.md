@@ -17,6 +17,7 @@ standup_at = "09:00"         # 本机时区;"off" 关闭站会摘要
 approval_after_mins = 10     # Waiting for Approval 多久后升级
 impediment_after_hours = 4   # Impediment 多久后升级
 aging_after_hours = 48       # In Progress / Review 停留多久后提醒一次;0 关闭
+refine_below = 3             # 可以开始的 Ready 工作项少于多少时提醒整理 Backlog;0 关闭
 
 # 每项设置都可按看板覆盖,未写的字段沿用全局值。
 [boards.my-repo.facilitator]
@@ -40,6 +41,13 @@ standup_at = "off"
   只看这两个状态,Blocked 已有 Escalation。工作项的审核、校验或合并正在自动进行或排队时不提醒,
   因为那时不需要人。提醒写明工作项、状态、已停留多久和所在机器,桌面通知里机器名用别名,
   并记为一条 `escalated` 工作项事件。它从不移动工作项,也不给 Agent 发消息。
+- **Backlog 细化**:有进行中的冲刺时,可以开始的 Ready 工作项少于 `refine_below`(默认 3,`0` 关闭)
+  而 Backlog 里还有工作项时,每天提醒一次。「可以开始」和 `item list --ready` 一样:依赖都已完成或取消,
+  且不在启动队列里、不在去另一台机器的路上、也没有分配给其他机器。提醒写明有几项 Ready 可以开始、
+  Backlog 里有几项;设置了 Definition of Ready 时,还写明其中几项不满足,以及优先级最高的三项
+  各缺什么,并写出编号、标题和 `herdr-scrum item refine` 命令。它只发给最近 7 天有工作项活动的看板,
+  归档的看板不提醒,并且和其他每日提醒一样记在看板级标记里。它只提醒:不移动、不改写、不启动工作项,
+  也不运行 `item refine`。
 - **机器离线**:一台[机器](machines.zh-CN.md#机器离线时)离线满 30 分钟,而看板上有工作项正在它上面进行
   (In Progress)、阻塞(Blocked),或[排队等着在那里启动](machines.zh-CN.md#给其他机器的工作项排队)时,发一条通知,列出所有这些工作项。机器恢复后再次离线时重新计时,
   在那之前不重复提醒。同步服务自己没有运行时,收不到任何机器的消息,所以同步刚发现一台机器离线时,
@@ -85,6 +93,7 @@ standup_at = "off"
 | Agent、审核者或 Finalizer 处于 Waiting for Approval 太久 | `[facilitator] enabled` |
 | Impediment 持续太久、该开 Scrum 事件或每日站会、冲刺超期 | `[facilitator] enabled` |
 | 工作项在 In Progress 或 Review 停留超过 `aging_after_hours` | `[facilitator] enabled` |
+| 可以开始的 Ready 工作项少于 `refine_below` 而 Backlog 里还有工作项 | `[facilitator] enabled` |
 | 有工作项正在进行或等着启动的机器离线满 30 分钟 | `[facilitator] enabled` |
 
 - 两个开关默认都关闭。`[facilitator]` 可以按看板设置,并且需要[有东西定期同步](#facilitator推动者)。

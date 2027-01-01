@@ -125,8 +125,9 @@ the same time:
 
 Each job that compiles caches the compiled dependencies in `target` with `actions/cache`. The key
 holds the Rust version, the hash of `Cargo.lock` and the job name (`github.job`). Before the cache
-is saved, a cleanup step removes what this repository built itself, so only dependencies are
-cached. A cache that is missing or cannot be restored leaves the job to compile as usual.
+is saved, `scripts/ci-drop-own-output.sh` removes what this repository built itself, in both the
+current Cargo layout and the older one that Rust 1.89 uses, so only dependencies are cached. A
+cache that is missing or cannot be restored leaves the job to compile as usual.
 
 The integration job runs shard `N` of `COUNT` with `scripts/integration-shard.sh N COUNT`. The
 script takes the test names from `cargo test --test integration --locked -- --list`, sorts them

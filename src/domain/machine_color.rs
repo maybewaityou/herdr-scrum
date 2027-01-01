@@ -13,8 +13,9 @@ pub enum MachineColor {
     Rgb(u8, u8, u8),
 }
 
-/// The colours that the board gives to Machines by itself. None is called red, yellow or green,
-/// which stand for the state of an item.
+/// The colours that have a name. The board gives the first six to Machines by itself, the others
+/// only if the human chooses them. None is called red, yellow or green, which stand for the state of
+/// an item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ColorName {
     Cyan,
@@ -23,17 +24,37 @@ pub enum ColorName {
     Violet,
     Lavender,
     Pink,
+    Teal,
+    Mint,
+    Indigo,
+    Purple,
+    Magenta,
+    Rose,
+    Coral,
+    Orange,
+    Brown,
+    Silver,
 }
 
 impl ColorName {
     /// In the order in which the themes have them.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 16] = [
         Self::Cyan,
         Self::Sky,
         Self::Blue,
         Self::Violet,
         Self::Lavender,
         Self::Pink,
+        Self::Teal,
+        Self::Mint,
+        Self::Indigo,
+        Self::Purple,
+        Self::Magenta,
+        Self::Rose,
+        Self::Coral,
+        Self::Orange,
+        Self::Brown,
+        Self::Silver,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -44,6 +65,16 @@ impl ColorName {
             Self::Violet => "violet",
             Self::Lavender => "lavender",
             Self::Pink => "pink",
+            Self::Teal => "teal",
+            Self::Mint => "mint",
+            Self::Indigo => "indigo",
+            Self::Purple => "purple",
+            Self::Magenta => "magenta",
+            Self::Rose => "rose",
+            Self::Coral => "coral",
+            Self::Orange => "orange",
+            Self::Brown => "brown",
+            Self::Silver => "silver",
         }
     }
 }
@@ -54,7 +85,7 @@ impl ColorName {
     "color must be one of {names}, or like \"#a98bfb\", not {0:?}",
     names = ColorName::ALL.map(ColorName::as_str).join(", ")
 )]
-pub struct NoMachineColor(String);
+pub struct NoMachineColor(pub String);
 
 impl FromStr for MachineColor {
     type Err = NoMachineColor;
@@ -113,6 +144,8 @@ mod tests {
                 "lavender",
             ),
             ("pink", MachineColor::Named(ColorName::Pink), "pink"),
+            ("Teal", MachineColor::Named(ColorName::Teal), "teal"),
+            ("silver", MachineColor::Named(ColorName::Silver), "silver"),
             ("#a98bfb", MachineColor::Rgb(0xa9, 0x8b, 0xfb), "#a98bfb"),
             ("#00FF0a", MachineColor::Rgb(0, 0xff, 0x0a), "#00ff0a"),
         ] {
@@ -120,6 +153,18 @@ mod tests {
             assert_eq!(color, expected, "{text}");
             assert_eq!(color.to_string(), written);
             assert_eq!(written.parse(), Ok(expected));
+        }
+    }
+
+    #[test]
+    fn every_name_is_a_color() {
+        for (index, name) in ColorName::ALL.into_iter().enumerate() {
+            let text = name.as_str();
+            assert_eq!(text.parse(), Ok(MachineColor::Named(name)));
+            assert_eq!(
+                name as usize, index,
+                "the themes have {text} in another place"
+            );
         }
     }
 
@@ -143,8 +188,8 @@ mod tests {
         let error = "Red".parse::<MachineColor>().expect_err("a state");
         assert_eq!(
             error.to_string(),
-            "color must be one of cyan, sky, blue, violet, lavender, pink, or like \"#a98bfb\", \
-             not \"Red\""
+            "color must be one of cyan, sky, blue, violet, lavender, pink, teal, mint, indigo, \
+             purple, magenta, rose, coral, orange, brown, silver, or like \"#a98bfb\", not \"Red\""
         );
     }
 }

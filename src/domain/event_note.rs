@@ -35,6 +35,10 @@ pub const CHECKED_COMMIT_WITH_FAILURES_NOT_RUN: &str =
 /// The same when no check failed, but some did not run.
 pub const CHECKED_NOT_RUN: &str = "{}/{} DoD checks passed; not run: {}";
 pub const CHECKED_COMMIT_NOT_RUN: &str = "{}/{} DoD checks passed on {}; not run: {}";
+/// Who has pushed the work, the branch of the remote, and the commit that this is at.
+pub const PUSHED: &str = "{} pushed it to {} at {}";
+/// The same if the command came from an agent that works for a board: whose agent that was.
+pub const PUSHED_BY_AGENT: &str = "an agent of {} pushed it to {} at {}";
 pub const QUEUED: &str = "{} ahead";
 pub const UNQUEUED: &str = "taken out of the Merge Queue";
 pub const UNQUEUED_BY_HUMAN: &str = "a human went on with it before its turn";
@@ -284,8 +288,11 @@ impl EventKind {
                 ItemFinalize::NOT_STARTED,
                 ItemFinalize::NOTHING_TO_MERGE_FROM,
                 ItemFinalize::CHECKED_OUT_BY_OTHERS,
+                ItemFinalize::NOT_STARTED_BY_BOARD,
+                ItemFinalize::OWN_BASE_BRANCH,
                 ItemFinalize::REPOSITORY_AWAY,
             ],
+            Self::Pushed => vec![PUSHED_BY_AGENT, PUSHED],
             Self::DodChecked => vec![
                 CHECKED_COMMIT_WITH_FAILURES_NOT_RUN,
                 CHECKED_COMMIT_WITH_FAILURES,
@@ -301,6 +308,7 @@ impl EventKind {
                 CheckRound::NEVER_RAN,
                 CheckRound::WORKTREE_GONE,
                 CheckRound::WORKTREE_ELSEWHERE,
+                CheckRound::IN_CHECKOUT_OF_OTHERS,
                 CheckRound::WORKTREE_LOCKED,
                 CheckRound::WORKTREE_LOCKED_NO_REASON,
             ],

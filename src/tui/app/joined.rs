@@ -290,6 +290,19 @@ impl App {
         true
     }
 
+    /// The same for the Machines: which one an item goes to, and how each of them is shown.
+    pub(super) fn guard_machines_are_here(&mut self) -> bool {
+        let Some(joined) = &self.joined else {
+            return false;
+        };
+        let refused = status_text!(
+            "items are assigned to machines, and aliases and colours are set, on the main machine {}",
+            self.view.display_name(&joined.joined.main_machine)
+        );
+        self.refuse(refused);
+        true
+    }
+
     /// The same for what is about the agents and their work.
     pub(super) fn guard_work_is_here(&mut self) -> bool {
         let Some(joined) = &self.joined else {

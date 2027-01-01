@@ -20,6 +20,7 @@ use crate::domain::{Item, Message, event_note};
 use crate::hub::{Hub, HubError, Withdrawn};
 use crate::service::earlier_work::EarlierWork;
 use crate::service::finalize::rev_parse;
+use crate::service::hub::limit;
 use crate::service::messages::Exchange;
 use crate::service::start::default_agent_kind;
 use crate::service::worktree::base_branch_for_start;
@@ -63,7 +64,10 @@ pub fn end_overdue(store: &mut Store, hub: &Hub) -> anyhow::Result<Option<Durati
             next = Some(next.map_or(left, |next| next.min(left)));
             continue;
         }
-        let (end, note) = match hub.withdraw_message(&starting.dispatch.id) {
+        // Ending an earlier Dispatch may have written to the database here. The Hub gets its
+        // own time again, so that it is not said to have not answered although it was not
+        // asked.
+        let (end, note) = match hub.within(limit()).withdraw_message(&starting.dispatch.id) {
             // It will answer.
             Ok(Withdrawn::No) => continue,
             Ok(Withdrawn::Yes) => {

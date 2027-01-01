@@ -45,6 +45,8 @@ pub enum Command {
     Retro(RetroArgs),
     /// List what agents left for later, and decide what becomes of it
     FollowUp(FollowUpArgs),
+    /// Push what is merged into the Base Branch, after one confirmation by the human
+    Push(PushArgs),
     /// Sync linked herdr agent states into item statuses
     Sync(SyncArgs),
     /// Let launchd or systemd sync all boards every minute and run the Facilitator
@@ -1536,6 +1538,8 @@ pub enum HubCommand {
     Connect(HubConnectArgs),
     /// Ask the hub now, and list its machines
     Status(HubStatusArgs),
+    /// How a machine is shown on the board: set its alias and its colour, or see what they are
+    Machine(HubMachineArgs),
     /// Make the connection code of another computer; it is shown only once
     Invite(HubNameArgs),
     /// Have the hub accept nothing any more from another machine
@@ -1605,6 +1609,27 @@ pub struct HubStatusArgs {
 }
 
 #[derive(Debug, Args)]
+pub struct HubMachineArgs {
+    // Not checked here: who writes an alias instead gets a list of the names.
+    /// Name of the machine at the hub, not its alias
+    pub name: String,
+    /// What the board calls it from now on, such as "Mac M6": up to 20 columns
+    #[arg(long, conflicts_with = "clear_alias")]
+    pub alias: Option<String>,
+    /// Have the board show its name again
+    #[arg(long)]
+    pub clear_alias: bool,
+    /// Its colour on the board: a name such as violet, or "#rrggbb"
+    #[arg(long, conflicts_with = "clear_color")]
+    pub color: Option<String>,
+    /// Have the board choose its colour again
+    #[arg(long)]
+    pub clear_color: bool,
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
 pub struct HubFollowArgs {
     /// Slug of a joined board (default: all of them)
     pub board: Option<String>,
@@ -1646,6 +1671,25 @@ pub struct HubBackArgs {
     /// Name of the machine, on the main machine of its items; this computer if there is none
     #[arg(value_parser = machine_name)]
     pub name: Option<String>,
+
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// Push what is merged into the Base Branch, after one confirmation by the human
+///
+/// It shows the commits and the items first, and then pushes exactly those to the remote that the
+/// settings of Git name. It never forces a push. Agents run this only if the user has asked for
+/// it, also with --yes.
+#[derive(Debug, Args)]
+pub struct PushArgs {
+    /// Only show what would be pushed, and where to
+    #[arg(long, conflicts_with = "yes")]
+    pub dry_run: bool,
+
+    /// Do not ask; for an agent, only if the user has asked for this push
+    #[arg(long)]
+    pub yes: bool,
 
     #[arg(long)]
     pub json: bool,
