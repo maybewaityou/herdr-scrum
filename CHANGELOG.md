@@ -8,6 +8,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The notes of a GitHub release, printed by `scripts/release-notes.sh`, link to the files
+  of the repository under the tag of the version instead of relative paths, so that they
+  open on the release page.
 - Preparing the next item of the Merge Queue ahead (`[finalize] prepare_ahead`) and bringing
   saved progress back after `item take-back` prefixed the Base Branch with `refs/heads/`, so a
   Base Branch such as `origin/main` or a tag never resolved: the next item was not prepared, and
