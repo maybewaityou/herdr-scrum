@@ -27,6 +27,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - A backup keeps the commit that a Rework returned, so a restored board still knows that
   Automatic Review does not judge that commit a second time. Older backups without it restore as
   usual.
+- `boards leave` no longer says that the hub did not answer in time when stopping the agents took
+  longer than one request to the hub. After that the hub gets its own time again, and the board
+  is left once it answers.
 ### Added
 
 - You can choose the colour of a machine on the board with `color` in `[machines.NAME]`, such as

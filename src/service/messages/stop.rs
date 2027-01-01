@@ -577,6 +577,9 @@ esac
         }
     }
 
+    /// On a busy computer, stopping two agents can take longer than one request to the Hub
+    /// may. `leave` gave the Hub no time again after that and said it did not answer although
+    /// it was not asked. Leaving now asks the Hub with a time of its own.
     #[test]
     fn no_item_changes_as_long_as_one_agent_cannot_be_stopped() {
         for (end, refused) in WAYS_OUT {
