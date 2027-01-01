@@ -1000,6 +1000,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- When an untracked file name with a line break stopped a Base Branch from following, `hub status`
+  and `hub follow` printed the reason over several lines. Both now show it on one line, as
+  `--json` does, with the file name written the same way; spaces within a name stay as they are.
+  An error that `hub follow` reports is on one line too.
 - What the board does in the background is now done to the end, also if the Herdr tab closes in
   which it has begun. Herdr then ends everything that belongs to the tab, and that included the
   board's own work: a checkout in which an item was prepared ahead was deleted only in part, and

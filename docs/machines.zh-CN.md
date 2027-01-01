@@ -306,7 +306,7 @@ git update-index --no-assume-unchanged config.local
           main is 1 commit behind and stays as it is: /Users/me/demo has uncommitted changes; what has arrived is at hub/main
 ```
 
-这里的原因也只有一行,`--json` 里也一样,即使 Git 返回的错误有好几行。
+这里的原因也只有一行,`--json` 里也一样,即使 Git 返回的错误有好几行,或者文件名里有换行。
 
 - 是哪个分支,由主机的设置决定。没有设置 `base_branch` 时,就是主检出当前所在的分支;如果你会在主检出里切换分支,最好设置它。
 - 提交只从主机送往其他机器。你在其他机器的这个分支上做的提交,会留在那里。

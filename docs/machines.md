@@ -556,7 +556,7 @@ The joined machine itself shows the reason too:
 ```
 
 The reason is on one line here too, also in `--json`, even when Git returns an error with several
-lines.
+lines or a file name has a line break.
 
 - Which branch it is depends on the settings of the main machine. Without a `base_branch`, it
   is the one that the main checkout is on, so set one if you switch branches there.
