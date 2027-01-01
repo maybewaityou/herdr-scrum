@@ -1,4 +1,4 @@
-//! The signal handlers of the processes that tests start. The integration tests include
+//! The signal handlers of the processes that herdr-scrum starts. The integration tests include
 //! this file as well.
 
 use std::io;
@@ -10,19 +10,18 @@ use std::sync::OnceLock;
 /// background, or that `nohup` adds.
 const SIGNALS: [libc::c_int; 4] = [libc::SIGINT, libc::SIGHUP, libc::SIGTERM, libc::SIGQUIT];
 
-/// Have `command` start with the default handler for the signals that a background shell or
-/// `nohup` lets the tests ignore: `INT`, `HUP`, `TERM` and `QUIT`.
+/// Have `command` start with the default handler for `INT`, `HUP`, `TERM` and `QUIT`.
 ///
 /// A non-interactive shell leaves the commands that it starts in the background with `INT`
 /// and `QUIT` ignored, and `nohup` adds `HUP`. A program keeps an ignored signal when it
-/// runs another one. So a test that runs in the background, such as `(cargo test …) &`, gives
-/// its children these signals ignored, and a test that sends one of them waits for an end
-/// that never comes.
+/// runs another one. So a board that a background shell, such as `herdr-scrum … &`, or
+/// `nohup` has started gives its children these signals ignored, and they do not end when
+/// the board tells them to end. A test that runs in the background has the same.
 ///
 /// Only when this process ignores one of them is anything done. Otherwise the children
 /// inherit the default handler anyway, and leaving `pre_exec` alone lets the standard library
 /// start them with `posix_spawn` on Linux: with `pre_exec` it has to `fork`, and every child
-/// copies the memory of the whole test process while the other threads wait.
+/// copies the memory of the whole process while the other threads wait.
 pub fn restore_default_handlers(command: &mut Command) {
     if !any_ignored() {
         return;

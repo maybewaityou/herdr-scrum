@@ -25,7 +25,8 @@ use crate::domain::{
 };
 
 const COLUMNS: &str = "a.id, a.item_id, a.step, a.requested_at, a.head_commit, a.review_id, \
-                       a.reason, a.stop_cause, a.note, a.opened_at, a.workspace_id, a.tab_id";
+                       a.reason, a.stop_cause, a.note, a.opened_at, a.workspace_id, a.tab_id, \
+                       a.quota_retried";
 
 /// SQL: the Herdr server with the tab of the Automatic Review `a`.
 const TAB_SERVER: &str = "a.herdr_socket";
@@ -51,6 +52,7 @@ fn map_auto_review(row: &Row<'_>) -> rusqlite::Result<AutoReview> {
         opened_at: row.get("opened_at")?,
         workspace_id: row.get("workspace_id")?,
         tab_id: row.get("tab_id")?,
+        quota_retried: row.get("quota_retried")?,
     })
 }
 
@@ -494,6 +496,39 @@ impl Store {
         }
         let note = Message::new(event_note::QUOTA_USED_UP, [kind.to_string()]);
         cancel_its_review(&tx, review.item_id, &note.to_string())?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// Have the configured Reviewer review once more after it stopped without a verdict and its
+    /// quota is there again. The human need not hear of it, and it is done once at most.
+    ///
+    /// `false` if that is out of date: the Reviewer has given its verdict after all, somebody
+    /// else goes on with the item, or it has already been asked once more.
+    pub fn ask_same_reviewer_again(&mut self, review: &AutoReview) -> Result<bool, StoreError> {
+        let tx = self.write_tx()?;
+        let is_judged: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM item_review
+                            WHERE id = ?1 AND state IN ('approved', 'rejected'))",
+            [review.review_id],
+            |row| row.get(0),
+        )?;
+        if is_judged {
+            return Ok(false);
+        }
+        let now = now_rfc3339();
+        let changed = tx.execute(
+            "UPDATE auto_review
+             SET step = 'asking', opened_at = ?1, stop_cause = NULL, note = NULL,
+                 quota_retried = 1
+             WHERE id = ?2 AND step = 'checking_quota' AND superseded_at IS NULL
+               AND quota_retried = 0",
+            params![now, review.id],
+        )?;
+        if changed != 1 {
+            return Ok(false);
+        }
+        cancel_its_review(&tx, review.item_id, event_note::REVIEW_CANCELLED)?;
         tx.commit()?;
         Ok(true)
     }
@@ -1048,6 +1083,47 @@ mod tests {
         assert_eq!(asking.step, AutoReviewStep::Asking);
         assert!(!asking.is_waiting(), "the same process starts it");
         assert!(!store.ask_another_reviewer(&review, "codex").unwrap());
+    }
+
+    #[test]
+    fn the_same_reviewer_is_asked_once_more_and_only_once() {
+        let (mut store, board, item) = in_review();
+        let (review, round) = checking_quota(&mut store, &board, &item);
+        assert!(store.ask_same_reviewer_again(&review).unwrap());
+
+        let round = store.review_by_id(round.id).unwrap().unwrap();
+        assert_eq!(round.state, ReviewState::Cancelled);
+        assert_eq!(round.note.as_deref(), Some(event_note::REVIEW_CANCELLED));
+        let events = store.events_for_item(item.id).unwrap();
+        let last = events.last().unwrap();
+        assert!(last.is(EventKind::ReviewCancelled));
+        assert_eq!(last.note.as_deref(), Some(event_note::REVIEW_CANCELLED));
+        let asking = current(&store, &item);
+        assert_eq!(asking.step, AutoReviewStep::Asking);
+        assert!(asking.quota_retried);
+        assert!(!asking.is_waiting(), "the same process starts it");
+        assert!(!store.ask_same_reviewer_again(&review).unwrap());
+    }
+
+    #[test]
+    fn a_verdict_or_a_human_is_faster_than_asking_the_same_reviewer_again() {
+        for is_judged in [true, false] {
+            let (mut store, board, item) = in_review();
+            let (review, round) = checking_quota(&mut store, &board, &item);
+            if is_judged {
+                let (reject, entries) = (ReviewVerdict::Rejected, EntryVerdicts::default());
+                let (key, token) = (&item.key, "secret-token");
+                store
+                    .finish_review(board.id, key, reject, None, token, false, entries)
+                    .unwrap();
+            } else {
+                store.end_auto_review(review.id).unwrap();
+            }
+            let before = store.review_by_id(round.id).unwrap().unwrap().state;
+            assert!(!store.ask_same_reviewer_again(&review).unwrap());
+            let after = store.review_by_id(round.id).unwrap().unwrap().state;
+            assert_eq!(after, before);
+        }
     }
 
     #[test]

@@ -23,7 +23,7 @@ TUI 在工作线程中执行真正的启动:按下 Start 后启动对话框立�
 earlier:   S-12 goes on with the commits and the uncommitted changes on scrum/demo/s-12
 ```
 
-- 这样的工作项总是在 [worktree](#worktree) 里启动,即使看板用的是别的工作区模式:只有在那里 Agent 才找得到这个分支。
+- 这样的工作项总是在 [worktree](#worktree) 里启动,即使看板用的是别的工作区模式:只有在那里 Agent 才找得到这个分支。主检出已经检出工作项的分支时,Agent 改在主检出里工作:保存的改动放进主检出,任务简报写明那里有什么。
 - worktree 里的内容不会被覆盖。里面有别的改动,和保存的不一样时,Agent 接着 worktree 里的做,启动时的提示和任务简报写明另一份在哪个引用里。Agent 从那里拿过来还需要的,并在[完工报告](review-and-merge.zh-CN.md#完工报告completion-report)里写明没有拿过来的。
 - 分支还在这些改动所基于的提交上时,保存的改动才算数。
 
@@ -260,7 +260,7 @@ Agent 在另一台机器上时,会请那台机器跳到它,你再到 Herdr 里�
 
 `sync` 会把 Agent 状态映射到已关联工作项:`working → In Progress`、`blocked → Blocked (by agent)`、`done`/`idle → Review`(idle 只有经过一小段宽限期后才算数,以免把 `start` 之后最初的 idle 状态误判为运行结束)。已关联工作项对应的 Agent 或窗格消失时,也会回到 Review。这两种情况都会标明没有[完工报告](review-and-merge.zh-CN.md#完工报告completion-report)。人工设置的阻塞不会被自动清除。
 
-Agent 的状态一变就会进入看板,不管看板是否打开:Herdr 会在这时运行插件的事件钩子。与任何看板都无关的 Agent 不会产生写入。如果 Agent 在宽限期内变为 idle,钩子会等宽限期结束再处理。刚启动不久就停下的审核者或收尾 Agent 也一样,宽限期一到它就再看一次。正在工作的 Agent 的窗格被关闭时,Herdr 不会报告状态变化,要到下一次 sync 或 TUI 刷新才会发现。
+Agent 的状态一变就会进入看板,不管看板是否打开:Herdr 会在这时运行插件的事件钩子。与任何看板都无关的 Agent 不会产生写入。如果 Agent 在宽限期内变为 idle,钩子会等宽限期结束再处理。刚启动不久就停下的审核者或收尾 Agent 也一样,宽限期一到它就再看一次。Agent 在等校验时,钩子会等到校验结束,再看一次。正在工作的 Agent 的窗格被关闭时,Herdr 不会报告状态变化,要到下一次 sync 或 TUI 刷新才会发现。
 
 Agent 在后台启动 [`item check`](review-and-merge.zh-CN.md#item-check),结束这一轮、等校验跑完,不算停下。工作项留在 In Progress,卡片和详情写`校验中`,`standup` 写 `checking`,而不是 Herdr 报告的状态;校验还在[校验队列](review-and-merge.zh-CN.md#校验队列check-queue)里等时,写的是`排队中`和 `queued`。校验结束后,Agent 有一分钟接着做;到那时仍然停着,工作项才像上面说的那样进入 Review。校验是 Agent 启动的还是你启动的,都一样。校验的进程被杀或电脑重启,也算校验结束。校验期间 Agent 退出时,工作项仍然马上进入 Review;Agent 等待审批时,工作项仍然是 Blocked。
 

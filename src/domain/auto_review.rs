@@ -168,6 +168,10 @@ pub struct AutoReview {
     /// The tab that was last opened to do a step.
     pub workspace_id: Option<String>,
     pub tab_id: Option<String>,
+    /// Whether the configured Reviewer was asked once more after it stopped without a verdict
+    /// and its quota was there again.
+    #[serde(skip)]
+    pub quota_retried: bool,
 }
 
 impl AutoReview {
@@ -380,6 +384,7 @@ mod tests {
                 opened_at: None,
                 workspace_id: None,
                 tab_id: None,
+                quota_retried: false,
             };
             let parts = review.note_template();
             let values = parts.as_ref().map(|(_, values)| values.clone());

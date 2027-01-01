@@ -32,10 +32,12 @@ pub fn spawn(command: &mut Command) -> io::Result<Child> {
     {
         leave_out_own_git_settings(command);
         find_git_itself(command);
-        // A test that runs in the background has signals ignored, see `test_signals`.
-        crate::test_signals::restore_default_handlers(command);
         STARTED.set(STARTED.get() + 1);
     }
+    // A program keeps an ignored signal when it runs another one. A board that a background
+    // shell or `nohup` has started with INT, HUP, TERM or QUIT ignored would start what it
+    // cannot end by telling it to end.
+    crate::signals::restore_default_handlers(command);
     if terminal::holds_sigtstp() {
         free_of_our_mask(command);
     }
@@ -62,7 +64,11 @@ pub fn pipe() -> io::Result<(PipeReader, PipeWriter)> {
 }
 
 /// Until this is dropped, no other thread starts a process.
-fn nothing_starts() -> MutexGuard<'static, ()> {
+///
+/// A test of the lock files of `auto_review::tab` takes it too: a process that another test
+/// starts has the descriptors of this one until it runs its program, and with them the lock of
+/// a file that the test has just let go.
+pub(crate) fn nothing_starts() -> MutexGuard<'static, ()> {
     static STARTING: Mutex<()> = Mutex::new(());
     STARTING.lock().unwrap_or_else(PoisonError::into_inner)
 }

@@ -6,6 +6,72 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- On a board in `shared` or `per-item` mode, if the main checkout was already on the branch of
+  an item that was started again, the changes kept at `refs/scrum/saved/` stayed there and the
+  brief said nothing about the work done so far. The main checkout now counts as the checkout of
+  that branch: kept changes are restored into it, and the brief names the commits and changes
+  there, without making a worktree of its own.
+- A lock file that a killed process left unlocked could be taken for one of a process that was
+  killed at the very moment the next process took it over, and a look for killed processes could
+  keep the next one from taking it. Looks and takeovers of these files now go through one guard
+  file, one after the other.
+- A board stopped with `SIGSTOP` did not take its terminal back in raw mode and did not draw
+  again after `SIGCONT`, so after its shell had taken the terminal it stayed in the shell's modes.
+  On a `SIGCONT` without a `SIGTSTP` waiting it now does as after a `SIGTSTP`.
+- A board started from a background shell or with `nohup` has `INT`, `HUP`, `TERM` and `QUIT`
+  ignored, and everything that it started inherited this: telling a child to end could not stop
+  it. Every process that the board starts now gets the default handlers back, as before only when
+  the board itself ignores one of these signals.
+- When the quota of the configured Reviewer ran out during an Automatic Review and was renewed
+  before the board looked, for example after the computer slept for hours, the review stopped
+  without a verdict and waited for the human. The configured Reviewer now reviews the same commit
+  once more; if it gives no verdict again, the human decides. The database moves to schema v72.
+
+## [0.4.0] - 2027-01-01
+
+What is new since 0.3.0, in short:
+
+- **Several computers, one board.** Connect your computers through a hub that you run yourself,
+  share a board and start items on any of them. Finished work comes back to the main machine to be
+  reviewed and merged; see [Several
+  machines](https://github.com/maybewaityou/herdr-scrum/blob/main/docs/machines.md).
+- **Items that start by themselves.** `item start --queue` starts each of the items you name once
+  everything it depends on is Done and there is room, and can choose the computer as well.
+- **Automatic Review.** With `[review] auto = true`, what an agent reports is checked and reviewed,
+  and goes back to it with the reason if it is rejected. With `auto_done = true` as well, approved
+  work is accepted and merged without you; both are off by default.
+- **Review with less effort.** `D` shows what an item changes, `w` returns it to its agent with your
+  reason, and the Reviewer gives a verdict on every acceptance criterion.
+- **Safer merges.** The Base Branch only gets work that has passed its tests together with it, and a
+  board merges one item at a time.
+- **Agents say what they have done.** They report how many of their steps are finished, sum up their
+  work at the end, and leave follow-ups that you can turn into new items.
+- **Cards that you can read at a glance.** They show the kind of work, the agent, how far it is, for
+  how long it has been at it and how many lines have changed. `z` or a double click expands a column.
+- **You see what waits for you.** The header counts the items that need you, `y` goes to the next one,
+  and `o` lists all your boards. Notifications only come when an item needs you, and only once.
+- **It goes on while the board is closed.** The status of an agent arrives as soon as it changes, and
+  `watch install` has every board synced, and the Facilitator run where it is on, once a minute.
+- **Worktrees that are ready to use.** The files named in `.worktreeinclude` are copied and `[worktree]
+  setup` runs before the agent starts. Each board can have its own settings for this, the review and
+  the merge.
+- **Sprint Review and Retrospective on the board.** When a sprint closes, the board asks whether to
+  hold them. The planner can draft the Retrospective for you, and you choose which actions to keep.
+- **The whole board in Chinese, and in light terminals.** `[ui] locale = "zh"` now covers all fixed
+  text and the board's own messages, and the default theme follows the background of the terminal.
+- **When you update: the database changes.** The first command moves it from schema v20 to v71 and
+  backs it up before. [Updating and going
+  back](https://github.com/maybewaityou/herdr-scrum/blob/main/docs/updating.md) says how to return to
+  0.3.0 with that backup.
+- **When you update: close what is open.** Quit every board and stop every `sync --watch` before the
+  update, and start them again after it: they would go on with the old version, which may not work
+  with the new database.
+- **When you update: some things behave differently.** The board opens with all unfinished items
+  instead of only the active sprint, and `q` goes back one step before it quits. `base_branch` now
+  belongs to `[worktree]`, but its old place in `[finalize]` still works.
+
 ### Added
 
 - A machine can have an alias for the board in `[machines.NAME]`, such as `alias = "M6 主机"`. It
@@ -1085,7 +1151,7 @@ intends to follow [Semantic Versioning](https://semver.org/).
   acceptance that waits in the main machine's Check Queue shows how many runs are ahead on the
   copy as well, with the same card, details, `item show` and `acceptance_ahead`. And after a
   Dispatch is over, a link that the main machine recorded names the machine that has worked on
-  the item last, not the main machine. The database moves to schema v72; an older version cannot
+  the item last, not the main machine. The database moves to schema v73; an older version cannot
   open the new copies and says so.
 - Saving an item in `item edit` or the board's editor keeps a description or acceptance criteria
   that has a line `# Description` or `# Acceptance` in any capitalisation. Until now that line was

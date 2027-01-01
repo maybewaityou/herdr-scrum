@@ -12,9 +12,9 @@ use std::time::{Duration, Instant};
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::fs::OFlags;
-use rustix::process::{Pid, Signal, kill_process, setsid};
+use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process, setsid, waitid};
 use rustix::pty::ptsname;
-use rustix::termios::{LocalModes, Winsize, tcgetattr, tcsetwinsize};
+use rustix::termios::{LocalModes, OptionalActions, Winsize, tcgetattr, tcsetattr, tcsetwinsize};
 
 use crate::common::*;
 use crate::screen::shown;
@@ -667,6 +667,52 @@ fn a_suspended_board_gives_the_terminal_back_and_draws_again() {
         board.press("q");
         let status = board.read_to_the_end();
         assert!(status.success(), "{start:?}: {status}");
+    }
+}
+
+/// SIGSTOP cannot be caught, so the board cannot give the terminal back before it stops. Its
+/// shell may take the terminal meanwhile. On SIGCONT the board takes it back in raw mode and
+/// draws again.
+#[test]
+fn a_board_that_was_stopped_with_sigstop_takes_its_terminal_back() {
+    for start in [Start::First, Start::Untold] {
+        let mut board = Board::open(start, "", "");
+        let pid = Pid::from_child(&board.process);
+        kill_process(pid, Signal::STOP).expect("stop it");
+        waitid(
+            WaitId::Pid(pid),
+            WaitIdOptions::STOPPED | WaitIdOptions::NOWAIT,
+        )
+        .expect("wait until it has stopped");
+
+        // The shell has the terminal meanwhile, in its own modes.
+        let mut modes = tcgetattr(board.user()).expect("its modes");
+        modes
+            .local_modes
+            .insert(LocalModes::ICANON | LocalModes::ECHO);
+        let name = ptsname(board.user(), Vec::new()).expect("its name");
+        let terminal = File::options()
+            .read(true)
+            .write(true)
+            .custom_flags(OFlags::NOCTTY.bits().cast_signed())
+            .open(name.to_str().expect("utf-8"))
+            .expect("open the terminal");
+        tcsetattr(&terminal, OptionalActions::Now, &modes).expect("take it back");
+        assert!(board.modes().contains(LocalModes::ICANON), "{start:?}");
+
+        board.output.clear();
+        board.signal(Signal::CONT);
+        board.wait_to_see("▸ S-1");
+        let modes = board.modes();
+        assert!(!modes.contains(LocalModes::ICANON), "{start:?}: {modes:?}");
+        board.press("q");
+        let status = board.read_to_the_end();
+        assert!(status.success(), "{start:?}: {status}");
+        let output = String::from_utf8_lossy(&board.output);
+        assert!(
+            output.contains("\x1b[?1049l"),
+            "{start:?}: it left the screen"
+        );
     }
 }
 

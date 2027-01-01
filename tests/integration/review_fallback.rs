@@ -316,6 +316,58 @@ fn whoever_chooses_an_agent_gets_that_one() {
     }
 }
 
+/// The quota ran out while the Reviewer was at work, and was there again before the board
+/// looked, for example after the computer slept for hours. The configured Reviewer reviews the
+/// same commit once more, and only once.
+#[test]
+fn a_quota_that_is_there_again_has_the_same_reviewer_review_once_more() {
+    let codex = Codex::under_review();
+    let board = &codex.board;
+    // The quota is there again when the board looks.
+    codex.has_used(true, 40, 10);
+    codex.stops(REVIEWER);
+    assert_eq!(board.step(), "checking_quota");
+    assert_eq!(codex.asked(), 1, "a sync does not wait for the quota");
+
+    let transcript = succeeded(board.run_tab());
+    assert!(
+        transcript.contains("asking codex once more"),
+        "{transcript}"
+    );
+    assert_eq!(board.step(), "reviewing");
+    assert_eq!(
+        codex.asked(),
+        2,
+        "the same Reviewer is asked without a look again"
+    );
+    let rounds = codex.rounds();
+    let [first, second] = &rounds[..] else {
+        panic!("two rounds: {rounds:?}");
+    };
+    assert_eq!(first["state"], "cancelled");
+    assert_eq!(
+        (
+            &second["state"],
+            &second["agent_kind"],
+            &second["instead_of"]
+        ),
+        (&json!("pending"), &json!("codex"), &Value::Null)
+    );
+    assert_eq!(first["commit"], second["commit"]);
+    assert_eq!(board.notifications(), "");
+
+    // It stops once more without a verdict: now it is the human's turn.
+    let name = second["reviewer_agent"].as_str().expect("a name");
+    let output = codex.stops(name);
+    assert!(output.contains("checking its quota in tab"), "{output}");
+    succeeded(board.run_tab());
+    assert_eq!(board.step(), "stopped");
+    let why = format!("S-1 needs you: {name} ended without a verdict");
+    assert_eq!(board.notifications(), format!("herdr-scrum · demo|{why}\n"));
+    assert_eq!(codex.rounds().len(), 2);
+    codex.keeps_the_account_to_itself();
+}
+
 /// The item is hard, but that is only for the agent that works on it.
 #[test]
 fn the_fallback_gets_the_arguments_of_its_own_kind_for_a_review() {
