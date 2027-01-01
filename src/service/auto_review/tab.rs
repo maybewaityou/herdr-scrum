@@ -353,6 +353,9 @@ mod tests {
     /// process that takes it over, instead of calling it killed.
     #[test]
     fn a_file_left_by_a_killed_process_is_not_taken_for_killed_while_it_is_taken_over() {
+        // No other test starts a process while this one looks at the file it has let go: a
+        // child that is on its way would still hold its descriptors for a moment.
+        let _no_starts = crate::process::nothing_starts();
         let dir = tempfile::tempdir().expect("tempdir");
         let db = dir.path().join("scrum.db");
         let store = Store::open(&db).expect("store");
@@ -366,7 +369,10 @@ mod tests {
         thread::scope(|scope| {
             let looks = scope.spawn(move || {
                 let store = Store::open(&db).expect("store");
-                begun_at.recv().expect("the takeover has begun");
+                // A panic above must not leave this thread waiting forever.
+                begun_at
+                    .recv_timeout(Duration::from_secs(5))
+                    .expect("the takeover has begun");
                 looked
                     .send(Alive::was_killed(&store, "work"))
                     .expect("tell");
@@ -393,14 +399,19 @@ mod tests {
     /// the exclusive lock of the unlocked file for a moment.
     #[test]
     fn a_look_does_not_keep_the_next_process_from_taking_over() {
+        // No other test starts a process while this one lets the file go and takes it again:
+        // a child that is on its way would keep the lock for a moment.
+        let _no_starts = crate::process::nothing_starts();
         let dir = tempfile::tempdir().expect("tempdir");
         let db = dir.path().join("scrum.db");
         let store = Store::open(&db).expect("store");
         let is_over = AtomicBool::new(false);
         let missed = thread::scope(|scope| {
+            // A panic in the loop below must not leave the looking thread running.
+            let _stop = StopOnDrop(&is_over);
             let looks = scope.spawn(|| {
                 let store = Store::open(&db).expect("store");
-                while !is_over.load(Ordering::Relaxed) {
+                while !is_over.load(Ordering::Acquire) {
                     let _ = Alive::was_killed(&store, "work");
                 }
             });
@@ -414,10 +425,19 @@ mod tests {
                     None => missed += 1,
                 }
             }
-            is_over.store(true, Ordering::Relaxed);
+            is_over.store(true, Ordering::Release);
             looks.join().expect("no panic");
             missed
         });
         assert_eq!(missed, 0, "a look was taken for a process at work");
+    }
+
+    /// Sets an [`AtomicBool`] when dropped, also while a panic unwinds.
+    struct StopOnDrop<'a>(&'a AtomicBool);
+
+    impl Drop for StopOnDrop<'_> {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Release);
+        }
     }
 }

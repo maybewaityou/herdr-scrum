@@ -64,7 +64,11 @@ pub fn pipe() -> io::Result<(PipeReader, PipeWriter)> {
 }
 
 /// Until this is dropped, no other thread starts a process.
-fn nothing_starts() -> MutexGuard<'static, ()> {
+///
+/// A test of the lock files of `auto_review::tab` takes it too: a process that another test
+/// starts has the descriptors of this one until it runs its program, and with them the lock of
+/// a file that the test has just let go.
+pub(crate) fn nothing_starts() -> MutexGuard<'static, ()> {
     static STARTING: Mutex<()> = Mutex::new(());
     STARTING.lock().unwrap_or_else(PoisonError::into_inner)
 }
