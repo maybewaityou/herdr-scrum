@@ -1043,6 +1043,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `boards join` refused a board whose slug the hub reported with anything but what herdr-scrum
+  makes (lowercase letters, digits and single hyphens in between). It stored that text and wrote
+  it into the commands that agents run. The join is now refused with the slug named, and nothing
+  of the board is left on this computer. Boards already in the database work as before.
+- `restore` and `restore --dry-run` now refuse an `--as-slug` that is not a slug of that shape,
+  and a backup whose item keys are not `S-` followed by digits, naming the value and writing
+  nothing. Item keys follow the same rule as dispatch messages. Backups and boards of the usual
+  shape restore and join as before.
 - The WIP limit `[wip_limits] in_progress` is counted the same way everywhere now: the items
   In Progress on a machine, plus those that will be in a moment. On this computer those are the
   items whose agent the start queue is starting; on another machine, the items dispatched there
