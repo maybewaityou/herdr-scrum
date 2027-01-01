@@ -387,7 +387,7 @@ struct RawItem {
     acceptance: Option<String>,
     #[serde(default)]
     existing_key: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "plan_id")]
     id: Option<String>,
     #[serde(default)]
     depends_on: Option<Vec<String>>,
@@ -395,6 +395,19 @@ struct RawItem {
     goal_item: bool,
     #[serde(default)]
     machine: Option<String>,
+}
+
+/// An item's `id` in a plan is a string. A number, as `export --format json` writes the
+/// database id of an item, is not a plan id and is ignored, so that an export is still a plan.
+fn plan_id<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = <Option<serde_json::Value> as serde::Deserialize>::deserialize(deserializer)?;
+    Ok(value.and_then(|value| match value {
+        serde_json::Value::String(id) => Some(id),
+        _ => None,
+    }))
 }
 
 /// Parse the planner's reply into a validated plan.
@@ -1366,6 +1379,12 @@ mod tests {
         assert_eq!(plan.items[1].depends_on, vec!["CSV", "S-20"]);
         assert_eq!(plan.items[2].id, None);
         assert!(plan.items[2].depends_on.is_empty());
+
+        let plan = parse_plan(r#"{"items":[{"title":"exported","id":1}]}"#, 14).expect("plan");
+        assert_eq!(
+            plan.items[0].id, None,
+            "a database id from an export is not a plan id"
+        );
     }
 
     #[test]
