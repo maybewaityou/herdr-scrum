@@ -39,8 +39,7 @@ use super::refusal::{NotStartable, Refusal};
 use super::release::LeftOpen;
 use super::replaced_texts;
 use super::rework::{
-    brief_section as rework_brief_section, failed_check, guard_rework, mode_of_the_work,
-    review_brief_section,
+    brief_section as rework_brief_section, failed_check, guard_rework, review_brief_section,
 };
 use super::steps::{Round, steps_instructions};
 use super::unmerged;
@@ -52,7 +51,8 @@ use super::workspaces::{
 use super::worktree::{
     BranchCheckout, CREATION_LIMIT, OwnWorktree, base_branch_for_start, branch_checkout,
     commit_for_start, configured_or_current_branch, guard_worktree_place, hold_worktrees,
-    item_worktree_path, local_branch_exists, recreate_deleted_worktree, started_base_branch,
+    item_worktree_path, local_branch_exists, mode_of_the_work, recreate_deleted_worktree,
+    restore_missing_worktree, started_base_branch,
 };
 
 /// The native arguments of a Developer Agent. They can depend on the difficulty of its item, and
@@ -2413,11 +2413,23 @@ fn worktree_target(
         return target.map(|target| (target, warning));
     }
 
-    // Herdr may no longer list a worktree whose directory was deleted, but Git still does.
-    let recovered = recovered.or_else(|| match branch_checkout(repo, &own) {
-        BranchCheckout::Worktree(path) => Some(path),
-        _ => None,
-    });
+    // Herdr may no longer list a worktree whose directory was deleted, but Git still does. A
+    // branch whose worktree was removed goes back to the place that the board recorded, also if
+    // Herdr creates worktrees somewhere else by now.
+    let recovered = match recovered {
+        Some(path) => Some(path),
+        None => match branch_checkout(repo, &own) {
+            BranchCheckout::Worktree(path) => Some(path),
+            BranchCheckout::Missing { .. } => match own.recorded_place() {
+                Some(path) => {
+                    restore_missing_worktree(repo, branch, path)?;
+                    Some(path.to_path_buf())
+                }
+                None => None,
+            },
+            _ => None,
+        },
+    };
     let place = repository_workspace(store, herdr, board, repo, &listed)?;
     if let Some(path) = recovered {
         let path = path.display().to_string();
@@ -4058,6 +4070,8 @@ case "$1 $2" in
       *) git -C "$4" worktree add --quiet "$new" "$6" ;;
     esac || exit 1
     printf '{"result":{"workspace":{"workspace_id":"w8"},"root_pane":{"pane_id":"w8:p1"},"worktree":{"path":"%s"}}}' "$new" ;;
+  "worktree open")
+    printf '{"result":{"workspace":{"workspace_id":"w8"},"root_pane":{"pane_id":"w8:p1"},"worktree":{"path":"%s"}}}' "$6" ;;
   "agent list") echo '{"result":{"agents":[]}}' ;;
   "agent wait") echo '{"error":{"code":"timeout","message":"timed out"}}' >&2; exit 1 ;;
   "agent "*) echo '{"result":{"agent":{}}}' ;;
