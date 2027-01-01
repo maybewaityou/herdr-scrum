@@ -672,13 +672,13 @@ fn reminder_text(reminder: &Reminder, keymap: &Keymap) -> String {
             review,
             retro,
         } => {
-            let sprint = super::finalize::shell_quote(sprint);
+            let quoted = super::finalize::shell_quote(sprint);
             let mut missing = Vec::new();
             if *review {
-                missing.push(format!("`herdr-scrum sprint review --sprint {sprint}`"));
+                missing.push(format!("`herdr-scrum sprint review --sprint {quoted}`"));
             }
             if *retro {
-                missing.push(format!("`herdr-scrum retro write --sprint {sprint}`"));
+                missing.push(format!("`herdr-scrum retro write --sprint {quoted}`"));
             }
             let what = match (review, retro) {
                 (true, true) => "Sprint Review and Retrospective have",
@@ -1493,6 +1493,42 @@ mod tests {
             text.contains("`herdr-scrum retro write --sprint 'Sprint One'`"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn the_reminder_text_keeps_the_sprint_name_unquoted() {
+        let text = reminder_text(
+            &Reminder::HoldSprintEvents {
+                sprint: "Sprint One".to_string(),
+                review: true,
+                retro: true,
+            },
+            &Keymap::default(),
+        );
+        assert!(text.starts_with("sprint Sprint One is over"), "{text}");
+        assert!(
+            text.contains("`herdr-scrum sprint review --sprint 'Sprint One'`"),
+            "{text}"
+        );
+        assert!(
+            text.contains("`herdr-scrum retro write --sprint 'Sprint One'`"),
+            "{text}"
+        );
+
+        let text = reminder_text(
+            &Reminder::HoldSprintEvents {
+                sprint: "O'Brien".to_string(),
+                review: true,
+                retro: false,
+            },
+            &Keymap::default(),
+        );
+        assert!(text.starts_with("sprint O'Brien is over"), "{text}");
+        assert!(
+            text.contains("`herdr-scrum sprint review --sprint 'O'\\''Brien'`"),
+            "{text}"
+        );
+        assert!(!text.contains("retro write"), "{text}");
     }
 
     #[test]

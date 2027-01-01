@@ -102,6 +102,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The Facilitator's Sprint Review and Retrospective reminders write the sprint
+  name as it is in their text and quote it only in the commands they show,
+  including names with spaces or single quotes.
 - The Facilitator's reminder that no sprint is active names the key that `[keys]`
   binds to `planner` instead of always `G`, and gives only `herdr-scrum sprint
   start` when `planner` has no key.
