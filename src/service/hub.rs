@@ -17,7 +17,7 @@ use jiff::{SignedDuration, Timestamp};
 use super::away;
 use super::dispatch::{queued, starting};
 use super::file_lock::FileLock;
-use super::finished_elsewhere;
+use super::finished_elsewhere::{self, Cleaned};
 use super::joined_boards::{self, JoinedStatus, fetch_copies, forget_copies};
 use super::live_connection::{self, LiveStatus};
 use super::messages::base::send_base_branches;
@@ -239,15 +239,29 @@ pub fn connect(store: &mut Store, text: &str) -> anyhow::Result<Connection> {
 
 const CANNOT_DISCONNECT: &str = "this computer cannot disconnect yet";
 
+/// What became of the items when this computer gave them up for good.
+#[derive(Debug, Default)]
+pub struct GivenUp {
+    /// Items whose agents could not be stopped.
+    pub not_stopped: Vec<NotStopped>,
+    /// Items that are Done or cancelled at their Main Machines, and what became of them here.
+    pub finished: Vec<Cleaned>,
+}
+
 /// The items of other Machines that this computer does not work on any more, although nobody
 /// has taken them back: their Main Machine or the Hub is gone for good. This stops their agents
-/// and keeps their branches, also of those that were taken back but are still at work. Returns
-/// those that could not be stopped.
+/// and keeps their branches, also of those that were taken back but are still at work, and it
+/// cleans up after items that are Done or cancelled there. Returns what could not be done.
 ///
 /// Refused where [`disconnect_anyway`] would still be refused after that.
-pub fn give_up_items(store: &mut Store) -> anyhow::Result<Vec<NotStopped>> {
+pub fn give_up_items(store: &mut Store, config: &Config) -> anyhow::Result<GivenUp> {
     guard_nothing_elsewhere(store, CANNOT_DISCONNECT, |_| true)?;
-    Ok(give_up_all(store)?)
+    let not_stopped = give_up_all(store)?;
+    let finished = finished_elsewhere::give_up(store, config)?;
+    Ok(GivenUp {
+        not_stopped,
+        finished,
+    })
 }
 
 /// Tell the other Machines what they have to know before this computer disconnects: which items
@@ -277,19 +291,30 @@ pub fn tell_what_is_taken_back(
     untold(store)
 }
 
+/// What ending the connection did.
+#[derive(Debug)]
+pub struct Disconnected {
+    /// The connection that was ended, if there was one.
+    pub link: Option<HubLink>,
+    /// What became of the items that are finished at their Main Machines, before leaving.
+    pub finished: Vec<Cleaned>,
+}
+
 /// End the connection of this computer, and return what it was. The Hub is not asked: it
 /// goes on listing this Machine until the first one revokes it.
 ///
 /// Refused while an item is at another Machine, or came from there: nobody could tell the other
-/// one what becomes of it. Also refused while the agent of an item that was taken back cannot be
-/// stopped: nobody would try it again.
-pub fn disconnect(store: &mut Store) -> anyhow::Result<Option<HubLink>> {
+/// one what becomes of it. Also refused while the agent of an item that was taken back or that is
+/// already finished cannot be stopped: nobody would try it again.
+pub fn disconnect(store: &mut Store, config: &Config) -> anyhow::Result<Disconnected> {
     guard_no_items(store)?;
+    let mut finished = Vec::new();
     // Without a connection there is nothing to refuse. `disconnect_anyway` may have left an agent.
     if store.hub()?.is_some() {
-        guard_agents_stopped(store, CANNOT_DISCONNECT, None)?;
+        finished = guard_agents_stopped(store, config, CANNOT_DISCONNECT, None)?;
     }
-    end_connection(store)
+    let link = end_connection(store)?;
+    Ok(Disconnected { link, finished })
 }
 
 /// The same after [`give_up_items`], whether or not that could stop all agents.
@@ -712,7 +737,7 @@ pub(crate) mod tests {
         let refused = error(connect(&mut mac.store, &other.first_code("mac")));
         assert!(refused.contains("hub disconnect"), "{refused}");
         assert_eq!(other.requests(), [""; 0]);
-        disconnect(&mut mac.store).expect("disconnect");
+        disconnect(&mut mac.store, &Config::default()).expect("disconnect");
         connect(&mut mac.store, &other.first_code("mac-3")).expect("connect");
         assert_ne!(mac.key(), key);
     }
@@ -932,10 +957,15 @@ pub(crate) mod tests {
     fn without_a_connection_nothing_is_asked() {
         let hub = TestHub::start();
         let mut mac = Computer::first(&hub, "mac");
-        let link = disconnect(&mut mac.store).expect("disconnect");
-        assert_eq!(link.expect("the connection").name, "mac");
+        let link = disconnect(&mut mac.store, &Config::default()).expect("disconnect");
+        assert_eq!(link.link.expect("the connection").name, "mac");
         let requests = hub.requests().len();
-        assert!(disconnect(&mut mac.store).expect("again").is_none());
+        assert!(
+            disconnect(&mut mac.store, &Config::default())
+                .expect("again")
+                .link
+                .is_none()
+        );
         mac.check_in().expect("nothing to do");
         assert!(status(&mut mac.store).expect("status").is_none());
         for refused in [

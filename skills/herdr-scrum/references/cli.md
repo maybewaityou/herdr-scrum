@@ -568,13 +568,20 @@ machine](#start-on-another-machine).
   cancel` take back what is not finished.
 - `boards unshare`, `hub revoke`, `hub disconnect` and, on the other machine, `boards leave` fail
   as well while items are at another machine. They name the items and the commands that take them
-  back. `hub disconnect --force` on the other machine stops the agents of these items and keeps
-  their branches; it is for when the main machine or the hub is gone for good.
+  back. `hub disconnect --force` on the other machine stops the agents of these items, keeps their
+  branches and cleans up items that are Done or cancelled there as far as it can; it is for when
+  the main machine or the hub is gone for good.
 - `boards leave` and `hub disconnect` on the other machine first stop agents that are still at work
-  on items that were taken back. If Herdr does not answer or cannot close a pane, they fail with
-  `the agents of these items could not be stopped` and name each item with the reason. The
-  connection, the board and all items are as before then: run them again once Herdr answers. `--force` disconnects all the same and prints a
-  warning for each agent that may still be at work; report these to the user.
+  on items that were taken back, and clean up items that are Done or cancelled at their main
+  machines as the background step would: stop the agent, remove the worktree and delete the
+  branch, keeping what only this computer has and naming it. If Herdr does not answer or cannot
+  close a pane, or another `hub clean-up` is still cleaning up after such an item, they fail with
+  `the agents of these items could not be stopped` (or say that another `hub clean-up` is still
+  cleaning up) and name each item with the reason. The connection, the board and all items are as
+  before then: run them again once Herdr answers or the cleanup has finished. `--force` disconnects
+  all the same, cleans up what it can, and prints a warning for each agent that may still be at
+  work and for what stays here; report these to the user. For `boards leave`, only the items of
+  that board count.
 - Backups, `restore` and `item transfer` keep the assignment. Only a copy (`--copy`) is not
   assigned to a machine that does not take it, because of `assign` or `max_difficulty`; the output
   has a warning then. A machine that the item only has because it was started there (`started on

@@ -18,7 +18,7 @@ use crate::commands::context::{
     Ctx, as_of, board_named, current_cwd, look_up_board, look_up_place, open_board, resolve_board,
     resolve_own_board,
 };
-use crate::commands::hub::{joined_json, shared_json, timer_warning};
+use crate::commands::hub::{joined_json, shared_json, timer_warning, warn_finished};
 use crate::commands::refusal::with_advice;
 use crate::config::{BackupConfig, Config};
 use crate::domain::{Board, JoinedBoard, ProductGoal, ProductGoalState, SprintProgress};
@@ -311,8 +311,12 @@ fn leave(args: BoardsTargetArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         None => look_up_place(ctx)?,
     };
     let joined = store.joined_board(own.id)?;
+    let mut finished = Vec::new();
     if let Some(joined) = &joined {
-        joined_boards::leave(&mut store, joined)?;
+        finished = joined_boards::leave(&mut store, joined, ctx.config)?;
+    }
+    for item in &finished {
+        warn_finished(item);
     }
     let slug = joined.as_ref().map_or(&own.slug, |joined| &joined.slug);
     if args.json {

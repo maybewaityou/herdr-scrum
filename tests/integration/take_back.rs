@@ -328,6 +328,20 @@ fn is_taken_back_but_at_work(mini: &Home) {
     database(mini).execute(end, []).expect("end");
 }
 
+/// `mini` knows that S-1 is Done or cancelled at its Main Machine, but its agent is still at work.
+fn is_finished_but_at_work(mini: &Home, reason: &str) {
+    let end = format!("UPDATE received_dispatch SET step = 'ended', stop_reason = '{reason}'");
+    database(mini).execute(&end, []).expect("end");
+}
+
+/// The number of rows in `table` in the database of `home`.
+fn rows(home: &Home, table: &str) -> i64 {
+    let query = format!("SELECT count(*) FROM {table}");
+    database(home)
+        .query_row(&query, [], |row| row.get(0))
+        .expect("count")
+}
+
 /// A command while Herdr does not answer.
 fn without_herdr(home: &Home, args: &[&str]) -> Output {
     let mut command = home.command(args);
@@ -383,6 +397,110 @@ fn a_forced_end_names_the_agents_that_may_still_be_at_work() {
     let says = String::from_utf8_lossy(&again.stdout);
     assert_eq!(says, "this computer is not connected to a hub\n");
     assert_eq!(local_item(mini).0, "in_progress");
+}
+
+#[test]
+fn a_finished_item_is_stopped_before_leaving_and_refused_while_herdr_does_not_answer() {
+    let three = Three::new();
+    let mini = three.mini();
+    is_finished_but_at_work(mini, "done");
+    let worktree = mini.path("worktree");
+    let at_work = ("in_progress".to_string(), Some(PANE.to_string()));
+
+    for args in [&["boards", "leave"][..], &["hub", "disconnect"]] {
+        let output = without_herdr(mini, args);
+        let says = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{args:?}: {output:?}");
+        for part in [
+            "demo: S-1: look for the agent: failed to run herdr",
+            "are already finished",
+            "run this again once Herdr answers",
+            "hub disconnect --force",
+        ] {
+            assert!(says.contains(part), "{args:?}: no {part:?} in {says}");
+        }
+        assert_eq!(local_item(mini), at_work, "{args:?}");
+        assert_eq!(rows(mini, "hub"), 1, "{args:?}");
+        assert_eq!(rows(mini, "joined_board"), 1, "{args:?}");
+        assert!(worktree.is_dir(), "{args:?}");
+        let draft = fs::read_to_string(worktree.join("draft.txt")).expect("the draft");
+        assert_eq!(draft, "half", "{args:?}");
+    }
+    assert_eq!(three.machines.hub.joined("demo"), ["mini", "vps"]);
+
+    // Once Herdr answers, leaving stops the agent and tells where only this computer's work
+    // stays.
+    let mut leave = mini.command(&["boards", "leave"]);
+    let output = leave.env("FAKE_HERDR_LOG", herdr_log(mini)).output();
+    let output = output.expect("run herdr-scrum");
+    assert!(output.status.success(), "{output:?}");
+    let says = String::from_utf8_lossy(&output.stderr);
+    for part in [
+        "warning: S-1 on board demo is finished, but its worktree ",
+        "on branch scrum/demo/s-1 stays here: it has changes that are not committed",
+    ] {
+        assert!(says.contains(part), "no {part:?} in {says}");
+    }
+    assert_eq!(closed(mini), [format!("pane close {PANE}")]);
+    let draft = fs::read_to_string(worktree.join("draft.txt")).expect("the draft");
+    assert_eq!(draft, "half");
+    let subject = git(&mini.path("demo"), &["log", "-1", "--format=%s", BRANCH]);
+    assert_eq!(subject, "not sent yet");
+    assert_eq!(local_item(mini), ("done".to_string(), None));
+    assert_eq!(three.machines.hub.joined("demo"), ["vps"]);
+}
+
+#[test]
+fn a_finished_item_with_nothing_left_here_is_removed_before_disconnecting() {
+    let three = Three::new();
+    let mini = three.mini();
+    let tip = git(&mini.path("demo"), &["rev-parse", BRANCH]);
+    fs::remove_file(mini.path("worktree/draft.txt")).expect("remove draft");
+    let end = "UPDATE received_dispatch
+               SET step = 'ended', stop_reason = 'done', reported_commit = ?1";
+    database(mini).execute(end, [&tip]).expect("finish");
+
+    let mut disconnect = mini.command(&["hub", "disconnect"]);
+    let output = disconnect.env("FAKE_HERDR_LOG", herdr_log(mini)).output();
+    let output = output.expect("run herdr-scrum");
+    assert!(output.status.success(), "{output:?}");
+    let says = String::from_utf8_lossy(&output.stderr);
+    assert!(!says.contains("stays here"), "{says}");
+    assert_eq!(closed(mini), [format!("pane close {PANE}")]);
+    assert!(!mini.path("worktree").exists());
+    assert_eq!(git(&mini.path("demo"), &["branch", "--list", BRANCH]), "");
+    assert_eq!(local_item(mini), ("done".to_string(), None));
+    assert_eq!((rows(mini, "hub"), rows(mini, "joined_board")), (0, 0));
+}
+
+#[test]
+fn a_forced_end_names_the_finished_items_that_may_still_be_at_work() {
+    let three = Three::new();
+    let mini = three.mini();
+    is_finished_but_at_work(mini, "cancelled");
+    let worktree = mini.path("worktree");
+    let output = without_herdr(mini, &["hub", "disconnect", "--force"]);
+    let says = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{output:?}");
+    for part in [
+        "warning: the agent of S-1 on board demo may still be at work; close its pane yourself: \
+         look for the agent: failed to run herdr",
+        "its worktree ",
+        "and its branch scrum/demo/s-1 stay here",
+    ] {
+        assert!(says.contains(part), "no {part:?} in {says}");
+    }
+    assert_eq!(
+        fs::read_to_string(worktree.join("draft.txt")).expect("the draft"),
+        "half"
+    );
+    let branch = git(&worktree, &["rev-parse", "--abbrev-ref", "HEAD"]);
+    assert_eq!(branch, BRANCH);
+    // Herdr still does not answer, but there is no connection any more that could be kept.
+    let again = without_herdr(mini, &["hub", "disconnect"]);
+    assert!(again.status.success(), "{again:?}");
+    let says = String::from_utf8_lossy(&again.stdout);
+    assert_eq!(says, "this computer is not connected to a hub\n");
 }
 
 #[test]

@@ -1086,6 +1086,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
   do. `boards leave` only looks at the board that you leave. `hub disconnect --force` still
   disconnects in any case, and its warning about an agent that may still be at work now names the
   board as well.
+- `boards leave` and `hub disconnect` now also clean up items that are Done or cancelled at their
+  main machine before they leave, when the background cleanup has not done so yet: they stop the
+  agent, remove the worktree and delete the branch, and tell you where a worktree with uncommitted
+  changes or a branch with unreported commits stays. If an agent cannot be stopped, or another
+  `hub clean-up` is still running for such an item, they are refused and leave the connection, the
+  board and all items as they are, naming each item and why; run them again once Herdr answers or
+  the cleanup has finished. `boards leave` only looks at the board that you leave.
+  `hub disconnect --force` still disconnects, cleans up what it can, and warns about each item
+  whose agent may still be at work and where its worktree and branch stay.
 - With `[finalize] prepare_ahead = true`, when the Finalizer of the first item stopped without
   a result or waited for you, the history of the next item said `main has new commits` even
   though the first item was simply not merged. It now says which item was not merged, as in

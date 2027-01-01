@@ -887,7 +887,7 @@ mod tests {
             running.end();
         });
         nothing_happens("it has ended");
-        hub::disconnect(&mut mac.store()).expect("disconnect");
+        hub::disconnect(&mut mac.store(), &Config::default()).expect("disconnect");
         nothing_happens("there is no connection");
     }
 
@@ -933,7 +933,7 @@ mod tests {
             assert_eq!(mac.link().stopped, None);
             assert_eq!(mac.hub.streams(), 1);
 
-            hub::disconnect(&mut mac.store()).expect("disconnect");
+            hub::disconnect(&mut mac.store(), &Config::default()).expect("disconnect");
             assert_eq!(running.end(), End::Disconnected);
         });
         assert_eq!(mac.live().state, LiveState::Off);

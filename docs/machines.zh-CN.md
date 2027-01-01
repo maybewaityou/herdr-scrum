@@ -565,6 +565,8 @@ mini shows the agent of S-12 now; select that machine in the sidebar of Herdr
 
 主机没有的内容会留在那里:有未提交改动的 worktree,以及有提交没有报告过的分支。那台电脑上的工作项历史会写明留下了什么和原因;那里开启了[通知](facilitator-and-notifications.zh-CN.md#通知)时,你也会收到通知。
 
+如果你在那之前离开看板或结束连接,或者那时没能停下 Agent,`boards leave` 和 `hub disconnect` 会先清理这个工作项,见下面的**结束连接之前**。
+
 ## 收回工作项
 
 另一台机器正在做的工作项随时可以收回,那台机器离线时也可以:
@@ -585,9 +587,9 @@ herdr-scrum item take-back S-12
 
 **结束连接之前。** 还有工作项在另一台机器上时,主机上的 `boards unshare`、`hub revoke` 和 `hub disconnect` 会被拒绝,否则这些工作项会一直等一份不会来的报告。那台机器上的 `boards leave` 和 `hub disconnect` 也一样。命令会列出这些工作项,以及要运行什么。`hub revoke` 只看要移除的那台机器上的工作项。
 
-工作项已经收回时,另一台机器上的旧 Agent 也可能还在工作,因为要停下它的时候,那里的 Herdr 没有应答。`boards leave` 和 `hub disconnect` 会先再试一次停下它,停下了就继续。只要有一个停不下,命令就会被拒绝,并写明是哪个工作项,以及为什么停不下;这时连接、看板和所有工作项都保持不变,但已经停下的 Agent 不会恢复。等 Herdr 能应答以后再运行一次;Herdr 能应答、却关不掉那个 Agent 的面板时,先自己把面板关掉。`boards leave` 只看那一块看板的工作项。
+工作项已经收回,或者在主机上已经 Done 或取消时,另一台机器上的 Agent 也可能还在工作,因为要停下它的时候那里的 Herdr 没有应答,或者已完成工作项的清理还没有运行。`boards leave` 和 `hub disconnect` 会先停下 Agent 并清理,然后才继续。对 Done 或取消的工作项,清理和后台步骤做的一样:移除 worktree、删除分支;只有这台电脑才有的内容会留下,命令会写明它(有未提交改动的 worktree 及其分支,以及有提交没有报告过的分支)。只要有一个 Agent 停不下,或者另一个 `hub clean-up` 还在清理其中一个工作项,命令就会被拒绝,并写明是哪个工作项以及为什么。这时连接、看板和所有工作项都保持不变,但已经停下的 Agent 不会恢复。等 Herdr 能应答或者清理完成后,再运行一次;Herdr 能应答、却关不掉那个 Agent 的面板时,先自己把面板关掉。`boards leave` 只看那一块看板的工作项。
 
-主机或同步服务永远不会恢复时,没有人能收回工作项。这时在另一台机器上运行 `herdr-scrum hub disconnect --force`:它停下这些工作项的 Agent,保留它们的分支。有 Agent 停不下时它也会断开,并列出哪些可能还在工作。以后不会再有谁去停下它们,所以要自己关掉它们的面板。
+主机或同步服务永远不会恢复时,没有人能收回工作项。这时在另一台机器上运行 `herdr-scrum hub disconnect --force`:它停下这些工作项的 Agent 并保留它们的分支,也会尽可能清理那里 Done 或取消的工作项。有 Agent 停不下时它也会断开,并逐个提醒可能还在工作的 Agent,写明留下的 worktree 和分支。以后不会再有谁去停下它们,所以要自己关掉它们的面板。
 
 ## 带走一台机器
 

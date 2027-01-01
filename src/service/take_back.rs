@@ -12,8 +12,9 @@ use jiff::{SignedDuration, Timestamp};
 
 use super::auto_review::Progress;
 use super::badges::refresh_workspace_summary;
+use super::finished_elsewhere::{self, Cleaned};
 use super::live_connection;
-use super::messages::stop::{NotStopped, let_go_together};
+use super::messages::stop::{NotStopped, board_slug, stop_agent};
 use super::queue;
 use super::saved_progress;
 use super::start::worktree_branch;
@@ -273,29 +274,106 @@ pub(super) fn guard_nothing_here(
     )
 }
 
-/// Stop the agents that are still at work on items that were taken back from this computer, on all
-/// boards or only on `board`. Refused while that does not work for one of them, because nobody would
-/// try it again after what the caller is about to do. All items are as before then.
+/// Stop the agents that are still at work on items that were taken back from this computer, and
+/// clean up after items that are Done or cancelled at their Main Machines, on all boards or only
+/// on `board`. Refused while that does not work for one of them, because nobody would try it
+/// again after what the caller is about to do. All items are as before then.
 pub(super) fn guard_agents_stopped(
     store: &mut Store,
+    config: &Config,
     refused: &str,
     board: Option<&JoinedBoard>,
-) -> anyhow::Result<()> {
-    let left = let_go_together(store, board.map(|board| board.board_id))?;
-    if left.is_empty() {
-        return Ok(());
+) -> anyhow::Result<Vec<Cleaned>> {
+    let board_id = board.map(|board| board.board_id);
+    let finished = finished_elsewhere::due(store, board_id)?;
+    // The process that cleans up after finished items holds this lock, so the two never touch
+    // the same agent or worktree.
+    let cleaning = match finished.is_empty() {
+        true => None,
+        false => finished_elsewhere::hold(store)?,
+    };
+    if !finished.is_empty() && cleaning.is_none() {
+        let items = finished
+            .iter()
+            .map(|(item, _)| {
+                Ok(format!(
+                    "\n  {}: {}: another `hub clean-up` is still cleaning up after it",
+                    board_slug(store, item.board_id)?,
+                    item.key
+                ))
+            })
+            .collect::<Result<String, StoreError>>()?;
+        bail!(
+            "{refused}, because another `hub clean-up` is still cleaning up:{items}\n\
+             run this again once it has finished"
+        );
     }
-    let items = left
-        .iter()
-        .map(|NotStopped { board, key, why }| format!("\n  {board}: {key}: {why}"));
-    bail!(
-        "{refused}, because the agents of these items could not be stopped, and may still be at \
-         work although the items were taken back:{}\n\
-         run this again once Herdr answers; if it does and still cannot close the pane of an \
-         agent, close that yourself first. `herdr-scrum hub disconnect --force` disconnects all \
-         the same, and nobody stops these agents after that",
-        items.collect::<String>()
-    )
+    // Another process may have finished some of them between the first look and the lock.
+    let finished = match cleaning.is_some() {
+        true => finished_elsewhere::due(store, board_id)?,
+        false => finished,
+    };
+
+    let mut stopped_taken_back = Vec::new();
+    let mut stopped_finished = Vec::new();
+    let mut left = Vec::new();
+    let mut failed_taken_back = false;
+    let mut failed_finished = false;
+    for item in store.items_to_let_go()? {
+        if board_id.is_some_and(|board_id| board_id != item.board_id) {
+            continue;
+        }
+        match stop_agent(store, &item) {
+            Ok(()) => stopped_taken_back.push(item.id),
+            Err(error) => {
+                failed_taken_back = true;
+                left.push(NotStopped::new(store, item, &error)?);
+            }
+        }
+    }
+    for (item, received) in &finished {
+        match finished_elsewhere::stop_agent_of(store, item, received) {
+            Ok(()) => stopped_finished.push((item, received)),
+            Err(why) => {
+                failed_finished = true;
+                let why = finished_elsewhere::why_with_place(store, item, &why)?;
+                left.push(NotStopped::because(store, item.clone(), why)?);
+            }
+        }
+    }
+    if !left.is_empty() {
+        let items = left
+            .iter()
+            .map(|NotStopped { board, key, why }| format!("\n  {board}: {key}: {why}"))
+            .collect::<String>();
+        let what = match (failed_taken_back, failed_finished) {
+            (true, true) => "were taken back or are already finished",
+            (false, true) => "are already finished",
+            _ => "were taken back",
+        };
+        bail!(
+            "{refused}, because the agents of these items could not be stopped, and may still be \
+             at work although the items {what}:{items}\n\
+             run this again once Herdr answers; if it does and still cannot close the pane of an \
+             agent, close that yourself first. `herdr-scrum hub disconnect --force` disconnects \
+             all the same, and nobody stops these agents after that"
+        );
+    }
+    store.let_go_of_taken_back(&stopped_taken_back)?;
+    let mut cleaned = Vec::with_capacity(stopped_finished.len());
+    for (item, received) in stopped_finished {
+        let outcome = finished_elsewhere::after_stopping(store, config, item, received)?;
+        cleaned.push(Cleaned {
+            board: board_slug(store, item.board_id)?,
+            key: item.key.clone(),
+            outcome,
+        });
+    }
+    if !cleaned.is_empty() {
+        // An item may have been dispatched again, which waits for this.
+        live_connection::wake(store);
+    }
+    Ok(cleaned)
 }
 
 /// The command that takes back these items, on a line of its own.
