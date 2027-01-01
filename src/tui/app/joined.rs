@@ -318,16 +318,34 @@ impl App {
 
     fn refuse(&mut self, refused: StatusText) {
         let view = &mut self.view;
-        let message = match view.active_modal() {
-            Some(Modal::Standup) => view.standup.as_mut().map(|it| &mut it.message),
-            Some(Modal::SprintReview) => view.sprint_review.as_mut().map(|it| &mut it.message),
-            Some(Modal::Retro) => view.retro.as_mut().map(|it| &mut it.message),
-            Some(Modal::FollowUps) => view.follow_up_list.as_mut().map(|it| &mut it.message),
-            _ => None,
-        };
-        match message {
-            Some(message) => *message = Some(refused),
-            None => view.error(refused),
+        match view.active_modal() {
+            Some(Modal::SprintReview) => {
+                if let Some(review) = view.sprint_review.as_mut() {
+                    review.show_message(refused);
+                } else {
+                    view.error(refused);
+                }
+            }
+            Some(Modal::Retro) => {
+                if let Some(retro) = view.retro.as_mut() {
+                    retro.show_message(refused);
+                } else {
+                    view.error(refused);
+                }
+            }
+            modal => {
+                let message = match modal {
+                    Some(Modal::Standup) => view.standup.as_mut().map(|it| &mut it.message),
+                    Some(Modal::FollowUps) => {
+                        view.follow_up_list.as_mut().map(|it| &mut it.message)
+                    }
+                    _ => None,
+                };
+                match message {
+                    Some(message) => *message = Some(refused),
+                    None => view.error(refused),
+                }
+            }
         }
     }
 }

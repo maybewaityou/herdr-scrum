@@ -41,6 +41,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `retro write` and `sprint review` now write the whole document to a temporary file before they commit
+  the new items and the held record on the board, and only rename it into place at the end, so a
+  document that cannot be written leaves the board as it was even when the disk is full. If the final
+  rename or direct write fails and the board changes cannot be taken back, the command and the board
+  report both reasons and what stayed on the board; notes written on the board are kept. Long messages
+  in the board's Sprint Review and Retrospective overlays wrap and scroll with the document, so both
+  reasons and everything left on the board can be read in full. Any new message returns the overlay to
+  the top, so it is visible however far the text was scrolled.
 - The notes of a GitHub release, printed by `scripts/release-notes.sh`, link to the files
   of the repository under the tag of the version instead of relative paths, so that they
   open on the release page.
