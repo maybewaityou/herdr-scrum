@@ -382,11 +382,16 @@ impl Keymap {
     pub fn ignored(config: &Config) -> Vec<Message> {
         let (keymap, refused) = Self::bind(&config.keys);
         let is_action = |name: &str| KEY_NAMES.iter().any(|(action, _)| *action == name);
-        let names = config.keys.keys().map(String::as_str);
+        let names = config
+            .keys
+            .strings
+            .keys()
+            .chain(config.keys.not_strings.keys())
+            .map(String::as_str);
         let unknown = names.filter(|name| !is_action(name));
         let unknown = unknown.map(|name| (name, config.unknown_key(name)));
         let refused = refused.into_iter().map(|name| {
-            let value = &config.keys[name];
+            let value = &config.keys.strings[name];
             let entry = [name.to_string(), format!("{value:?}")];
             let holder = single_character(value).and_then(|key| keymap.action_for(key));
             let why = match holder {
@@ -404,7 +409,19 @@ impl Keymap {
             };
             (name, why)
         });
-        let by_name: BTreeMap<&str, Message> = unknown.chain(refused).collect();
+        let wrong_type = config
+            .keys
+            .not_strings
+            .iter()
+            .filter(|(name, _)| is_action(name))
+            .map(|(name, written)| {
+                let why = Message::new(
+                    "`[keys] {} = {}` has no effect: a key is a single character",
+                    [name.clone(), written.clone()],
+                );
+                (name.as_str(), why)
+            });
+        let by_name: BTreeMap<&str, Message> = unknown.chain(refused).chain(wrong_type).collect();
         by_name.into_values().collect()
     }
 
@@ -611,11 +628,11 @@ mod tests {
         );
     }
 
-    fn keys(keys: &[(&str, &str)]) -> HashMap<String, String> {
+    fn keys(keys: &[(&str, &str)]) -> crate::config::KeysConfig {
         let keys = keys
             .iter()
             .map(|(name, key)| (name.to_string(), key.to_string()));
-        keys.collect()
+        HashMap::from_iter(keys).into()
     }
 
     fn bind(bound: &[(&str, &str)]) -> Keymap {

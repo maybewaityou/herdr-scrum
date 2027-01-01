@@ -384,6 +384,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
   `[boards.<slug>.facilitator]`, instead of the global defaults around it.
 - `doctor` no longer warns that the hub knows no machine with a name in `[machines]` when the
   hub did not answer this time: the list from an earlier answer says nothing about now.
+- A value under `[keys]` that is not a string, such as `help = 1`, now only means that this entry
+  has no effect and gets a warning, as the other entries under `[keys]` do; the rest of the file
+  counts, and other type mistakes still make the whole file invalid.
 - `hub status` and `hub connect` now warn when `config.toml` cannot be read and use the
   built-in defaults, as the other commands do.
 - `hub machine` no longer reports that the machine is unknown after clearing the last alias
