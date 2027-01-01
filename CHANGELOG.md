@@ -387,6 +387,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - A value under `[keys]` that is not a string, such as `help = 1`, now only means that this entry
   has no effect and gets a warning, as the other entries under `[keys]` do; the rest of the file
   counts, and other type mistakes still make the whole file invalid.
+- `doctor` now shows how `[boards.<slug>.facilitator]` overrides change the Facilitator settings,
+  naming each board whose settings differ from the global ones and where; without overrides the
+  summary is as short as before.
 - `hub status` and `hub connect` now warn when `config.toml` cannot be read and use the
   built-in defaults, as the other commands do.
 - `hub machine` no longer reports that the machine is unknown after clearing the last alias

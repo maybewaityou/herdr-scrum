@@ -496,27 +496,68 @@ fn report_facilitator(config: &config::Config) {
         );
         return;
     }
-    let summary = |settings: &config::FacilitatorSettings| {
-        let standup = settings
+    let standup = |settings: &config::FacilitatorSettings| {
+        settings
             .standup_at
             .map(|at| format!("standup at {}", at.strftime("%H:%M")))
-            .unwrap_or_else(|| "no standup digest".to_string());
-        let aging = match settings.aging_after {
-            Some(after) => format!("aging after {}h", after.as_hours()),
-            None => "no aging reminder".to_string(),
-        };
-        let refine = match settings.refine_below {
-            0 => "no refinement reminder".to_string(),
-            below => format!("refine when fewer than {below} items can start"),
-        };
+            .unwrap_or_else(|| "no standup digest".to_string())
+    };
+    let aging = |settings: &config::FacilitatorSettings| match settings.aging_after {
+        Some(after) => format!("aging after {}h", after.as_hours()),
+        None => "no aging reminder".to_string(),
+    };
+    let refine = |settings: &config::FacilitatorSettings| match settings.refine_below {
+        0 => "no refinement reminder".to_string(),
+        below => format!("refine when fewer than {below} items can start"),
+    };
+    let summary = |settings: &config::FacilitatorSettings| {
         format!(
-            "{standup}; waiting for approval after {}m; impediments after {}h; {aging}; {refine}",
+            "{}; waiting for approval after {}m; impediments after {}h; {}; {}",
+            standup(settings),
             settings.approval_after.as_mins(),
             settings.impediment_after.as_hours(),
+            aging(settings),
+            refine(settings),
         )
     };
     if global.enabled {
         println!("facilitator: on ({})", summary(&global));
+        let mut differing: Vec<&String> = config
+            .boards
+            .iter()
+            .filter(|(slug, _)| config.facilitator_for(slug) != global)
+            .map(|(slug, _)| slug)
+            .collect();
+        differing.sort_unstable();
+        for slug in differing {
+            let settings = config.facilitator_for(slug);
+            let mut differences = Vec::new();
+            if settings.enabled != global.enabled {
+                differences.push(if settings.enabled { "on" } else { "off" }.to_string());
+            }
+            if settings.standup_at != global.standup_at {
+                differences.push(standup(&settings));
+            }
+            if settings.approval_after != global.approval_after {
+                differences.push(format!(
+                    "waiting for approval after {}m",
+                    settings.approval_after.as_mins()
+                ));
+            }
+            if settings.impediment_after != global.impediment_after {
+                differences.push(format!(
+                    "impediments after {}h",
+                    settings.impediment_after.as_hours()
+                ));
+            }
+            if settings.aging_after != global.aging_after {
+                differences.push(aging(&settings));
+            }
+            if settings.refine_below != global.refine_below {
+                differences.push(refine(&settings));
+            }
+            println!("facilitator: {slug} differs: {}", differences.join("; "));
+        }
     } else {
         for slug in enabled_boards {
             let settings = config.facilitator_for(slug);

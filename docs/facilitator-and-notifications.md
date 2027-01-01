@@ -93,7 +93,7 @@ records on the sprint that it was held (`review_held_at`, `retro_held_at`).
 Printing or drafting one does not, and neither does finding a document there
 already, unless you choose in the TUI to keep that. Which reminders were already
 sent is kept in a separate table that is not backed up. `doctor` validates
-`[facilitator]`.
+`[facilitator]` and shows which boards differ from the global settings and where.
 
 ## Notifications
 
