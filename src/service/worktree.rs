@@ -11,11 +11,12 @@ use std::time::Duration;
 
 use anyhow::{Context, anyhow};
 
+use super::badges::item_workspace_mode;
 use super::dod::is_clean;
 use super::file_lock::FileLock;
 use super::finalize::{branch_is_merged, git, rev_parse, same_path, shell_quote};
 use super::refusal::Refusal;
-use crate::config::{WorkspaceMode, herdr_worktrees};
+use crate::config::{Config, WorkspaceMode, herdr_worktrees};
 use crate::domain::{Board, Item, Message, Status};
 use crate::process;
 use crate::store::{Store, StoreError};
@@ -141,6 +142,40 @@ pub(super) fn branch_has_unmerged_commits(
     }
 }
 
+/// The workspace mode that leads to the work already done on `item`, which is
+/// not always the `configured` one of the board: that may have changed since.
+pub(super) fn mode_of_the_work(
+    store: &Store,
+    board: &Board,
+    item: &Item,
+    configured: WorkspaceMode,
+    configured_base: Option<&str>,
+) -> WorkspaceMode {
+    if item_worktree_path(board, item).is_some()
+        || branch_has_unmerged_commits(board, item, configured_base)
+    {
+        return WorkspaceMode::Worktree;
+    }
+    item_workspace_mode(store, item, configured.for_item(item))
+}
+
+/// [`mode_of_the_work`] with the workspace mode and Base Branch of `board` that `config` names.
+pub(super) fn mode_of_the_work_in(
+    store: &Store,
+    board: &Board,
+    config: &Config,
+    item: &Item,
+) -> WorkspaceMode {
+    let base = config.base_branch_for(&board.slug);
+    mode_of_the_work(
+        store,
+        board,
+        item,
+        config.workspace_mode_for(&board.slug),
+        base.as_deref(),
+    )
+}
+
 /// Where the branch of an item is checked out, or what stands in the way.
 pub(super) enum BranchCheckout {
     Worktree(PathBuf),
@@ -250,6 +285,12 @@ impl OwnWorktree {
 
     pub fn is_at(&self, path: &Path) -> bool {
         self.is_known && same_path(&self.place, path)
+    }
+
+    /// Where the board has recorded the worktree, if it did. `None` in an item whose worktree
+    /// only has the place where Herdr creates it now.
+    pub fn recorded_place(&self) -> Option<&Path> {
+        self.recorded.then_some(self.place.as_path())
     }
 
     /// Whether the board has started the item, as far as anybody knows.
@@ -521,6 +562,30 @@ pub(super) fn unlock_command(repo: &Path, path: &Path) -> String {
         shell_quote(&repo),
         shell_quote(&path)
     )
+}
+
+/// Create the worktree of `branch` again at `path` when the branch exists but no worktree
+/// checks it out any more. The board recorded `path` for it, where the worktree belongs, even
+/// if Herdr creates worktrees somewhere else by now.
+pub(super) fn restore_missing_worktree(
+    repo: &Path,
+    branch: &str,
+    path: &Path,
+) -> anyhow::Result<()> {
+    let path_text = path.to_string_lossy().into_owned();
+    git(
+        repo,
+        &[
+            "worktree",
+            "add",
+            "--force",
+            "--",
+            path_text.as_str(),
+            branch,
+        ],
+    )
+    .with_context(|| format!("restore the worktree of {branch} at {path_text}"))?;
+    Ok(())
 }
 
 /// Create the worktree of `branch` again at `path`, where Git still has it on record and

@@ -23,6 +23,8 @@ pub struct NewMerge<'a> {
     pub head_ref: Option<&'a str>,
     pub worktree_path: Option<&'a str>,
     pub source_checkout: Option<&'a str>,
+    /// What the checkout of the item is at, if that is known.
+    pub accepted_commit: Option<&'a str>,
     /// The Automatic Review that accepts the item; `None` for a human.
     pub auto_review: Option<i64>,
     pub chosen_agent: Option<&'a ChosenAgent>,
@@ -105,8 +107,8 @@ impl Store {
         tx.execute(
             "INSERT INTO item_finalize
                (item_id, agent, token, base_ref, head_ref, worktree_path, source_checkout,
-                requested_at, state, reviewed_commit, agent_kind, agent_args)
-             VALUES (?1, '', '', ?2, ?3, ?4, ?5, ?6, 'queued', ?7, ?8, ?9)",
+                requested_at, state, reviewed_commit, agent_kind, agent_args, accepted_commit)
+             VALUES (?1, '', '', ?2, ?3, ?4, ?5, ?6, 'queued', ?7, ?8, ?9, ?10)",
             params![
                 item.id,
                 request.base_ref,
@@ -117,6 +119,7 @@ impl Store {
                 reviewed_commit,
                 agent.map(|agent| &agent.kind),
                 args.transpose()?,
+                request.accepted_commit,
             ],
         )?;
         let id = tx.last_insert_rowid();
@@ -312,6 +315,7 @@ mod tests {
             head_ref: Some("scrum/demo/item"),
             worktree_path: Some("/tmp/wt"),
             source_checkout: Some("/tmp/repo"),
+            accepted_commit: None,
             auto_review,
             chosen_agent: None,
         })
@@ -571,6 +575,7 @@ mod tests {
                 head_ref: None,
                 worktree_path: None,
                 source_checkout: None,
+                accepted_commit: None,
                 auto_review: None,
                 chosen_agent: None,
             };
@@ -812,6 +817,7 @@ mod tests {
                 head_ref: Some("scrum/demo/s-2"),
                 worktree_path: None,
                 source_checkout: None,
+                accepted_commit: None,
                 auto_review: None,
                 chosen_agent: Some(&chosen),
             })

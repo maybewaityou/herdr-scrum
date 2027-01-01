@@ -396,6 +396,7 @@ pub(super) mod tests {
             head_ref: Some("scrum/demo/s-10"),
             worktree_path: Some("/tmp/wt-s-10"),
             source_checkout: Some("/tmp/repo"),
+            accepted_commit: None,
             auto_review: None,
             chosen_agent: None,
         };
