@@ -38,16 +38,25 @@ pub fn run(args: HubMachineArgs, board: Option<&str>) -> anyhow::Result<()> {
         false
     };
 
-    let config = Config::load_from(&path)?;
-    // A change already checked the name before writing; clearing its last setting can remove
-    // the only place the name was known from the file.
-    if change == LookChange::default() {
-        guard_known(&store, &config, &args.name)?;
-    }
     let decided = decided_elsewhere(&store, board.as_ref())?;
     let (alias, color) = match &decided {
-        Some(joined) => look_in_copy(&store, joined, &args.name)?,
+        Some(joined) => {
+            // A joined board takes how a machine is shown from its copy, so a mistake in this
+            // computer's own settings does not keep the human from reading it.
+            if change == LookChange::default()
+                && let Ok(config) = Config::load_from(&path)
+            {
+                guard_known(&store, &config, &args.name)?;
+            }
+            look_in_copy(&store, joined, &args.name)?
+        }
         None => {
+            let config = Config::load_from(&path)?;
+            // A change already checked the name before writing; clearing its last setting can
+            // remove the only place the name was known from the file.
+            if change == LookChange::default() {
+                guard_known(&store, &config, &args.name)?;
+            }
             let settings = config.machine(&args.name);
             (settings.alias, settings.color)
         }

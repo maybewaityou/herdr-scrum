@@ -9,7 +9,9 @@ use std::time::{Duration, Instant};
 use super::finalize::{git, merged_into};
 use super::start::worktree_branch;
 use super::tips::Tips;
-use super::worktree::{BranchCheckout, OwnWorktree, branch_checkout, branch_tip};
+use super::worktree::{
+    BranchCheckout, OwnWorktree, branch_checkout, branch_tip, mode_of_the_work_in,
+};
 use super::{Refusal, shell};
 use crate::config::{Config, DodConfig, WorkspaceMode};
 use crate::domain::{
@@ -212,7 +214,7 @@ pub fn why_uncheckable(
     if !dod.gate_active() {
         return Ok(None);
     }
-    let mode = config.workspace_mode_of(board, item);
+    let mode = mode_of_the_work_in(store, board, config, item);
     let Err(error) = check_dir(store, board, item, mode) else {
         return Ok(None);
     };

@@ -63,7 +63,7 @@ standup_at = "off"
 
 无论用 CLI 还是 TUI,写入 Sprint Review 或 Retrospective 的文档时,都会在冲刺上记录举行时间
 (`review_held_at`、`retro_held_at`)。只输出或只起草不算举行;文档已存在而没有写入也不算,
-除非你在 TUI 中选择保留它。哪些提醒已发送记录在单独的表中,不进备份。`doctor` 会校验 `[facilitator]`。
+除非你在 TUI 中选择保留它。哪些提醒已发送记录在单独的表中,不进备份。`doctor` 会校验 `[facilitator]`,并写出哪些看板的设置和全局不同、不同在哪里。
 
 ## 通知
 
@@ -147,4 +147,4 @@ herdr-scrum watch install
 
 ### `sync --watch`
 
-`sync --watch` 在运行期间做同样的事,间隔由你选(默认 10 秒;`--interval 5s`、`1m`、`1h`),并显示发生了什么:它会报告上次轮询之后由 Agent 引起的所有变化,包括钩子或 TUI 抢先写入的。输出已经没有人读时(例如 `sync --watch | head`),它就会结束,看板没有变化时也一样。看板被[删除](commands.zh-CN.md#删除看板)后,它会在下一次轮询时说明这一点,并以状态码 1 结束;要同步同一个仓库的新看板,需要重新运行 `sync --watch`。加上 `--all-boards` 时,它会继续同步现有的看板。
+`sync --watch` 在运行期间做同样的事,间隔由你选(默认 10 秒,最小 1 秒;`--interval 5s`、`1m`、`1h`),并显示发生了什么:它会报告上次轮询之后由 Agent 引起的所有变化,包括钩子或 TUI 抢先写入的。输出已经没有人读时(例如 `sync --watch | head`),它就会结束,看板没有变化时也一样。看板被[删除](commands.zh-CN.md#删除看板)后,它会在下一次轮询时说明这一点,并以状态码 1 结束;要同步同一个仓库的新看板,需要重新运行 `sync --watch`。加上 `--all-boards` 时,它会继续同步现有的看板。

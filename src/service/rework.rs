@@ -10,7 +10,7 @@ use std::slice;
 use anyhow::{Context, anyhow};
 use serde::Serialize;
 
-use crate::config::{AgentLanguage, Config, WorkspaceMode};
+use crate::config::{AgentLanguage, Config};
 use crate::domain::{
     AgentStatus, Board, CheckState, DodCheckResult, FinalizeState, Item, ItemFinalize, ItemReview,
     Message, ReviewState, Rework, ReworkBy, ShownItem, Status, hanging,
@@ -19,7 +19,6 @@ use crate::herdr::Herdr;
 use crate::store::{NewRework, Store, StoreError};
 
 use super::away;
-use super::badges::item_workspace_mode;
 use super::completion::report_instructions;
 use super::dod::work_commit;
 use super::finalize::{own_command, shell_word};
@@ -35,7 +34,7 @@ use super::start::{
 };
 use super::steps::{Round, steps_instructions};
 use super::sync::HandBack;
-use super::worktree::{branch_has_unmerged_commits, item_worktree_path, started_base_branch};
+use super::worktree::{mode_of_the_work, started_base_branch};
 
 /// Who will do the Rework of an item.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -310,23 +309,6 @@ fn tell_linked_agent(
         started: None,
         warnings: outcome.warnings,
     })
-}
-
-/// The workspace mode that leads to the work already done on `item`, which is
-/// not always the `configured` one of the board: that may have changed since.
-pub(super) fn mode_of_the_work(
-    store: &Store,
-    board: &Board,
-    item: &Item,
-    configured: WorkspaceMode,
-    configured_base: Option<&str>,
-) -> WorkspaceMode {
-    if item_worktree_path(board, item).is_some()
-        || branch_has_unmerged_commits(board, item, configured_base)
-    {
-        return WorkspaceMode::Worktree;
-    }
-    item_workspace_mode(store, item, configured.for_item(item))
 }
 
 /// What speaks against accepting `item`, as a draft for the reason: the opinion
@@ -690,6 +672,7 @@ fn push_reasons(section: &mut String, reworks: &[Rework], zh: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::WorkspaceMode;
     use crate::domain::DodItem;
     use crate::domain::{EntryVerdict, ItemKind, NewItem, ReviewVerdict};
     use crate::service::bundle::tests::{branches, shell};
