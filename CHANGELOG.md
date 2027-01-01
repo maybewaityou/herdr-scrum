@@ -1032,6 +1032,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
   way; the WIP limit there is 2`, or `In Progress has 2 item(s), including those still starting;
   the WIP limit is 1`. The limit for Review and when the start queue starts an item do not
   change.
+- When the hub had been down for a while and came back, the board showed every machine as
+  offline on its cards and in the status line for all that time, until the machines reported
+  again. The board now waits until this computer has seen a machine offline for two minutes
+  before it says so there; a machine that reports within those two minutes never shows as
+  offline. A machine that stays offline shows as before, with the time since the hub last heard
+  from it. `hub status` and the list of `M` still show what the hub says.
 - When the short grace period after a Reviewer, a Finalizer or an agent began to run out, the
   board could miss the stop if it ended while the event hook was at work: the hook judged it
   once more before the end and worked out how long to wait afterwards, and then it expected no

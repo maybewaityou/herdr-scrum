@@ -4,12 +4,13 @@
 use std::fs::{self, File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 use rusqlite::Connection;
 use serde_json::Value;
 
 use crate::common::{
-    fake_herdr, herdr_scrum, list_agent, list_agents, output_within, scrum_json,
+    fake_herdr, git_init, herdr_scrum, list_agent, list_agents, output_within, scrum_json,
     scrum_json_with_fake, wait_until, while_test_runs, write_config, write_script,
 };
 
@@ -206,6 +207,26 @@ impl Board {
     fn agent_changes_to(&self, status: &str) -> String {
         list_agent(&self.log, AGENT, PANE, status);
         stdout(self.hook(PANE).output().expect("run the hook"))
+    }
+
+    /// Run the hook for `pane`, which has to end within `patience`. A hook that keeps
+    /// looking at once would otherwise spin until the test's patience runs out.
+    fn hook_within(&self, pane: &str, patience: Duration, what: &str) -> Output {
+        let mut command = self.hook(pane);
+        command.stdin(Stdio::null());
+        let mut child = command.spawn().expect("start the hook");
+        let begun = Instant::now();
+        loop {
+            if child.try_wait().expect("ask for its end").is_some() {
+                return child.wait_with_output().expect("the hook's output");
+            }
+            if begun.elapsed() >= patience {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("{what} did not end within {patience:?}");
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     fn item(&self) -> Value {
@@ -525,6 +546,61 @@ fn an_agent_that_stops_soon_after_a_change_reaches_review_later() {
     let said = stdout(output_within(hook, "the hook after the settle grace"));
     assert!(said.contains("In Progress -> Review"), "{said}");
     assert_eq!(board.status(), "review");
+}
+
+/// Two records match the Finalizer of a round: the first one is at work, the other has
+/// stopped in the pane of the event. The stop cannot be recorded from the first one, while
+/// the wait still sees the second, so the hook asks to look again at once. Nothing changes,
+/// so after that one look it leaves the rest to the next sync instead of spinning.
+#[test]
+fn a_hook_leaves_a_finalizer_that_still_seems_to_settle_to_the_next_sync() {
+    let board = Board::new();
+    git_init(&board.project);
+    write_config(&board.config, "[finalize]\nagent = \"claude\"\n");
+    board.run(&["item", "move", "S-1", "review", "--summary", "x"]);
+    board.run(&["item", "move", "S-1", "done"]);
+    let shown = board.json(&["item", "finalize", "show", "S-1", "--json"]);
+    let round = &shown["current"];
+    assert_eq!(round["state"], "pending", "{round}");
+    let pane = round["pane_id"].as_str().expect("a pane").to_string();
+    let name = round["agent"].as_str().expect("a name").to_string();
+    // Its grace is over, so the hook wants to look at once.
+    board
+        .database()
+        .execute(
+            "UPDATE item_finalize
+             SET briefed_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-60 seconds')",
+            [],
+        )
+        .expect("age the finalizer");
+    // The first matches by its name and is at work; the second matches by the pane and has
+    // stopped there.
+    list_agents(
+        &board.log,
+        &[
+            (name.as_str(), "w9:p9", "working"),
+            ("other", pane.as_str(), "done"),
+        ],
+    );
+
+    let output = board.hook_within(
+        &pane,
+        Duration::from_secs(5),
+        "the hook after it has looked again",
+    );
+    assert_eq!(stdout(output), "");
+    assert_eq!(board.status(), "review");
+    let shown = board.item();
+    let events = shown["events"].as_array().expect("events");
+    assert!(
+        events
+            .iter()
+            .all(|event| event["kind"] != "finalize_stopped"),
+        "{events:?}"
+    );
+    let round = &board.json(&["item", "finalize", "show", "S-1", "--json"])["current"];
+    assert_eq!(round["state"], "pending", "{round}");
+    assert!(round["stopped_at"].is_null(), "{round}");
 }
 
 /// The hook is first to see almost every change, but `--notify` and `--json`
