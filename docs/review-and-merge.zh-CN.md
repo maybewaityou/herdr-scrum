@@ -385,13 +385,14 @@ Push 5 commits to origin/main? [y/N]
 - 推送的正好是它显示的那个提交。你看的时候又合并进来的留在这里,输出的最后会说明还有多少。标签不会一起推送。
 - 绝不强制推送。远程有基础分支没有的提交时,什么都不推送,并给出合并它们的命令;它自己不会去合并。
 - 推送到哪里由 Git 的设置决定:基础分支的 `pushRemote`,或者它的上游分支。都没有设置时,给出设置的命令。
+- 远程仓库设置了 `pushurl` 时,向那个推送地址询问分支在哪里,不是向获取地址询问。Git 会推送到它所有的推送地址;有多个时,以第一个为准,输出里会写明。
 - 你的 `pre-push` 钩子照常运行。你能看到它的输出,它也可以拒绝推送。
 - 没有终端时(例如在脚本里),只有加上 `--yes` 才推送。Agent 只有在你要求推送时才能运行它。
 - 只能在看板的[主机](machines.zh-CN.md#共享看板)上使用。
 
 你自己动手合并的分支,工作项也会列出来。用 squash 合并的认不出来,但提交数仍然算上。每个工作项的历史会记下谁在什么时候把它推送到哪个分支、哪个提交。脚本可以用 `--json` 得到同样的内容:`pushed` 说明有没有推送,`left` 是这期间又合并进来的。
 
-<a id="push-password"></a>Git 不会问密码,所以这条命令不会一直等一个没有人给的回答。`ssh` 密钥有口令时,先运行 `ssh-add`。`https` 地址请让[凭据助手](https://git-scm.com/docs/gitcredentials)保存密码,或者在终端里运行 `GIT_TERMINAL_PROMPT=1 herdr-scrum push`。你设置过 `GIT_SSH_COMMAND`、`GIT_SSH` 或 `core.sshCommand` 时,就按你的设置来。远程仓库有一分钟的时间回答,推送连同钩子最多 30 分钟。失败时你会看到 Git 的原话;地址里如果有用户名和密码,它们不会显示出来。
+<a id="push-password"></a>Git 不会问密码,所以这条命令不会一直等一个没有人给的回答。`ssh` 密钥有口令时,先运行 `ssh-add`。`https` 地址请让[凭据助手](https://git-scm.com/docs/gitcredentials)保存密码,或者在终端里运行 `GIT_TERMINAL_PROMPT=1 herdr-scrum push`。你设置过 `GIT_SSH_COMMAND`、`GIT_SSH` 或 `core.sshCommand` 时,就按你的设置来。远程仓库有一分钟的时间回答,推送连同钩子最多 30 分钟。失败时你会看到 Git 的原话;地址里如果有用户名和密码,它们不会显示出来。只有在 Git 无法登录时才会附上关于密码的建议。`pre-push` 钩子或远程仓库拒绝推送时,只显示 Git 的原话。为了区分这两种情况,Git 以状态 128 结束时,herdr-scrum 会用英文(`LC_ALL=C`)加上 `--dry-run --no-verify` 再问 Git 一次:这一次不会送达任何内容,也不会运行你的钩子;真正推送时的钩子看到的环境与平时一样。
 
 ### 在看板上推送
 

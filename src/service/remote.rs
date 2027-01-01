@@ -114,11 +114,33 @@ pub enum Failure {
     /// What Git has written, word for word except for what [`Secrets`] hides. If somebody has got
     /// that already, only how it has ended.
     Git(String),
+    /// Git refused a push. [`needs_password`](Self::Refused::needs_password) is true only when Git
+    /// could not log in, as far as asking it again shows.
+    Refused { how: String, needs_password: bool },
     /// It was ended after this long.
     TimeIsUp(Duration),
 }
 
 impl From<io::Error> for Failure {
+    fn from(error: io::Error) -> Self {
+        Self::Git(format!("git could not be run: {error}"))
+    }
+}
+
+/// How a push ended without arriving.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Ended {
+    /// Git could not be run.
+    Git(String),
+    /// Git or a hook refused it. `code` is how Git ended.
+    Refused {
+        how: String,
+        code: Option<i32>,
+    },
+    TimeIsUp(Duration),
+}
+
+impl From<io::Error> for Ended {
     fn from(error: io::Error) -> Self {
         Self::Git(format!("git could not be run: {error}"))
     }
@@ -134,6 +156,10 @@ pub(super) struct Remote {
     branch: String,
     /// Those that a push goes to, as they may be shown.
     addresses: Vec<String>,
+    /// Where the branch is asked, when the settings push to other addresses than they fetch from.
+    /// This is the first push address, which Git pushes to along with the others. It can have a
+    /// user and a password in it.
+    ask_at: Option<String>,
     secrets: Secrets,
     /// The user has said how Git is to run `ssh`.
     has_own_ssh: bool,
@@ -164,11 +190,18 @@ impl Remote {
             output.lines().map(str::to_string).collect()
         };
         let fetched_from = lines(&["ls-remote", "--get-url", "--", &name]);
+        let fetched_all = lines(&["remote", "get-url", "--all", "--", &name]);
         let mut pushed_to = lines(&["remote", "get-url", "--push", "--all", "--", &name]);
+        // Without a `pushurl`, Git pushes to the addresses that it fetches from.
+        let push_elsewhere = !pushed_to.is_empty() && pushed_to != fetched_all;
         if pushed_to.is_empty() {
             pushed_to.clone_from(&fetched_from);
         }
-        let all = [&name].into_iter().chain(&fetched_from).chain(&pushed_to);
+        let all = [&name]
+            .into_iter()
+            .chain(&fetched_from)
+            .chain(&fetched_all)
+            .chain(&pushed_to);
         let secrets = Secrets::of(all);
         let Some(target) = target.strip_prefix(HEADS) else {
             bail!(
@@ -181,6 +214,7 @@ impl Remote {
             repo: repo.to_path_buf(),
             branch: target.to_string(),
             addresses: pushed_to.iter().map(|it| without_user_info(it)).collect(),
+            ask_at: push_elsewhere.then(|| pushed_to[0].clone()),
             secrets,
             has_own_ssh: !lines(&["config", "--get", "core.sshCommand"]).is_empty(),
             is_apart: false,
@@ -201,6 +235,20 @@ impl Remote {
         without_user_info(&self.name)
     }
 
+    /// Where the branch is asked: the remote itself, or its first push address when the settings
+    /// push to others than they fetch from. This can have a user and a password in it.
+    fn asks(&self) -> &str {
+        self.ask_at.as_deref().unwrap_or(&self.name)
+    }
+
+    /// Where the branch is asked, as a person may see and run it, without a user and a password.
+    pub fn asked(&self) -> String {
+        match &self.ask_at {
+            Some(address) => without_user_info(address),
+            None => self.name(),
+        }
+    }
+
     pub fn branch(&self) -> &str {
         &self.branch
     }
@@ -212,7 +260,7 @@ impl Remote {
     /// The commit that the branch is at there. `None` if the remote has no such branch.
     pub fn commit(&self) -> Result<Option<String>, Failure> {
         let full_name = format!("{HEADS}{}", self.branch);
-        let args = ["ls-remote", "--refs", "--", &self.name, &full_name];
+        let args = ["ls-remote", "--refs", "--", self.asks(), &full_name];
         let limit = test_setting(LIMIT_MS, ANSWER);
         let answer = self.ask(self.command(&args), limit)?;
         // Git also lists a branch whose name only ends like this.
@@ -261,7 +309,7 @@ impl Remote {
             "--refmap=",
             "--no-recurse-submodules",
             "--",
-            &self.name,
+            self.asks(),
             &full_name,
         ];
         let limit = test_setting(LIMIT_MS, TRANSFER);
@@ -280,18 +328,61 @@ impl Remote {
             return Err(Failure::Git(problem));
         }
         let refspec = format!("{commit}:{HEADS}{}", self.branch);
-        let args = [
-            "push",
-            // Whatever the settings say, nothing else goes along: no tags, and no commits of a
-            // submodule. If those are missing on their remote, Git says so and pushes nothing.
-            "--no-follow-tags",
-            "--recurse-submodules=check",
-            "--",
-            &self.name,
-            &refspec,
-        ];
         let limit = test_setting(LIMIT_MS, TRANSFER);
-        self.tell(self.command(&args), limit, live)
+        let ended = self.tell(self.push_command(&refspec, false), limit, live);
+        match ended {
+            Ok(()) => Ok(()),
+            Err(Ended::Git(how)) => Err(Failure::Git(how)),
+            Err(Ended::TimeIsUp(limit)) => Err(Failure::TimeIsUp(limit)),
+            Err(Ended::Refused { how, code }) => {
+                // Git ends with 128 when it cannot talk to the remote, which it also does when it
+                // cannot log in. Only then is it asked again whether that is why.
+                let needs_password = code == Some(128) && self.cannot_log_in(&refspec);
+                Err(Failure::Refused {
+                    how,
+                    needs_password,
+                })
+            }
+        }
+    }
+
+    /// The push of `refspec` to this remote. With `dry_run`, nothing arrives and no hook of the
+    /// user runs.
+    fn push_command(&self, refspec: &str, dry_run: bool) -> Command {
+        // Whatever the settings say, nothing else goes along: no tags, and no commits of a
+        // submodule. If those are missing on their remote, Git says so and pushes nothing.
+        let mut args = vec!["push", "--no-follow-tags", "--recurse-submodules=check"];
+        if dry_run {
+            args.extend(["--dry-run", "--no-verify"]);
+        }
+        args.extend(["--", &self.name, refspec]);
+        self.command(&args)
+    }
+
+    /// Whether Git could not log in when it pushed `refspec`. It is asked again without hooks and
+    /// without pushing anything, in English, because Git may say it in the language of the user.
+    /// The hook of the push itself keeps the environment that the user has: this one does not run.
+    fn cannot_log_in(&self, refspec: &str) -> bool {
+        let mut probe = self.clone();
+        probe.is_apart = true;
+        let mut command = probe.push_command(refspec, true);
+        command.env("LC_ALL", "C").env("GIT_TERMINAL_PROMPT", "0");
+        let limit = test_setting(LIMIT_MS, ANSWER);
+        let (Ok((answer, _)), Ok((errors, mut said))) = (output_file(), output_file()) else {
+            return false;
+        };
+        command.stdout(answer).stderr(errors);
+        let Ok(Some(status)) = probe.run(command, limit, || {}) else {
+            return false;
+        };
+        if status.success() {
+            return false;
+        }
+        let mut bytes = Vec::new();
+        if said.read_to_end(&mut bytes).is_err() {
+            return false;
+        }
+        says_cannot_log_in(&String::from_utf8_lossy(&bytes))
     }
 
     /// Git in the repository. It does not ask for a password in the terminal, and neither does
@@ -337,7 +428,7 @@ impl Remote {
         mut command: Command,
         limit: Duration,
         live: &mut dyn FnMut(&str),
-    ) -> Result<(), Failure> {
+    ) -> Result<(), Ended> {
         let (output, file) = output_file()?;
         command.stdout(output.try_clone()?).stderr(output);
         let mut written = Written {
@@ -349,9 +440,12 @@ impl Remote {
         };
         let status = self.run(command, limit, || written.pass_on(false))?;
         written.pass_on(true);
-        match status.ok_or(Failure::TimeIsUp(limit))? {
+        match status.ok_or(Ended::TimeIsUp(limit))? {
             status if status.success() => Ok(()),
-            status => Err(Failure::Git(ended_with(status))),
+            status => Err(Ended::Refused {
+                how: ended_with(status),
+                code: status.code(),
+            }),
         }
     }
 
@@ -385,6 +479,24 @@ impl Remote {
 
 fn ended_with(status: ExitStatus) -> String {
     format!("git ended with {status}")
+}
+
+/// Whether what Git wrote, in English, says that it could not log in. What it says otherwise is
+/// not taken as one: nothing is advised then.
+fn says_cannot_log_in(said: &str) -> bool {
+    let said = said.to_ascii_lowercase();
+    const SAYS: [&str; 9] = [
+        "could not read username",
+        "could not read password",
+        "authentication failed",
+        "permission denied (",
+        "permission denied, please try again",
+        "no more authentication methods to try",
+        "too many authentication failures",
+        "http basic: access denied",
+        "the requested url returned error: 401",
+    ];
+    SAYS.iter().any(|says| said.contains(says))
 }
 
 /// End Git with what it has started, such as `ssh` or a hook. They can be in the same process group
@@ -605,6 +717,7 @@ impl Remote {
             name: "origin".to_string(),
             branch: "main".to_string(),
             addresses: vec![address.to_string()],
+            ask_at: None,
             secrets: Secrets::default(),
             has_own_ssh: false,
             is_apart: true,
@@ -751,6 +864,86 @@ mod tests {
     }
 
     #[test]
+    fn a_push_address_of_its_own_is_asked_and_hidden() {
+        let (dir, repo) = repository();
+        let first = git(&repo, &["rev-parse", "HEAD"]);
+        let second = commit(&repo, "second");
+        let push_target = dir.path().join("push.git");
+        git(
+            dir.path(),
+            &["init", "-q", "--bare", "-b", "main", path(&push_target)],
+        );
+        let first_at_push = format!("{first}:refs/heads/main");
+        git(&repo, &["push", "-q", path(&push_target), &first_at_push]);
+        git(
+            &repo,
+            &["config", "remote.origin.pushurl", path(&push_target)],
+        );
+        git(&repo, &["config", "branch.main.pushRemote", "origin"]);
+        let target = Remote::of(&repo, "main").expect("settings").expect("set");
+        assert_eq!(target.addresses(), [path(&push_target)]);
+        assert_eq!(target.asked(), path(&push_target));
+        assert_eq!(target.commit(), Ok(Some(first)));
+        // Without a push address of its own, the remote is asked at what it fetches from.
+        git(&repo, &["config", "--unset", "remote.origin.pushurl"]);
+        git(&repo, &["push", "-q", "-u", "origin", "main"]);
+        let target = Remote::of(&repo, "main").expect("settings").expect("set");
+        assert_eq!(target.commit(), Ok(Some(second)));
+
+        // Several push addresses: the first is asked and shown, and secrets stay hidden.
+        let pushurls = [
+            "https://me:s3cret@first/push",
+            "https://you:other@second/push",
+        ];
+        for pushurl in pushurls {
+            git(
+                &repo,
+                &["config", "--add", "remote.origin.pushurl", pushurl],
+            );
+        }
+        let target = Remote::of(&repo, "main").expect("settings").expect("set");
+        assert_eq!(
+            target.addresses(),
+            ["https://first/push", "https://second/push"]
+        );
+        assert_eq!(target.asked(), "https://first/push");
+        assert_eq!(
+            target.secrets.hide("me s3cret you other"),
+            "*** *** *** ***"
+        );
+        let shown = format!("{:?}", target);
+        assert!(
+            !shown.contains("s3cret") && !shown.contains("other@"),
+            "{shown}"
+        );
+    }
+
+    #[test]
+    fn only_what_says_it_could_not_log_in_counts_as_a_password_problem() {
+        for said in [
+            "fatal: could not read Username for 'http://host': terminal prompts disabled",
+            "fatal: could not read Password for 'http://alice@host': terminal prompts disabled",
+            "fatal: Authentication failed for 'http://host/b.git/'",
+            "git@host: Permission denied (publickey).\nfatal: Could not read from remote repository.",
+            "Permission denied, please try again.",
+            "fatal: unable to access 'http://host/': The requested URL returned error: 401",
+            "remote: HTTP Basic: Access denied",
+        ] {
+            assert!(says_cannot_log_in(said), "{said}");
+        }
+        for said in [
+            "error: failed to push some refs to '/tmp/origin.git'",
+            "! [remote rejected] main -> main (pre-receive hook declined)",
+            "fatal: unable to access 'http://host/': Could not resolve host: host",
+            "fatal: unable to access 'http://host/': The requested URL returned error: 403",
+            "Host key verification failed.",
+            "remote: Permission to team/b.git denied to alice.",
+        ] {
+            assert!(!says_cannot_log_in(said), "{said}");
+        }
+    }
+
+    #[test]
     fn the_settings_of_git_say_where_it_keeps_what_it_knows_of_the_remote() {
         let (_dir, repo) = repository();
         let kept = || tracking_branch(&repo, "main").expect("the settings");
@@ -830,7 +1023,7 @@ mod tests {
             let mut heard = Vec::new();
             let command = remote.command(&["push", "origin", "main"]);
             let ended = remote.tell(command, limit, &mut |text| heard.push(text.to_string()));
-            assert_eq!(ended, Err(Failure::TimeIsUp(limit)));
+            assert_eq!(ended, Err(Ended::TimeIsUp(limit)));
             assert_gone(pid_in(&pid)?);
             // A question has no end of the line, and is heard while the hook waits. What the shell
             // may say about its end comes later, and on its own unless the limit was too short.
