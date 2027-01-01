@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use jiff::ZonedDateTime;
 
 use crate::config::{Config, ConfigError, UiConfig, WorkspaceMode, unsaved_dir};
-use crate::domain::{Board, Item, Message, QueuedStart, Status};
+use crate::domain::{Board, Item, Message, QueuedStart, Status, valid_machine_colors};
 use crate::herdr::{Agent, Herdr};
 use crate::service::auto_review::{self, Progress};
 use crate::service::check_queue::CheckQueue;
@@ -23,9 +23,9 @@ use crate::service::retro::RetroDraft;
 use crate::service::{
     DispatchOutcome, ExceededLimit, PassedOn, PreparationStep, PromptOutcome, ReworkOutcome,
     RunningBuild, StartOutcome, Undelivered, agent_kinds, agent_statuses, aliases_in_copy,
-    announce, arrived_reports, chosen_queue, cleanup_finished_rounds, exceeded_limits,
-    refresh_changed_badges, refresh_workspace_summary, release_items, review_stages, sync_agents,
-    unsaved_items, your_turns,
+    announce, arrived_reports, chosen_queue, cleanup_finished_rounds, colors_in_copy,
+    exceeded_limits, refresh_changed_badges, refresh_workspace_summary, release_items,
+    review_stages, sync_agents, unsaved_items, your_turns,
 };
 use crate::store::{ItemFilter, SprintFilter, Store, StoreError};
 use crate::tui::ui::{self, StatusText, status_text};
@@ -334,6 +334,7 @@ impl App {
                 keymap: Keymap::from_config(&config.keys),
                 animations: config.ui.animations_enabled(),
                 machine_aliases: config.machine_aliases(),
+                machine_colors: valid_machine_colors(&config.machine_colors()),
                 ..BoardView::default()
             },
             store,
@@ -482,7 +483,7 @@ impl App {
                 self.view.ignored_keys = self.ignored_keys(&config);
                 self.view.animations = config.ui.animations_enabled();
                 self.config = config;
-                self.read_aliases();
+                self.read_aliases_and_colors();
                 None
             }
             Err(error) => {
@@ -493,14 +494,21 @@ impl App {
         }
     }
 
-    /// What the Machines are called on this board. On that of another Machine, its copy says it and
-    /// not the settings here, so that the board looks the same on every computer.
-    fn read_aliases(&mut self) {
-        self.view.machine_aliases = if self.is_joined() {
-            // At worst the cards have the real names.
-            aliases_in_copy(&self.store).unwrap_or_default()
+    /// What the Machines are called on this board, and which colours the human has chosen for them.
+    /// On that of another Machine, its copy says it and not the settings here, so that the board
+    /// looks the same on every computer.
+    fn read_aliases_and_colors(&mut self) {
+        (self.view.machine_aliases, self.view.machine_colors) = if self.is_joined() {
+            // At worst the cards have the real names, and the colours that the board gives them.
+            (
+                aliases_in_copy(&self.store).unwrap_or_default(),
+                colors_in_copy(&self.store).unwrap_or_default(),
+            )
         } else {
-            self.config.machine_aliases()
+            (
+                self.config.machine_aliases(),
+                valid_machine_colors(&self.config.machine_colors()),
+            )
         };
     }
 
@@ -658,7 +666,7 @@ impl App {
         if let Some(problem) = self.reload_config() {
             problems.push(problem);
         }
-        self.read_aliases();
+        self.read_aliases_and_colors();
 
         let agents = if self.is_joined() {
             // All that belongs to its agents happens on the Main Machine. The panes here can
@@ -1066,6 +1074,27 @@ mod tests {
         app.reload();
         assert_eq!(app.view.display_name("mini"), "M6 主机");
         assert_eq!(app.view.machine_alias("mini"), Some("M6 主机"));
+    }
+
+    #[test]
+    fn a_color_counts_with_the_next_reload_without_reopening() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        let mut app = test_app();
+        app.config_path = Some(path.clone());
+        let mut shown_with = |config: &str| {
+            std::fs::write(&path, config).expect("write config");
+            app.reload();
+            app.view.machine_colors.get("mini").copied()
+        };
+        assert_eq!(shown_with(""), None);
+        let violet = shown_with("[machines.mini]\ncolor = \"violet\"\n");
+        assert_eq!(violet, "violet".parse().ok());
+        // As with any mistake in the file, what it said before goes on.
+        assert_eq!(shown_with("[machines.mini]\ncolor = \"red\"\n"), violet);
+        let number = shown_with("[machines.mini]\ncolor = \"#A98BFB\"\n");
+        assert_eq!(number, "#a98bfb".parse().ok());
+        assert_eq!(shown_with("[machines.mini]\n"), None);
     }
 
     /// Press the key for the config file, and have `text` in it when the human is back.
