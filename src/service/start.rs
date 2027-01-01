@@ -560,6 +560,11 @@ fn launch(
     let herdr = Herdr::new();
 
     if options.dry_run {
+        let known_worktree = branch
+            .as_ref()
+            .and_then(|_| item_worktree_path(board, item))
+            .map(|path| path.display().to_string());
+        let prompt_repo = known_worktree.clone().unwrap_or_else(|| repo_root.to_string());
         return Ok(StartOutcome {
             key: item.key.clone(),
             workspace_id: None,
@@ -571,12 +576,12 @@ fn launch(
             workspace_mode: effective_mode.as_str().to_string(),
             branch,
             base_branch,
-            worktree_path: None,
+            worktree_path: known_worktree,
             setup,
             prompt: build_prompt_with_dod(
                 item,
                 &board.slug,
-                repo_root,
+                &prompt_repo,
                 &template,
                 &steps,
                 &options.language,

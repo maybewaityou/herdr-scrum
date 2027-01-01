@@ -1015,6 +1015,41 @@ if [ "$1 $2 $3" = "agent start scrum-demo-project-s-2" ]; then touch "$other"; f
     }
 }
 
+/// The brief of a dry run points at the checkout the agent will work in, also in a worktree.
+#[test]
+fn a_dry_run_of_a_worktree_start_names_its_worktree() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let (state, config, project) = ready_worktree_board(temp.path(), 1);
+    let (herdr, log) = fake_herdr(temp.path());
+    let started = scrum_json_with_fake(
+        &state,
+        &config,
+        &project,
+        &herdr,
+        &log,
+        None,
+        &["item", "start", "S-1", "--json"],
+    );
+    let worktree = started["worktree_path"].as_str().expect("a worktree");
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-1", "ready", "--json"],
+    );
+
+    let planned = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "start", "S-1", "--dry-run", "--json"],
+    );
+
+    assert_eq!(planned["worktree_path"], worktree, "{planned}");
+    let prompt = planned["prompt"].as_str().expect("a brief");
+    assert!(prompt.contains(worktree), "{prompt}");
+}
+
 #[test]
 fn a_batch_starts_nothing_while_one_item_may_not_start() {
     let temp = tempfile::tempdir().expect("tempdir");
