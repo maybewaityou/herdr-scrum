@@ -212,12 +212,12 @@ fn sync_once() -> anyhow::Result<()> {
 
 /// Also without Herdr, and whatever a sync has to say: this computer is there.
 fn check_in() -> anyhow::Result<()> {
-    let config = Config::try_load().unwrap_or_default();
+    let config = Config::try_load().ok();
     let Ok(mut store) = Store::open_default_for_reading() else {
         // The sync has said so, and without the database nobody knows of a connection.
         return Ok(());
     };
-    live_connection::check_in_unless_done(&mut store, &config)
+    live_connection::check_in_unless_done(&mut store, config.as_ref())
 }
 
 fn herdr_is_not_running(error: &anyhow::Error) -> bool {

@@ -481,7 +481,7 @@ impl App {
             .map(|outcome| {
                 let mut message = status_text!("{} unblocked", key);
                 for warning in &outcome.warnings {
-                    message.push(StatusText::in_config(&self.config, warning));
+                    message.push(StatusText::in_board(&self.view, warning));
                 }
                 message
             }),

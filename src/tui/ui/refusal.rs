@@ -1,5 +1,7 @@
 //! Errors in the words of the board.
 
+use std::collections::BTreeMap;
+
 use super::i18n::{lasted_label, status_label, tr, translate};
 use super::status_text::{StatusText, status_text};
 use super::translate_in;
@@ -16,14 +18,14 @@ pub fn explain(error: &anyhow::Error, keymap: &Keymap) -> String {
     explain_in(&BoardView::default(), error, keymap)
 }
 
-/// [`explain_in`] with the aliases from the settings, for work that has no view at hand.
+/// [`explain_in`] with the aliases of a board, for a worker that has no view at hand.
 pub fn explain_elsewhere(
-    config: &crate::config::Config,
+    aliases: &BTreeMap<String, String>,
     error: &anyhow::Error,
     keymap: &Keymap,
 ) -> String {
     let view = BoardView {
-        machine_aliases: config.machine_aliases(),
+        machine_aliases: aliases.clone(),
         ..BoardView::default()
     };
     explain_in(&view, error, keymap)

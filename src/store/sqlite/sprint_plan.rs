@@ -6,10 +6,27 @@ use rusqlite::params;
 use super::error::StoreError;
 use super::items::{query_item, record_edit, validate_due_on};
 use super::machines::{assign_in_tx, guard_new_items, record_assignment};
+use super::relations::insert_dependency_in_tx;
 use super::sprint_close::record_scope_event;
 use super::sprints::{set_goal_item_in_tx, set_sprint_requirements_in_tx};
 use super::{Store, now_rfc3339};
 use crate::domain::{Difficulty, EventKind, Item, NewItem, Sprint, Status, is_valid_sprint_length};
+
+/// Which item of a plan a dependency names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlanItemRef {
+    /// A new item of the plan, by its index in [`SprintPlanWrite::items`].
+    New(usize),
+    /// An item that is on the board already, by its key.
+    Key(String),
+}
+
+/// One dependency that a plan writes: the blocked item waits for the blocker.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlanDependency {
+    pub blocked: PlanItemRef,
+    pub blocker: PlanItemRef,
+}
 
 /// An item that a plan takes from the board instead of creating one.
 #[derive(Debug, Clone)]
@@ -32,6 +49,8 @@ pub struct SprintPlanWrite<'a> {
     pub goal: Option<&'a str>,
     pub items: &'a [NewItem],
     pub reused: &'a [ReusedItem],
+    /// The dependencies that the plan adds to its new and reused items.
+    pub dependencies: &'a [PlanDependency],
     /// The keys of reused items that directly serve the Sprint Goal.
     pub goal_keys: &'a [String],
     /// The repository-relative path of the requirements document to link to the sprint.
@@ -231,6 +250,7 @@ impl Store {
             goal,
             items,
             reused,
+            dependencies: &[],
             goal_keys: &[],
             requirements_path: None,
         })
@@ -252,17 +272,19 @@ impl Store {
             goal: None,
             items,
             reused,
+            dependencies: &[],
             goal_keys: &[],
             requirements_path: None,
         })
     }
 
     /// Write a sprint plan: start a sprint or add to the active one, create its new
-    /// items, reuse backlog items, mark its Sprint Goal items and link its requirements
-    /// document, all in one transaction.
+    /// items, reuse backlog items, add its dependencies, mark its Sprint Goal items and
+    /// link its requirements document, all in one transaction.
     ///
     /// Reuse keys must exist on the board and must not be Done or Cancelled. Anything
-    /// that fails, including a goal mark or the document link, leaves nothing behind.
+    /// that fails, including a dependency, a goal mark or the document link, leaves
+    /// nothing behind.
     pub fn write_sprint_plan(
         &mut self,
         write: &SprintPlanWrite<'_>,
@@ -329,6 +351,18 @@ impl Store {
             write.reused,
             &now,
         )?;
+        for dependency in write.dependencies {
+            let key_of = |item: &PlanItemRef| match item {
+                PlanItemRef::New(index) => keys
+                    .get(*index)
+                    .expect("a plan dependency names a new item of the plan")
+                    .clone(),
+                PlanItemRef::Key(key) => key.clone(),
+            };
+            let blocked = key_of(&dependency.blocked);
+            let blocker = key_of(&dependency.blocker);
+            insert_dependency_in_tx(&tx, write.board_id, &blocked, &blocker, &now)?;
+        }
         for key in write.goal_keys {
             set_goal_item_in_tx(&tx, write.board_id, key, true, &now)?;
         }
@@ -384,7 +418,7 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
-    use super::{ReusedItem, SprintPlanWrite};
+    use super::{PlanDependency, PlanItemRef, ReusedItem, SprintPlanWrite};
     use crate::domain::{NewItem, Status};
     use crate::store::sqlite::error::StoreError;
     use crate::store::sqlite::test_support::*;
@@ -579,6 +613,7 @@ mod tests {
             goal: None,
             items,
             reused,
+            dependencies: &[],
             goal_keys,
             requirements_path,
         }
@@ -711,5 +746,72 @@ mod tests {
         assert_eq!(items[0].key, reused.key);
         assert!(!items[0].goal_item);
         assert_eq!(items[0].sprint_id, None);
+    }
+
+    #[test]
+    fn writes_plan_dependencies_with_the_items() {
+        let mut store = store();
+        let board = board(&mut store);
+        let existing = store
+            .create_item(board.id, &new_item("existing", Some(2)), None)
+            .expect("existing");
+        let items = vec![new_item("first", Some(1)), new_item("second", Some(1))];
+        let dependencies = vec![
+            PlanDependency {
+                blocked: PlanItemRef::New(1),
+                blocker: PlanItemRef::New(0),
+            },
+            PlanDependency {
+                blocked: PlanItemRef::Key(existing.key.clone()),
+                blocker: PlanItemRef::New(0),
+            },
+        ];
+        let mut write = plan(board.id, &items, &[], &[], None);
+        write.dependencies = &dependencies;
+
+        let (_, created, _) = store.write_sprint_plan(&write).expect("plan");
+        assert_eq!(created.len(), 2);
+        let (blocked_by, _) = store
+            .dependencies_for_item(board.id, &created[1].key)
+            .expect("dependencies");
+        assert_eq!(blocked_by[0].key, created[0].key);
+        let (blocked_by, _) = store
+            .dependencies_for_item(board.id, &existing.key)
+            .expect("dependencies");
+        assert_eq!(blocked_by[0].key, created[0].key);
+        let events = store.events_for_item(created[1].id).expect("events");
+        assert!(events.iter().any(|event| event.kind == "dependency_added"
+            && event.note.as_deref() == Some(&format!("blocked by {}", created[0].key))));
+    }
+
+    #[test]
+    fn a_refused_dependency_rolls_back_the_sprint_and_its_items() {
+        let mut store = store();
+        let board = board(&mut store);
+        let existing = store
+            .create_item(board.id, &new_item("existing", Some(2)), None)
+            .expect("existing");
+        let items = vec![new_item("first", Some(1)), new_item("second", Some(1))];
+        let dependencies = vec![
+            PlanDependency {
+                blocked: PlanItemRef::New(1),
+                blocker: PlanItemRef::New(0),
+            },
+            PlanDependency {
+                blocked: PlanItemRef::New(0),
+                blocker: PlanItemRef::New(1),
+            },
+        ];
+        let mut write = plan(board.id, &items, &[], &[], None);
+        write.dependencies = &dependencies;
+
+        let error = store.write_sprint_plan(&write).expect_err("cycle");
+        assert!(matches!(error, StoreError::DependencyCycle(..)), "{error}");
+        assert!(store.current_sprint(board.id).expect("sprint").is_none());
+        assert!(store.list_sprints(board.id).expect("sprints").is_empty());
+        let items = all_items(&store, board.id);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].key, existing.key);
+        assert!(store.list_dependencies(board.id).expect("deps").is_empty());
     }
 }

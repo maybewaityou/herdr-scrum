@@ -133,51 +133,6 @@ fn try_announce(
     Ok(())
 }
 
-/// `text` with the aliases of the Machines for the places where their name stands as a word of
-/// its own, outside of backticked commands. The CLI and the history keep the real names.
-pub fn with_aliases(text: &str, config: &Config) -> String {
-    let aliases = config.machine_aliases();
-    if aliases.is_empty() {
-        return text.to_string();
-    }
-    let is_name_char = |c: char| c.is_ascii_alphanumeric() || c == '-';
-    let mut output = String::with_capacity(text.len());
-    let mut at = 0;
-    let mut in_code = false;
-    let mut before = None;
-    while at < text.len() {
-        let rest = &text[at..];
-        let here = rest.chars().next().expect("a character");
-        if here == '`' {
-            in_code = !in_code;
-            output.push(here);
-            before = Some(here);
-            at += here.len_utf8();
-            continue;
-        }
-        if !in_code
-            && !before.is_some_and(is_name_char)
-            && before != Some('.')
-            && before != Some('[')
-        {
-            let found = aliases.iter().find(|(name, _)| {
-                rest.starts_with(name.as_str())
-                    && !rest[name.len()..].chars().next().is_some_and(is_name_char)
-            });
-            if let Some((name, alias)) = found {
-                output.push_str(alias);
-                before = alias.chars().last();
-                at += name.len();
-                continue;
-            }
-        }
-        output.push(here);
-        before = Some(here);
-        at += here.len_utf8();
-    }
-    output
-}
-
 /// The note of a prompt that did not arrive, with the alias of the Machine that did not deliver
 /// it.
 fn prompt_note(note: &str, config: &Config) -> String {
@@ -316,23 +271,9 @@ mod tests {
     }
 
     #[test]
-    fn aliases_replace_machines_outside_commands_and_keep_names_in_messages() {
-        let config: Config = toml::from_str(
-            "[machines.mini]\nalias = \"M6 主机\"\n[machines.next-m6]\nalias = \"M4\"\n",
-        )
-        .expect("config");
-        assert_eq!(
-            with_aliases(
-                "blocked (on mini) · mini-2 · next-m6: `hub away mini`",
-                &config
-            ),
-            "blocked (on M6 主机) · mini-2 · M4: `hub away mini`"
-        );
-        assert_eq!(
-            with_aliases("no machine named mint is registered", &config),
-            "no machine named mint is registered"
-        );
-        // The note of a prompt that did not arrive names the machine that did not deliver it.
+    fn the_note_of_a_prompt_names_the_machine_that_did_not_deliver_it_by_its_alias() {
+        let config: Config =
+            toml::from_str("[machines.mini]\nalias = \"M6 主机\"\n").expect("config");
         let note = crate::domain::Undeliverable::Exited
             .note("mini", "please retry")
             .to_string();
