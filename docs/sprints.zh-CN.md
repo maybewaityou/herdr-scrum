@@ -29,7 +29,7 @@
 
 规划器在一轮开始时,会检查是否安装了 [`mattpocock/skills`][matt-skills] 或 [`superpowers`][superpowers];若已安装,就把该技能集的需求工作流嵌入系统提示词中(`grilling` 中的访谈者、`to-spec` 中的规格模板,或 `brainstorming` 的设计对话)。两者都安装时,**Matt Pocock 的技能优先**。检测会查看 `~/.claude/skills`、`~/.agents/skills`,以及 `~/.claude/plugins/installed_plugins.json` 中列出的每个插件(遵循 `CLAUDE_CONFIG_DIR`)。
 
-启用工作流后,最终 JSON 还会包含一个 `requirements` 字段:完整的需求文档(Markdown)。接受计划时,它会写入看板仓库中的 `docs/requirements/<sprint-name>.md`(若文件已存在,则追加 `-2`、`-3`、… 后缀)。文档在冲刺事务之前写入;若保存失败,为它新建且仍为空的目录会被删除,原来就有的目录不动,预览会保持打开,以便修复问题后重试;若随后写入看板失败,刚写入的文档会被删除,若 `docs/requirements` 或 `docs` 目录是这次创建的也会一并清理。文档先写入同目录的临时文件再改名,所以写到一半失败不会留下残缺文件;若保存进程在改名之前被杀,留下的临时文件会在下一次保存同一文档时、超过十分钟没人写之后被删除,其他文件和刚写的临时文件不动。每个后端都以禁用写入能力的方式运行(`pi`/`omp` 使用 `--no-tools`,Claude Code 使用 `--tools ""`,Codex 使用 `--sandbox read-only`);文档由本应用写入。
+启用工作流后,最终 JSON 还会包含一个 `requirements` 字段:完整的需求文档(Markdown)。接受计划时,它会写入看板仓库中的 `docs/requirements/<sprint-name>.md`(若文件已存在,则追加 `-2`、`-3`、… 后缀)。文档在冲刺事务之前写入;若保存失败,为它新建且仍为空的目录会被删除,原来就有的目录不动,预览会保持打开,以便修复问题后重试;若随后写入看板失败,刚写入的文档会被删除,若 `docs/requirements` 或 `docs` 目录是这次创建的也会一并清理。文档先写入同目录的临时文件再改名,所以写到一半失败不会留下残缺文件;若保存进程在改名之前被杀,留下的临时文件会在下一次保存任何需求文档时、超过十分钟没人写之后被删除,其他文件和刚写的临时文件不动。每个后端都以禁用写入能力的方式运行(`pi`/`omp` 使用 `--no-tools`,Claude Code 使用 `--tools ""`,Codex 使用 `--sandbox read-only`);文档由本应用写入。
 
 将 `skills` 设为 `"auto"`(默认)、`"mattpocock"`、`"superpowers"` 或 `"off"` 可覆盖检测:
 

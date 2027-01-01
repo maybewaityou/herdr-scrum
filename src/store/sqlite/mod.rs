@@ -131,6 +131,13 @@ pub struct UnusedTab {
     pub tab_id: String,
 }
 
+/// What has been written in the database by some moment, see [`Store::written`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Written {
+    by_others: i64,
+    here: u64,
+}
+
 pub struct Store {
     conn: Connection,
     path: Option<PathBuf>,
@@ -305,6 +312,15 @@ impl Store {
         Ok(self
             .conn
             .query_row("PRAGMA data_version", [], |row| row.get(0))?)
+    }
+
+    /// The same value for as long as nobody writes, neither another connection nor this store. Only
+    /// values from the same store can be compared.
+    pub fn written(&self) -> Result<Written, StoreError> {
+        Ok(Written {
+            by_others: self.data_version()?,
+            here: self.conn.total_changes(),
+        })
     }
 
     /// Path of the on-disk database, or `None` for in-memory stores.

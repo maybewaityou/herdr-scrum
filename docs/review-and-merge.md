@@ -779,7 +779,7 @@ shows for which boards it is on.
 
 Merged work is only in the Base Branch of this computer. Nothing pushes it by itself, neither the
 board nor an agent; [ADR 0007](adr/0007-a-human-confirms-every-push.md) says why. When you want
-it on GitHub or another remote, run:
+it on GitHub or another remote, press `>` [on the board](#push-from-the-board), or run:
 
 ```bash
 herdr-scrum push             # show what is missing there, ask once, push
@@ -825,6 +825,39 @@ run `GIT_TERMINAL_PROMPT=1 herdr-scrum push` in a terminal. If you have set `GIT
 `GIT_SSH` or `core.sshCommand`, that is used as it is. The remote gets a minute to answer, and the
 push with your hook 30 minutes. If it fails, you see what Git says, but without the user name and
 the password if the address has them.
+
+### Push from the board
+
+The lower border of the header says how much is not pushed yet, such as `3 items not pushed (>)`; it
+counts the commits if no item was merged with them. The number comes from what Git on this computer
+knows of the remote, without asking it. So if you have pushed from another computer, it is only right
+after the next question or `git fetch`. A question changes nothing but the branches of the remote
+below `refs/remotes/`: if you have set Git to fetch a branch to a tag or to another place, that stays
+as it is. The number is not there if Git does not say where to push, and on
+[the board of another machine](machines.md#open-a-board-on-another-machine).
+
+Press `>` or click it once. The board asks the remote what it lacks, and then shows the same as the
+command: where it goes, how many commits, and which items. **Cancel** is chosen, so `Enter` pushes
+nothing. To push, press `y`, or choose **Push** with `Tab` and press `Enter`. Without a keyboard, tap
+**Push** twice: the first tap chooses it, and there is no hurry with the second one.
+
+If the text does not fit, its upper border has four buttons: `[ ▲ ]` and `[ ▼ ]` turn a page with each
+click or tap, `[▲▲]` goes to the beginning and `[▼▼]` to the end. PageUp/PageDown and Home/End do the
+same, and `↑`/`↓` and the wheel scroll by lines.
+
+The reason of a failure also has a scroll bar, on the right side of the frame. Tap it in the middle,
+and you are in the middle of the text, which the border says in percent if it is long. Each further
+tap in the same place goes on by a tenth of the way to the next place of the bar.
+
+The push goes on in the background while you use the board, and is done to its end if you close the
+board or its pane. The header says `pushing…` meanwhile, and the line above the columns what has come
+of it. After a failure, the header says `push failed`: `>` or a click there shows the whole reason,
+with all that Git and your `pre-push` hook have written. Nothing of it is left out, however long it
+is. It is kept until you close the reason or try again. **Try again** asks the remote again, and you confirm
+what it lacks now. Once you close the reason, the header has the number again.
+
+Everything above counts here as well, and nobody can be asked for a password while the board is on
+the screen: if Git needs one, [have it kept](#push-password) or use the command.
 
 ## Follow-ups
 
