@@ -11,8 +11,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - Preparing the next item of the Merge Queue ahead (`[finalize] prepare_ahead`) and bringing
   saved progress back after `item take-back` prefixed the Base Branch with `refs/heads/`, so a
   Base Branch such as `origin/main` or a tag never resolved: the next item was not prepared, and
-  progress that was already merged there was put on the branch again. Both now resolve the Base
-  Branch as Git does.
+  progress that was already merged there was put on the branch again. Sharing or joining a board
+  looked for the first commit of such a Base Branch the same way. All of them now resolve the
+  Base Branch as Git does.
 - Dispatching an item to another Machine prefixed its Base Branch with `refs/heads/` when it
   packed the commits, so a Base Branch such as `origin/main` or a tag failed after the dispatch
   was under way. Another Machine follows the Base Branch as a local branch: if it is a
