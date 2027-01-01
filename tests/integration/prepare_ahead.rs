@@ -15,7 +15,8 @@ use serde_json::Value;
 
 use crate::auto_review::succeeded;
 use crate::common::{
-    git, list_agents, wait_until, while_test_runs, with_git, write_config, write_script,
+    can_merge_again, git, list_agents, wait_until, while_test_runs, with_git, write_config,
+    write_script,
 };
 use crate::merge_queue::{ACCEPT, FINALIZE, Queue, WORKTREE, developer_pane};
 
@@ -246,6 +247,34 @@ fn nothing_is_prepared_unless_the_settings_want_it() {
     assert_eq!(ahead.queue.round(2)["prepared_ahead"], Value::Null);
     let shown = ahead.queue.board.ok(&["item", "show", "S-2"]);
     assert!(shown.contains("queued to be merged · 1 ahead"), "{shown}");
+}
+
+/// It is merged without a Finalizer that could say so.
+#[test]
+fn what_the_merge_of_a_prepared_item_also_changes_is_in_its_history() {
+    let ahead = Ahead::new(2, "");
+    ahead.test(1);
+    ahead.queue.everybody_syncs();
+    ahead.start(2);
+    ahead.merge_the_one_before(2);
+    let place = ahead.place(2);
+    fs::write(place.join("also"), "more").expect("write");
+    git(&place, &["add", "also"]);
+    git(&place, &["commit", "-q", "--amend", "--no-edit"]);
+    let commit = git(&place, &["rev-parse", "--short=7", "HEAD"]);
+    ahead.report(2, "finish");
+    ahead.finish(1);
+
+    let transcript = ahead.turn(2);
+
+    assert_eq!(ahead.queue.status(2), "done");
+    if !can_merge_again() {
+        return;
+    }
+    let note = format!("merge commit {commit} also changes files that had no conflict: also; see");
+    assert!(transcript.contains(&note), "{transcript}");
+    let extra = &ahead.queue.show(2)["extra_changes"];
+    assert_eq!(extra[0]["files"], serde_json::json!(["also"]), "{extra}");
 }
 
 #[test]

@@ -39,6 +39,7 @@ mod another_session_tests;
 mod away;
 mod boards;
 mod changes;
+mod column_window;
 mod dependencies;
 #[cfg(test)]
 mod dispatch_tests;
@@ -96,6 +97,7 @@ pub use self::forms::{
 };
 // Only the UI tests name these directly.
 pub use self::away::AwayDialog;
+pub use self::column_window::ColumnNeeds;
 #[cfg(test)]
 pub use self::forms::{PlannedOutcome, PlannedStart, SprintChoice, TextTarget};
 pub use self::keymap::{KeyAction, Keymap};

@@ -6,8 +6,32 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- A window that is too narrow for all columns shows only those that have room, instead of cutting
+  the keys of the cards to `S-…` and the numbers out of the column titles. The selected column is
+  always among them, and they move only as far as it takes to show it, with `h` and `l`, `y`, the
+  filter and clicks alike. `‹` and `›` beside the columns lead to the hidden ones with one tap, so a
+  tablet needs no keyboard for that, and the line above the columns names them and their number of
+  items. With six columns and keys such as `S-372`, this begins below 54 cells; wider windows look
+  as before. An expanded column keeps only the neighbours that have room.
+  [More](https://github.com/maybewaityou/herdr-scrum/blob/main/docs/board.md#columns-in-a-narrow-window).
+
+### Fixed
+
+- A card whose marks have no room behind its key shows the whole key alone. It ended in `…` right
+  behind the key, as at 80 columns with Cancelled and Archived shown, which looked like a longer key
+  that was cut.
 ### Added
 
+- A merge commit that also changes files without a conflict is no longer merged unnoticed. Since only
+  accepted commits are merged, such a commit could still bring in something else. `item finalize
+  finish` now makes every merge commit that is newer than the acceptance again in memory and compares
+  the two. The item is merged as before; its history, the details on the board, `item finalize show`
+  and `extra_changes` in `item show --json` name the commit, up to eight files and the Git command
+  that shows them. Nobody is notified, because most of these changes are in order. This needs Git 2.38
+  or newer, and `doctor` says so if yours is older. See [Accept and
+  merge](https://github.com/maybewaityou/herdr-scrum/blob/main/docs/review-and-merge.md#extra-changes).
 - `[agent_tests] max_mins` sets how many minutes the board waits for a command that an agent runs
   in the background with `item test`, `item review test` or `item finalize test` (default 60,
   from 1 to 1440). The setting of the machine that runs the command counts, and a command that
