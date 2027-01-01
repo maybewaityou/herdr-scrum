@@ -491,11 +491,10 @@ fn run_facilitator(
         } else {
             println!("{line}");
         }
-        let body = crate::service::notify::with_aliases(&notice.body, config);
         if let Err(error) = notify(
             &config.notifications,
             &notification_title(Some(&notice.board)),
-            &body,
+            &notice.shown,
         ) {
             eprintln!("notification: {error}");
         }

@@ -76,7 +76,9 @@ Claude Code 和 Codex 需要在插件状态目录下保存少量状态,以记住
       "labels": ["api"],
       "description": "要做什么",
       "acceptance": "- 如何验证\n- 每条标准一个列表项",
-      "existing_key": null
+      "existing_key": null,
+      "id": "api",
+      "depends_on": []
     }
   ]
 }
@@ -86,11 +88,14 @@ Claude Code 和 Codex 需要在插件状态目录下保存少量状态,以记住
 - `--doc <FILE>` 附加 Markdown 需求文档,保存到 `docs/requirements/<冲刺名>.md`。也可以改用计划里的 `requirements` 字段;两者同时提供会报错。路径会写入冲刺,`requirements list` 会标记为 `linked`。
 - `--mode new`(默认)创建新冲刺;`--mode append` 把计划追加到活跃冲刺,不会新建冲刺。
 - 设置 `"existing_key": "S-3"` 可把已有的 Backlog 工作项拉进冲刺,而不是重复创建。未知 key 会中止整个计划;Done 与 Cancelled 项不可复用。`--json` 按 `item show --json` 的方式输出新建和复用项,所以在 Review 里[等待](working-with-agents.zh-CN.md#agent-在-review-里等你)的复用项显示为 `blocked` 并带有 `waiting`。
+- `"id"` 给工作项一个只在这份计划里有效的短名称,`"depends_on"` 列出它要等的工作项:计划里的 `"id"`,或看板上已有工作项的编号,例如 `["csv", "S-20"]`。用 `"existing_key"` 引用的工作项也可以写它的编号。重复的 `"id"`、找不到的名称、依赖自己或成环都会拒绝整份计划,报错会写明是哪一项。
+- 依赖和工作项在同一个事务里写入,所以其中任何一项有错时什么都不写。用 `"existing_key"` 引用的工作项保留原有的依赖,只增加新的依赖。没有这两个字段的计划,行为和输出不变。
 - 设置 `"machine": "mini"` 可把工作项分配给一台[机器](commands.zh-CN.md#机器),复用的工作项也可以。不写时,新工作项没有机器,复用的保持原来的分配。
 - `"kind"` 是 `--kind` 接受的[类型](commands.zh-CN.md#类型)之一,不写就是 `task`。
 - `"difficulty"` 是 `easy`、`medium` 或 `hard`,见[难度](commands.zh-CN.md#难度)。复用的工作项不写时保持原来的难度,写 `"none"` 则清除。如果计划改动了复用工作项的难度,使它超过了它那台机器的[上限](machines.zh-CN.md#哪些机器接新的工作项),修改照样保存;预览、实际执行和 `--json` 的 `warnings` 都会提醒。
-- `--dry-run` 只校验并打印预览,包括哪些项会被复用。
-- 不带 `--dry-run` 时,先写需求文档,再在同一个 SQLite 事务中写入冲刺、其全部工作项、冲刺目标项和文档关联。若需求文档保存失败,不会向看板写入任何内容,为它新建且仍为空的目录会被删除,原来就有的目录不动;若写入看板失败,什么都不留下,刚写入的文档也会被删除,若是这次创建的 `docs/requirements` 和 `docs` 目录也一并清理。new 模式会拒绝已有活跃冲刺;append 模式要求存在活跃冲刺。
+- `--dry-run` 只校验并打印预览,包括哪些项会被复用以及每项等待什么。
+- 试运行的文字和 `--json`、看板上的计划预览都会显示每项的 `"id"` 和依赖。应用后的 `--json` 会在等待其他工作项的工作项上加上解析为编号的 `depends_on`。
+- 不带 `--dry-run` 时,先写需求文档,再在同一个 SQLite 事务中写入冲刺、其全部工作项、这些工作项的依赖、冲刺目标项和文档关联。若需求文档保存失败,不会向看板写入任何内容,为它新建且仍为空的目录会被删除,原来就有的目录不动;若写入看板失败,什么都不留下,刚写入的文档也会被删除,若是这次创建的 `docs/requirements` 和 `docs` 目录也一并清理。new 模式会拒绝已有活跃冲刺;append 模式要求存在活跃冲刺。
 - `--name` 默认 `sprint-YYYY-MM-DD`;`--days` 覆盖计划中的 `days`(append 模式不接受 `--name`/`--days`)。
 
 ## 产品目标(Product Goal)

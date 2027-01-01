@@ -53,6 +53,7 @@ pub mod moves;
 pub mod notify;
 mod old_files;
 mod overview;
+mod plan_dependencies;
 pub mod planner;
 mod prepare;
 pub mod prepare_ahead;
@@ -143,6 +144,7 @@ pub use moves::{
 };
 pub use notify::{Undelivered, announce, as_of, your_turns};
 pub use overview::{BoardOverview, JoinedOverview, board_overview, joined_overview};
+pub use plan_dependencies::resolve_plan_dependencies;
 pub use planner::{
     PLAN_REQUEST, SprintPlan, parse_plan, planner_cwd, requirements_dir, requirements_doc_path,
     run_turn, validate_requirements_document,

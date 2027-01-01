@@ -120,6 +120,7 @@ impl App {
         let board = self.board.clone();
         let config = self.config.clone();
         let keymap = self.view.keymap.clone();
+        let aliases = self.view.machine_aliases.clone();
         std::thread::spawn(move || {
             let result = (|| -> anyhow::Result<ReworkOutcome> {
                 let mut store = Store::open_default()?;
@@ -147,7 +148,7 @@ impl App {
             })();
             let result = result
                 .map(Box::new)
-                .map_err(|error| ui::explain_elsewhere(&config, &error, &keymap));
+                .map_err(|error| ui::explain_elsewhere(&aliases, &error, &keymap));
             let _ = tx.send(WorkerUpdate::Reworked { key, result });
         });
     }
@@ -171,7 +172,7 @@ impl App {
                 }
                 let agent = &outcome.agent;
                 let mut status = if let Some(from) = &outcome.handed_over_from {
-                    let shown = self.config.display_name(from);
+                    let shown = self.view.display_name(from);
                     status_text!(
                         "{} is Ready again and first in the start queue: {} is away, so another \
                          machine goes on with it",
@@ -179,7 +180,7 @@ impl App {
                         shown
                     )
                 } else if let Some(machine) = &outcome.machine {
-                    let shown = self.config.display_name(machine);
+                    let shown = self.view.display_name(machine);
                     status_text!("{} is back In Progress; {} goes on with it", key, shown)
                 } else if outcome.started.is_some() {
                     status_text!(

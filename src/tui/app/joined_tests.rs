@@ -18,7 +18,7 @@ use super::{App, KeyAction, Keymap, SwimlaneGroup};
 use crate::config::Config;
 use crate::domain::Incoming;
 use crate::domain::dispatch::{NewDispatch, StartPayload};
-use crate::domain::{NewItem, ReviewVerdict, Status};
+use crate::domain::{Message, NewItem, ReviewVerdict, Status};
 use crate::service::joined_boards::CopyTrouble;
 use crate::service::joined_boards::tests::{Joining, facts};
 use crate::service::live_connection::LiveState;
@@ -488,6 +488,30 @@ fn the_board_of_another_machine_has_the_aliases_from_there_and_none_from_here() 
     };
     // The header, the card, and the line above the columns.
     is_shown(&app, &["main machine Big Mac", "▣ Tiny", "Tiny 1/0"]);
+    // The status line goes by the same aliases as the rest of the board.
+    let dispatched = crate::store::StoreError::Dispatched {
+        key: key.clone(),
+        machine: "mini".to_string(),
+    };
+    let why = app.explain(&anyhow::Error::new(dispatched));
+    app.view.error(ui::StatusText::verbatim(why));
+    is_shown(&app, &["S-1 has been dispatched to Tiny"]);
+    let message = Message::new("the answer came from {}", ["mini".to_string()]);
+    assert!(
+        app.message(&message).contains("Tiny"),
+        "{}",
+        app.message(&message)
+    );
+    let notice = crate::service::auto_review::Notice::Dispatched {
+        key: key.clone(),
+        machine: "mini".to_string(),
+    };
+    assert!(
+        app.notice(&notice).contains("Tiny"),
+        "{}",
+        app.notice(&notice)
+    );
+    app.view.clear_status();
     app.select_item(&key);
     press(&mut app, KeyCode::Enter);
     is_shown(&app, &["Tiny (mini)"]);
