@@ -214,8 +214,7 @@ Talk with the user to turn rough requirements into exactly one sprint plan.
     let plannable: Vec<&Item> = backlog
         .iter()
         .filter(|item| {
-            item.archived_at.is_none()
-                && !matches!(item.status, Status::Done | Status::Cancelled)
+            item.archived_at.is_none() && !matches!(item.status, Status::Done | Status::Cancelled)
         })
         .collect();
     if plannable.is_empty() {
@@ -1723,7 +1722,11 @@ mod tests {
         let today = jiff::civil::date(2026, 12, 10);
         let prompt = system_prompt_with_skills(&board, today, None, &backlog, None);
         assert!(prompt.contains(&format!("- {} |", open.key)), "{prompt}");
-        let listed = |key: &str| prompt.lines().any(|line| line.starts_with(&format!("- {key} |")));
+        let listed = |key: &str| {
+            prompt
+                .lines()
+                .any(|line| line.starts_with(&format!("- {key} |")))
+        };
         assert!(
             !listed(&done.key),
             "a finished item cannot be reused: {prompt}"
@@ -1733,10 +1736,7 @@ mod tests {
             .filter(|item| item.id == done.id)
             .collect();
         let prompt = system_prompt_with_skills(&board, today, None, &only_done, None);
-        assert!(
-            prompt.contains("The product backlog is empty"),
-            "{prompt}"
-        );
+        assert!(prompt.contains("The product backlog is empty"), "{prompt}");
     }
 
     #[test]

@@ -1025,8 +1025,8 @@ mod tests {
         app.open_planner();
         assert_eq!(app.view.planner.input, "old draft");
         app.view.planner.input = "old draft and more".to_string();
-        let plan = crate::service::parse_plan(r#"{"items":[{"title":"Do it"}]}"#, 14)
-            .expect("plan");
+        let plan =
+            crate::service::parse_plan(r#"{"items":[{"title":"Do it"}]}"#, 14).expect("plan");
         app.view.planner_preview = Some(PlannerPreview {
             plan,
             warnings: Vec::new(),
