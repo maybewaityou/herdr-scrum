@@ -61,6 +61,41 @@ beginning. A test fails if a module has none. Test modules are not listed.
 A form on the board uses a ratatui `Table` for field alignment, a `List` for each
 dropdown, rounded `Block` borders and a centered `Create` button.
 
+## A new version of the database
+
+The steps up to schema v71 are in `src/store/migrations.rs` and stay as they are. Each
+later version takes one new file and one new line:
+
+1. Create `src/store/migrations/v72.rs`, with the number after the last one. Its comment
+   says what the version adds, and whether a backup, a restore and a copy for other
+   machines have it.
+
+   ```rust
+   //! v72 records the colour of an item. A backup, a restore and a copy have it.
+
+   use rusqlite::Connection;
+
+   use super::add_columns;
+
+   pub(super) fn upgrade(conn: &Connection) -> Result<(), rusqlite::Error> {
+       add_columns(conn, &[("item", "colour", "TEXT")])
+   }
+   ```
+
+2. Add the line `v72,` at the end of `versions!` in `src/store/migrations.rs`. The schema
+   version of the program is the number of the last line.
+
+If an upgrade is interrupted, its last step runs again the next time. So a step has to
+work on a database that already has some of its changes: use `add_columns`, `widen_check`
+and `IF NOT EXISTS`.
+
+If `main` has a version with the same number when you merge it, keep that one, and give
+yours the next number: in the name of its file, its line and its tests.
+
+`cargo test store::migrations` fails if a number is missing or there twice, and if a file
+is not in the list or not formatted. `cargo fmt` does not find these files; format them
+with `rustfmt --edition 2024 src/store/migrations/*.rs`.
+
 ## Checks
 
 [`AGENTS.md`](../AGENTS.md) lists the checks that every change has to pass, the design
