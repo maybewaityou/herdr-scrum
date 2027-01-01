@@ -1239,3 +1239,99 @@ fn a_review_and_a_rework_reopen_a_removed_worktree_at_its_recorded_place() {
         assert_eq!(git(&board.project, &["status", "--porcelain"]), clean);
     }
 }
+
+/// Put the `ok` file that the check of these tests needs into the main checkout, when the
+/// branch has not brought it there.
+fn ok_in_main_checkout(board: &Board) {
+    if board.project.join("ok").exists() {
+        return;
+    }
+    fs::write(board.project.join("ok"), "").expect("write");
+    git(&board.project, &["add", "."]);
+    git(&board.project, &["commit", "--quiet", "-m", "ok"]);
+}
+
+/// When the branch of S-1 has no own work or is gone, `action` runs its checks in the main
+/// checkout, as the new `mode` says.
+fn check_follows_the_new_mode(how: &str, mode: &str, action: &str) {
+    let item = Item::started("block", AUTO);
+    let board = &item.board;
+    match how {
+        "no commits" => {
+            git(&item.checkout, &["reset", "--quiet", "--hard", "main"]);
+        }
+        "merged" => {
+            git(&board.project, &["merge", "--quiet", BRANCH]);
+        }
+        "no branch" => {}
+        other => panic!("unknown {other}"),
+    }
+    item.lose_worktree(Lost::Removed);
+    if how == "no branch" {
+        git(&board.project, &["branch", "-D", BRANCH]);
+    }
+    configure(
+        board,
+        "block",
+        &format!("{AUTO}[boards.demo]\nworkspace_mode = \"{mode}\"\n"),
+    );
+    ok_in_main_checkout(board);
+    let main = git(&board.project, &["rev-parse", "HEAD"]);
+
+    match action {
+        "check" => {
+            board.ok(&["item", "check", "S-1"]);
+        }
+        "review" => {
+            board.ok(&["item", "move", "S-1", "review"]);
+            assert_eq!(board.step(), "checking", "{how}: {mode}");
+            succeeded(board.run_tab());
+            assert_eq!(board.step(), "reviewing", "{how}: {mode}");
+        }
+        other => panic!("unknown action {other}"),
+    }
+
+    assert_eq!(
+        ran(board),
+        [canonical(&board.project)],
+        "{how}: {mode}: {action}"
+    );
+    assert_eq!(board.round()["commit"], main, "{how}: {mode}: {action}");
+    assert_eq!(board.round()["state"], "passed", "{how}: {mode}: {action}");
+    assert!(
+        !item.checkout.exists(),
+        "{how}: {mode}: {action}: a worktree was made again"
+    );
+}
+
+#[test]
+fn item_check_follows_the_new_mode_when_the_branch_has_no_commits_or_is_merged() {
+    for how in ["no commits", "merged"] {
+        for mode in ["shared", "per-item"] {
+            check_follows_the_new_mode(how, mode, "check");
+        }
+    }
+}
+
+#[test]
+fn item_check_follows_the_new_mode_when_there_is_no_branch() {
+    for mode in ["shared", "per-item"] {
+        check_follows_the_new_mode("no branch", mode, "check");
+    }
+}
+
+#[test]
+fn checks_on_moving_to_review_follow_the_new_mode_when_the_branch_has_no_commits_or_is_merged() {
+    for how in ["no commits", "merged"] {
+        for mode in ["shared", "per-item"] {
+            check_follows_the_new_mode(how, mode, "review");
+        }
+    }
+}
+
+#[test]
+fn checks_on_moving_to_review_follow_the_new_mode_when_there_is_no_branch() {
+    for mode in ["shared", "per-item"] {
+        check_follows_the_new_mode("no branch", mode, "review");
+    }
+}
