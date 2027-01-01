@@ -1,3 +1,5 @@
+//! The command line: every subcommand with its arguments and help, as `clap` parses them.
+
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
 use crate::domain::{Difficulty, ItemKind, Status, Steps, machine_name};

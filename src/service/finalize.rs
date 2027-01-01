@@ -1,3 +1,6 @@
+//! Accepting an item: starting its Finalizer with a brief, merging the tested work into the Base
+//! Branch and moving the item to Done.
+
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::Command;

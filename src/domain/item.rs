@@ -1,3 +1,6 @@
+//! An item with its Kind, its status and the column that it is shown in, and what a new one has to
+//! have.
+
 use serde::{Deserialize, Serialize, Serializer};
 use std::str::FromStr;
 

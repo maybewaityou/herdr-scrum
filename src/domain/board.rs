@@ -1,3 +1,5 @@
+//! A Board, and whether two of them are the same one.
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

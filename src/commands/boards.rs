@@ -1,3 +1,6 @@
+//! `boards`: listing, renaming, archiving, deleting, sharing and joining boards, and the Product
+//! Goal.
+
 use std::collections::HashMap;
 use std::io::{IsTerminal, Write};
 use std::time::Duration;

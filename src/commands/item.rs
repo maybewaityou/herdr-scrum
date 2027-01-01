@@ -1,3 +1,6 @@
+//! `item`: creating, listing, showing, editing, moving and linking items, and every other
+//! subcommand of it that has no module of its own.
+
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::slice;

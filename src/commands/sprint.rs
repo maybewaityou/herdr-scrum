@@ -1,3 +1,6 @@
+//! `sprint`: starting, scheduling, editing, showing, closing and cancelling sprints, and the Sprint
+//! Review.
+
 use std::collections::HashMap;
 
 use anyhow::{Context, anyhow};

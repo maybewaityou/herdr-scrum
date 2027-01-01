@@ -1,3 +1,5 @@
+//! The program `herdr-scrum`: it reads the settings and runs the subcommand that it was given.
+
 // First, because the macros that it defines replace those of the standard library only in
 // what comes after it.
 #[macro_use]
