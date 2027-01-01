@@ -1054,17 +1054,44 @@ fn programs_find_the_real_git_after_what_a_test_brings_along() {
 fn the_processes_of_tests_start_with_the_default_signal_handlers() {
     use std::os::unix::process::ExitStatusExt;
 
+    /// Set in the process that ignores the signals and runs this test again.
+    const IGNORED: &str = "HERDR_SCRUM_TEST_SIGNALS_IGNORED";
+    if env::var_os(IGNORED).is_none() {
+        // This process has the default handlers, so there would be nothing to restore. Run
+        // the test again in a process that ignores them, as one in the background has them.
+        let own = env::current_exe().expect("the test program");
+        let (_, module) = module_path!().split_once("::").expect("a module");
+        let mut command = Command::new("sh");
+        command.args(["-c", r#"trap '' INT HUP TERM QUIT; exec "$0" --exact "$1""#]);
+        command
+            .arg(own)
+            .arg(format!(
+                "{module}::the_processes_of_tests_start_with_the_default_signal_handlers"
+            ))
+            .env(IGNORED, "1");
+        let output = command.output().expect("run the test again");
+        let text = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        );
+        assert!(
+            output.status.success() && text.contains("1 passed"),
+            "the test failed in a process that ignores the signals:\n{text}",
+        );
+        return;
+    }
+
     for signal in [libc::SIGINT, libc::SIGHUP, libc::SIGTERM, libc::SIGQUIT] {
+        // SAFETY: a query with a null action only writes the current one into `action`.
+        let mut action: libc::sigaction = unsafe { std::mem::zeroed() };
+        let asked = unsafe { libc::sigaction(signal, std::ptr::null(), &mut action) };
+        assert_eq!(asked, 0, "{signal}");
+        assert_eq!(action.sa_sigaction, libc::SIG_IGN, "{signal} is ignored");
+
         // `exec`, because a non-interactive shell of some systems ignores SIGQUIT itself.
         let mut command = Command::new("sh");
         command.args(["-c", &format!("exec /bin/kill -{signal} $$")]);
-        // SAFETY: `signal` may be called between fork and exec.
-        unsafe {
-            command.pre_exec(move || {
-                libc::signal(signal, libc::SIG_IGN);
-                Ok(())
-            });
-        }
         restore_default_handlers(&mut command);
         let status = command.status().expect("run sh");
         assert_eq!(status.signal(), Some(signal), "{signal}");
