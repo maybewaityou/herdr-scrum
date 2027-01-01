@@ -35,6 +35,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `item list --not-ready` now lists only Backlog and Ready items that miss a Definition of
+  Ready rule, as the board and documentation say, instead of every unfinished or finished
+  item that has no acceptance criteria or points.
 - `item list --overdue` no longer lists Done or Cancelled items, as the documentation says
   and as the board already behaved.
 - `sprint start` and a new sprint from `plan` now refuse an empty or already used sprint

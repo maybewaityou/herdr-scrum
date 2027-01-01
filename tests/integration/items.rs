@@ -1115,3 +1115,44 @@ fn overdue_hides_done_and_cancelled_items() {
         .collect();
     assert_eq!(keys, ["S-1"], "{overdue}");
 }
+
+#[test]
+fn not_ready_lists_only_backlog_and_ready_items() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    fs::create_dir_all(&config).expect("config dir");
+    fs::write(
+        config.join("config.toml"),
+        "[dor]\nrequire_acceptance = true\n",
+    )
+    .expect("config");
+    let json = |args: &[&str]| scrum_json(&state, &config, &project, args);
+    let run = |args: &[&str]| scrum(&state, &config, &project, args);
+
+    for title in ["backlog", "ready", "working", "finished", "dropped"] {
+        json(&["item", "new", title, "--json"]);
+    }
+    assert!(
+        run(&["item", "move", "S-2", "ready"]).status.success(),
+        "warn keeps the move allowed"
+    );
+    for status in ["ready", "in-progress"] {
+        json(&["item", "move", "S-3", status, "--json"]);
+    }
+    for status in ["ready", "in-progress", "review", "done"] {
+        json(&["item", "move", "S-4", status, "--json"]);
+    }
+    json(&["item", "move", "S-5", "cancelled", "--json"]);
+
+    let not_ready = json(&["item", "list", "--not-ready", "--json"]);
+    let keys: Vec<&str> = not_ready
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|item| item["key"].as_str().expect("key"))
+        .collect();
+    assert_eq!(keys, ["S-1", "S-2"], "{not_ready}");
+}

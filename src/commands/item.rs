@@ -517,7 +517,9 @@ fn list_items(args: ItemListArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         let config = ctx.config;
         let mut kept = Vec::new();
         for item in items {
-            if !readiness_problems(&store, &board, config, &item)?.is_empty() {
+            if matches!(item.status, Status::Backlog | Status::Ready)
+                && !readiness_problems(&store, &board, config, &item)?.is_empty()
+            {
                 kept.push(item);
             }
         }
