@@ -924,9 +924,13 @@ fn an_item_without_its_worktree_is_not_done_before_it_is_merged() {
     item.remove_worktree();
 
     let back = item.refused_to_merge();
-    let create = "herdr worktree create --cwd ";
-    assert!(back.starts_with(create), "{back}");
-    assert!(back.contains("--branch 'scrum/demo-project/s-1'"), "{back}");
+    let path = item.checkout.display().to_string().replace('\'', r"'\''");
+    assert!(
+        back.starts_with("git -C '")
+            && back.contains(&format!(" worktree add --force -- '{path}' ")),
+        "{back}"
+    );
+    assert!(back.ends_with(" 'scrum/demo-project/s-1'"), "{back}");
     // Nor is it when it has lost its link as well.
     item.json(&["item", "unlink", "S-1", "--json"]);
     assert_eq!(item.refused_to_merge(), back);

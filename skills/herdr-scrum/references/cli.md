@@ -1437,7 +1437,9 @@ for the human, unless `[review] auto_done = true` [accepts it](#automatic-accept
 - In `worktree` mode, nothing is checked in the main checkout if the item's branch exists and
   is not checked out. `item check` and, with `enforce = "block"`, `item move <key> done` fail
   with `<key> cannot be checked: its branch has no worktree here; open it again with ...`, and
-  Automatic Review stops with that as its `note`. Run the command, then try again. If only
+  Automatic Review stops with that as its `note`. Run the command, then try again; it creates
+  the worktree again at the path that the board recorded, even if Herdr now creates worktrees
+  in another directory. If only
   the directory was deleted and Git still has the worktree on record, it is created again at
   its old path instead, with a warning that uncommitted changes that were in it are gone;
   only that registration is cleared, and a locked worktree is left alone with a refusal that

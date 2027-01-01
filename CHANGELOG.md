@@ -85,6 +85,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- When Herdr had been told to create worktrees in another directory and the worktree of an
+  item whose path the board had recorded was removed, `item check` and accepting gave `herdr
+  worktree create`, which created it at the new directory, and the next refusal only then moved
+  it back. The command now creates the worktree again where the board recorded it, quoted so
+  that a path with spaces, quotes and Chinese can be run as it is.
 - A Reviewer of an item whose worktree Herdr created without naming its path now gets the
   worktree and its commit in the brief, instead of the main checkout. The same path is named by
   `item start --dry-run` and `item review start --dry-run` when the item already has a worktree.

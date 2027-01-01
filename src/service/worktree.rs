@@ -174,7 +174,12 @@ pub(super) fn checkout_in(
         return BranchCheckout::Elsewhere { switch };
     }
     BranchCheckout::Missing {
-        reopen: reopen_command(repo, branch),
+        reopen: match own {
+            // Herdr may create worktrees somewhere else by now than where the board recorded
+            // this one, so the worktree of the board goes back to the place on record.
+            Some(own) if own.is_known() => own.restore(repo),
+            _ => reopen_command(repo, branch),
+        },
     }
 }
 
@@ -523,8 +528,9 @@ pub(super) fn guard_worktree_place(
     Ok(OwnWorktree::of(store, repo, item, branch)?.guard(repo, &item.key)?)
 }
 
-/// Herdr creates the worktree of a branch in a directory that is named after it. Git refuses
-/// to do that in a place that exists already.
+/// The command that opens the worktree of `branch` again with Herdr, when the board has no place
+/// of its own on record for it. Herdr creates the worktree in a directory that is named after
+/// the branch; Git refuses to do that in a place that exists already.
 fn reopen_command(repo: &Path, branch: &str) -> String {
     let (repo, branch) = (shell_quote(&repo.to_string_lossy()), shell_quote(branch));
     format!("herdr worktree create --cwd {repo} --branch {branch} --no-focus")
@@ -1160,6 +1166,13 @@ locked
         assert_eq!(
             unlock_command(Path::new("/tmp/it's odd"), path),
             format!("git -C '/tmp/it'\\''s odd' worktree unlock '{quoted}'")
+        );
+        let repo = Path::new("/tmp/仓库 \"a\"");
+        let place = Path::new("/tmp/it's \"旧\" 目录/scrum-demo-s-1");
+        assert_eq!(
+            recreate_command(repo, place, "scrum/demo/s-1"),
+            "git -C '/tmp/仓库 \"a\"' worktree add --force -- \
+             '/tmp/it'\\''s \"旧\" 目录/scrum-demo-s-1' 'scrum/demo/s-1'"
         );
     }
 
