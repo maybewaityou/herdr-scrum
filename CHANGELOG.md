@@ -102,6 +102,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- When two board windows had the push window (`>`) open while a push was under way and failed,
+  closing the reason in one of them could leave the other showing `Pushing…` for good. The other
+  window now shows the same failure and reason; closing a failure still forgets only the push that
+  the window was showing.
 - When the push window (`>`) is open while a push ends, it no longer closes: it shows how many
   commits were pushed and where, and whether anything merged meanwhile is not pushed yet (or that
   the remote has all that is merged). On failure it shows the same reason that `>` opens from

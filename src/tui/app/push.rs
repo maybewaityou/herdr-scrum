@@ -201,7 +201,17 @@ impl App {
 
     /// See how the last push goes on, which another window may have begun.
     fn follow_push(&mut self) -> bool {
-        let last = push_apart::last(&self.store, &self.board);
+        let mut last = push_apart::last(&self.store, &self.board);
+        if last.is_none()
+            && let Some(before) = self
+                .view
+                .push
+                .as_ref()
+                .filter(|_| is_under_way(&self.view.push))
+        {
+            // Another window has closed it already, but this one still shows it as under way.
+            last = push_apart::following(&self.store, &self.board, &before.id);
+        }
         // A push that has arrived leaves nothing to show.
         let has_arrived = |last: &BoardPush| matches!(last.outcome, Some(Outcome::Pushed { .. }));
         let shown = last.clone().filter(|last| !has_arrived(last));
@@ -210,12 +220,8 @@ impl App {
         }
         let before = mem::replace(&mut self.view.push, shown);
         let was_under_way = is_under_way(&before);
-        let is_same = |last: &BoardPush| {
-            let before = before.as_ref();
-            before.is_some_and(|before| before.id == last.id)
-        };
         // What has ended before this window knew of it is no news.
-        if let Some(last) = last.filter(|last| was_under_way && is_same(last)) {
+        if let Some(last) = last.filter(|last| was_under_way && last.outcome.is_some()) {
             self.end_push(&last);
         }
         true
@@ -274,7 +280,7 @@ impl App {
         PushShows::Failed {
             push: Some(Box::new(push.clone())),
             why,
-            said: push_apart::said(&self.store, &self.board),
+            said: push_apart::said_of(&self.store, &self.board, &push.id),
         }
     }
 
@@ -1336,5 +1342,66 @@ mod tests {
         assert!(shown.contains("1 item not pushed (>)"), "{shown}");
         press(&mut other, KeyCode::Esc);
         assert_eq!(other.view.active_modal(), None);
+    }
+
+    /// Both windows have the push window open while the push goes on. One of them closes the
+    /// failure before the other has looked again: the other one shows the same failure instead
+    /// of going on saying that the push is under way.
+    #[test]
+    fn a_failure_that_one_window_closes_shows_in_the_other_window_that_is_open() {
+        let desk = Desk::new(&["one"]);
+        desk.merge("S-1", "--no-ff");
+        let hook = desk.repo().join(".git/hooks/pre-push");
+        let go = desk.dir.path().join("go");
+        let test_runs = crate::test_script::while_test_runs(desk.dir.path());
+        let waits = format!(
+            "until [ -e '{}' ]; do {test_runs} || break; sleep 0.01; done",
+            go.display()
+        );
+        write_fake(
+            &hook,
+            format!("#!/bin/sh\n{waits}\necho 'error: no licence'\nexit 1\n"),
+        );
+
+        let (mut app, mut other) = (window(&desk), window(&desk));
+        ask(&mut app);
+        press(&mut app, KeyCode::Char('y'));
+        for app in [&mut app, &mut other] {
+            press(app, KeyCode::Char('>'));
+            let shown = shown(app);
+            assert!(
+                shown.contains("Pushing 2 commits to origin/main"),
+                "{shown}"
+            );
+        }
+
+        std::fs::write(&go, "").expect("let it go on");
+        wait_for_end(&mut app);
+        assert_eq!(app.view.active_modal(), Some(Modal::Push));
+        assert!(shown(&app).contains("error: no licence"), "{}", shown(&app));
+
+        // This window is done with the failure before the other one has looked again.
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(app.view.active_modal(), None);
+        assert!(!shown(&app).contains("push failed"), "{}", shown(&app));
+        assert_eq!(other.view.active_modal(), Some(Modal::Push));
+
+        wait_for_end(&mut other);
+        assert_eq!(other.view.active_modal(), Some(Modal::Push));
+        let result = shown(&other);
+        for text in [
+            "The push to origin/main has failed",
+            "error: no licence",
+            "What Git and the `pre-push` hook wrote:",
+        ] {
+            assert!(result.contains(text), "no {text}: {result}");
+        }
+        assert!(!result.contains("Pushing"), "{result}");
+
+        press(&mut other, KeyCode::Esc);
+        assert_eq!(other.view.active_modal(), None);
+        let after = shown(&other);
+        assert!(!after.contains("push failed"), "{after}");
+        assert!(after.contains("1 item not pushed (>)"), "{after}");
     }
 }
