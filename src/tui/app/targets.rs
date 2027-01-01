@@ -88,8 +88,8 @@ pub enum Target {
     Push,
     /// A row of the scroll bar in the dialog about a push, and the last row there.
     Scroll(u16, u16),
-    /// A button that belongs to no form, or a hint in the footer: one click is this key. There
-    /// is nothing to select first.
+    /// A button that belongs to no form, or a hint in the footer: one click is this key, which
+    /// may ask first. There is nothing to select.
     Key(KeyCode, KeyModifiers),
 }
 

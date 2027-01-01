@@ -8,6 +8,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, ListItem, Paragraph};
 
+use super::answers::Answers;
 use super::dialogs::{scroll_position, selected_text};
 use super::forms::{Button, draw_buttons};
 use super::i18n::{fill, lasted_label, tr, translate};
@@ -359,22 +360,21 @@ pub(super) fn draw_machines(
         selected,
         list,
     );
-    draw_machine_buttons(frame, view, true, buttons);
+    draw_machine_buttons(frame, view, buttons);
 }
 
-/// What a finger needs below a list or a question, where there is no keyboard: the form for how
-/// the Machine is shown, if it `has_one`, and the way out.
-fn draw_machine_buttons(frame: &mut Frame, view: &BoardView, has_one: bool, area: Rect) {
+/// What a finger needs below the list, where there is no keyboard: the form for how the Machine is
+/// shown, and the way out.
+fn draw_machine_buttons(frame: &mut Frame, view: &BoardView, area: Rect) {
     let button = |label, code, modifiers| Button {
         target: Target::Key(code, modifiers),
         label: tr(label),
         style: Style::default(),
     };
     let control = KeyModifiers::CONTROL;
-    let look = has_one.then(|| button("[ Alias and colour ]", KeyCode::Char('e'), control));
+    let look = button("[ Alias and colour ]", KeyCode::Char('e'), control);
     let close = button("[ Close ]", KeyCode::Esc, KeyModifiers::NONE);
-    let buttons: Vec<Button> = look.into_iter().chain([close]).collect();
-    draw_buttons(frame, view, &buttons, area);
+    draw_buttons(frame, view, &[look, close], area);
 }
 
 /// Ask whether an item is to be taken back, and say what that comes to.
@@ -409,19 +409,18 @@ pub(super) fn draw_take_back(
         ))),
     }
     let lines = wrapped(lines, inner_width);
-    // With a blank line and the buttons.
-    let height = u16::try_from(lines.len() + 4).unwrap_or(u16::MAX);
+    let answers = Answers::of(view, Modal::TakeBack, width);
+    // With a blank line above the buttons.
+    let height = u16::try_from(lines.len() + 3).unwrap_or(u16::MAX);
+    let height = height.saturating_add(answers.rows_inside());
     let popup = centered_rect_fixed(width, height.min(area.height), area);
     clear_popup(frame, popup);
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .title(format!(" {} ", tr("Take back")));
-    let text_and_buttons = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]);
-    let [text, buttons] = text_and_buttons.areas(block.inner(popup));
-    frame.render_widget(block, popup);
-    frame.render_widget(Paragraph::new(lines), text);
-    draw_machine_buttons(frame, view, dialog.there.is_some(), buttons);
+    frame.render_widget(Paragraph::new(lines).block(block), popup);
+    answers.draw(frame, view, popup, area);
 }
 
 /// Ask whether a Machine is to be sent away, and list the items that this is about. Returns
@@ -448,19 +447,22 @@ pub(super) fn draw_away(
         lines.extend([Line::from(""), Line::from(translate_in(view, &text))]);
     }
     let lines = wrapped(lines, inner_width);
+    let answers = Answers::of(view, Modal::Away, width);
     let height = u16::try_from(lines.len() + 2).unwrap_or(u16::MAX);
+    let height = height.saturating_add(answers.rows_inside());
     let popup = centered_rect_fixed(width, height.min(area.height), area);
     clear_popup(frame, popup);
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded);
-    let inner = block.inner(popup);
+    let inner = answers.above(block.inner(popup));
     let max_scroll = max_scroll(&lines, inner.height);
     let offset = keep_in_range(&dialog.scroll, max_scroll);
     let position = scroll_position(offset, max_scroll);
     let block = block.title(format!(" {}{position} ", tr("Take a machine out")));
     frame.render_widget(block, popup);
     frame.render_widget(Paragraph::new(lines).scroll((offset, 0)), inner);
+    answers.draw(frame, view, popup, area);
     max_scroll > 0
 }
 
@@ -894,8 +896,7 @@ mod tests {
             }
         }
         let over = question(None, Locale::En);
-        // There is no Machine left whose alias could be set.
-        assert_eq!(over, "S-1 is not at another machine any more. [ Close ]");
+        assert_eq!(over, "S-1 is not at another machine any more.");
     }
 
     #[test]

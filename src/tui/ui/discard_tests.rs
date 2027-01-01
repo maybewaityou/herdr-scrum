@@ -30,8 +30,10 @@ fn is_open(app: &App, modal: Modal) -> bool {
         && review.is_none_or(|review| review.feedback_input.is_some())
 }
 
-/// Everything on the screen that a key could have changed.
+/// Everything on the screen that a key could have changed. Where a click hits something follows
+/// from that.
 fn state(app: &App) -> String {
+    app.view.targets.borrow_mut().clear();
     format!("{:?}", app.view)
 }
 

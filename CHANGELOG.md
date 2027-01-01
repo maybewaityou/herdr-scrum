@@ -6,6 +6,24 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Every hint in the last line of the board that names a single key can be clicked or tapped, which is
+  the same as pressing that key, also one that you have chosen under `[keys]`. So far only
+  `M Machines` could. It works in every overlay as well, so that whatever opens with a tap also closes
+  with one; if you have entered something there, the first tap only asks whether to discard it.
+  `Quit` cannot be clicked, because without a keyboard nothing brings you back to the board.
+  [The page about the board](https://github.com/maybewaityou/herdr-scrum/blob/main/docs/board.md#hints-in-the-last-line)
+  has the rules.
+- Every question of the board has buttons for its answers, such as `[ Accept ]` and `[ No ]`. Taking
+  an item back from another machine, which only `y` could do, is one of them.
+
+### Changed
+
+- A click on a hint asks first if its key acts at once and `Ctrl-Z` cannot take that back, for example
+  to accept an item, start an agent or archive the marked items. The keyboard asks no more than
+  before.
+
 ## [0.5.0] - 2027-01-01
 
 What is new since 0.4.0, in short:

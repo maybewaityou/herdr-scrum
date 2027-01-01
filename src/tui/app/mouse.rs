@@ -3,7 +3,8 @@
 //! overlay, and the wheel scrolls what is under the pointer. A few buttons need only one click.
 //!
 //! What the header says about the work that is not pushed opens the question with one click, and
-//! there a click on the chosen button is enough as well.
+//! there a click on the chosen button is enough as well. A hint in the footer is its key with one
+//! click too; [`click_question`](super::click_question) says which of them ask first.
 //!
 //! Only these and a double click that opens an overlay or acts in one are a key. All else leaves the
 //! result of the last action on the screen, and the wheel also leaves the question whether to
@@ -87,18 +88,28 @@ pub(super) struct Click {
 
 impl Click {
     /// Whether a click at this place, which did not come before `after`, makes it a double
-    /// click. The hand may move a little between them, but not to another column or entry.
+    /// click. The hand may move a little between them, but not to another column or entry, and
+    /// anywhere on a button or hint that is a key.
     fn is_repeated(&self, x: u16, y: u16, after: Instant) -> bool {
         let column = self.target.column();
         let (right, down) = column.map_or(REACH, |_| COLUMN_REACH);
         let is_near = self.x.abs_diff(x) <= right && self.y.abs_diff(y) <= down;
         let is_soon = after.saturating_duration_since(self.at) <= DOUBLE_CLICK;
-        // Without a target there it is just past the edge, and nothing else can be meant.
+        // Without a target there it is just past the edge, and nothing else can be meant. Nor can
+        // a hint of the footer, which is right below the cards.
         let is_same = self.targets.at(x, y).is_none_or(|there| match column {
-            Some(_) => there.column() == column,
+            Some(_) => there.column() == column || matches!(there, Target::Key(..)),
             None => there == self.target,
         });
-        is_near && is_soon && is_same
+        let is_same_key =
+            matches!(self.target, Target::Key(..)) && self.targets.at(x, y) == Some(self.target);
+        is_soon && (is_near && is_same || is_same_key)
+    }
+
+    /// Whether it has done all that it can, so that a second click means nothing. Who turns the
+    /// pages of a text taps as often as there are pages to turn.
+    fn is_done(&self) -> bool {
+        self.once || matches!(self.target, Target::Key(code, _) if !turns_pages(code))
     }
 }
 
@@ -164,15 +175,20 @@ impl App {
     }
 
     /// The left button is pressed. The second press of a double click acts on what the first
-    /// one selected, and a third one is a new click.
+    /// one selected, and a third one is a new click unless the first has opened something there.
     fn click(&mut self, x: u16, y: u16, came: Came) -> bool {
         let last = self.last_click.take();
         if let Some(last) = last
             && last.is_repeated(x, y, came.after)
         {
-            if last.once {
+            if last.is_done() {
                 // It has already done what it says; the second tap must not hit what is
-                // under the pointer now.
+                // under the pointer now. Nor must a third one, if that is something else now.
+                let there = self.view.targets.borrow().at(x, y);
+                if there != Some(last.target) || self.view.asks_to_discard {
+                    let at = came.read;
+                    self.last_click = Some(Click { at, ..last });
+                }
                 return false;
             }
             if last.selected == self.view.selected() {
@@ -200,7 +216,7 @@ impl App {
         let was_expanded = column.is_some_and(|column| self.view.is_expanded(column));
         let changed = match target {
             Target::Key(code, modifiers) => {
-                self.handle_key(code, modifiers);
+                self.click_key(code, modifiers);
                 true
             }
             _ => self.view.select_target(target),
@@ -259,12 +275,9 @@ impl App {
             (Target::Entry(_), Some(Modal::Dependencies | Modal::Retro)) => KeyCode::Char(' '),
             (Target::Entry(_), Some(Modal::FollowUps)) => return false,
             (Target::Field(field), _) if field.is_typed_into() => return false,
-            // Who turns the pages of a text taps as often as there are pages to turn.
-            (Target::Key(code, _), _) if turns_pages(code) => code,
+            // The others are done with the first click.
+            (Target::Key(code, _), _) => code,
             (Target::Scroll(..), _) => return self.view.select_target(first.target),
-            // Who is used to two clicks means it once. What has opened may have something else
-            // in this place.
-            (Target::Key(..), _) => return false,
             (Target::Entry(_) | Target::Field(_) | Target::Push, _) => KeyCode::Enter,
         };
         self.handle_key(key, KeyModifiers::NONE);
@@ -644,7 +657,8 @@ mod tests {
 
     const HEADER: (u16, u16) = (80, 1);
     const DETAILS: (u16, u16) = (80, 34);
-    const FOOTER: (u16, u16) = (80, 39);
+    /// Behind the hints.
+    const FOOTER: (u16, u16) = (169, 39);
 
     /// A cell in the middle of a column, with or without a card there.
     fn over(column: usize) -> (u16, u16) {

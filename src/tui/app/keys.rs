@@ -182,7 +182,7 @@ impl App {
         self.let_go_of_scroll();
     }
 
-    fn dispatch_key(&mut self, code: KeyCode, modifiers: KeyModifiers) {
+    pub(super) fn dispatch_key(&mut self, code: KeyCode, modifiers: KeyModifiers) {
         // Ctrl-C quits from anywhere, including every overlay and form.
         if code == KeyCode::Char('c') && modifiers.contains(KeyModifiers::CONTROL) {
             self.should_quit = true;
@@ -212,6 +212,7 @@ impl App {
         }
         // The topmost open overlay owns every key; see `BoardView::open_modals`.
         match self.view.active_modal() {
+            Some(Modal::ClickQuestion) => self.key_click_question(code),
             Some(Modal::PlannerPreview) => self.key_planner_preview(code),
             Some(Modal::Planner) => self.key_planner(code, modifiers),
             Some(Modal::Help) => self.key_help(code),

@@ -39,6 +39,7 @@ mod another_session_tests;
 mod away;
 mod boards;
 mod changes;
+mod click_question;
 mod dependencies;
 #[cfg(test)]
 mod dispatch_tests;
@@ -49,6 +50,8 @@ mod focus_elsewhere;
 mod follow_ups;
 mod form_keys;
 mod forms;
+#[cfg(test)]
+mod hint_tests;
 mod input;
 mod item_moves;
 mod items;
@@ -87,6 +90,7 @@ mod view;
 #[cfg(test)]
 pub(super) mod test_support;
 
+pub use self::click_question::ClickQuestion;
 pub use self::follow_ups::FollowUpsView;
 pub use self::forms::{
     BatchMovePicker, CloseSprintPreview, DependencyPicker, Dropdown, DropdownTarget, LinkField,

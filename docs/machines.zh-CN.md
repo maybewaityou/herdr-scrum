@@ -663,7 +663,7 @@ mini shows the agent of S-12 now; select that machine in the sidebar of Herdr
 herdr-scrum item take-back S-12
 ```
 
-在看板上,选中这个工作项并按 `M`。看板会先说明那台机器是否在线、那里的 Agent 是否在工作、[主机上存下的进度](#没做完的也存在主机上)到了哪一刻,以及其余的留在哪里。
+在看板上,选中这个工作项并按 `M`。看板会先说明那台机器是否在线、那里的 Agent 是否在工作、[主机上存下的进度](#没做完的也存在主机上)到了哪一刻,以及其余的留在哪里。按 `y`,或者点「收回」。
 
 - **工作项立刻回到 Ready**,并取消分配,之后可以在这台电脑或别的机器上启动。在 Review 里的工作项也一样;如果结果没有问题,请改为接受它。正在审核或合并时,要先取消那一步。
 - **另一台机器得知后停下 Agent。** 有[实时连接](facilitator-and-notifications.zh-CN.md#实时连接)时只要几秒,没有它时需要一两分钟;机器离线时,等它恢复后再停。Agent 留在后台的程序[也会一起结束](working-with-agents.zh-CN.md#agent-留在后台的程序),那台电脑上的工作项历史会写明是哪些。在那之前,Agent 的报告不起作用。

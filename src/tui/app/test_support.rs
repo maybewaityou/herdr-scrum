@@ -1,13 +1,15 @@
 //! Fixtures shared by the store tests.
 
 use std::collections::HashMap;
+use std::ops::Range;
 use std::path::Path;
 use std::time::Instant;
 
-use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::layout::Rect;
+use ratatui::text::Span;
 
 use super::App;
 use super::targets::Target;
@@ -285,4 +287,124 @@ pub(super) fn outcome(key: &str) -> StartOutcome {
         warning: None,
         left_open: Default::default(),
     }
+}
+
+/// A hint in the last line of the screen.
+#[derive(Debug, Clone, PartialEq)]
+pub(in crate::tui) struct ShownHint {
+    /// The keys, without the second one of `Esc Esc`.
+    pub keys: String,
+    /// What they do, without the blanks between words.
+    pub does: String,
+    /// The cells of both.
+    pub cells: Range<u16>,
+}
+
+impl ShownHint {
+    /// The keys that the human reads, as far as they all do the same.
+    pub(in crate::tui) fn targets(&self) -> Vec<Target> {
+        if matches!(self.keys.as_str(), "hjkl" | "↑/↓" | "←/→" | "Tab/Space") {
+            return Vec::new();
+        }
+        // The key for the filter is the same character as what is between two keys.
+        let keys = match self.keys.as_str() {
+            "/" => vec!["/"],
+            keys => keys.split('/').collect(),
+        };
+        let keys = keys.into_iter().filter(|key| !matches!(*key, "←" | "→"));
+        let keys = keys.map(|key| {
+            let mut modifiers = KeyModifiers::NONE;
+            let code = match key {
+                "⏎" => KeyCode::Enter,
+                "Esc" => KeyCode::Esc,
+                "Tab" => KeyCode::Tab,
+                "Shift-Tab" => KeyCode::BackTab,
+                "Space" => KeyCode::Char(' '),
+                key => {
+                    let letter = key.strip_prefix("Ctrl-");
+                    if letter.is_some() {
+                        modifiers = KeyModifiers::CONTROL;
+                    }
+                    let letter = letter.map_or(key.to_string(), str::to_lowercase);
+                    let mut letters = letter.chars();
+                    let first = letters.next().expect("a key");
+                    assert_eq!(letters.next(), None, "{self:?}");
+                    KeyCode::Char(first)
+                }
+            };
+            Target::Key(code, modifiers)
+        });
+        keys.collect()
+    }
+
+    /// The cell that a finger aims at.
+    pub(in crate::tui) fn middle(&self) -> u16 {
+        (self.cells.start + self.cells.end) / 2
+    }
+}
+
+/// The hints that the board shows on a screen of this size, as the human reads them.
+pub(in crate::tui) fn hints_on(app: &App, screen: Rect) -> Vec<ShownHint> {
+    let backend = TestBackend::new(screen.width, screen.height);
+    let mut terminal = Terminal::new(backend).expect("terminal");
+    let frame = terminal.draw(|frame| ui::draw(frame, &app.view));
+    let buffer = frame.expect("draw").buffer;
+    let y = screen.height - 1;
+    let symbol = |x: u16| buffer[(x, y)].symbol();
+    let bullets = (0..screen.width).filter(|x| symbol(*x) == "•");
+    let ends: Vec<u16> = bullets.chain([screen.width]).collect();
+    let mut from = 0;
+    let parts = ends.into_iter().filter_map(|end| {
+        let cells = from..end;
+        from = end + 1;
+        let first = cells.clone().find(|x| symbol(*x) != " ")?;
+        let last = cells.rev().find(|x| symbol(*x) != " ")?;
+        let text: String = (first..=last).map(symbol).collect();
+        let (keys, does) = text.split_once(' ').unwrap_or((&text, ""));
+        let does = does.strip_prefix("Esc ").unwrap_or(does).replace(' ', "");
+        Some(ShownHint {
+            keys: keys.to_string(),
+            does,
+            cells: first..last + Span::raw(symbol(last)).width() as u16,
+        })
+    });
+    parts.collect()
+}
+
+/// Every cell of the last line hits the hint that is there, or nothing: no cell between two hints
+/// belongs to both or to the wrong one, and what is not one key cannot be hit. `never` names what
+/// must not be hit either.
+pub(in crate::tui) fn assert_hints_are_hit(app: &App, screen: Rect, never: &[&str]) {
+    let hints = hints_on(app, screen);
+    let targets = app.view.targets.borrow();
+    let y = screen.height - 1;
+    for (index, hint) in hints.iter().enumerate() {
+        let can_be_hit = !never.contains(&hint.does.as_str());
+        let keys = hint.targets();
+        for x in hint.cells.clone() {
+            let hit = targets.at(x, y);
+            match hit {
+                Some(target) => assert!(can_be_hit && keys.contains(&target), "{hint:?}: {hit:?}"),
+                None => assert!(
+                    !can_be_hit || keys.is_empty(),
+                    "{hint:?} at {x} in {hints:?}"
+                ),
+            }
+        }
+        // The blanks around it may belong to it, but what is between two hints to none.
+        let to = hints
+            .get(index + 1)
+            .map_or(screen.width, |next| next.cells.start);
+        let between: Vec<_> = (hint.cells.end..to).map(|x| targets.at(x, y)).collect();
+        if index + 1 < hints.len() {
+            let end = targets.at(hint.cells.end - 1, y);
+            let start = targets.at(to, y);
+            assert_eq!(between.len(), 4, "{hints:?}");
+            assert_eq!(between[2], None, "{hint:?}");
+            assert_eq!((between[0], between[1], between[3]), (end, end, start));
+        } else {
+            assert!(between.iter().skip(3).all(Option::is_none), "{hint:?}");
+        }
+    }
+    assert!(!hints.is_empty());
 }
