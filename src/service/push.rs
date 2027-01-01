@@ -220,13 +220,13 @@ fn ask(
 
     let no_answer = |failure| no_answer(&repo, &target, failure);
     let there = target.commit().map_err(no_answer)?;
-    if let Some(there) = &there {
+    if let Some(there) = &there
+        && rev_parse(&repo, there).is_none()
+    {
+        target.fetch().map_err(no_answer)?;
         if rev_parse(&repo, there).is_none() {
-            target.fetch().map_err(no_answer)?;
-            if rev_parse(&repo, there).is_none() {
-                let (branch, remote) = (target.branch().to_string(), target.name());
-                return Err(NotPushed::Moving { branch, remote }.into());
-            }
+            let (branch, remote) = (target.branch().to_string(), target.name());
+            return Err(NotPushed::Moving { branch, remote }.into());
         }
     }
     // The board counts from there what is not pushed yet, see `service::unpushed`. A question that
