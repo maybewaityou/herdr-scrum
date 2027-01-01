@@ -211,7 +211,9 @@ herdr-scrum item edit S-12 --points 5 \
   --label backend --json
 ```
 
-Pass at least one field flag to `item edit`.
+Pass at least one field flag to `item edit`. `--base-branch BRANCH` changes the Base Branch
+recorded on the item, and `--clear-base-branch` lets the setting apply again; the item's branch
+and its work stay.
 
 If you change the description or the acceptance criteria of the item that you work on, say why in
 your `--summary`. The history records that an agent did it and keeps the earlier text, and the

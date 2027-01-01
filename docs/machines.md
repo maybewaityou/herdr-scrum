@@ -779,7 +779,9 @@ The reason is on one line here too, also in `--json`, even when Git returns an e
 lines or a file name has a line break.
 
 - Which branch it is depends on the settings of the main machine. Without a `base_branch`, it
-  is the one that the main checkout is on, so set one if you switch branches there.
+  is the one that the main checkout is on, so set one if you switch branches there. It must be a
+  local branch: if the setting names a remote-tracking branch or a tag, `hub status` says what
+  to set instead, in the words of dispatch.
 - The branch only goes from the main machine to the others. Commits that you make on it
   elsewhere stay there.
 - A machine gets at most 64 MB at once. If it lacks more, `hub status` on the main machine says so

@@ -309,7 +309,9 @@ checkout is on: `[boards.<slug>.worktree] base_branch`, else the global
 `[worktree] base_branch`, else the branch of the main checkout. The start
 records it on the item, and the reviewer's diff and the finalize merge use the
 recorded branch, so changing the setting only affects items started later. A
-restart keeps it for as long as the item's branch exists. `item show` and the
+restart keeps it for as long as the item's branch exists. `item edit KEY --base-branch BRANCH`
+changes the recorded branch, and `item edit KEY --clear-base-branch` forgets it so the setting
+applies again; the item's branch and the work on it stay. `item show` and the
 TUI details show it. The start is refused if Git cannot resolve the branch, or
 if none is configured and the main checkout is on a detached HEAD. Git may
 resolve it as a local branch, a remote-tracking branch such as `origin/main`,
@@ -329,9 +331,15 @@ branch; the remote-tracking branch or tag is never changed.
 
 Preparing the next item of the Merge Queue ahead and bringing saved progress back after
 `item take-back` resolve the Base Branch as Git does as well. A dispatch to another Machine
-needs a local branch, because that Machine follows the Base Branch as a branch of its own: if
-the Base Branch is a remote-tracking branch or a tag, the item is refused before anything is
-sent, with a message to set `[worktree] base_branch` to the local branch to follow. An item in
+needs a real local branch, because that Machine follows the Base Branch as a branch of its own:
+a name such as `main~1` or `main^{commit}` is not one, even though Git resolves it, and if the
+Base Branch is a remote-tracking branch or a tag, the item is refused before anything is sent,
+with a message to set `[worktree] base_branch` to the local branch to follow. `hub status` on the
+Main Machine gives the same advice when the configured Base Branch is not a local branch, or
+does not exist. If the item was started from a remote-tracking branch or a tag and its branch
+still exists, it keeps that recorded Base Branch, so changing the setting alone does not help:
+the refusal says so, and gives the command that records the local branch on the item and keeps
+its work, `herdr-scrum --board <slug> item edit <key> --base-branch <branch>`. An item in
 the Start Queue is given up the same way: it leaves the queue once, the human hears why, and
 nobody tries again.
 

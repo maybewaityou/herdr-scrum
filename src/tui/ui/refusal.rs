@@ -842,6 +842,28 @@ fn refused(view: &BoardView, refusal: &Refusal, cause: &str, keymap: &Keymap) ->
             base,
             repo
         ),
+        Refusal::RecordedBaseNotLocalToFollow {
+            key,
+            base,
+            branch,
+            repo,
+            local,
+            keep,
+        } => status_text!(
+            "{} was started from {} and still records it as its base branch while its branch {} \
+             exists, so [worktree] base_branch does not apply to it; {} is not a local branch in \
+             {} (it may be a remote-tracking branch or a tag), so another machine cannot follow \
+             it; set [worktree] base_branch to the local branch to follow, and to keep the work \
+             on {} and continue from {}, run `{}`",
+            key,
+            base,
+            branch,
+            base,
+            repo,
+            branch,
+            local,
+            keep
+        ),
         Refusal::OwnBaseBranch { key, branch, repo } => status_text!(
             "the base branch of {} is not known: {} is its own branch, and the main checkout is \
              on that; switch the main checkout to the base branch, or set `[worktree] \
@@ -1324,6 +1346,29 @@ mod tests {
                  the local branch to follow: /demo",
                 "基础分支 origin/main 不是本地分支（它可能是远程跟踪分支或标签），\
                  另一台机器无法跟随它；请把 [worktree] base_branch 设为要跟随的本地分支：/demo",
+            ),
+            (
+                Refusal::RecordedBaseNotLocalToFollow {
+                    key: key(),
+                    base: "origin/main".to_string(),
+                    branch: branch(),
+                    repo: repo(),
+                    local: "main".to_string(),
+                    keep: "herdr-scrum --board demo item edit S-1 --base-branch main".to_string(),
+                },
+                "S-1 was started from origin/main and still records it as its base branch while \
+                 its branch scrum/demo/s-1 exists, so [worktree] base_branch does not apply to \
+                 it; origin/main is not a local branch in /demo (it may be a remote-tracking \
+                 branch or a tag), so another machine cannot follow it; set [worktree] \
+                 base_branch to the local branch to follow, and to keep the work on \
+                 scrum/demo/s-1 and continue from main, run `herdr-scrum --board demo item edit \
+                 S-1 --base-branch main`",
+                "S-1 启动时使用的基础分支 origin/main 在工作项分支 scrum/demo/s-1 仍然存在时会一直被沿用，\
+                 所以 [worktree] base_branch 对它不起作用；origin/main 不是 /demo 中的本地分支\
+                 （它可能是远程跟踪分支或标签），另一台机器无法跟随它；\
+                 请把 [worktree] base_branch 设为要跟随的本地分支；\
+                 若要保留 scrum/demo/s-1 上的进度并从本地分支 main 继续，\
+                 请运行 `herdr-scrum --board demo item edit S-1 --base-branch main`",
             ),
             (
                 Refusal::BaseBranchGone {

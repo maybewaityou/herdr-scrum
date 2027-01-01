@@ -133,6 +133,8 @@ herdr-scrum item edit S-1 --title "New title" --points 5 --priority 1
 herdr-scrum item edit S-1 --difficulty easy
 herdr-scrum item edit S-1 --clear-difficulty
 herdr-scrum item edit S-1 --external-ref github:owner/repo#123
+herdr-scrum item edit S-1 --base-branch main
+herdr-scrum item edit S-1 --clear-base-branch
 herdr-scrum item edit S-1          # opens your editor
 
 # Parent / subtask hierarchy (any item may be a parent)
@@ -325,7 +327,10 @@ but obvious change is easy, and a short one in concurrent code can be hard.
 
 `item edit` changes an item in any status, with flags or in [your
 editor](board.md#your-editor), which `e` on the board opens as well. A field and its
-`--clear-*` flag cannot be given in the same edit. The history says what each
+`--clear-*` flag cannot be given in the same edit. `--base-branch BRANCH` records the
+[Base Branch](working-with-agents.md#base-branch) on the item, and `--clear-base-branch` forgets
+it so the setting applies again; the item's branch and the work on it stay, and the next start or
+dispatch continues from the new Base Branch. The history says what each
 edit was about, in `item show` and in the details:
 
 - `changed: points, acceptance` names the fields. `changed by an agent: acceptance` says that the

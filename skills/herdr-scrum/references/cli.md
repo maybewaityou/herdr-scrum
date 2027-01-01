@@ -135,7 +135,8 @@ the item out of the sprint.
 `--title`, `--kind`, `--points`, `--clear-points`, `--difficulty`,
 `--clear-difficulty`, `--priority`, `--desc`, `--clear-desc`, `--accept`, `--clear-accept`, `--label` (repeatable),
 `--clear-labels`, `--external-ref`, `--clear-external-ref`, `--parent KEY`,
-`--clear-parent`, `--machine NAME`, `--clear-machine`, `--due`, `--clear-due`,
+`--clear-parent`, `--machine NAME`, `--clear-machine`, `--base-branch BRANCH`,
+`--clear-base-branch`, `--due`, `--clear-due`,
 `--estimate`, `--clear-estimate`, `--spent`, `--clear-spent`, `--goal-item`,
 `--no-goal-item`, `--json`.
 `--desc` and `--accept` take values that start with `-`, as in `item new`.
@@ -1660,8 +1661,10 @@ both are set. A board can have its own values, see
 `base_branch` counts when an item starts in `worktree` mode: its branch
 (`scrum/<board>/<key>`) is cut from there and the Base Branch is recorded on the
 item (`item show --json` → `.item.base_branch`). Later changes to the setting do
-not affect it, and a restart keeps it while the item's branch exists. The start
-fails if that branch does not exist locally. The item's own branch never counts: starting and
+not affect it, and a restart keeps it while the item's branch exists. `item edit KEY
+--base-branch BRANCH` changes the recorded branch and `--clear-base-branch` forgets it, without
+touching the item's branch or its work. The start fails if that branch does not exist locally.
+The item's own branch never counts: starting and
 accepting fail with `the base branch of <key> is not known` if the main checkout is on it and no
 other branch is recorded or configured.
 
