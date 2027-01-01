@@ -516,11 +516,17 @@ pub fn check_in(store: &mut Store, config: &Config) -> anyhow::Result<Option<Dur
     check_in_with(store, config, &Handlers)
 }
 
-/// The step when `config.toml` cannot be read just now. It goes on with the defaults that are
-/// built in, but the copies keep the aliases, colours and queue that the last readable settings
-/// said, so that a mistake in the file reaches no other Machine and causes no copy.
+/// The step when `config.toml` cannot be read just now. It stays online and exchanges messages,
+/// but pauses what depends on the settings: it dispatches nothing from the Start Queue, reports
+/// no Base Branch and starts no queued item. The copies keep the aliases, colours and queue that
+/// the last readable settings said, so that a mistake in the file reaches no other Machine and
+/// causes no copy.
 pub fn check_in_without_settings(store: &mut Store) -> anyhow::Result<Option<Duration>> {
-    check_in_going(store, &Config::default(), &Handlers, false)
+    let config = Config {
+        settings_unreadable: true,
+        ..Config::default()
+    };
+    check_in_going(store, &config, &Handlers, false)
 }
 
 /// The step, with what the messages do that arrive.
@@ -577,7 +583,9 @@ fn check_in_going(
             let unshared = end_unshared(store, &hub, id);
             let told = steps_back::tell(store, config);
             let messages = pass_on_messages(store, &mut exchange, config);
-            announce_shared(store, config);
+            if settings_known {
+                announce_shared(store, config);
+            }
             // Somebody may just have said which commits are missing there.
             let bases = send_base_branches(store, &mut exchange);
             let keeps_replaced = !me.keeps_replaced_for.is_zero();
@@ -619,11 +627,13 @@ fn pass_on_messages(
     is_new |= rework_elsewhere::look_after(store, exchange)?;
     let (is_handed_over, next_hand_over) = away::look_after(store, config, Timestamp::now())?;
     is_new |= is_handed_over;
-    for shared in store.shared_boards()? {
-        if let Some(board) = store.board_by_id(shared.board_id)? {
-            // Its warnings are for whoever watches, and the next sync has them as well.
-            let progress = queued::advance(store, &board, config, Some(&mut *exchange));
-            is_new |= !progress.notices.is_empty();
+    if exchange.settings_known {
+        for shared in store.shared_boards()? {
+            if let Some(board) = store.board_by_id(shared.board_id)? {
+                // Its warnings are for whoever watches, and the next sync has them as well.
+                let progress = queued::advance(store, &board, config, Some(&mut *exchange));
+                is_new |= !progress.notices.is_empty();
+            }
         }
     }
     if is_new {

@@ -109,6 +109,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - `plan --dry-run` now refuses a plan that reuses an item that is missing, Done or Cancelled, as
   applying and the board's planner preview do, instead of printing a preview that fails when it
   is applied.
+- When `config.toml` cannot be read, the background timer, the live connection, a sync, the board
+  and the agent event hook now pause what depends on the settings instead of using the built-in
+  defaults or the previous ones: dispatching from the Start Queue and choosing a machine, starting
+  queued items on this computer, reporting the Base Branch, Automatic Review, the Merge Queue,
+  timebox auto-close, the Facilitator and notifications. Messages still go out and arrive,
+  Completion Reports that have arrived are still taken in, and the computer stays online; the next
+  sync goes on once the file is corrected. The existing config error notices of the board,
+  `hub status` and `watch status` say that dispatch is paused.
 - The Facilitator's Sprint Review and Retrospective reminders write the sprint
   name as it is in their text and quote it only in the commands they show,
   including names with spaces or single quotes.

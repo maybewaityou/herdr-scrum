@@ -2074,9 +2074,11 @@ translations! {
             "{} 上有 {} 个工作项在进行中或已派出；那里的 WIP 上限是 {}"
         }
         "Review has {} item(s); the WIP limit is {}" => "“评审”有 {} 个工作项；WIP 上限是 {}",
-        "config: {}; keeping the previous config" => "配置：{}；沿用之前的配置",
-        "config.toml, line {}: {}; keeping the previous config" => {
-            "config.toml 第 {} 行：{}；沿用之前的配置"
+        "config: {}; keeping the previous config; dispatch paused" => {
+            "配置：{}；沿用之前的配置；派发已暂停"
+        }
+        "config.toml, line {}: {}; keeping the previous config; dispatch paused" => {
+            "config.toml 第 {} 行：{}；沿用之前的配置；派发已暂停"
         }
         "there is no setting `{}`" => "没有 `{}` 这个设置",
         "`[{}]` has no setting `{}`" => "`[{}]` 里没有 `{}` 这个设置",
