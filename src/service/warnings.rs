@@ -26,6 +26,7 @@ pub(crate) const TEMPLATES: &[&str] = &[
     "{} has no worktree on this machine, so there is nothing to check or to report here",
     CheckRound::WORKTREE_GONE,
     CheckRound::WORKTREE_ELSEWHERE,
+    CheckRound::IN_CHECKOUT_OF_OTHERS,
     CheckRound::WORKTREE_LOCKED,
     CheckRound::WORKTREE_LOCKED_NO_REASON,
     "{}: the directory of its worktree {} was deleted; the worktree was created again at the \

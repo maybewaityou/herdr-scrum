@@ -528,6 +528,24 @@ impl Store {
         blocking_review(&self.conn, item_id)
     }
 
+    /// The shortage that the latest review round with a fallback recorded, on any board.
+    ///
+    /// The quota belongs to the account, so a shortage recorded on one board counts on all of
+    /// them. `None` if no round has been the fallback yet.
+    pub fn last_shortage(&self) -> Result<Option<Shortage>, StoreError> {
+        let recorded: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT instead_of_json FROM item_review
+                 WHERE instead_of_json IS NOT NULL
+                 ORDER BY requested_at DESC, id DESC LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(recorded.and_then(|json| serde_json::from_str(&json).ok()))
+    }
+
     /// Refuse to review or accept `item` while a Reviewer or a Finalizer is at work on
     /// it, as [`Store::ensure_reworkable`] does for a Rework.
     pub fn guard_unattended(&self, item: &Item) -> Result<(), StoreError> {
@@ -1216,5 +1234,47 @@ mod tests {
             !events.iter().any(|event| event.kind == "review_aborted"),
             "{events:?}"
         );
+    }
+
+    #[test]
+    fn the_last_shortage_counts_on_every_board() {
+        let mut store = store();
+        assert_eq!(store.last_shortage().expect("no shortage yet"), None);
+
+        let shortage = |percent| Shortage {
+            agent_kind: "codex".to_string(),
+            used_up: false,
+            used_percent: Some(percent),
+            window_minutes: Some(300),
+            resets_at: Some("2026-12-31T13:52:50Z".to_string()),
+        };
+        let first = shortage(90);
+        let second = shortage(95);
+        for (slug, name, shortage) in [("demo", "Demo", &first), ("other", "Other", &second)] {
+            let board = store.get_or_create_board(slug, name, None).expect("board");
+            let item = item_in_review(&mut store, board.id, "reviewed by the fallback");
+            store
+                .start_review(NewReview {
+                    auto_review: None,
+                    board_id: board.id,
+                    key: &item.key,
+                    reviewer_agent: "review-s-1",
+                    agent_kind: "pi",
+                    instead_of: Some(shortage),
+                    reviewer_pane: Some("w10:p1"),
+                    reviewer_workspace: Some("w10"),
+                    reviewer_tab: None,
+                    token: "token",
+                    base_ref: None,
+                    head_ref: None,
+                    commit: None,
+                    settled: &[],
+                })
+                .expect("start review");
+            assert_eq!(
+                store.last_shortage().expect("shortage"),
+                Some(shortage.clone())
+            );
+        }
     }
 }

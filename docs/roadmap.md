@@ -165,9 +165,8 @@ herdr-scrum 是**个人 + Agent** 的 Scrum 看板:人承担 Product Owner 与 S
 冲刺关闭次日未执行 `sprint review` 时收到提醒,执行后提醒停止。
 
 **第二批**:回顾草稿已在 M14 完成,WIP 老化督促由 `[facilitator] aging_after_hours` 提供(默认 48 小时,
-0 关闭,见 [Facilitator 与通知](facilitator-and-notifications.zh-CN.md#facilitator推动者))。尚未规划的有
-Refinement 督促(对不满足 DoR 的项跑 `item refine`);需要 LLM 时复用 `[sprint_planner]` 的无头后端,仍受
-ADR 0001 约束。
+0 关闭,见 [Facilitator 与通知](facilitator-and-notifications.zh-CN.md#facilitator推动者)),Refinement 督促由
+`[facilitator] refine_below` 提供(默认 3,0 关闭,同上)。
 
 ### M13:Agent 闭环(一)——可靠的启动与合并
 
@@ -389,10 +388,10 @@ M8–M11、M12 第一批与技术债已随 `0.3.0` 发布,M13–M20 属于 `0.4.
 在 herdr-scrum 自己的看板上完成。接下来做什么由人决定,候选有:
 
 - **多台机器的后续**(原来的 M17,其中「自动选机器」已在 M16 完成):
-  - 合并后推送到 GitHub,推送前由人确认一次;可以设为自动,默认关闭。
+  - 合并后推送到 GitHub,推送前由人确认一次:`herdr-scrum push` 已完成(S-326),在看板上按 `>` 也可以
+    (S-327)。不做自动推送,理由见 [ADR 0007](adr/0007-a-human-confirms-every-push.md)。
   - 网页看板:先只读,之后可以在网页上操作。
   - 在其他机器上也能修改看板,由主机执行。
   - Reviewer 也在其他机器上运行。
   - Windows 不经过 WSL2 直接运行。
-- **M12 第二批**:Refinement 督促。
 - 第 6 节的暂不规划项,有了真实需求再重新评估。

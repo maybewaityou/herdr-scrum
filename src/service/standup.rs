@@ -249,8 +249,16 @@ pub fn render_standup_markdown(report: &StandupReport) -> String {
     let mut out = String::new();
     let date = report
         .generated_at
-        .get(..10)
-        .unwrap_or(&report.generated_at);
+        .parse::<Timestamp>()
+        .ok()
+        .map(|at| {
+            at.to_zoned_datetime(jiff::tz::TimeZone::system())
+                .date()
+                .strftime("%Y-%m-%d")
+                .to_string()
+        })
+        .or_else(|| report.generated_at.get(..10).map(str::to_string))
+        .unwrap_or_else(|| report.generated_at.clone());
     out.push_str(&format!("# Standup — {date}\n\n"));
     out.push_str(&format!("Since: {}\n\n", report.since));
 

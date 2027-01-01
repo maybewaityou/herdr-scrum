@@ -8,11 +8,46 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `report flow [--sprint NAME] [--json]` breaks a sprint's Done items into development, review
+  and rework, merge and queue, and total, and lists the rework count, machine (shown by alias;
+  both name and alias in JSON) and points. It summarizes the median, average and longest of
+  each stage, compares machines with their completed item count and each stage's median,
+  average and longest, and measures merge capacity when another item waits in the Merge Queue:
+  average gap, merges per hour and average items In Progress meanwhile, weighted by their actual
+  overlap in seconds. Only completed Finalizer rounds that merged a branch count as merges;
+  cancelled merges or branchless cleanup have no merge stage. A stage an item did not go through
+  is `-` and stays out of the averages; cancelled items are not listed. The board's `Q` opens
+  the same summary in a scrollable chart window in the style and place of the burndown and
+  cumulative flow windows. Waits for approval in Review count as review, as in the stage times.
+- `herdr-scrum push` pushes what is merged into the Base Branch. It asks the remote where its branch
+  is, lists the commits, the items and where they go, asks once, and pushes exactly the commit that
+  it has shown; what is merged meanwhile stays for the next time. `--dry-run` only shows it, `--yes`
+  does not ask, and `--json` is for scripts. It never forces a push and merges nothing: if the remote
+  has other commits, or Git has no remote for the branch, it says what to do. Git asks for no
+  password, each step has a limit, and a user name or password in the address is never shown. The
+  history of each item says who pushed it, when and up to which commit. Neither the board nor an
+  agent pushes by itself, and [ADR 0007](docs/adr/0007-a-human-confirms-every-push.md) says why.
+- The board says in the border of the header how much is merged and not pushed yet, such as
+  `3 items not pushed (>)`, without asking the remote. `>`, or one click or tap there, shows where it
+  goes, how many commits and which items, and asks; **Cancel** is chosen, and nothing is pushed
+  before you have confirmed it. The push runs in the background and is done to its end even if you
+  close the board. The line above the columns says what has come of it, and after a failure `>` shows
+  the whole reason, with all that Git and your `pre-push` hook have written, however long that is.
+  All of it works with taps alone and in a narrow window: what does not fit has buttons that turn its
+  pages, and a long reason also has a scroll bar. The board of another machine does not show it. The key is `push` under `[keys]`; if you have bound another
+  action to `>`, that one keeps it.
 - Facilitator: `[facilitator] aging_after_hours` (default 48, `0` turns it off, and a board can
   override it) reminds the human once per visit when an item has stayed In Progress or in Review
   for too long, with the same time in status as `report aging`. It stays quiet while a review,
   checks or merge is underway or queued for the item, names the item, its status, how long it
   has lasted and the machine (by alias in notifications), and changes neither status nor order.
+- Facilitator: `[facilitator] refine_below` (default 3, `0` turns it off, and a board can
+  override it) reminds the human once a day when fewer Ready items can start than that while
+  the Backlog has items. With an active sprint it counts what `item list --ready` shows and
+  leaves out items in the start queue, names how many Ready items can start and how many items
+  are in the Backlog, tells how many of them miss the Definition of Ready, and lists the three
+  highest-priority Backlog items with their key, title and what each misses. It only goes to
+  boards with activity in the last 7 days, never to an archived one, and changes no item.
 - A sprint plan can write what its items depend on. An item may have a short `id` that only
   the plan knows, and `depends_on` lists what it waits for: ids in the plan or keys of items
   already on the board, such as `["csv", "S-20"]`. An item reused with `existing_key` keeps
@@ -23,15 +58,27 @@ intends to follow [Semantic Versioning](https://semver.org/).
   show them, and the sprint planner prompt knows the fields. A plan without them behaves and
   prints as before.
 - You can choose the colour of a machine on the board with `color` in `[machines.NAME]`, such as
-  `color = "violet"`: one of the six names `cyan`, `sky`, `blue`, `violet`, `lavender` and `pink`,
+  `color = "violet"`: one of the 16 names `cyan`, `sky`, `blue`, `violet`, `lavender`, `pink`,
+  `teal`, `mint`, `indigo`, `purple`, `magenta`, `rose`, `coral`, `orange`, `brown` and `silver`,
   which suit every theme, or `#rrggbb`, which the dark and the light theme show as it is and `mono`
   ignores. A wrong one is refused with the name of the machine and what it can be. Machines without
   a `color` keep the one they had, also when others get one. It counts on cards, in the details, in
   the list of `M` and in the preview of a sprint plan, from the next refresh of an open board on.
+  A new `config.toml`, which `,` opens, lists all names in a section for machines.
 - The colours need to be set only on the main machine, like the aliases: its copies of a board have
   them, and a joined board goes by these and not by its own `config.toml`. The database moves to
   schema v74, so update the plugin on all machines: an older version cannot open the new copies.
   Set a `color` only after the update, because an older version cannot read a configuration with it.
+- You can set the alias and the colour of a machine without editing `config.toml`. On the board, press
+  `M`, select the machine and press `Ctrl-E`: the form shows each colour in its look, and the board
+  the result as soon as you save. `herdr-scrum hub machine NAME` does the same with `--alias`,
+  `--color`, `--clear-alias` and `--clear-color`, shows what is set without them, and has `--json`.
+  Only these two settings change: comments, order and everything else in the file stay as they are,
+  and a link to a file elsewhere stays one. What is wrong, or already was, is refused with the
+  reason. On a joined board both point to its main machine.
+- The list of `M` can be used without a keyboard: with a hub, or once an item is assigned to a
+  machine, the last line of the board has `M Machines`, which opens it with one tap, and there are
+  buttons below the list.
 
 ### Fixed
 
@@ -47,6 +94,56 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - Accepting an item no longer takes Definition of Done checks as passed when the checkout got
   another commit while they ran. With `enforce = "block"` the item stays in Review; with
   `warn` it moves on with a warning that says to run the checks again.
+- The form for starting one item no longer disappears in a window of 40 columns or narrower:
+  it keeps the room for its fields, the agent and the button. The form for linking an item is
+  also wide enough for its values there, instead of shrinking to a column of labels.
+- The preview of a description or acceptance text in the new-item form is cut by display
+  columns, so Chinese and emoji end in `…` like English text instead of being cut off by the
+  form without an ellipsis.
+- The header hint that closes an overdue sprint and the line on a card that says how to answer
+  an agent waiting for the human use the keys bound in `[keys]` instead of `X`, `f` and the
+  other default keys, and leave the hint out when the action has no key.
+- The Chinese message for an item that no machine takes says that no machine accepts it,
+  instead of saying that there is no machine to choose.
+- `item edit` with other fields and `--parent` or `--clear-parent` now writes either all of
+  them or none. A refused parent, such as the item itself or one that would close a cycle,
+  no longer leaves the other changes applied.
+- The heading of the `standup` document now names the local date of the report, as the
+  file the board writes already did, instead of the UTC date. In the evening west of UTC,
+  for example at UTC-5, it no longer shows the next day.
+- `standup --since` with a malformed value such as `1天` or `中` now reports the usual
+  `invalid --since` error instead of panicking.
+- `item list --not-ready` now lists only Backlog and Ready items that miss a Definition of
+  Ready rule, as the board and documentation say, instead of every unfinished or finished
+  item that has no acceptance criteria or points.
+- `item list --overdue` no longer lists Done or Cancelled items, as the documentation says
+  and as the board already behaved.
+- `sprint start` and a new sprint from `plan` now refuse an empty or already used sprint
+  name, as `sprint schedule` and `sprint edit` already did. Starting a second sprint with
+  the same name after closing one, or with the default name on the same day, no longer
+  creates two sprints that `--sprint NAME`, the review and retro documents and feedback
+  could not tell apart.
+- `Ctrl-Z` no longer changes the status of an item that another process archived since its
+  move; it says to restore the item first.
+- Feedback in the Sprint Review that cannot be saved stays in the input with the reason, so
+  it can be sent again instead of being lost.
+- The `m` move picker now follows the item as it is when the move is chosen: if another
+  process blocked it meanwhile, moving it back to In Progress asks for the unblock note; an
+  item archived meanwhile is refused; and undo returns to the state it had when it was moved.
+- Confirming the archive of marked items no longer restores an item that another process
+  archived while the question was open: the item stays archived. Marked items that were
+  archived already are still restored as before.
+- With marked items, `m` and `s` now act on the marked items whatever card is selected, also
+  when the selected card is archived.
+- Switching the sprint view with `V` now drops the marks of items that are not in the new view,
+  as a reload does, and reads again what the cards show besides their items. Batch actions no
+  longer act on cards of the previous view.
+- When Codex's quota cannot be looked up, the last shortage that a review recorded on any board
+  decides who reviews: while the renewal it names has not passed, the fallback reviews instead of
+  Codex, also when a Reviewer of an automatic review stops without a verdict and the quota cannot
+  be looked up again. The recorded reason and renewal time appear as before, and `doctor` names
+  the same next Reviewer. Once that time has passed, or if no shortage was ever recorded, Codex
+  reviews as before; when the quota can be looked up, nothing changes.
 - The event hook for agent status changes no longer waits while the checks or tests of an item
   run. It ends at once and holds none of Herdr's 32 plugin command slots, so other events are not
   dropped because the limit is reached. The process that ends the checks or test has the board
@@ -70,12 +167,30 @@ intends to follow [Semantic Versioning](https://semver.org/).
   alone. The same goes for the main checkout, in which the Finalizer used to work if it was on the
   item's branch, and for the clean-up of an item on another machine. The database records for this
   which worktree the board has created (schema v77).
+- Accepting an old item, whose worktree is not on record, no longer deletes a checkout of your own
+  that happens to have the same directory name. The board takes a worktree for its own only if it
+  has started the item and the worktree is exactly where Herdr creates it, so items that an older
+  version has started are merged and cleaned up as before. If there is no record that the board has
+  started an item, its branch is not merged and nothing is removed: the refusal has the command with
+  which you merge it yourself.
+- No agent works in a checkout of your own any more. If the item's worktree was gone and you had its
+  branch checked out in another directory, a restart, a Rework with a new agent, a Reviewer and the
+  checks went on in there. Now they are refused, with the command that gets the branch back into the
+  item's worktree and leaves your files alone. Work that arrives from another machine waits in the
+  same way.
+- An item whose branch is not merged is no longer Done because the main checkout is on that branch.
+  If no Base Branch was recorded or configured, the branch counted as its own Base Branch, so that
+  nothing seemed to be left to merge. Accepting it is refused now until the main checkout is on
+  another branch or `base_branch` is set.
 - An item that was started on a branch is no longer Done without a check while the directory of its
   repository is not there, for example because a disk is not mounted. It stays in Review, and the
   refusal names the directory. `item move ... done --force` still skips both.
 - A temporary file that a killed `backup --out` left beside its target is deleted by the next
   write to the same target once it is ten minutes old; other files and newer temporary files
   stay.
+- A temporary file that a killed save of a requirements document left under `docs/requirements`
+  is deleted by the next save of any requirements document once it is ten minutes old; files of
+  the user and newer temporary files stay.
 - Accepting a plan whose requirements document cannot be saved removes the empty
   `docs/requirements` and `docs` directories that it had just made; directories that were there
   before stay.
@@ -85,6 +200,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - `boards leave` no longer says that the hub did not answer in time when stopping the agents took
   longer than one request to the hub. After that the hub gets its own time again, and the board
   is left once it answers.
+- `boards join` no longer says that the hub did not answer in time when recording the board here
+  took longer than one request to the hub. After that the hub gets its own time again, and the
+  board is joined once it answers. `hub invite`, `hub revoke` and the other places that ask the
+  hub after local work do the same.
 - A pane of another Herdr session with the id of the agent of a dispatched item counted as that
   agent there: `item check`, `item block`, `item unblock`, `item steps` and `item move KEY review`
   changed the item, although every session numbers its panes from `w1:p1`. The pane now counts only

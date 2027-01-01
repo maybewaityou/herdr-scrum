@@ -107,6 +107,10 @@ _Avoid_: Merge train, merge lock, backlog of merges
 Said of the next item in the **Merge Queue** if a **Finalizer** has merged and tested it on top of the item that is still being merged, in a checkout of its own. It only counts if the **Base Branch** becomes exactly what was tested; then nothing but the merge is left. Until that is known, it is no failure of the item if something goes wrong. In Chinese it is 提前准备.
 _Avoid_: Speculative merge, preparation (that is what makes a worktree ready), pre-merge
 
+**Push**:
+Sending the commits of the **Base Branch** that a remote lacks to it, from the **Main Machine** and after the human has confirmed this one push. It is the last step of the way of an item, after Done, and the only one that others see. It never happens by itself and is never forced. In Chinese it is 推送.
+_Avoid_: Publish, release, deploy, sync (that is about agents and the **Hub**)
+
 **Start Queue**:
 The Ready items of a **Board** that a human wants done and whose agents start by themselves, each once everything it depends on is Done and merged into its **Base Branch**, and its **Machine** has room. If that is another one, it also has to be Online, and the item is dispatched to it. The human puts them there; the program never does. For an item without a Machine there may be a **Queue's Choice**. An item in it stays Ready, but it is not **Your Turn** unless its agent could not be started, which also takes it out of the queue. In Chinese it is 启动队列.
 _Avoid_: Autostart, scheduler, backlog of starts
@@ -275,6 +279,12 @@ _Avoid_: Done, finished
 **Retro Draft**:
 The planner's proposal of what to note in a Retrospective. It becomes part of the document only after the human has edited it.
 _Avoid_: Generated retro, AI summary
+
+**Flow report**:
+How long the stages of a sprint's done items took: development, review and rework, merge and
+queue, and the total, with reworks, by machine, and how fast merges go while another item waits.
+A stage an item did not go through is not counted. In Chinese it is 流动报告.
+_Avoid_: Efficiency report, timing report
 
 **Action Item**:
 An improvement the human chose in a Retrospective and put into the Product Backlog. What a **Retro Draft** proposes is not one yet.

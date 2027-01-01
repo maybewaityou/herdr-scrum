@@ -2,7 +2,13 @@
 
 use std::fs;
 
-use crate::common::{fake_herdr, scrum, scrum_json, scrum_json_with_fake, scrum_with_fake};
+use rusqlite::{Connection, params};
+
+use crate::common::{
+    fake_herdr, finalize_token_from_log, item_in_review_with_fake, scrum, scrum_json,
+    scrum_json_with_fake, scrum_with_fake,
+};
+use crate::screen::Screen;
 
 #[test]
 fn m3_standup_reports_sections() {
@@ -372,4 +378,1189 @@ fn aging_and_impediment_reports_read_the_event_log() {
     let burndown = String::from_utf8_lossy(&burndown.stdout);
     assert!(burndown.contains("| Scope |"), "{burndown}");
     assert!(burndown.contains("Burnup"), "{burndown}");
+}
+
+fn flow_item_id(db: &Connection, key: &str) -> i64 {
+    db.query_row("SELECT id FROM item WHERE key = ?1", [key], |row| {
+        row.get(0)
+    })
+    .expect("item id")
+}
+
+type FlowEvent<'a> = (
+    &'a str,
+    &'a str,
+    Option<&'a str>,
+    Option<&'a str>,
+    Option<&'a str>,
+);
+
+fn replace_flow_history(db: &Connection, key: &str, events: &[FlowEvent<'_>]) {
+    let id = flow_item_id(db, key);
+    db.execute("DELETE FROM item_event WHERE item_id = ?1", [id])
+        .expect("clear events");
+    for (at, kind, from, to, note) in events {
+        db.execute(
+            "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![id, at, kind, from, to, note],
+        )
+        .expect("insert event");
+    }
+}
+
+fn set_flow_item(
+    db: &Connection,
+    key: &str,
+    status: &str,
+    completed: Option<&str>,
+    machine: Option<&str>,
+) {
+    let id = flow_item_id(db, key);
+    db.execute(
+        "UPDATE item SET status = ?2, completed_at = ?3, machine = ?4 WHERE id = ?1",
+        params![id, status, completed, machine],
+    )
+    .expect("update item");
+}
+
+#[test]
+fn report_flow_lists_stages_machines_and_merge_capacity() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    fs::create_dir_all(&config).expect("config dir");
+    fs::write(
+        config.join("config.toml"),
+        "[machines.mini]\nalias = \"M6 主机\"\n",
+    )
+    .expect("write config");
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["sprint", "start", "--name", "s1", "--days", "7", "--json"],
+    );
+    for (title, points) in [
+        ("reworked", 3),
+        ("queued first", 2),
+        ("queued second", 3),
+        ("no merge", 1),
+        ("cancelled", 5),
+        ("working on", 2),
+        ("working a while", 2),
+    ] {
+        scrum_json(
+            &state,
+            &config,
+            &project,
+            &[
+                "item",
+                "new",
+                title,
+                "--points",
+                &points.to_string(),
+                "--json",
+            ],
+        );
+    }
+
+    let db = Connection::open(state.join("scrum.db")).expect("database");
+
+    set_flow_item(
+        &db,
+        "S-1",
+        "done",
+        Some("2026-12-01T10:00:00Z"),
+        Some("mini"),
+    );
+    replace_flow_history(
+        &db,
+        "S-1",
+        &[
+            (
+                "2026-12-01T08:00:00Z",
+                "moved",
+                Some("ready"),
+                Some("in_progress"),
+                None,
+            ),
+            (
+                "2026-12-01T08:30:00Z",
+                "moved",
+                Some("in_progress"),
+                Some("review"),
+                None,
+            ),
+            (
+                "2026-12-01T08:30:00Z",
+                "completion_reported",
+                None,
+                None,
+                Some("first"),
+            ),
+            (
+                "2026-12-01T08:31:00Z",
+                "agent_waiting",
+                None,
+                None,
+                Some("the Reviewer r is Waiting for Approval"),
+            ),
+            (
+                "2026-12-01T08:34:00Z",
+                "agent_wait_over",
+                None,
+                None,
+                Some("the Reviewer r is not waiting any more"),
+            ),
+            (
+                "2026-12-01T08:35:00Z",
+                "rework_requested",
+                Some("review"),
+                Some("in_progress"),
+                Some("fix"),
+            ),
+            (
+                "2026-12-01T09:00:00Z",
+                "moved",
+                Some("in_progress"),
+                Some("review"),
+                None,
+            ),
+            (
+                "2026-12-01T09:00:00Z",
+                "completion_reported",
+                None,
+                None,
+                Some("second"),
+            ),
+            ("2026-12-01T09:30:00Z", "review_approved", None, None, None),
+            (
+                "2026-12-01T09:40:00Z",
+                "finalize_requested",
+                None,
+                None,
+                None,
+            ),
+            (
+                "2026-12-01T10:00:00Z",
+                "finalized",
+                Some("review"),
+                Some("done"),
+                None,
+            ),
+        ],
+    );
+    set_flow_item(
+        &db,
+        "S-2",
+        "done",
+        Some("2026-12-01T10:20:00Z"),
+        Some("air"),
+    );
+    replace_flow_history(
+        &db,
+        "S-2",
+        &[
+            (
+                "2026-12-01T08:15:00Z",
+                "moved",
+                Some("ready"),
+                Some("in_progress"),
+                None,
+            ),
+            (
+                "2026-12-01T08:45:00Z",
+                "moved",
+                Some("in_progress"),
+                Some("review"),
+                None,
+            ),
+            (
+                "2026-12-01T08:45:00Z",
+                "completion_reported",
+                None,
+                None,
+                None,
+            ),
+            ("2026-12-01T09:45:00Z", "review_approved", None, None, None),
+            (
+                "2026-12-01T09:50:00Z",
+                "finalize_queued",
+                Some("review"),
+                Some("review"),
+                Some("1 ahead"),
+            ),
+            (
+                "2026-12-01T10:05:00Z",
+                "finalize_requested",
+                None,
+                None,
+                None,
+            ),
+            (
+                "2026-12-01T10:20:00Z",
+                "finalized",
+                Some("review"),
+                Some("done"),
+                None,
+            ),
+        ],
+    );
+    set_flow_item(
+        &db,
+        "S-3",
+        "done",
+        Some("2026-12-01T11:00:00Z"),
+        Some("air"),
+    );
+    replace_flow_history(
+        &db,
+        "S-3",
+        &[
+            (
+                "2026-12-01T08:20:00Z",
+                "moved",
+                Some("ready"),
+                Some("in_progress"),
+                None,
+            ),
+            (
+                "2026-12-01T08:50:00Z",
+                "moved",
+                Some("in_progress"),
+                Some("review"),
+                None,
+            ),
+            (
+                "2026-12-01T08:50:00Z",
+                "completion_reported",
+                None,
+                None,
+                None,
+            ),
+            ("2026-12-01T10:05:00Z", "review_approved", None, None, None),
+            (
+                "2026-12-01T10:10:00Z",
+                "finalize_queued",
+                Some("review"),
+                Some("review"),
+                Some("1 ahead"),
+            ),
+            (
+                "2026-12-01T10:25:00Z",
+                "finalize_requested",
+                None,
+                None,
+                None,
+            ),
+            (
+                "2026-12-01T11:00:00Z",
+                "finalized",
+                Some("review"),
+                Some("done"),
+                None,
+            ),
+        ],
+    );
+    set_flow_item(&db, "S-4", "done", Some("2026-12-01T09:50:00Z"), None);
+    replace_flow_history(
+        &db,
+        "S-4",
+        &[
+            (
+                "2026-12-01T08:30:00Z",
+                "moved",
+                Some("ready"),
+                Some("in_progress"),
+                None,
+            ),
+            (
+                "2026-12-01T09:10:00Z",
+                "moved",
+                Some("in_progress"),
+                Some("review"),
+                None,
+            ),
+            (
+                "2026-12-01T09:10:00Z",
+                "completion_reported",
+                None,
+                None,
+                None,
+            ),
+            ("2026-12-01T09:40:00Z", "review_approved", None, None, None),
+            (
+                "2026-12-01T09:50:00Z",
+                "moved",
+                Some("review"),
+                Some("done"),
+                None,
+            ),
+        ],
+    );
+    set_flow_item(&db, "S-5", "cancelled", None, None);
+    replace_flow_history(
+        &db,
+        "S-5",
+        &[(
+            "2026-12-01T09:00:00Z",
+            "moved",
+            Some("ready"),
+            Some("cancelled"),
+            None,
+        )],
+    );
+    set_flow_item(&db, "S-6", "in_progress", None, None);
+    replace_flow_history(
+        &db,
+        "S-6",
+        &[(
+            "2026-12-01T09:50:00Z",
+            "moved",
+            Some("ready"),
+            Some("in_progress"),
+            None,
+        )],
+    );
+    set_flow_item(&db, "S-7", "review", None, None);
+    replace_flow_history(
+        &db,
+        "S-7",
+        &[
+            (
+                "2026-12-01T10:00:00Z",
+                "moved",
+                Some("ready"),
+                Some("in_progress"),
+                None,
+            ),
+            (
+                "2026-12-01T10:30:00Z",
+                "moved",
+                Some("in_progress"),
+                Some("review"),
+                None,
+            ),
+        ],
+    );
+    db.execute(
+        "UPDATE item SET base_branch = 'main' WHERE key IN ('S-1', 'S-2', 'S-3')",
+        [],
+    )
+    .expect("merged items have a branch");
+    drop(db);
+
+    let flow = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["report", "flow", "--sprint", "s1", "--json"],
+    );
+    assert_eq!(flow["sprint"]["name"], "s1");
+    let items = flow["items"].as_array().expect("items");
+    assert_eq!(items.len(), 4);
+    let item = |key: &str| {
+        items
+            .iter()
+            .find(|item| item["key"] == key)
+            .unwrap_or_else(|| panic!("{key}"))
+    };
+    assert_eq!(items[0]["key"], "S-3");
+    let reworked = item("S-1");
+    assert_eq!(reworked["development_minutes"], 30);
+    assert_eq!(reworked["review_minutes"], 60);
+    assert_eq!(reworked["merge_minutes"], 30);
+    assert_eq!(reworked["total_minutes"], 120);
+    assert_eq!(reworked["reworks"], 1);
+    assert_eq!(reworked["machine"], "mini");
+    assert_eq!(reworked["machine_alias"], "M6 主机");
+    assert_eq!(reworked["points"], 3);
+    let no_merge = item("S-4");
+    assert_eq!(no_merge["development_minutes"], 40);
+    assert_eq!(no_merge["review_minutes"], 30);
+    assert!(no_merge["merge_minutes"].is_null());
+    assert_eq!(no_merge["total_minutes"], 80);
+    assert!(no_merge["machine"].is_null());
+    assert!(no_merge["machine_alias"].is_null());
+    assert!(items.iter().all(|item| item["key"] != "S-5"));
+
+    let summary = &flow["summary"];
+    assert_eq!(summary["completed"], 4);
+    assert_eq!(summary["development"]["median_minutes"], 30);
+    assert_eq!(summary["development"]["average_minutes"], 32);
+    assert_eq!(summary["development"]["longest_minutes"], 40);
+    assert_eq!(summary["development"]["longest_key"], "S-4");
+    assert_eq!(summary["review"]["median_minutes"], 60);
+    assert_eq!(summary["review"]["average_minutes"], 56);
+    assert_eq!(summary["review"]["longest_minutes"], 75);
+    assert_eq!(summary["review"]["longest_key"], "S-3");
+    assert_eq!(summary["merge"]["count"], 3);
+    assert_eq!(summary["merge"]["median_minutes"], 35);
+    assert_eq!(summary["merge"]["average_minutes"], 40);
+    assert_eq!(summary["merge"]["longest_minutes"], 55);
+    assert_eq!(summary["merge"]["longest_key"], "S-3");
+    assert_eq!(summary["total"]["median_minutes"], 122);
+    assert_eq!(summary["total"]["average_minutes"], 121);
+    assert_eq!(summary["total"]["longest_minutes"], 160);
+    assert_eq!(summary["total"]["longest_key"], "S-3");
+
+    let machines = flow["machines"].as_array().expect("machines");
+    assert_eq!(machines.len(), 3);
+    let machine = |name: &str| {
+        machines
+            .iter()
+            .find(|machine| machine["machine"] == name)
+            .unwrap_or_else(|| panic!("{name}"))
+    };
+    let mini = machine("mini");
+    assert_eq!(mini["machine_alias"], "M6 主机");
+    assert_eq!(mini["completed"], 1);
+    assert_eq!(mini["development"]["median_minutes"], 30);
+    assert_eq!(mini["development"]["average_minutes"], 30);
+    assert_eq!(mini["development"]["longest_minutes"], 30);
+    assert_eq!(mini["development"]["longest_key"], "S-1");
+    assert_eq!(mini["review"]["median_minutes"], 60);
+    assert_eq!(mini["review"]["average_minutes"], 60);
+    assert_eq!(mini["review"]["longest_minutes"], 60);
+    assert_eq!(mini["review"]["longest_key"], "S-1");
+    assert_eq!(mini["merge"]["median_minutes"], 30);
+    assert_eq!(mini["merge"]["average_minutes"], 30);
+    assert_eq!(mini["merge"]["longest_minutes"], 30);
+    assert_eq!(mini["merge"]["longest_key"], "S-1");
+    assert_eq!(mini["total"]["median_minutes"], 120);
+    assert_eq!(mini["total"]["average_minutes"], 120);
+    assert_eq!(mini["total"]["longest_minutes"], 120);
+    assert_eq!(mini["total"]["longest_key"], "S-1");
+    let air = machine("air");
+    assert!(air["machine_alias"].is_null());
+    assert_eq!(air["completed"], 2);
+    assert_eq!(air["development"]["median_minutes"], 30);
+    assert_eq!(air["development"]["average_minutes"], 30);
+    assert_eq!(air["development"]["longest_minutes"], 30);
+    assert_eq!(air["development"]["longest_key"], "S-3");
+    assert_eq!(air["review"]["median_minutes"], 67);
+    assert_eq!(air["review"]["average_minutes"], 67);
+    assert_eq!(air["review"]["longest_minutes"], 75);
+    assert_eq!(air["review"]["longest_key"], "S-3");
+    assert_eq!(air["merge"]["median_minutes"], 45);
+    assert_eq!(air["merge"]["average_minutes"], 45);
+    assert_eq!(air["merge"]["longest_minutes"], 55);
+    assert_eq!(air["merge"]["longest_key"], "S-3");
+    assert_eq!(air["total"]["median_minutes"], 142);
+    assert_eq!(air["total"]["average_minutes"], 142);
+    assert_eq!(air["total"]["longest_minutes"], 160);
+    assert_eq!(air["total"]["longest_key"], "S-3");
+    let none = machines
+        .iter()
+        .find(|machine| machine["machine"].is_null())
+        .expect("items without a machine");
+    assert_eq!(none["completed"], 1);
+    assert_eq!(none["development"]["median_minutes"], 40);
+    assert_eq!(none["development"]["longest_minutes"], 40);
+    assert_eq!(none["development"]["longest_key"], "S-4");
+    assert_eq!(none["review"]["median_minutes"], 30);
+    assert_eq!(none["review"]["longest_minutes"], 30);
+    assert_eq!(none["merge"]["count"], 0);
+    assert!(none["merge"]["median_minutes"].is_null());
+    assert!(none["merge"]["longest_minutes"].is_null());
+
+    let capacity = &flow["merge_capacity"];
+    assert_eq!(capacity["merges"], 3);
+    assert_eq!(capacity["gaps"], 2);
+    assert_eq!(capacity["average_gap_minutes"], 30.0);
+    assert_eq!(capacity["merges_per_hour"], 2.0);
+    assert_eq!(capacity["average_in_progress"], 1.5);
+
+    let markdown = scrum(
+        &state,
+        &config,
+        &project,
+        &["report", "flow", "--sprint", "s1"],
+    );
+    assert!(markdown.status.success(), "flow failed: {markdown:?}");
+    let stdout = String::from_utf8_lossy(&markdown.stdout);
+    assert!(stdout.contains("# Flow · s1"), "{stdout}");
+    assert!(stdout.contains("| Item | Development | Review & rework | Merge & queue | Total | Reworks | Machine | Points |"), "{stdout}");
+    assert!(
+        stdout.contains("| S-1 | 30m | 1h 0m | 30m | 2h 0m | 1 | M6 主机 | 3 |"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("| S-4 | 40m | 30m | - | 1h 20m | 0 | - | 1 |"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("S-5"), "{stdout}");
+    assert!(
+        stdout.contains("| Development | 30m | 32m | 40m (S-4) |"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("| Review & rework | 1h 0m | 56m | 1h 15m (S-3) |"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("| Merge & queue | 35m | 40m | 55m (S-3) |"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("| Total | 2h 2m | 2h 1m | 2h 40m (S-3) |"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains(
+            "| M6 主机 | 1 | 30m / 30m / 30m (S-1) | 1h 0m / 1h 0m / 1h 0m (S-1) | \
+             30m / 30m / 30m (S-1) | 2h 0m / 2h 0m / 2h 0m (S-1) |"
+        ),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains(
+            "| air | 2 | 30m / 30m / 30m (S-3) | 1h 7m / 1h 7m / 1h 15m (S-3) | \
+             45m / 45m / 55m (S-3) | 2h 22m / 2h 22m / 2h 40m (S-3) |"
+        ),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains(
+            "| - | 1 | 40m / 40m / 40m (S-4) | 30m / 30m / 30m (S-4) | - / - / - | \
+             1h 20m / 1h 20m / 1h 20m (S-4) |"
+        ),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("Each stage cell is median / average / longest with the longest item"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("- Average gap between merges: 30m"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("- Merges per hour: 2.0"), "{stdout}");
+    assert!(
+        stdout.contains("- Average items in progress during that time: 1.5"),
+        "{stdout}"
+    );
+
+    // Without --sprint it uses the active sprint, which is the same one.
+    let default = scrum_json(&state, &config, &project, &["report", "flow", "--json"]);
+    assert_eq!(default["summary"], flow["summary"]);
+}
+
+#[test]
+fn report_flow_handles_a_sprint_without_completed_items() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &[
+            "sprint", "start", "--name", "empty", "--days", "7", "--json",
+        ],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "cancelled", "--points", "3", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-1", "cancelled", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "working", "--points", "2", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-2", "ready", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-2", "in-progress", "--json"],
+    );
+
+    let flow = scrum_json(&state, &config, &project, &["report", "flow", "--json"]);
+    assert_eq!(flow["sprint"]["name"], "empty");
+    assert_eq!(flow["items"], serde_json::json!([]));
+    assert_eq!(flow["summary"]["completed"], 0);
+    for stage in ["development", "review", "merge", "total"] {
+        assert_eq!(flow["summary"][stage]["count"], 0, "{stage}");
+        assert!(
+            flow["summary"][stage]["median_minutes"].is_null(),
+            "{stage}"
+        );
+        assert!(
+            flow["summary"][stage]["average_minutes"].is_null(),
+            "{stage}"
+        );
+        assert!(
+            flow["summary"][stage]["longest_minutes"].is_null(),
+            "{stage}"
+        );
+    }
+    assert_eq!(flow["machines"], serde_json::json!([]));
+    assert_eq!(flow["merge_capacity"]["merges"], 0);
+    assert_eq!(flow["merge_capacity"]["gaps"], 0);
+    assert!(flow["merge_capacity"]["average_gap_minutes"].is_null());
+    assert!(flow["merge_capacity"]["merges_per_hour"].is_null());
+    assert!(flow["merge_capacity"]["average_in_progress"].is_null());
+
+    let markdown = scrum(&state, &config, &project, &["report", "flow"]);
+    assert!(markdown.status.success(), "flow failed: {markdown:?}");
+    let stdout = String::from_utf8_lossy(&markdown.stdout);
+    assert!(stdout.contains("# Flow · empty"), "{stdout}");
+    assert!(
+        stdout.contains("_No completed items in this sprint._"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("| Development | - | - | - |"), "{stdout}");
+    assert!(stdout.contains("_No completed items._"), "{stdout}");
+    assert!(stdout.contains("- Merges: 0"), "{stdout}");
+    assert!(
+        stdout.contains("- Average gap between merges: -"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("- Merges per hour: -"), "{stdout}");
+    assert!(
+        stdout.contains("- Average items in progress during that time: -"),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn report_flow_excludes_cancelled_and_branchless_finalizes() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["sprint", "start", "--name", "s1", "--days", "7", "--json"],
+    );
+    for (title, points) in [("merged", 3), ("cancelled queue", 3), ("branchless", 2)] {
+        scrum_json(
+            &state,
+            &config,
+            &project,
+            &[
+                "item",
+                "new",
+                title,
+                "--points",
+                &points.to_string(),
+                "--json",
+            ],
+        );
+    }
+
+    let db = Connection::open(state.join("scrum.db")).expect("database");
+    set_flow_item(&db, "S-1", "done", Some("2026-12-01T10:00:00Z"), None);
+    replace_flow_history(
+        &db,
+        "S-1",
+        &[
+            (
+                "2026-12-01T09:00:00Z",
+                "moved",
+                Some("ready"),
+                Some("in_progress"),
+                None,
+            ),
+            (
+                "2026-12-01T09:30:00Z",
+                "moved",
+                Some("in_progress"),
+                Some("review"),
+                None,
+            ),
+            (
+                "2026-12-01T09:30:00Z",
+                "completion_reported",
+                None,
+                None,
+                None,
+            ),
+            ("2026-12-01T09:40:00Z", "review_approved", None, None, None),
+            (
+                "2026-12-01T09:50:00Z",
+                "finalize_requested",
+                None,
+                None,
+                None,
+            ),
+            (
+                "2026-12-01T10:00:00Z",
+                "finalized",
+                Some("review"),
+                Some("done"),
+                None,
+            ),
+        ],
+    );
+    set_flow_item(&db, "S-2", "done", Some("2026-12-01T10:20:00Z"), None);
+    replace_flow_history(
+        &db,
+        "S-2",
+        &[
+            (
+                "2026-12-01T09:00:00Z",
+                "moved",
+                Some("ready"),
+                Some("in_progress"),
+                None,
+            ),
+            (
+                "2026-12-01T09:30:00Z",
+                "moved",
+                Some("in_progress"),
+                Some("review"),
+                None,
+            ),
+            (
+                "2026-12-01T09:30:00Z",
+                "completion_reported",
+                None,
+                None,
+                None,
+            ),
+            ("2026-12-01T09:45:00Z", "review_approved", None, None, None),
+            (
+                "2026-12-01T09:50:00Z",
+                "finalize_queued",
+                Some("review"),
+                Some("review"),
+                Some("1 ahead"),
+            ),
+            (
+                "2026-12-01T09:55:00Z",
+                "finalize_cancelled",
+                Some("review"),
+                Some("review"),
+                Some("reported again"),
+            ),
+            (
+                "2026-12-01T10:20:00Z",
+                "moved",
+                Some("review"),
+                Some("done"),
+                None,
+            ),
+        ],
+    );
+    set_flow_item(&db, "S-3", "done", Some("2026-12-01T10:10:00Z"), None);
+    replace_flow_history(
+        &db,
+        "S-3",
+        &[
+            (
+                "2026-12-01T09:00:00Z",
+                "moved",
+                Some("ready"),
+                Some("in_progress"),
+                None,
+            ),
+            (
+                "2026-12-01T09:30:00Z",
+                "moved",
+                Some("in_progress"),
+                Some("review"),
+                None,
+            ),
+            (
+                "2026-12-01T09:30:00Z",
+                "completion_reported",
+                None,
+                None,
+                None,
+            ),
+            ("2026-12-01T09:45:00Z", "review_approved", None, None, None),
+            (
+                "2026-12-01T09:55:00Z",
+                "finalize_requested",
+                None,
+                None,
+                None,
+            ),
+            (
+                "2026-12-01T10:10:00Z",
+                "finalized",
+                Some("review"),
+                Some("done"),
+                None,
+            ),
+        ],
+    );
+    db.execute(
+        "UPDATE item SET base_branch = 'main' WHERE key IN ('S-1', 'S-2')",
+        [],
+    )
+    .expect("branches of the merged and cancelled items");
+    drop(db);
+
+    let flow = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["report", "flow", "--sprint", "s1", "--json"],
+    );
+    let items = flow["items"].as_array().expect("items");
+    assert_eq!(items.len(), 3);
+    let item = |key: &str| {
+        items
+            .iter()
+            .find(|item| item["key"] == key)
+            .unwrap_or_else(|| panic!("{key}"))
+    };
+    assert_eq!(item("S-1")["merge_minutes"], 20);
+    assert!(item("S-2")["merge_minutes"].is_null());
+    assert!(item("S-3")["merge_minutes"].is_null());
+    assert_eq!(flow["summary"]["merge"]["count"], 1);
+    assert_eq!(flow["summary"]["merge"]["median_minutes"], 20);
+    assert_eq!(flow["summary"]["merge"]["average_minutes"], 20);
+    assert_eq!(flow["summary"]["merge"]["longest_minutes"], 20);
+    assert_eq!(flow["summary"]["merge"]["longest_key"], "S-1");
+    let capacity = &flow["merge_capacity"];
+    assert_eq!(capacity["merges"], 1);
+    assert_eq!(capacity["gaps"], 0);
+    assert!(capacity["average_gap_minutes"].is_null());
+    assert!(capacity["merges_per_hour"].is_null());
+    assert!(capacity["average_in_progress"].is_null());
+
+    let markdown = scrum(&state, &config, &project, &["report", "flow"]);
+    assert!(markdown.status.success(), "flow failed: {markdown:?}");
+    let stdout = String::from_utf8_lossy(&markdown.stdout);
+    assert!(
+        stdout.contains("| S-1 | 30m | 10m | 20m | 1h 0m | 0 | - | 3 |"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("| S-2 | 30m | 15m | - | 1h 20m | 0 | - | 3 |"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("| S-3 | 30m | 15m | - | 1h 10m | 0 | - | 2 |"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains(
+            "| - | 3 | 30m / 30m / 30m (S-2) | 15m / 13m / 15m (S-2) | \
+             20m / 20m / 20m (S-1) | 1h 10m / 1h 10m / 1h 20m (S-2) |"
+        ),
+        "{stdout}"
+    );
+    assert!(stdout.contains("- Merges: 1"), "{stdout}");
+    assert!(
+        stdout.contains("- Average gap between merges: -"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("- Merges per hour: -"), "{stdout}");
+}
+
+#[test]
+fn a_finalizer_without_a_branch_is_not_a_merge() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    fs::create_dir_all(&config).expect("config dir");
+    fs::write(
+        config.join("config.toml"),
+        "workspace_mode = \"per-item\"\n[finalize]\nagent = \"claude\"\n",
+    )
+    .expect("write config");
+    let (herdr, log) = fake_herdr(temp.path());
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["sprint", "start", "--name", "s1", "--days", "7", "--json"],
+    );
+    let key = item_in_review_with_fake(&state, &config, &project, &herdr, &log);
+    let moved = scrum_json_with_fake(
+        &state,
+        &config,
+        &project,
+        &herdr,
+        &log,
+        None,
+        &["item", "move", &key, "done", "--json"],
+    );
+    assert_eq!(moved["status"], "review");
+    let token = finalize_token_from_log(&log);
+    let finished = scrum_json_with_fake(
+        &state,
+        &config,
+        &project,
+        &herdr,
+        &log,
+        None,
+        &[
+            "item", "finalize", "finish", &key, "--note", "merged", "--token", &token, "--json",
+        ],
+    );
+    assert_eq!(finished["item"]["status"], "done");
+
+    let flow = scrum_json(&state, &config, &project, &["report", "flow", "--json"]);
+    let items = flow["items"].as_array().expect("items");
+    assert_eq!(items.len(), 1);
+    assert!(items[0]["merge_minutes"].is_null());
+    assert_eq!(flow["summary"]["merge"]["count"], 0);
+    assert_eq!(flow["merge_capacity"]["merges"], 0);
+    assert_eq!(flow["merge_capacity"]["gaps"], 0);
+    assert!(flow["merge_capacity"]["average_gap_minutes"].is_null());
+    assert!(flow["merge_capacity"]["merges_per_hour"].is_null());
+}
+
+#[test]
+fn the_board_flow_window_shows_the_same_summary_as_the_report() {
+    let mut board = Screen::open("[machines.mini]\nalias = \"M6 host\"\n");
+    board.wait_to_see("first");
+    board.scrum(&["sprint", "start", "--name", "s1", "--days", "7", "--json"]);
+    board.scrum(&["item", "new", "second", "--points", "2", "--json"]);
+    board.scrum(&["item", "new", "working", "--points", "2", "--json"]);
+
+    let event = |key: &str, at: &str, kind: &str, from: Option<&str>, to: Option<&str>| {
+        let from = from.map_or("NULL".to_string(), |value| format!("'{value}'"));
+        let to = to.map_or("NULL".to_string(), |value| format!("'{value}'"));
+        board.sql(&format!(
+            "INSERT INTO item_event (item_id, at, kind, from_status, to_status)
+             SELECT id, '{at}', '{kind}', {from}, {to} FROM item WHERE key = '{key}'"
+        ));
+    };
+    let set_item = |key: &str, status: &str, completed: Option<&str>| {
+        let completed = completed.map_or("NULL".to_string(), |value| format!("'{value}'"));
+        board.sql(&format!(
+            "UPDATE item SET sprint_id = (SELECT id FROM sprint WHERE state = 'active'),
+                             status = '{status}', completed_at = {completed}, machine = 'mini',
+                             base_branch = 'main'
+             WHERE key = '{key}'"
+        ));
+    };
+
+    for key in ["S-1", "S-2", "S-3"] {
+        board.sql(&format!(
+            "DELETE FROM item_event WHERE item_id = (SELECT id FROM item WHERE key = '{key}')"
+        ));
+    }
+    // S-1 and S-2 are merged one after the other; S-2 waited while S-1 merged.
+    set_item("S-1", "done", Some("2026-12-01T10:00:00Z"));
+    event(
+        "S-1",
+        "2026-12-01T09:00:00Z",
+        "moved",
+        Some("ready"),
+        Some("in_progress"),
+    );
+    event(
+        "S-1",
+        "2026-12-01T09:30:00Z",
+        "moved",
+        Some("in_progress"),
+        Some("review"),
+    );
+    event(
+        "S-1",
+        "2026-12-01T09:30:00Z",
+        "completion_reported",
+        None,
+        None,
+    );
+    event("S-1", "2026-12-01T09:45:00Z", "review_approved", None, None);
+    event(
+        "S-1",
+        "2026-12-01T09:50:00Z",
+        "finalize_requested",
+        None,
+        None,
+    );
+    event(
+        "S-1",
+        "2026-12-01T10:00:00Z",
+        "finalized",
+        Some("review"),
+        Some("done"),
+    );
+
+    set_item("S-2", "done", Some("2026-12-01T10:20:00Z"));
+    event(
+        "S-2",
+        "2026-12-01T09:00:00Z",
+        "moved",
+        Some("ready"),
+        Some("in_progress"),
+    );
+    event(
+        "S-2",
+        "2026-12-01T09:20:00Z",
+        "moved",
+        Some("in_progress"),
+        Some("review"),
+    );
+    event(
+        "S-2",
+        "2026-12-01T09:20:00Z",
+        "completion_reported",
+        None,
+        None,
+    );
+    event("S-2", "2026-12-01T09:40:00Z", "review_approved", None, None);
+    event(
+        "S-2",
+        "2026-12-01T09:50:00Z",
+        "finalize_queued",
+        Some("review"),
+        Some("review"),
+    );
+    event(
+        "S-2",
+        "2026-12-01T10:05:00Z",
+        "finalize_requested",
+        None,
+        None,
+    );
+    event(
+        "S-2",
+        "2026-12-01T10:20:00Z",
+        "finalized",
+        Some("review"),
+        Some("done"),
+    );
+
+    set_item("S-3", "in_progress", None);
+    event(
+        "S-3",
+        "2026-12-01T09:50:00Z",
+        "moved",
+        Some("ready"),
+        Some("in_progress"),
+    );
+
+    let flow = board.scrum(&["report", "flow", "--json"]);
+    assert_eq!(flow["summary"]["completed"], 2);
+    assert_eq!(flow["summary"]["development"]["median_minutes"], 25);
+    assert_eq!(flow["summary"]["development"]["average_minutes"], 25);
+    assert_eq!(flow["summary"]["development"]["longest_minutes"], 30);
+    assert_eq!(flow["summary"]["development"]["longest_key"], "S-1");
+    assert_eq!(flow["summary"]["total"]["median_minutes"], 70);
+    assert_eq!(flow["summary"]["total"]["average_minutes"], 70);
+    assert_eq!(flow["summary"]["total"]["longest_minutes"], 80);
+    assert_eq!(flow["summary"]["total"]["longest_key"], "S-2");
+    assert_eq!(flow["merge_capacity"]["average_gap_minutes"], 20.0);
+    assert_eq!(flow["merge_capacity"]["merges_per_hour"], 3.0);
+    assert_eq!(flow["merge_capacity"]["average_in_progress"], 1.0);
+    let machine = &flow["machines"][0];
+    assert_eq!(machine["machine_alias"], "M6 host");
+    assert_eq!(machine["completed"], 2);
+    assert_eq!(machine["development"]["median_minutes"], 25);
+    assert_eq!(machine["development"]["longest_minutes"], 30);
+    assert_eq!(machine["total"]["median_minutes"], 70);
+    assert_eq!(machine["total"]["longest_minutes"], 80);
+
+    board.send("Q");
+    board.wait_to_see("Flow · s1");
+    for text in [
+        "Machine: M6 host · Done: 2",
+        "Development",
+        "25m",
+        "30m (S-1)",
+        "17m",
+        "20m (S-2)",
+        "27m",
+        "40m (S-2)",
+        "1h 10m",
+        "1h 20m (S-2)",
+        "Average gap (1 gap(s)): 20m",
+        "Merges per hour: 3.0",
+        "Average items in progress: 1.0",
+    ] {
+        board.wait_to_see(text);
+    }
+    board.send("\x03");
+    board.wait_for_the_end();
+}
+
+#[test]
+fn a_malformed_since_window_is_an_error_not_a_panic() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+
+    for since in ["1天", "中", "1w"] {
+        let output = scrum(&state, &config, &project, &["standup", "--since", since]);
+        assert!(!output.status.success(), "{since}: {output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("invalid --since") && stderr.contains(since),
+            "{since}: {stderr}"
+        );
+        assert!(!stderr.contains("panicked"), "{since}: {stderr}");
+    }
+}
+
+#[test]
+fn the_standup_heading_names_the_local_date() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+
+    // Pick an offset that puts the local date on another day than UTC now.
+    let now = jiff::Timestamp::now();
+    let utc_hour = now
+        .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+        .hour()
+        .unsigned_abs();
+    let (tz, offset) = if utc_hour >= 10 {
+        ("Etc/GMT-14", 14)
+    } else {
+        ("Etc/GMT+12", -12)
+    };
+    let expected = now
+        .to_zoned_datetime(jiff::tz::TimeZone::fixed(jiff::tz::offset(offset)))
+        .date()
+        .strftime("%Y-%m-%d")
+        .to_string();
+    let output = crate::common::herdr_scrum()
+        .args(["standup"])
+        .current_dir(&project)
+        .env("HERDR_PLUGIN_STATE_DIR", &state)
+        .env("HERDR_PLUGIN_CONFIG_DIR", &config)
+        .env("HERDR_BIN_PATH", "/nonexistent/herdr")
+        .env("TZ", tz)
+        .env_remove("HERDR_PLUGIN_CONTEXT_JSON")
+        .env_remove("HERDR_PANE_ID")
+        .output()
+        .expect("run herdr-scrum");
+    assert!(output.status.success(), "{output:?}");
+    let markdown = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        markdown.contains(&format!("# Standup — {expected}")),
+        "{markdown}"
+    );
 }

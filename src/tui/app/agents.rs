@@ -931,7 +931,12 @@ impl App {
             // Only here: looking up a quota takes seconds.
             let options = match is_chosen {
                 true => options,
-                false => ReviewOptions::for_next(&config, &board),
+                false => {
+                    let recorded = Store::open_default()
+                        .ok()
+                        .and_then(|store| store.last_shortage().ok().flatten());
+                    ReviewOptions::for_next(&config, &board, recorded.as_ref())
+                }
             };
             for item in &items {
                 let store = Store::open_default().map_err(anyhow::Error::from);

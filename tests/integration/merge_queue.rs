@@ -9,7 +9,9 @@ use std::process::{Command, Output, Stdio};
 use serde_json::{Value, json};
 
 use crate::auto_review::{Board, succeeded};
-use crate::common::{end_session, git, list_agents, open_workspace, track_workspaces};
+use crate::common::{
+    end_session, git, list_agents, open_workspace, record_worktree, track_workspaces,
+};
 use crate::unread_output::nobody;
 
 pub const WORKTREE: &str = "[boards.demo]\nworkspace_mode = \"worktree\"\n";
@@ -39,6 +41,8 @@ impl Queue {
             let path = checkout.to_str().expect("UTF-8");
             let add = ["worktree", "add", "--quiet", "-b", &branch, path, "main"];
             git(&queue.board.project, &add);
+            let database = queue.board.temp.path().join("state/scrum.db");
+            record_worktree(&database, "demo", &key, &checkout);
             queue.commit(at, &format!("work-{at}"));
             queue.board.ok(&["item", "move", &key, "in-progress"]);
             let (pane, agent) = (developer_pane(at), format!("dev-{at}"));
@@ -62,7 +66,6 @@ impl Queue {
         queue
     }
 
-    /// Named as Herdr does it, or it would be a checkout that the board has not created.
     pub fn checkout(&self, at: usize) -> PathBuf {
         self.board.temp.path().join(format!("scrum-demo-s-{at}"))
     }
@@ -701,6 +704,8 @@ fn two_boards_merge_at_the_same_time() {
     let path = checkout.to_str().expect("UTF-8");
     let branch = "scrum/other/s-1";
     git(&other, &["worktree", "add", "--quiet", "-b", branch, path]);
+    let database = queue.board.temp.path().join("state/scrum.db");
+    record_worktree(&database, "other", "S-1", &checkout);
     let state = PathBuf::from(format!("{}.state", queue.board.log.display()));
     fs::write(state.join("worktree_path"), path).expect("write");
     fs::write(state.join("worktree_branch"), branch).expect("write");

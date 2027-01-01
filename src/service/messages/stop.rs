@@ -22,6 +22,7 @@ use crate::domain::{Incoming, Item, Outcome};
 use crate::herdr::{Herdr, HerdrError};
 use crate::hub::Hub;
 use crate::service::badges::clear_item_badges;
+use crate::service::hub::limit;
 use crate::service::leftovers::Leftovers;
 use crate::service::live_connection;
 use crate::service::start::is_agent_of;
@@ -173,7 +174,9 @@ pub(in crate::service) fn end_unshared(
     if open.is_empty() {
         return Ok(());
     }
-    let boards = hub.boards()?;
+    // Looking for open Dispatches here may have taken longer than one request to the Hub may.
+    // The list starts with a time of its own.
+    let boards = hub.within(limit()).boards()?;
     for received in open {
         let mut boards = boards.iter().filter(|board| board.id == received.board);
         if !boards.any(|board| board.has(me)) {

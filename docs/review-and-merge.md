@@ -7,7 +7,8 @@ How an item gets from its agent's report to Done. The agent hands it in with a
 and may ask [another agent for a review](#agent-review). Then you [accept](#accept-and-merge)
 the item, which can also merge it, or return it for [Rework](#rework).
 [Automatic Review](#automatic-review) and [Automatic Acceptance](#automatic-acceptance) take
-these steps without you.
+these steps without you. What is merged stays on this computer until you
+[push](#push-what-is-merged) it.
 
 ## Completion Report
 
@@ -151,7 +152,9 @@ enforce = "block"
   worktree.
   Opening a worktree again does not [prepare](working-with-agents.md#prepare-a-worktree) it,
   so run your `setup` there if the checks need it. The checks do run in the main checkout if
-  that is on the item's branch, or if the item has no branch.
+  that is on the item's branch, or if the item has no branch. If you have the branch in a
+  directory of your own, they run there only if the board has not started the item; otherwise
+  they are [refused](working-with-agents.md#checkout-of-your-own).
 - Checks find the programs that your shell finds, also from a board in Herdr; see
   [which `PATH` they use](working-with-agents.md#which-path-setup-and-checks-use).
 - A check that has passed on the commit in the checkout is not run on it again.
@@ -265,7 +268,14 @@ you change nothing. A board can have its own `fallback_agent` under
   is left. `--agent-arg` counts as a choice too, because arguments are for one kind of agent.
 - Looking it up uses nothing of the quota and takes about 3 seconds, 20 at most, in the tab
   that starts the Reviewer. The board and other reviews do not wait. If it cannot be looked
-  up, because Codex is not installed, not logged in, too old or too slow, Codex reviews.
+  up, because Codex is not installed, not logged in, too old or too slow, the last shortage
+  that a review recorded decides; every board counts, because the quota belongs to the
+  account. While the renewal it names has not passed, the quota still counts as used up and
+  the fallback reviews; once that time has passed, or if no review has ever recorded one,
+  Codex reviews as before. After a Reviewer of an automatic review stops without a verdict,
+  the same judgement applies when the quota cannot be looked up: while the recorded renewal
+  has not passed, the fallback reviews the same commit, once as above; otherwise the item
+  needs you.
 - `item show`, `item review show`, the details and the history say which kind of agent
   reviews, and for the fallback why and when the quota is renewed. `herdr-scrum doctor` says
   who would review now.
@@ -436,6 +446,16 @@ The Base Branch only moves in that command, after the tests:
   that directory. The command in the refusal gets the branch back into the item's worktree: your
   directory keeps all its files and stays at the same commit, on a detached HEAD, and the main
   checkout switches to the Base Branch.
+
+  The board knows its worktree by the path that it records when it creates it. An item that an older
+  version has started, or that comes from a backup, has no such record. Its worktree is then the one
+  in exactly the directory in which Herdr creates it: `<repository>/<branch>` below the `directory`
+  under `[worktrees]` in Herdr's settings. If you have changed that since, accepting is refused, and
+  the command in the refusal opens a new worktree for the branch there.
+
+  If there is no record that the board has started the item, for example because you have worked on
+  it in a worktree that you have created, the work is yours. Nothing is merged or removed, and the
+  refusal has the command with which you merge the branch yourself. Then accept the item again.
 - If the directory of the board's repository is not there, for example because its disk is not
   mounted, nobody can tell what is merged. An item that was started on a branch then stays in
   Review, and the refusal names the directory; accept the item again once it is back.
@@ -715,8 +735,8 @@ auto_done = false
 
 This means that work gets into the Base Branch before you have looked at it; [ADR
 0003](adr/0003-an-approval-can-accept-and-merge.md) has the reasons and the price.
-Pushing is still up to you, and so is starting the next item. `doctor` shows for which
-boards it is on.
+[Pushing](#push-what-is-merged) is still up to you, and so is starting the next item. `doctor`
+shows for which boards it is on.
 
 - Only what was reviewed is accepted. With a new commit since the review, or uncommitted
   changes in the checkout, the item waits for you, and the finalizer may add nothing but
@@ -754,6 +774,90 @@ boards it is on.
   Herdr, the next sync opens the tab.
 - The history (`auto_accepted`), `item show` and the details say that an item was
   accepted automatically, and which commit had been approved.
+
+## Push what is merged
+
+Merged work is only in the Base Branch of this computer. Nothing pushes it by itself, neither the
+board nor an agent; [ADR 0007](adr/0007-a-human-confirms-every-push.md) says why. When you want
+it on GitHub or another remote, press `>` [on the board](#push-from-the-board), or run:
+
+```bash
+herdr-scrum push             # show what is missing there, ask once, push
+herdr-scrum push --dry-run   # only show it
+herdr-scrum push --yes       # do not ask
+```
+
+It asks the remote where the branch is, and lists how many commits are missing there, which items
+they belong to, and which branch of which remote they go to:
+
+```text
+board: my-repo
+from:  main, at 80fc2be
+to:    main on origin (github.com:me/my-repo.git), at 1a2b3c4 there
+
+5 commits, with the work of 2 items:
+  S-12 Retry failed uploads
+  S-14 Show the order number
+
+Push 5 commits to origin/main? [y/N]
+```
+
+- Exactly the commit that it shows is pushed. What is merged while you read stays here, and the
+  end of the output says how much that is. Tags do not go along.
+- Nothing is ever forced. If the remote has commits that the Base Branch lacks, nothing is pushed,
+  and the command to merge them is shown. It does not merge them itself.
+- Where to push is up to Git: the `pushRemote` of the Base Branch, or its upstream. If neither is
+  set, the command that sets it is shown.
+- Your `pre-push` hook runs as always. You see its output, and it can refuse the push.
+- Without a terminal, as in a script, it pushes only with `--yes`. An agent may run it only if you
+  have asked for the push.
+- It works on the [main machine](machines.md#share-a-board) of the board only.
+
+An item also counts if you have merged its branch by hand. One that you squashed is not
+recognised, but its commits are counted. The history of each item says who pushed it, when, to
+which branch and up to which commit. With `--json` you get the same for a script; `pushed` says
+whether anything was pushed, and `left` what was merged meanwhile.
+
+<a id="push-password"></a>Git does not ask for a password, so that the command never waits for an
+answer that nobody gives. If a key of `ssh` has a passphrase, run `ssh-add` first. For an `https`
+address, have a [credential helper](https://git-scm.com/docs/gitcredentials) keep the password, or
+run `GIT_TERMINAL_PROMPT=1 herdr-scrum push` in a terminal. If you have set `GIT_SSH_COMMAND`,
+`GIT_SSH` or `core.sshCommand`, that is used as it is. The remote gets a minute to answer, and the
+push with your hook 30 minutes. If it fails, you see what Git says, but without the user name and
+the password if the address has them.
+
+### Push from the board
+
+The lower border of the header says how much is not pushed yet, such as `3 items not pushed (>)`; it
+counts the commits if no item was merged with them. The number comes from what Git on this computer
+knows of the remote, without asking it. So if you have pushed from another computer, it is only right
+after the next question or `git fetch`. A question changes nothing but the branches of the remote
+below `refs/remotes/`: if you have set Git to fetch a branch to a tag or to another place, that stays
+as it is. The number is not there if Git does not say where to push, and on
+[the board of another machine](machines.md#open-a-board-on-another-machine).
+
+Press `>` or click it once. The board asks the remote what it lacks, and then shows the same as the
+command: where it goes, how many commits, and which items. **Cancel** is chosen, so `Enter` pushes
+nothing. To push, press `y`, or choose **Push** with `Tab` and press `Enter`. Without a keyboard, tap
+**Push** twice: the first tap chooses it, and there is no hurry with the second one.
+
+If the text does not fit, its upper border has four buttons: `[ ▲ ]` and `[ ▼ ]` turn a page with each
+click or tap, `[▲▲]` goes to the beginning and `[▼▼]` to the end. PageUp/PageDown and Home/End do the
+same, and `↑`/`↓` and the wheel scroll by lines.
+
+The reason of a failure also has a scroll bar, on the right side of the frame. Tap it in the middle,
+and you are in the middle of the text, which the border says in percent if it is long. Each further
+tap in the same place goes on by a tenth of the way to the next place of the bar.
+
+The push goes on in the background while you use the board, and is done to its end if you close the
+board or its pane. The header says `pushing…` meanwhile, and the line above the columns what has come
+of it. After a failure, the header says `push failed`: `>` or a click there shows the whole reason,
+with all that Git and your `pre-push` hook have written. Nothing of it is left out, however long it
+is. It is kept until you close the reason or try again. **Try again** asks the remote again, and you confirm
+what it lacks now. Once you close the reason, the header has the number again.
+
+Everything above counts here as well, and nobody can be asked for a password while the board is on
+the screen: if Git needs one, [have it kept](#push-password) or use the command.
 
 ## Follow-ups
 

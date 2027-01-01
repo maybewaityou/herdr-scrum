@@ -199,7 +199,7 @@ fn finalize_target(
     let branch = worktree_branch(board, item);
     let listed = herdr.worktree_list(&repo_root);
     let merged_into = || merged_into(&repo_root, item, &branch, configured);
-    let own = OwnWorktree::of(store, item, &branch)?;
+    let own = OwnWorktree::of(store, &repo_root, item, &branch)?;
     let worktree = listed
         .iter()
         .flat_map(|listed| &listed.worktrees)
@@ -235,7 +235,7 @@ fn finalize_target(
         return Err(refusal.into());
     }
     let base_ref = match &worktree {
-        Some(_) => Some(started_base_branch(&repo_root, item, configured)?),
+        Some(_) => Some(started_base_branch(&repo_root, item, &branch, configured)?),
         None => merged_into(),
     };
     if base_ref.is_none() && local_branch_exists(&repo_root, &branch) {
@@ -271,6 +271,10 @@ fn finalize_target(
 /// Nothing is changed: a human may have their own work in these directories. The refusal has the
 /// command that brings the worktree back.
 ///
+/// If nobody knows that the board has started the item, its branch and where that is checked out
+/// belong to somebody else, who has to merge it. Nobody can tell either what is merged while the
+/// only Base Branch that could be meant is the branch itself.
+///
 /// While the repository is not there, nobody can tell what is merged. An item that has a branch
 /// has to wait for it.
 pub fn why_unmergeable(
@@ -286,17 +290,29 @@ pub fn why_unmergeable(
         return repository_away(store, board, item);
     }
     let (key, branch) = (item.key.clone(), worktree_branch(board, item));
-    let own = OwnWorktree::of(store, item, &branch)?;
-    let checkout = branch_checkout(repo, &branch);
+    let own = OwnWorktree::of(store, repo, item, &branch)?;
+    let checkout = branch_checkout(repo, &own);
     if let BranchCheckout::NoBranch = checkout {
         return Ok(None);
     }
-    let base = started_base_branch(repo, item, configured)?;
+    let base = match started_base_branch(repo, item, &branch, configured) {
+        Ok(base) => base,
+        Err(error) => return error.downcast().map(Some),
+    };
     let [head, into] = [&branch, &base].map(|name| format!("refs/heads/{name}"));
     if branch_is_merged(repo, &head, &into)? {
         return Ok(None);
     }
-    if let Some((place, restore)) = own.held_by_others(repo, &base) {
+    if !own.is_known() {
+        let merge = own.merge_by_hand(repo, &base);
+        return Ok(Some(Refusal::NotStartedByBoard {
+            key,
+            branch,
+            base,
+            merge,
+        }));
+    }
+    if let Some((place, restore)) = own.held_by_others(repo, Some(&base)) {
         return Ok(Some(Refusal::CheckedOutByOthers {
             key,
             branch,
@@ -1225,7 +1241,7 @@ pub(super) fn git_once_unlocked(checkout: &Path, args: &[&str]) -> anyhow::Resul
 }
 
 /// The checkout that is on `branch`, be it the main one or a linked worktree.
-fn checkout_on(repo: &Path, branch: &str) -> anyhow::Result<Option<PathBuf>> {
+pub(super) fn checkout_on(repo: &Path, branch: &str) -> anyhow::Result<Option<PathBuf>> {
     let listing = git(repo, &["worktree", "list", "--porcelain"])?;
     let on_branch = format!("branch refs/heads/{branch}");
     Ok(String::from_utf8_lossy(&listing)
@@ -1285,7 +1301,7 @@ pub(super) fn remove_worktree(
         warnings.push(format!("worktree {path} stays: it is on {on} by now"));
         return Ok(None);
     }
-    let own = OwnWorktree::of(store, item, &worktree_branch(board, item))?;
+    let own = OwnWorktree::of(store, &repo, item, &worktree_branch(board, item))?;
     if registered.is_some() && !own.is_at(Path::new(path)) {
         warnings.push(format!(
             "worktree {path} stays: the board has not created it"
@@ -1843,7 +1859,7 @@ pub(super) fn merged_into(
     configured: Option<&str>,
 ) -> Option<String> {
     let tip = rev_parse(repo, &format!("refs/heads/{branch}"))?;
-    let base = started_base_branch(repo, item, configured).ok()?;
+    let base = started_base_branch(repo, item, branch, configured).ok()?;
     let is_merged = branch_is_merged(repo, &tip, &format!("refs/heads/{base}"));
     is_merged.unwrap_or(false).then_some(base)
 }
