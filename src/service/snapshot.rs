@@ -1,10 +1,10 @@
-//! A worktree as it is at one moment, as commits that can go to another computer, while an agent
-//! goes on working in it.
+//! A worktree as it is at one moment, as commits: at startup into the repository itself, for
+//! Earlier Work, and while an agent works into a repository of its own that goes into a Bundle.
 //!
 //! Nothing that the agent could notice is touched: neither its branch, nor what it has staged, nor
-//! its files, and no hook of the repository runs. Git writes to an index and to a repository of
-//! their own, which only borrow what the real ones have, and are gone afterwards. So not even an
-//! object or a reference is left in the repository.
+//! its files, and no hook of the repository runs. Git writes to an index of its own, and, while an
+//! agent works, also to a repository of its own, which only borrows what the real ones have and is
+//! gone afterwards. So not even an object or a reference is left in the repository then.
 
 use std::ffi::OsStr;
 use std::fs::{self, File};
@@ -21,6 +21,7 @@ use super::bundle::{
     Packed, Temporary, command, directory_in, finished, git, line_of, objects_of, pack,
     without_hooks,
 };
+use super::held_index::copy_index;
 use crate::process;
 
 /// Git has to look at every file in a large repository. If it takes longer than this, something is
@@ -33,6 +34,21 @@ const LARGEST_CHANGES: u64 = 256 * 1024 * 1024;
 
 /// The branch in the repository of a snapshot, and in its Bundle. It is never one of the user's.
 const BRANCH: &str = "progress";
+
+/// Settings for Git that takes a snapshot, besides those that keep hooks from running.
+const SETTINGS: [&str; 8] = [
+    // It would ask a process that watches the files for the real index.
+    "-c",
+    "core.fsmonitor=false",
+    // The index is a copy of its own, without a shared part next to it.
+    "-c",
+    "core.splitIndex=false",
+    // A file that Git would only warn about is part of the work as well.
+    "-c",
+    "core.safecrlf=false",
+    "-c",
+    "advice.addEmbeddedRepo=false",
+];
 
 /// What is not committed in a worktree, as a commit on top of the one that its branch is at.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,7 +91,7 @@ impl Snapshot {
         fs::write(new.objects().join("info/alternates"), "../../..\n").with_context(context)?;
         fs::write(git.join("HEAD"), format!("ref: refs/heads/{BRANCH}\n")).with_context(context)?;
         // Where the history ends if the repository does not have all of it.
-        let shallow = file_of_git(repo, "shallow")?;
+        let shallow = git_path(repo, "shallow")?;
         copy_if_any(&shallow, &git.join("shallow"))?;
         Ok(new)
     }
@@ -101,129 +117,21 @@ impl Snapshot {
         about: &str,
         now: Timestamp,
     ) -> Result<Option<Changes>, NoChanges> {
-        self.borrow_index(worktree)?;
-        let size = self.size_of_changes(worktree)?;
-        if size > LARGEST_CHANGES {
-            return Err(NoChanges::TooLarge(size));
-        }
-
-        // Even `write-tree` can run one, because it writes the index.
-        let settings = without_hooks(worktree);
-        let settings: Vec<&str> = settings.iter().map(String::as_str).collect();
-        let run = |args: &[&str]| self.run(worktree, &[&settings, args].concat());
-        let mut add = settings.clone();
-        for setting in [
-            // It would ask a process that watches the files for the real index.
-            "core.fsmonitor=false",
-            "core.splitIndex=false",
-            // A file that Git would only warn about is part of the work as well.
-            "core.safecrlf=false",
-            "advice.addEmbeddedRepo=false",
-        ] {
-            add.extend(["-c", setting]);
-        }
-        add.extend(["add", "--all", "--ignore-errors"]);
-        let mut add = self.command(worktree, &add);
-        let output = process::output_within(&mut add, LIMIT).context("run git add")?;
-        let Some(output) = output else {
-            return Err(anyhow!("git add took more than {} s", LIMIT.as_secs()).into());
-        };
-        // It has added the others. A file may also be gone because the agent has just removed it.
-        let missing = (output.status.code() == Some(1)).then(|| {
-            let error = String::from_utf8_lossy(&output.stderr);
-            error.lines().next().unwrap_or_default().trim().to_string()
-        });
-        if missing.is_none() {
-            finished(&add, Ok(output))?;
-        }
-
-        let tree = run(&["write-tree"])?;
-        if tree == run(&["rev-parse", &format!("{tip}^{{tree}}")])? {
-            return Ok(None);
-        }
-        let text = format!("{about}: what was not committed at {now}");
-        let mut commit = self.command(
+        let index = self.index();
+        let objects = self.objects();
+        let message = format!("{about}: what was not committed at {now}");
+        let date = format!("@{} +0000", now.as_second());
+        take(&Making {
             worktree,
-            &[
-                "commit-tree",
-                "--no-gpg-sign",
-                "-p",
-                tip,
-                "-m",
-                &text,
-                &tree,
-            ],
-        );
-        // Whether this computer has a name for commits does not matter, because this is none of
-        // the agent's.
-        for who in ["AUTHOR", "COMMITTER"] {
-            commit.env(format!("GIT_{who}_NAME"), "herdr-scrum");
-            commit.env(format!("GIT_{who}_EMAIL"), "herdr-scrum@localhost");
-            commit.env(
-                format!("GIT_{who}_DATE"),
-                format!("@{} +0000", now.as_second()),
-            );
-        }
-        let output = process::output(&mut commit);
-        Ok(Some(Changes {
-            commit: line_of(&finished(&commit, output)?),
-            tree,
-            missing,
-        }))
-    }
-
-    /// Begin with what the index of the worktree knows about its files, so that Git only reads
-    /// those that have changed. It also has those that are ignored but were added all the same.
-    fn borrow_index(&self, worktree: &Path) -> anyhow::Result<()> {
-        let theirs = file_of_git(worktree, "index")?;
-        let ours = self.index();
-        if let Some(modified) = copy_if_any(&theirs, &ours)? {
-            // Git takes a file that was written after the index for one that may have changed.
-            let index = File::options().write(true).open(&ours);
-            let set = index.and_then(|index| index.set_modified(modified));
-            set.with_context(|| format!("write {}", ours.display()))?;
-        }
-        Ok(())
-    }
-
-    fn size_of_changes(&self, worktree: &Path) -> anyhow::Result<u64> {
-        let list = [
-            "ls-files",
-            "--others",
-            "--modified",
-            "--exclude-standard",
-            "-z",
-        ];
-        let mut list = self.command(
-            worktree,
-            &[&["-c", "core.fsmonitor=false"], &list[..]].concat(),
-        );
-        let output = process::output(&mut list);
-        let files = finished(&list, output)?;
-        let paths = files
-            .split(|byte| *byte == 0)
-            .filter(|path| !path.is_empty());
-        let sizes = paths.filter_map(|path| {
-            let path = worktree.join(OsStr::from_bytes(path));
-            let file = path.symlink_metadata().ok()?;
-            file.is_file().then_some(file.len())
-        });
-        Ok(sizes.sum())
-    }
-
-    /// Git in a worktree of the real repository, with the index and the objects of this one.
-    fn command(&self, worktree: &Path, args: &[&str]) -> Command {
-        let mut command = command(worktree, args);
-        command.env("GIT_INDEX_FILE", self.index());
-        command.env("GIT_OBJECT_DIRECTORY", self.objects());
-        command.env("GIT_OPTIONAL_LOCKS", "0");
-        command
-    }
-
-    fn run(&self, worktree: &Path, args: &[&str]) -> anyhow::Result<String> {
-        let mut command = self.command(worktree, args);
-        let output = process::output(&mut command);
-        Ok(line_of(&finished(&command, output)?))
+            tip,
+            index: &index,
+            objects: Some(&objects),
+            message: &message,
+            date: &date,
+            largest: Some(LARGEST_CHANGES),
+            limit: Some(LIMIT),
+            allow_missing: true,
+        })
     }
 
     /// Write everything up to `commit` that the commit `since` does not have to the file `to`.
@@ -245,10 +153,206 @@ impl Snapshot {
     }
 }
 
-/// A file that Git keeps for `checkout`, whether or not there is one.
-fn file_of_git(checkout: &Path, name: &str) -> anyhow::Result<PathBuf> {
-    let path = git(checkout, &["rev-parse", "--git-path", name])?;
-    Ok(checkout.join(line_of(&path)))
+/// How a snapshot of what is not committed in a worktree is made.
+struct Making<'a> {
+    /// The worktree that is looked at.
+    worktree: &'a Path,
+    /// The commit that the snapshot is on top of.
+    tip: &'a str,
+    /// Where Git writes the index, a copy of the one of the worktree.
+    index: &'a Path,
+    /// Where Git writes the objects, if not into the repository of the worktree.
+    objects: Option<&'a Path>,
+    /// The message of the commit.
+    message: &'a str,
+    /// The date of the commit, as Git writes it: `@<seconds> +0000`.
+    date: &'a str,
+    /// If the files that are not committed are larger than this together, they are not read.
+    largest: Option<u64>,
+    /// How long `git add` may take.
+    limit: Option<Duration>,
+    /// Whether a file that Git could not read may stay out of the commit.
+    allow_missing: bool,
+}
+
+/// The changes that nobody has committed in `worktree`, as a commit in the repository itself, on
+/// top of what is checked out there. New files are in it, those that Git ignores are not. `None` if
+/// there is nothing else than that.
+///
+/// The worktree, its index and its branch stay as they are. The same files give the same commit.
+pub(super) fn in_repository(worktree: &Path) -> anyhow::Result<Option<String>> {
+    let head = line_of(&git(worktree, &["rev-parse", "--verify", "HEAD"])?);
+    let directory = tempfile::tempdir().context("create a directory for an index")?;
+    let index = directory.path().join("index");
+    let date = git(worktree, &["show", "--no-patch", "--format=%ct", &head])?;
+    let date = format!("@{} +0000", line_of(&date).trim());
+    let changes = take(&Making {
+        worktree,
+        tip: &head,
+        index: &index,
+        objects: None,
+        message: "Changes that are not committed yet",
+        date: &date,
+        largest: None,
+        limit: None,
+        allow_missing: false,
+    })?;
+    Ok(changes.map(|changes| changes.commit))
+}
+
+/// Take what is not committed in the worktree of `making`, on top of its tip, as a commit. New
+/// files are in it, those that Git ignores are not. `None` if there is nothing else than the tip.
+fn take(making: &Making) -> Result<Option<Changes>, NoChanges> {
+    borrow_index(making.worktree, making.index)?;
+    let own = git_settings(making.worktree);
+    let settings: Vec<&str> = own.iter().map(String::as_str).collect();
+    let git = SnapshotGit { making };
+    if let Some(largest) = making.largest {
+        let size = size_of_changes(&git, &settings)?;
+        if size > largest {
+            return Err(NoChanges::TooLarge(size));
+        }
+    }
+
+    let mut add_args = settings.clone();
+    add_args.extend(["add", "--all", "--ignore-errors"]);
+    let mut add = git.command(&add_args);
+    let output = match making.limit {
+        Some(limit) => {
+            let output = process::output_within(&mut add, limit).context("run git add")?;
+            match output {
+                Some(output) => output,
+                None => {
+                    return Err(anyhow!("git add took more than {} s", limit.as_secs()).into());
+                }
+            }
+        }
+        None => process::output(&mut add).context("run git add")?,
+    };
+    // It has added the others. A file may also be gone because the agent has just removed it.
+    let missing = (output.status.code() == Some(1)).then(|| {
+        let error = String::from_utf8_lossy(&output.stderr);
+        error.lines().next().unwrap_or_default().trim().to_string()
+    });
+    if missing.is_none() {
+        finished(&add, Ok(output))?;
+    }
+    if let Some(missing) = &missing
+        && !making.allow_missing
+    {
+        return Err(anyhow!("a file could not be read: {missing}").into());
+    }
+
+    let with_settings = |args: &[&str]| {
+        let mut all = settings.clone();
+        all.extend_from_slice(args);
+        git.run(&all)
+    };
+    let tree = with_settings(&["write-tree"])?;
+    let tip = making.tip;
+    let spec = format!("{tip}^{{tree}}");
+    if tree == with_settings(&["rev-parse", &spec])? {
+        return Ok(None);
+    }
+    let mut commit = git.command(&[
+        "commit-tree",
+        "--no-gpg-sign",
+        "-p",
+        tip,
+        "-m",
+        making.message,
+        &tree,
+    ]);
+    // Whether this computer has a name for commits does not matter, because this is none of the
+    // agent's.
+    for who in ["AUTHOR", "COMMITTER"] {
+        commit.env(format!("GIT_{who}_NAME"), "herdr-scrum");
+        commit.env(format!("GIT_{who}_EMAIL"), "herdr-scrum@localhost");
+        commit.env(format!("GIT_{who}_DATE"), making.date);
+    }
+    let output = process::output(&mut commit);
+    Ok(Some(Changes {
+        commit: line_of(&finished(&commit, output)?),
+        tree,
+        missing,
+    }))
+}
+
+/// Settings for Git that reads or writes the index of a snapshot: no hooks, no watcher, no split
+/// index, and no complaints about line endings or embedded repositories.
+fn git_settings(worktree: &Path) -> Vec<String> {
+    let mut settings = without_hooks(worktree);
+    settings.extend(SETTINGS.iter().map(|setting| setting.to_string()));
+    settings
+}
+
+/// Git in the worktree of a snapshot, with the index of the snapshot and, if it has them, its
+/// objects.
+struct SnapshotGit<'a> {
+    making: &'a Making<'a>,
+}
+
+impl SnapshotGit<'_> {
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = command(self.making.worktree, args);
+        command.env("GIT_INDEX_FILE", self.making.index);
+        if let Some(objects) = self.making.objects {
+            command.env("GIT_OBJECT_DIRECTORY", objects);
+        }
+        command.env("GIT_OPTIONAL_LOCKS", "0");
+        command
+    }
+
+    fn run(&self, args: &[&str]) -> anyhow::Result<String> {
+        let mut command = self.command(args);
+        let output = process::output(&mut command);
+        Ok(line_of(&finished(&command, output)?))
+    }
+}
+
+/// Begin with what the index of `worktree` knows about its files, so that Git only reads those
+/// that have changed. It also has those that are ignored but were added all the same.
+///
+/// The copy keeps the date of the index, so that a file that changed in the same second is not
+/// taken for one that is unchanged.
+fn borrow_index(worktree: &Path, to: &Path) -> anyhow::Result<()> {
+    let theirs = git_path(worktree, "index")?;
+    match copy_index(&theirs, to) {
+        Err(error) if error.kind() != ErrorKind::NotFound => {
+            Err(error).with_context(|| format!("copy {}", theirs.display()))
+        }
+        _ => Ok(()),
+    }
+}
+
+fn size_of_changes(git: &SnapshotGit, settings: &[&str]) -> anyhow::Result<u64> {
+    let list = [
+        "ls-files",
+        "--others",
+        "--modified",
+        "--exclude-standard",
+        "-z",
+    ];
+    let mut command = git.command(&[settings, &list[..]].concat());
+    let output = process::output(&mut command);
+    let files = finished(&command, output)?;
+    let paths = files
+        .split(|byte| *byte == 0)
+        .filter(|path| !path.is_empty());
+    let sizes = paths.filter_map(|path| {
+        let path = git.making.worktree.join(OsStr::from_bytes(path));
+        let file = path.symlink_metadata().ok()?;
+        file.is_file().then_some(file.len())
+    });
+    Ok(sizes.sum())
+}
+
+/// Where Git has the file `name` of its own for `worktree`.
+pub(super) fn git_path(worktree: &Path, name: &str) -> anyhow::Result<PathBuf> {
+    let path = git(worktree, &["rev-parse", "--git-path", name])?;
+    let path = path.strip_suffix(b"\n").unwrap_or(&path);
+    // Relative to the directory that Git ran in.
+    Ok(worktree.join(OsStr::from_bytes(path)))
 }
 
 /// Copy a file that need not exist, and return when it was last written.

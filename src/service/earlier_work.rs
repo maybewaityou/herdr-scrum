@@ -7,29 +7,26 @@
 //! worktree](EarlierWork::restore), and another Machine gets [all of it](EarlierWork::hand_over)
 //! and [takes it over](EarlierWork::take_over).
 //!
-//! Changes travel as a commit on top of the branch, a [`snapshot`]. It is never on the branch, so
-//! they arrive as what they are: not committed. Nothing in here loses anything. Whatever is in the
-//! way is kept in a reference first, and the human and the agent hear where.
+//! Changes travel as a commit on top of the branch, [a snapshot](super::snapshot). It is never on
+//! the branch, so they arrive as what they are: not committed. Nothing in here loses anything.
+//! Whatever is in the way is kept in a reference first, and the human and the agent hear where.
 
-use std::ffi::OsStr;
 use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail, ensure};
 
-use super::bundle::{Destination, command, finished, git, line_of, without_hooks};
+use super::bundle::{Destination, git, line_of, without_hooks};
 use super::dod::is_clean;
 use super::finalize::{branch_is_merged, rev_parse};
-use super::held_index::copy_index;
 use super::incoming::move_branch;
 use super::prepare::{is_free, split_paths};
+use super::snapshot::{git_path, in_repository};
 use super::start::worktree_branch;
 use super::worktree::item_worktree_path;
 use crate::config::AgentLanguage;
 use crate::domain::dispatch::{Base, Continue};
 use crate::domain::{Board, EventKind, Item, Message, event_note};
-use crate::process;
 use crate::store::{Store, StoreError};
 
 /// What there is of an item before its next agent starts.
@@ -133,7 +130,7 @@ impl EarlierWork {
             && !is_clean(&worktree)?
         {
             let own = match &saved {
-                Some(_) => snapshot(&worktree)?,
+                Some(_) => in_repository(&worktree)?,
                 None => None,
             };
             match (saved, own) {
@@ -161,7 +158,7 @@ impl EarlierWork {
         };
         let is_free = self.needs_worktree || is_clean(worktree)?;
         if !is_free {
-            let own = snapshot(worktree)?;
+            let own = in_repository(worktree)?;
             match own.filter(|own| self.outdated.as_ref() == Some(own)) {
                 Some(own) => replace(worktree, &own, &self.commit)?,
                 None => bail!(
@@ -202,7 +199,7 @@ impl EarlierWork {
         let changes = match &self.uncommitted {
             Uncommitted::None => None,
             Uncommitted::Saved(changes) => Some(changes.clone()),
-            Uncommitted::InWorktree(worktree) => snapshot(worktree)
+            Uncommitted::InWorktree(worktree) => in_repository(worktree)
                 .with_context(|| format!("take along the changes in {}", worktree.display()))?,
         };
         if let Some(changes) = &changes {
@@ -261,7 +258,7 @@ impl EarlierWork {
         };
         let tip = rev_parse(repo, &format!("refs/heads/{}", taken.branch));
         let own = match &worktree {
-            Some(worktree) => snapshot(worktree)?,
+            Some(worktree) => in_repository(worktree)?,
             None => None,
         };
 
@@ -411,7 +408,7 @@ pub(super) fn sent_elsewhere(
     if rev_parse(worktree, &sent).is_none() {
         return Ok(None);
     }
-    match snapshot(worktree)? {
+    match in_repository(worktree)? {
         Some(own) if has_gone(worktree, key, &own)? => Ok(Some((own, sent))),
         _ => Ok(None),
     }
@@ -464,52 +461,6 @@ fn keep(
     Ok(reference)
 }
 
-/// A commit with everything that `worktree` holds: its files as they are, also new ones, but not
-/// those that Git ignores. The one that is checked out there is its only parent. `None` if there
-/// is nothing else than that.
-///
-/// The worktree, its index and its branch stay as they are. The same files give the same commit.
-pub(super) fn snapshot(worktree: &Path) -> anyhow::Result<Option<String>> {
-    let head = line_of(&git(worktree, &["rev-parse", "--verify", "HEAD"])?);
-    let directory = tempfile::tempdir().context("create a directory for an index")?;
-    let index = directory.path().join("index");
-    // With what Git knows about the files, it does not have to read all of them again.
-    let own = git_path(worktree, "index")?;
-    match copy_index(&own, &index) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => {
-            return Err(error).with_context(|| format!("copy {}", own.display()));
-        }
-        _ => {}
-    }
-
-    let date = git(worktree, &["show", "--no-patch", "--format=%ct", &head])?;
-    let date = format!("@{} +0000", line_of(&date).trim());
-    let at_index = |args: &[&str]| {
-        let settings = without_hooks(worktree);
-        let mut command = command(worktree, &[]);
-        command.args(settings);
-        // The user may want to be warned about line endings, or have that stop them.
-        command.args(["-c", "core.safecrlf=false"]).args(args);
-        command.env("GIT_INDEX_FILE", &index);
-        // Not everybody has a name in Git, and it is not their commit.
-        for role in ["AUTHOR", "COMMITTER"] {
-            command.env(format!("GIT_{role}_NAME"), "herdr-scrum");
-            command.env(format!("GIT_{role}_EMAIL"), "herdr-scrum@localhost");
-            command.env(format!("GIT_{role}_DATE"), &date);
-        }
-        let output = process::output(&mut command);
-        finished(&command, output)
-    };
-    at_index(&["add", "--all", "--", ":/"])?;
-    let tree = line_of(&at_index(&["write-tree"])?);
-    if tree == tree_of(worktree, &head)? {
-        return Ok(None);
-    }
-    let message = "Changes that are not committed yet";
-    let commit = at_index(&["commit-tree", &tree, "-p", &head, "-m", message])?;
-    Ok(Some(line_of(&commit)))
-}
-
 /// Have `worktree` and its branch at the commit `to`, instead of what is in there now. All of that
 /// is in the snapshot `own`. This fails if anybody changes a file at this very moment, or if one
 /// that Git ignores is in the way.
@@ -549,16 +500,6 @@ fn restored_file(worktree: &Path) -> anyhow::Result<PathBuf> {
 
 fn restored(worktree: &Path) -> Option<String> {
     fs::read_to_string(restored_file(worktree).ok()?).ok()
-}
-
-/// Where Git has the file `name` of its own for `worktree`.
-fn git_path(worktree: &Path, name: &str) -> anyhow::Result<PathBuf> {
-    use std::os::unix::ffi::OsStrExt;
-
-    let path = git(worktree, &["rev-parse", "--git-path", name])?;
-    let path = path.strip_suffix(b"\n").unwrap_or(&path);
-    // Relative to the directory that Git ran in.
-    Ok(worktree.join(OsStr::from_bytes(path)))
 }
 
 pub(super) fn tree_of(repo: &Path, commit: &str) -> anyhow::Result<String> {
@@ -691,7 +632,7 @@ mod tests {
         fn save(&self, text: &str) -> String {
             self.throw_away();
             self.write("edited", text);
-            let saved = snapshot(&self.worktree).expect("a snapshot");
+            let saved = in_repository(&self.worktree).expect("a snapshot");
             let saved = saved.expect("a change");
             git(&self.repo, &["update-ref", SAVED, &saved]);
             self.throw_away();
@@ -747,16 +688,32 @@ mod tests {
     #[test]
     fn a_snapshot_has_all_changes_and_leaves_the_worktree_as_it_is() {
         let here = Here::new();
-        assert_eq!(snapshot(&here.worktree).expect("a snapshot"), None);
+        assert_eq!(in_repository(&here.worktree).expect("a snapshot"), None);
         here.write("ignored.log", "a secret\n");
-        assert_eq!(snapshot(&here.worktree).expect("a snapshot"), None);
+        assert_eq!(in_repository(&here.worktree).expect("a snapshot"), None);
 
         change_everything(&here);
         let (status, tip) = (here.uncommitted(), here.tip());
+        // Every hook that Git could run for any of this.
+        let ran = here.repo.join("ran");
+        let hooks = here.repo.join(".git/hooks");
+        fs::create_dir_all(&hooks).expect("mkdir");
+        for hook in [
+            "pre-commit",
+            "prepare-commit-msg",
+            "commit-msg",
+            "post-commit",
+            "post-index-change",
+            "reference-transaction",
+        ] {
+            let note = format!("#!/bin/sh\necho {hook} >> '{}'\n", ran.display());
+            crate::test_fake::write_fake(hooks.join(hook), &note);
+        }
         let index = git_path(&here.worktree, "index").expect("the index");
         let before = fs::read(&index).expect("read");
-        let first = snapshot(&here.worktree).expect("a snapshot");
+        let first = in_repository(&here.worktree).expect("a snapshot");
         let first = first.expect("changes");
+        assert!(!ran.exists(), "{}", fs::read_to_string(&ran).expect("ran"));
         assert_eq!(fs::read(&index).expect("read"), before);
         assert_eq!((here.uncommitted(), here.tip()), (status, tip.clone()));
 
@@ -766,14 +723,17 @@ mod tests {
         let files = git(&here.repo, &["ls-tree", "--name-only", &first]);
         assert_eq!(files, ".gitignore\nedited\nfirst\nnew\none");
         // Whoever looks at it twice must not take it for something new.
-        let again = snapshot(&here.worktree).expect("a snapshot");
+        let _ = fs::remove_file(&ran);
+        let again = in_repository(&here.worktree).expect("a snapshot");
         assert_eq!(again, Some(first.clone()));
         let author = git(&here.repo, &["show", "-s", "--format=%an %cn", &first]);
         assert_eq!(author, "herdr-scrum herdr-scrum");
+        assert!(!ran.exists(), "{}", fs::read_to_string(&ran).expect("ran"));
     }
 
     /// The file has the size and the date that the index says, and still Git has to look at what
-    /// is in it, see [`copy_index`]. This sets the dates, so that it happens on every computer.
+    /// is in it, see `copy_index` in `held_index`. This sets the dates, so that it happens on every
+    /// computer.
     #[test]
     fn a_change_in_the_same_second_is_in_the_snapshot() {
         let here = Here::new();
@@ -794,7 +754,7 @@ mod tests {
         here.write("edited", "from here\n");
         set_date(&edited);
 
-        let snapshot = snapshot(&here.worktree).expect("a snapshot");
+        let snapshot = in_repository(&here.worktree).expect("a snapshot");
 
         let snapshot = snapshot.expect("a change");
         let changed = git(&here.repo, &["show", &format!("{snapshot}:edited")]);
@@ -805,7 +765,7 @@ mod tests {
     fn saved_changes_come_back_uncommitted_and_only_once() {
         let here = Here::new();
         change_everything(&here);
-        let saved = snapshot(&here.worktree).expect("a snapshot");
+        let saved = in_repository(&here.worktree).expect("a snapshot");
         git(&here.repo, &["update-ref", SAVED, &saved.expect("changes")]);
         here.throw_away();
         // A hook of the user has nothing to do with it.

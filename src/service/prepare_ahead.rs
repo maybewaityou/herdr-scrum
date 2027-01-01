@@ -525,7 +525,7 @@ fn start(
         ..options
     };
     let settings = config.finalize_for(&board.slug);
-    let target = target_to_merge(herdr, board, &item, &settings, &options)?
+    let target = target_to_merge(store, herdr, board, &item, &settings, &options)?
         .filter(|target| is_target_of(target, &round))
         .ok_or_else(|| anyhow!("its branch or its Base Branch is not what it was"))?;
 
@@ -591,7 +591,10 @@ fn start(
 
 /// Whether an item is still to be merged from and to the branches that it was queued with.
 fn is_target_of(target: &FinalizeTarget, round: &ItemFinalize) -> bool {
-    target.branch.is_some() && target.branch == round.head_ref && target.base_ref == round.base_ref
+    // Without its worktree, it is merged already.
+    target.worktree.is_some()
+        && target.branch == round.head_ref
+        && target.base_ref == round.base_ref
 }
 
 /// Take down that the Finalizer with the `token` is done with preparing an item: the tests have
@@ -739,7 +742,7 @@ pub(super) fn take_over(
     let settings = config.finalize_for(&board.slug);
     while let Some(ahead) = wait_for(store, herdr, repo, round, out)? {
         // What is wrong with it is for the ordinary start to say.
-        let target = target_to_merge(herdr, board, item, &settings, options);
+        let target = target_to_merge(store, herdr, board, item, &settings, options);
         let Some(target) = target.ok().flatten().filter(|it| is_target_of(it, round)) else {
             give_up(store, herdr, repo, &ahead, AHEAD_NOT_QUEUED, out)?;
             return Ok(None);

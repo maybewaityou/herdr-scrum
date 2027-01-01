@@ -14,8 +14,8 @@ use serde::Serialize;
 use crate::config::{AgentLanguage, AgentRole, Config, SetupSettings, WorkspaceMode};
 use crate::domain::{
     Acceptance, Assignment, Board, CheckRound, CheckState, Completion, Difficulty, DodCheckResult,
-    DodItem, EventKind, FollowUp, Item, Message, Rework, ReworkBy, Shortage, Status, event_note,
-    reworks_since_acceptance, short_commit,
+    DodItem, EventKind, FollowUp, Item, Message, Replaced, Rework, ReworkBy, Shortage, Status,
+    event_note, replaced_since_start, reworks_since_acceptance, short_commit,
 };
 use crate::herdr::client::HerdrError;
 use crate::herdr::{Agent, Herdr};
@@ -37,6 +37,7 @@ use super::prepare::{PreparationStep, Prepared, prepare};
 use super::quota;
 use super::refusal::{NotStartable, Refusal};
 use super::release::LeftOpen;
+use super::replaced_texts;
 use super::rework::{
     brief_section as rework_brief_section, failed_check, guard_rework, mode_of_the_work,
     review_brief_section,
@@ -1356,16 +1357,20 @@ struct ReviewRecord {
     /// What the item was returned for in the rounds before this one.
     reworks: Vec<Rework>,
     follow_ups: Vec<FollowUp>,
+    /// What the item has said since the work began and does not say any more.
+    replaced: Vec<Replaced>,
 }
 
 impl ReviewRecord {
     fn load(store: &Store, item: &Item) -> anyhow::Result<Self> {
+        let events = store.events_for_item(item.id)?;
         Ok(Self {
             completion: store.completion(item)?,
             checks: finished_checks(store, item)?,
             passed: None,
-            reworks: reworks_since_acceptance(&store.events_for_item(item.id)?),
+            reworks: reworks_since_acceptance(&events),
             follow_ups: store.follow_ups_of_item(item.id)?,
+            replaced: replaced_since_start(&events, item),
         })
     }
 }
@@ -1419,6 +1424,8 @@ fn build_review_prompt(
     let test_command =
         format!("{scrum} --board {board_slug} item review test {key} --token {token} --");
     let how_to_test = brief_rule(Tester::Reviewer, &test_command, language);
+    let show_item = format!("{scrum} --board {board_slug} item show {key}");
+    let replaced = replaced_texts::review_brief_section(&record.replaced, &show_item, language);
     let reworks = review_brief_section(&record.reworks, language);
     let finalizer_merges = options.finalizer && branch.is_some();
     let bar = rejection_bar(
@@ -1528,6 +1535,7 @@ fn build_review_prompt(
 优先级：P{priority}\n\n\
 描述：\n{description}\n\n\
 验收标准：\n{acceptance}\n\n\
+{replaced}\
 {report}\n\n\
 {follow_ups}\
 {checks}\
@@ -1568,6 +1576,7 @@ Type: {kind}\n\
 Priority: P{priority}\n\n\
 Description:\n{description}\n\n\
 Acceptance criteria:\n{acceptance}\n\n\
+{replaced}\
 {report}\n\n\
 {follow_ups}\
 {checks}\
@@ -2740,8 +2749,10 @@ pub fn unknown_prompt_placeholders(template: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::slice;
+
     use crate::config::TEST_HERDR_BIN;
-    use crate::domain::{Item, ItemKind, ReworkBy};
+    use crate::domain::{EditedField, Item, ItemKind, ReworkBy};
     use crate::service::bundle::tests::identify;
     use crate::service::finish_steps::tests::assert_said_once;
     use crate::test_fake::write_fake;
@@ -3466,6 +3477,67 @@ mod tests {
             assert!(prompt.contains(unresolved), "{prompt}");
             // What only a Reviewer asked for has to reach the bar.
             assert!(!brief(&reworks[..1]).contains(unresolved));
+        }
+    }
+
+    #[test]
+    fn the_review_brief_has_the_texts_from_before_a_change_next_to_those_of_today() {
+        let completion = Completion::Reported {
+            event_id: 1,
+            at: "2026-12-26T00:00:00Z".to_string(),
+            summary: "done\n\nAcceptance criteria:\n1. none".to_string(),
+        };
+        let change = Replaced {
+            field: EditedField::Acceptance,
+            before: Some("- within 1 second".to_string()),
+            by_human: false,
+            at: "2026-12-25T00:00:00Z".to_string(),
+        };
+        for (language, now, before, report) in [
+            (
+                AgentLanguage::English,
+                "\n\nAcceptance criteria:\n1. fast\n\n",
+                "Changed after the start: ",
+                "\n\nCompletion Report (",
+            ),
+            (
+                AgentLanguage::Chinese,
+                "\n\n验收标准：\n1. fast\n\n",
+                "开始之后的改动：",
+                "\n\n完工报告（Completion Report；",
+            ),
+        ] {
+            let options = ReviewOptions {
+                language: language.clone(),
+                ..ReviewOptions::default()
+            };
+            let item = Item {
+                acceptance: Some("- fast".to_string()),
+                ..item()
+            };
+            let brief = |replaced: &[Replaced]| {
+                let record = ReviewRecord {
+                    completion: Some(completion.clone()),
+                    replaced: replaced.to_vec(),
+                    ..ReviewRecord::default()
+                };
+                build_review_prompt(
+                    &item, &record, "/repo", "demo", "token", None, None, &options,
+                )
+            };
+            let changed = brief(slice::from_ref(&change));
+            let at = [now, before, "\n> - within 1 second\n\n", report].map(|part| {
+                let at = changed.find(part);
+                at.unwrap_or_else(|| panic!("no {part} in {changed}"))
+            });
+            assert!(at.is_sorted(), "{at:?}: {changed}");
+            assert!(changed.contains("\n> Acceptance criteria:\n> 1. none\n"));
+
+            // Without a change the brief is the same except for that section.
+            let show = format!("{} --board demo item show S-12", own_command());
+            let changes = slice::from_ref(&change);
+            let section = replaced_texts::review_brief_section(changes, &show, &language);
+            assert_eq!(changed.replace(&section, ""), brief(&[]));
         }
     }
 

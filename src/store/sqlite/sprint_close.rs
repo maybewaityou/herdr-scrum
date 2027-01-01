@@ -1,6 +1,6 @@
 //! Closing and cancelling sprints: carry-over, velocity and scope changes.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use jiff::ZonedDateTime;
 use jiff::civil::Date;
@@ -141,13 +141,32 @@ pub(super) fn record_scope_event(
             now,
             kind.as_str(),
             sprint_name,
-            serde_json::json!({ "sprint_id": sprint_id }).to_string()
+            scope_payload(sprint_id)
         ],
     )?;
     Ok(())
 }
 
+/// What such an event keeps in `payload_json`.
+pub(super) fn scope_payload(sprint_id: i64) -> String {
+    serde_json::json!({ "sprint_id": sprint_id }).to_string()
+}
+
 impl Store {
+    /// The sprints that the items of a board have joined or left, by the ids of the events
+    /// that say so, for a backup.
+    pub fn event_sprints(&self, board_id: i64) -> Result<BTreeMap<i64, i64>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            // An alias called `sprint_id` would be the column of the item in the condition.
+            "SELECT e.id, json_extract(e.payload_json, '$.sprint_id') AS joined_or_left
+             FROM item_event e JOIN item i ON i.id = e.item_id
+             WHERE i.board_id = ?1 AND e.kind IN ('added_to_sprint', 'removed_from_sprint')
+               AND joined_or_left IS NOT NULL",
+        )?;
+        let rows = stmt.query_map([board_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     #[cfg(test)]
     pub fn close_sprint(&mut self, board_id: i64) -> Result<SprintCloseSummary, StoreError> {
         self.close_sprint_with_goal(board_id, None, None)

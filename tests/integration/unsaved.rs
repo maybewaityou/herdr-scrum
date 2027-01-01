@@ -142,6 +142,65 @@ fn an_item_that_cannot_be_saved_is_edited_further() {
     }
 }
 
+/// Shell code that changes the item from another process while the editor is open.
+fn meanwhile(args: &str) -> String {
+    let program = env!("CARGO_BIN_EXE_herdr-scrum");
+    format!("'{program}' item edit S-1 {args} > /dev/null || exit 9")
+}
+
+#[test]
+fn what_others_change_while_an_item_is_edited_stays() {
+    let desk = Desk::new();
+    let others = meanwhile("--points 5 --accept Agreed.");
+    let output = desk.edit(&format!("{others}\n{}", sed("s/^title: .*/title: better/")));
+    assert!(output.status.success(), "{output:?}");
+    let item = desk.item();
+    assert_eq!(item["title"], "better");
+    assert_eq!(item["points"], 5);
+    assert_eq!(item["acceptance"], "Agreed.");
+    assert_eq!(desk.unsaved(), [] as [PathBuf; 0]);
+}
+
+#[test]
+fn a_field_that_others_have_changed_as_well_is_not_replaced_unasked() {
+    let desk = Desk::new();
+    let others = meanwhile("--points 5 --accept Agreed.");
+    let mine = describe("s/^points:.*/points: 8/");
+    let output = desk.edit(&format!("{others}\n{mine}"));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{stderr}");
+    let problem = "S-1 was not saved: changed on the board in the meantime: points";
+    assert!(stderr.contains(&format!("{problem}\n")), "{stderr}");
+    let item = desk.item();
+    assert_eq!(
+        (&item["points"], &item["acceptance"]),
+        (&5.into(), &"Agreed.".into())
+    );
+    assert!(item["description"].is_null(), "nothing is saved: {item}");
+    let kept = read(&desk.kept_item());
+    assert!(kept.contains("\npoints: 8\n"), "{kept}");
+    assert!(kept.contains("Written with care."), "{kept}");
+
+    // What the human has not been told yet is not replaced either.
+    let output = desk.edit(&meanwhile("--points 3"));
+    assert!(!output.status.success(), "{output:?}");
+    assert_eq!(desk.item()["points"], 3);
+
+    // They have been told now, and decide by saving the text as it is.
+    let output = desk.edit("");
+    assert!(output.status.success(), "{output:?}");
+    let seen = desk.seen();
+    assert!(seen.contains(problem), "{seen}");
+    let notice = "S-1 has changed on the board since you started: points, acceptance. Saving \
+                  replaces that if you have changed the same field, and keeps it otherwise.";
+    assert!(seen.contains(notice), "{seen}");
+    let item = desk.item();
+    assert_eq!(item["points"], 8);
+    assert_eq!(item["description"], "Written with care.");
+    assert_eq!(item["acceptance"], "Agreed.");
+    assert_eq!(desk.unsaved(), [] as [PathBuf; 0]);
+}
+
 #[test]
 fn an_item_survives_an_editor_that_fails() {
     let desk = Desk::new();

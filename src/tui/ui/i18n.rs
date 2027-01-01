@@ -1,8 +1,8 @@
 //! TUI translations, chosen once before the first draw.
 
 use crate::domain::{
-    AGENT_CHECKING, AGENT_QUEUED, EventKind, ItemEvent, ItemFinalize, Message, Rework, ReworkBy,
-    ReworkKind, Shortage, Status, Value, Wording, ordinal,
+    AGENT_CHECKING, AGENT_QUEUED, EditedField, EventKind, ItemEvent, ItemFinalize, Message, Rework,
+    ReworkBy, ReworkKind, Shortage, Status, Value, Wording, ordinal,
 };
 use crate::tui::app::Lasted;
 use crate::tui::ui::details::format_timestamp;
@@ -267,6 +267,28 @@ pub(super) fn event_label(event: &ItemEvent) -> &str {
         EventKind::DorBypassed => "跳过就绪定义",
         EventKind::Refined => "细化",
         EventKind::Escalated => "升级提醒",
+    }
+}
+
+/// A field of an item in the note of an edit. The English is that of the CLI.
+pub(super) fn edited_field_label(field: EditedField) -> &'static str {
+    if locale() == Locale::En {
+        return field.as_str();
+    }
+    match field {
+        EditedField::Title => "标题",
+        EditedField::Kind => "类型",
+        EditedField::Priority => "优先级",
+        EditedField::Points => "点数",
+        EditedField::Difficulty => "难度",
+        EditedField::Labels => "标签",
+        EditedField::ExternalRef => "外部引用",
+        EditedField::DueOn => "截止日",
+        EditedField::EstimateMinutes => "估时",
+        EditedField::SpentMinutes => "实际用时",
+        EditedField::Machine => "机器",
+        EditedField::Description => "描述",
+        EditedField::Acceptance => "验收标准",
     }
 }
 
@@ -1082,6 +1104,9 @@ translations! {
         "agent blocked" => "Agent 等待确认",
         "agent stopped without a Completion Report" => "Agent 没有报告完工就停下了",
         "agent exited without a Completion Report" => "Agent 没有报告完工就退出了",
+        "changed: {}" => "修改了：{}",
+        "changed by an agent: {}" => "由 Agent 修改：{}",
+        ", " => "、",
         "reviewer {}" => "审核者 {}",
         "reviewer {}: {}" => "审核者 {}：{}",
         "reviewer {} is {}, because {} has used {}% of its 5-hour quota, which is renewed at {}" => {
@@ -1707,6 +1732,7 @@ translations! {
         "archived {} item(s)" => "已归档 {} 个工作项",
         "restored {} item(s)" => "已恢复 {} 个工作项",
         "{} from closed sprint(s) returned to the backlog" => "其中 {} 个来自已关闭的冲刺，已返回 Backlog",
+        "{} dispatched to {}" => "{} 已派发给机器 {}",
         "archive {}: {}" => "归档 {}：{}",
         "restore {}: {}" => "恢复 {}：{}",
         "undid {} -> {}" => "已撤销移动：{} 回到“{}”",
@@ -1822,8 +1848,6 @@ translations! {
         "started {} with {} new item(s)" => "已开始 {}，新建了 {} 个工作项",
         "started {} with {} new item(s) and {} reused" => "已开始 {}，新建了 {} 个工作项，并移入 {} 个 Backlog 项",
         "requirements: {}" => "需求文档：{}",
-        "mark {} as a goal item: {}" => "把 {} 标记为目标项：{}",
-        "{} created, but linking the requirements document failed: {}" => "已创建 {}，但无法关联需求文档：{}",
         // What a reload has to say
         "{} items" => "{} 项",
         "{} items · {} archived" => "{} 项 · {} 项已归档",

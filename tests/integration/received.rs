@@ -419,6 +419,13 @@ fn an_agent_starts_where_the_main_machine_says_and_works_with_the_data_of_this_c
     ));
     assert_eq!(mini.own("S-1", "status"), "blocked");
     succeeded(mini.at(&worktree, &["item", "unblock", "S-1"]));
+    // The criteria that its work is judged by are those on the main machine.
+    let edited = mini.at(&worktree, &["item", "edit", "S-1", "--accept", "none"]);
+    let why = crate::reports_from_machines::refused(edited);
+    assert!(
+        why.contains("can only be changed on its main machine mac"),
+        "{why}"
+    );
     assert_eq!(mini.own("S-1", "status"), "in_progress");
     // The main machine only gets what is committed.
     git(&worktree, &["add", "."]);

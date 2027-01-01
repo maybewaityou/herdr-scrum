@@ -524,7 +524,12 @@ that only offers transitions legal for **every** marked item; blocking is exclud
 (use `b` for a single item with a reason). `s` starts an agent on every marked item, each on
 the [machine](machines.md#start-an-item-on-another-machine) that it is assigned to, while
 `m` to In Progress only changes the status. `A` archives all marked items and releases
-their managed tabs/badges; on an archived card it restores instead. Archiving a card that
+their managed tabs/badges; on an archived card it restores instead. If one item of the
+batch cannot be archived, for example because it has been dispatched to another machine,
+the others are still archived and the board refreshes; its mark stays and the status line
+says which item stayed and why, such as `S-2 dispatched to mini`, before the count and any
+hint that a tab stays open in another Herdr session, so both fit an 80-column window; pressing
+`A` again leaves the items that were just archived where they are. Archiving a card that
 already entered the flow (Ready, In Progress, Blocked or Review) asks for confirmation,
 because it removes the item from sprint accounting. `P` moves all marked items into the
 active sprint, or back to the backlog if they are all in it already. Items that are Done,
@@ -696,6 +701,12 @@ item again, with `item edit KEY` or `e`, and you go on from there, with the reas
 your text. The full details of the item (`Enter`) show the reason and the file until
 then. To discard the text, empty the file. Once it is saved, the file is removed. In the
 forms of the board, your text stays in the form if the editor fails.
+
+Only the fields of the item that you have changed are saved. What an agent or somebody else
+changes in the others while your editor is open stays. If a field that you have changed has got
+another value on the board in the meantime, nothing is saved: the message names these fields, and
+your text is kept as above. Edit the item again to decide. What you save then replaces the value
+on the board; to keep that one, write it into the field.
 
 ## What goes on in the background
 
