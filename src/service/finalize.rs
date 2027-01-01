@@ -1041,9 +1041,10 @@ fn merge_into_base(merging: &Merging<'_>) -> Result<Merged, MergeError> {
     };
     let untested = |branch: &str, what: &str| {
         let place = place.display();
+        let word = shell_word(branch);
         MergeError::Retry(anyhow!(
             "{branch} has commits that {what} was not tested with; nothing was changed. \
-             Run `git merge {branch}` and the tests again in {place}, then retry finish"
+             Run `git merge {word}` and the tests again in {place}, then retry finish"
         ))
     };
     if merging.ahead.is_some() && !branch_is_merged(repo, &own, &tested)? {
@@ -1586,6 +1587,18 @@ pub fn shell_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
 }
 
+/// `text` as one word of a shell command. It is quoted only if it has to be, so
+/// that an ordinary name stays as it is and a placeholder works inside the user's
+/// own quotes as well.
+pub fn shell_word(text: &str) -> String {
+    let plain = |c: char| c.is_alphanumeric() || "-_./+@%:,=".contains(c);
+    if !text.is_empty() && text.chars().all(plain) {
+        text.to_string()
+    } else {
+        shell_quote(text)
+    }
+}
+
 /// The one place of the brief that says it. `ahead` is set if the item is Prepared Ahead.
 fn what_finish_does(
     target: &FinalizeTarget,
@@ -1662,30 +1675,31 @@ fn build_finalize_prompt(
         (Some(branch), Some(base), Some(worktree), None) => {
             let source = target.source.display();
             let path = shell_quote(worktree);
+            let base_word = shell_word(base);
             // Its HEAD tells whether anything is new, also what somebody committed on the
             // branch in the meantime.
             let steps = match (language.is_chinese(), checked) {
                 (true, None) => format!(
                     "先在这个目录里合入 `{base}`，再在这个目录里运行测试：\n\
-  git -C {path} merge {base}\n\
+  git -C {path} merge {base_word}\n\
 即使显示 Already up to date 也要测试。"
                 ),
                 (true, Some(commit)) => format!(
                     "提交 {commit} 已经通过完成定义的全部校验，而且 `{base}` 没有新提交。\
 在这个目录里合入 `{base}`，确认仍然如此：\n\
-  git -C {path} merge {base} && git -C {path} rev-parse HEAD\n\
+  git -C {path} merge {base_word} && git -C {path} rev-parse HEAD\n\
 如果 HEAD 还是上面的提交，要合并的就是已经校验过的内容：不要再测试，直接运行 finish。\
 如果不是，就是有了新提交：先在这个目录里运行测试。"
                 ),
                 (false, None) => format!(
                     "Bring in `{base}` in that checkout, then run the tests there:\n\
-  git -C {path} merge {base}\n\
+  git -C {path} merge {base_word}\n\
 Test even if it says Already up to date. "
                 ),
                 (false, Some(commit)) => format!(
                     "Commit {commit} has passed every check of the Definition of Done, and `{base}` \
 has nothing new. Bring in `{base}` in that checkout to make sure that this is still so:\n\
-  git -C {path} merge {base} && git -C {path} rev-parse HEAD\n\
+  git -C {path} merge {base_word} && git -C {path} rev-parse HEAD\n\
 If HEAD is still the commit above, you merge exactly what was checked: do not test it again, and run \
 finish right away. If it is not, there are new commits: run the tests in that checkout first. "
                 ),
@@ -2060,7 +2074,7 @@ pub(super) fn git(repo: &Path, args: &[&str]) -> anyhow::Result<Vec<u8>> {
 mod tests {
     use super::*;
     use crate::domain::{AheadState, AutoReviewStep};
-    use crate::service::bundle::tests::identify;
+    use crate::service::bundle::tests::{identify, shell};
     use crate::service::moves::tests::new_item;
 
     /// A repository on `main`, and a worktree with one commit for each branch.
@@ -2671,5 +2685,119 @@ mod tests {
         delete_branch(&repo, "one", &tested).expect("deleted");
         assert_eq!(rev_parse(&repo, "refs/heads/one"), None);
         git(&repo, &["config", "branch.one.remote"]).expect_err("its settings are gone");
+    }
+
+    /// A Base Branch with shell characters still reaches Git as one word in the brief.
+    #[test]
+    fn the_finalizer_brief_quotes_a_base_branch_with_shell_characters() {
+        const SPECIAL: [&str; 4] = ["fix\"x", "a$b", "a;b", "it's"];
+        let (dir, repo) = repository(&["item"]);
+        let worktree = dir.path().join("item");
+        for base in SPECIAL {
+            run(&repo, &["branch", base, "main"]);
+        }
+        let target = |base: &str| FinalizeTarget {
+            repo: repo.clone(),
+            source: repo.clone(),
+            worktree: Some(WorktreeEntry {
+                path: worktree.to_string_lossy().into_owned(),
+                ..WorktreeEntry::default()
+            }),
+            branch: Some("item".to_string()),
+            base_ref: Some(base.to_string()),
+        };
+        for base in SPECIAL {
+            for language in [AgentLanguage::English, AgentLanguage::Chinese] {
+                for checked in [None, Some("abc1234")] {
+                    let brief = brief_for(&target(base), None, checked, None, false, &language);
+                    let commands: Vec<&str> = brief
+                        .lines()
+                        .map(str::trim)
+                        .filter(|line| line.starts_with("git -C ") && line.contains(" merge "))
+                        .collect();
+                    assert_eq!(commands.len(), 1, "{brief}");
+                    shell(&worktree, commands[0]);
+                }
+            }
+        }
+        for language in [AgentLanguage::English, AgentLanguage::Chinese] {
+            let brief_text = brief(true, None, None, None, false, &language);
+            let command = format!("git -C {} merge main", shell_quote("/work/s-1"));
+            assert!(brief_text.contains(&command), "{command}: {brief_text}");
+            assert!(!brief_text.contains("'main'"), "{brief_text}");
+            let checked = brief(true, None, Some("abc1234"), None, false, &language);
+            let command = format!(
+                "git -C {} merge main && git -C {} rev-parse HEAD",
+                shell_quote("/work/s-1"),
+                shell_quote("/work/s-1")
+            );
+            assert!(checked.contains(&command), "{command}: {checked}");
+        }
+    }
+
+    /// A Base Branch with shell characters still reaches Git as one word when finish retries.
+    #[test]
+    fn a_retry_names_the_merge_with_a_base_branch_that_has_shell_characters() {
+        const SPECIAL: [&str; 4] = ["fix\"x", "a$b", "a;b", "it's"];
+        let (dir, repo) = repository(&["item"]);
+        let checkout = dir.path().join("item");
+        let head = rev_parse(&repo, "item").expect("item");
+        run(&repo, &["switch", "-q", "-c", "ahead"]);
+        std::fs::write(repo.join("base.txt"), "base\n").expect("write");
+        run(&repo, &["add", "."]);
+        run(&repo, &["commit", "-q", "-m", "base"]);
+        for base in SPECIAL {
+            run(&repo, &["branch", "-f", base, "ahead"]);
+        }
+        run(&repo, &["branch", "-f", "main", "ahead"]);
+        let mut commands = Vec::new();
+        for base in SPECIAL {
+            let error = merge_into_base(&Merging {
+                repo: &repo,
+                checkout: Some(&checkout),
+                head: "item",
+                base,
+                ahead: None,
+                reviewed: None,
+                built_on: &[],
+                merge_args: &[],
+            })
+            .expect_err("the Base Branch is ahead");
+            let MergeError::Retry(error) = error else {
+                panic!("{error:?}");
+            };
+            let text = error.to_string();
+            let command = text
+                .split('`')
+                .skip(1)
+                .step_by(2)
+                .find(|part| part.starts_with("git merge "))
+                .unwrap_or_else(|| panic!("no merge command in {text}"));
+            commands.push(command.to_string());
+        }
+        for command in commands {
+            shell(&checkout, &command);
+            run(&checkout, &["reset", "-q", "--hard", &head]);
+        }
+
+        let error = merge_into_base(&Merging {
+            repo: &repo,
+            checkout: Some(&checkout),
+            head: "item",
+            base: "main",
+            ahead: None,
+            reviewed: None,
+            built_on: &[],
+            merge_args: &[],
+        })
+        .expect_err("main is behind");
+        let MergeError::Retry(error) = error else {
+            panic!("{error:?}");
+        };
+        let text = error.to_string();
+        assert!(
+            text.contains("`git merge main` and the tests again"),
+            "{text}"
+        );
     }
 }

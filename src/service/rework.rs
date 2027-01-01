@@ -22,7 +22,7 @@ use super::away;
 use super::badges::item_workspace_mode;
 use super::completion::report_instructions;
 use super::dod::work_commit;
-use super::finalize::own_command;
+use super::finalize::{own_command, shell_word};
 use super::finish_steps::FinishSteps;
 use super::moves::{
     MoveOptions, MoveOutcome, guard_blockers, merge_next, push_flow_warnings, settle_move,
@@ -455,6 +455,7 @@ pub(super) fn finalize_failure(
 /// test and that there is no second merge.
 fn merge_first(base: &str, has_item_check: bool, language: &AgentLanguage) -> String {
     let zh = language.is_chinese();
+    let command_base = shell_word(base);
     let (and_test, only_once) = match (has_item_check, zh) {
         (true, _) => ("", String::new()),
         (false, true) => (
@@ -472,7 +473,7 @@ fn merge_first(base: &str, has_item_check: bool, language: &AgentLanguage) -> St
     if zh {
         format!(
             "\
-- 先在工作项的检出目录里运行 `git merge {base}`，把基础分支合入工作项的分支。\
+- 先在工作项的检出目录里运行 `git merge {command_base}`，把基础分支合入工作项的分支。\
 不管分支上有没有合并失败时留下的合并提交都要运行：`{base}` 可能又有了新提交。\
 如果 Git 说还有没完成的合并，先完成它，或者用 `git merge --abort` 撤销后重来。\n\
 - 有冲突时，保留双方改动的意图。不要变基，也不要改写已有的提交：它们审核过。\n\
@@ -482,7 +483,7 @@ fn merge_first(base: &str, has_item_check: bool, language: &AgentLanguage) -> St
     } else {
         format!(
             "\
-- First run `git merge {base}` in the item's checkout, to bring the Base Branch into the \
+- First run `git merge {command_base}` in the item's checkout, to bring the Base Branch into the \
 item's branch. Do that whether or not the merge that failed is still on the branch: `{base}` may \
 have new commits. If Git says that a merge is unfinished, conclude it, or undo it with \
 `git merge --abort` and merge again.\n\
@@ -675,6 +676,7 @@ mod tests {
     use super::*;
     use crate::domain::DodItem;
     use crate::domain::{EntryVerdict, ItemKind, NewItem, ReviewVerdict};
+    use crate::service::bundle::tests::{branches, shell};
     use crate::service::finish_steps::Finish;
     use crate::service::finish_steps::tests::assert_said_once;
     use crate::store::{EntryVerdicts, NewFinalize, NewReview};
@@ -1142,5 +1144,30 @@ mod tests {
             let other = brief_section(slice::from_ref(&recorded), None, false, &language);
             assert!(!other.contains("git merge"), "{other}");
         }
+    }
+
+    /// A branch name that the shell would split or expand still reaches Git as one word.
+    #[test]
+    fn a_base_branch_with_shell_characters_is_quoted_when_it_is_merged_first() {
+        for base in ["fix\"x", "a$b", "a;b", "it's"] {
+            let (_dir, repo) = branches(&[base]);
+            for language in [AgentLanguage::English, AgentLanguage::Chinese] {
+                for has_item_check in [false, true] {
+                    let text = merge_first(base, has_item_check, &language);
+                    let command = text
+                        .split('`')
+                        .skip(1)
+                        .step_by(2)
+                        .find(|part| {
+                            part.starts_with("git merge ") && !part.starts_with("git merge --abort")
+                        })
+                        .unwrap_or_else(|| panic!("no merge command in {text}"));
+                    shell(&repo, command);
+                }
+            }
+        }
+        let ordinary = merge_first("main", true, &AgentLanguage::English);
+        assert!(ordinary.contains("`git merge main`"), "{ordinary}");
+        assert!(!ordinary.contains("'main'"), "{ordinary}");
     }
 }

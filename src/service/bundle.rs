@@ -825,6 +825,32 @@ pub(super) mod tests {
         path.to_str().expect("utf8")
     }
 
+    /// Runs `command` in `sh` in `repo`, as an agent copies it from a brief.
+    pub(in crate::service) fn shell(repo: &Path, command: &str) {
+        let mut sh = Command::new("sh");
+        sh.args(["-c", command]).current_dir(repo);
+        let output = process::output(&mut sh).expect("run sh");
+        assert!(
+            output.status.success(),
+            "{command}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    /// A repository on `main` with one commit and the branches `branches`, which all start there.
+    pub(in crate::service) fn branches(branches: &[&str]) -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let repo = dir.path().join("repo");
+        fs::create_dir(&repo).expect("mkdir");
+        git(&repo, &["init", "-q", "-b", "main"]);
+        identify(&repo);
+        commit(&repo, "initial");
+        for branch in branches {
+            git(&repo, &["branch", branch]);
+        }
+        (dir, repo)
+    }
+
     /// Shadows the function that the module uses, which tests are not to depend on.
     pub(in crate::service) fn git(repo: &Path, args: &[&str]) -> String {
         let output = process::output(Command::new("git").arg("-C").arg(repo).args(args));

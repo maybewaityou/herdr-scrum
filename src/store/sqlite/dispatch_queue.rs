@@ -13,9 +13,10 @@ use rusqlite::{Connection, OptionalExtension, params};
 use super::Store;
 use super::error::StoreError;
 use super::hub::hub_link;
+use super::machine_choice::chosen_queue;
 use super::machines::at_work_by_machine;
 use super::messages::Handling;
-use super::start_queue::start_queue;
+use crate::domain::MachineRules;
 
 /// How many items of a board are at work on the other Machine called `machine`: In Progress
 /// there, or dispatched there and about to start. The latter are still Ready.
@@ -39,18 +40,25 @@ fn is_turn(
     board_id: i64,
     id: i64,
     limit: Option<u32>,
+    rules: &MachineRules,
 ) -> Result<bool, StoreError> {
-    let mut queue = start_queue(conn, board_id, false)?.into_iter();
-    let Some((_, queued)) = queue.find(|(_, queued)| queued.id == id) else {
+    let queue = chosen_queue(conn, board_id, rules, false)?;
+    let Some(at) = queue.iter().position(|(_, queued)| queued.id == id) else {
         return Ok(false);
     };
+    let queued = &queue[at].1;
     let Some(machine) = queued.machine().filter(|_| queued.waits_for_room()) else {
         return Ok(false);
     };
-    Ok(match limit {
-        Some(limit) => at_work_on(conn, board_id, machine)? < limit,
-        None => true,
-    })
+    let Some(limit) = limit else {
+        return Ok(true);
+    };
+    // One ahead that waits for its last work keeps the next place at this Machine.
+    let kept = queue[..at]
+        .iter()
+        .filter(|(_, ahead)| ahead.keeps_place_at(machine))
+        .count() as u32;
+    Ok(at_work_on(conn, board_id, machine)? + kept < limit)
 }
 
 impl Handling<'_> {
@@ -61,22 +69,24 @@ impl Handling<'_> {
         board_id: i64,
         id: i64,
         limit: Option<u32>,
+        rules: &MachineRules,
     ) -> Result<bool, StoreError> {
-        is_turn(&self.0, board_id, id, limit)
+        is_turn(&self.0, board_id, id, limit, rules)
     }
 }
 
 impl Store {
     /// Whether the item with the entry `id` can be dispatched now: it is still in the queue, what
     /// it depends on is Done, its Machine is Online, and fewer than `limit` items are at work
-    /// there or on their way.
+    /// there or on their way, or keep the next place while they wait for their last work.
     pub fn is_turn_to_dispatch(
         &self,
         board_id: i64,
         id: i64,
         limit: Option<u32>,
+        rules: &MachineRules,
     ) -> Result<bool, StoreError> {
-        is_turn(&self.conn, board_id, id, limit)
+        is_turn(&self.conn, board_id, id, limit, rules)
     }
 
     /// How many more items the other Machine called `machine` has room for, given the `limit`.
@@ -202,7 +212,7 @@ mod tests {
     fn is_turn(store: &Store, board: &Board, key: &str, limit: Option<u32>) -> bool {
         let id = turn(store, board, key);
         store
-            .is_turn_to_dispatch(board.id, id, limit)
+            .is_turn_to_dispatch(board.id, id, limit, &MachineRules::default())
             .expect("look up")
     }
 
@@ -219,8 +229,9 @@ mod tests {
             ..TestDispatch::default()
         };
         let start: StartPayload = serde_json::from_value(start.start()).expect("a start");
+        let rules = MachineRules::default();
         store.in_one_transaction(|handling| {
-            if !handling.is_turn_to_dispatch(board.id, turn, limit)? {
+            if !handling.is_turn_to_dispatch(board.id, turn, limit, &rules)? {
                 return Ok(None);
             }
             let dispatched = handling.dispatch(NewDispatch {
@@ -353,7 +364,11 @@ mod tests {
                 let (path, ready, board) = (&path, &ready, &board);
                 scope.spawn(move || {
                     let mut store = Store::open(path).expect("open");
-                    assert!(store.is_turn_to_dispatch(board.id, id, Some(1)).unwrap());
+                    assert!(
+                        store
+                            .is_turn_to_dispatch(board.id, id, Some(1), &MachineRules::default())
+                            .unwrap()
+                    );
                     ready.wait();
                     dispatch(&mut store, board, key, id, Some(1)).expect("no error")
                 })

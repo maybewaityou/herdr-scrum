@@ -66,7 +66,7 @@ pub(super) fn draw_machine_form(
     let note_rows = u16::try_from(note.len().max(NOTE)).unwrap_or(u16::MAX);
     // With the frame, a blank line, how the Machine looks, and the buttons.
     let height = note_rows.saturating_add(FIELDS + 5);
-    let popup = centered_rect_fixed(WIDTH, height.min(area.height), area);
+    let popup = centered_rect_fixed(WIDTH.min(area.width), height.min(area.height), area);
     let title = fill("Alias and colour of {}", &[&form.machine]);
     let block = Block::default()
         .borders(Borders::ALL)
@@ -76,14 +76,26 @@ pub(super) fn draw_machine_form(
     let inner = block.inner(popup);
     clear_popup(frame, popup);
     frame.render_widget(block, popup);
-    let [fields, _, look, below, buttons] = Layout::vertical([
-        Constraint::Length(FIELDS),
-        Constraint::Length(1),
-        Constraint::Length(1),
-        Constraint::Min(0),
-        Constraint::Length(1),
-    ])
-    .areas(inner);
+    let [fields, _, look, below, buttons] = if inner.height >= 6 {
+        Layout::vertical([
+            Constraint::Length(FIELDS),
+            Constraint::Length(1),
+            Constraint::Length(1),
+            Constraint::Min(0),
+            Constraint::Length(1),
+        ])
+        .areas(inner)
+    } else {
+        // Little room: the note and its blank lines go, but the fields and the buttons stay.
+        Layout::vertical([
+            Constraint::Length(FIELDS.min(inner.height.saturating_sub(1))),
+            Constraint::Length(0),
+            Constraint::Length(u16::from(inner.height == 5)),
+            Constraint::Length(0),
+            Constraint::Length(1),
+        ])
+        .areas(inner)
+    };
 
     let is_alias = form.field == MachineField::Alias;
     let is_color = form.field == MachineField::Color;
@@ -109,7 +121,9 @@ pub(super) fn draw_machine_form(
         form_row("Colour", color_value, is_color),
     ];
     let targets = [MachineField::Alias, MachineField::Color].map(FormField::Machine);
-    draw_fields(frame, view, &targets, rows, 10, fields);
+    let focused = matches!(form.field, MachineField::Alias | MachineField::Color)
+        .then_some(FormField::Machine(form.field));
+    draw_fields(frame, view, &targets, focused, rows, 10, fields);
 
     let alias = form.alias.trim();
     let shown = if alias.is_empty() {
