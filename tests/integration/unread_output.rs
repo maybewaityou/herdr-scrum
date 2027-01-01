@@ -31,6 +31,8 @@ fn stderr(output: &Output) -> String {
 fn board() -> Board {
     let board = Board::new("");
     board.ok(&["item", "new", "another one"]);
+    // What the setup asked Herdr is no poll of a watcher.
+    fs::write(&board.log, "").expect("forget the calls of the setup");
     board
 }
 
