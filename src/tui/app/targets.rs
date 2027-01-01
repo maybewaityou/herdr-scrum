@@ -12,6 +12,7 @@ use super::forms::{
 };
 use super::machine_form::MachineField;
 use super::push::PushField;
+use super::view::Modal;
 
 /// A field or button of a form.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,6 +28,20 @@ pub enum FormField {
 }
 
 impl FormField {
+    /// The overlay whose form this field belongs to.
+    pub fn modal(self) -> Modal {
+        match self {
+            Self::Start(_) => Modal::StartForm,
+            Self::Link(_) => Modal::LinkForm,
+            Self::Rework(_) => Modal::ReworkForm,
+            Self::NewItem(_) => Modal::NewItem,
+            Self::Sprint(_) => Modal::SprintForm,
+            Self::SprintEdit(_) => Modal::SprintEditForm,
+            Self::Push(_) => Modal::Push,
+            Self::Machine(_) => Modal::MachineForm,
+        }
+    }
+
     /// Whether text is typed right into it. Enter has nothing to open or change there and
     /// only goes on to the next field.
     pub(super) fn is_typed_into(self) -> bool {
@@ -46,6 +61,18 @@ impl FormField {
             Self::Machine(field) => field == MachineField::Alias,
         }
     }
+}
+
+/// The fields of the form on top as the last frame drew them, so that the wheel knows
+/// what it scrolls.
+#[derive(Debug, Clone, Default)]
+pub struct FormView {
+    /// The fields in the order of their rows, without the header.
+    pub fields: Vec<FormField>,
+    /// The first row that is on the screen.
+    pub top: u16,
+    /// How many rows fit below the header.
+    pub visible: u16,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

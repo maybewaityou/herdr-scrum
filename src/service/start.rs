@@ -30,7 +30,7 @@ use super::bundle::Destination;
 use super::completion::{follow_up_section, report_instructions, review_section};
 use super::dod::{PassedChecks, head};
 use super::earlier_work::EarlierWork;
-use super::finalize::own_command;
+use super::finalize::{own_command, shell_word};
 use super::finish_steps::{Finish, FinishSteps};
 use super::moves::guard_blockers;
 use super::prepare::{PreparationStep, Prepared, prepare};
@@ -1497,13 +1497,19 @@ fn build_review_prompt(
         }
     };
     let inspect = match (language.is_chinese(), branch, base_branch) {
-        (true, Some(branch), Some(base)) => format!(
-            "`git log --oneline {base}..{branch}` 和 `git diff {base}...{branch}`（`{base}` 是它的基础分支）"
-        ),
-        (false, Some(branch), Some(base)) => format!(
-            "`git log --oneline {base}..{branch}` and `git diff {base}...{branch}` \
+        (true, Some(branch), Some(base)) => {
+            let (branch_word, base_word) = (shell_word(branch), shell_word(base));
+            format!(
+                "`git log --oneline {base_word}..{branch_word}` 和 `git diff {base_word}...{branch_word}`（`{base}` 是它的基础分支）"
+            )
+        }
+        (false, Some(branch), Some(base)) => {
+            let (branch_word, base_word) = (shell_word(branch), shell_word(base));
+            format!(
+                "`git log --oneline {base_word}..{branch_word}` and `git diff {base_word}...{branch_word}` \
              (`{base}` is its Base Branch)"
-        ),
+            )
+        }
         (true, ..) => "`git log --oneline -20` 和针对分叉点的 `git diff`".to_string(),
         (false, ..) => {
             "`git log --oneline -20` and `git diff` against the branch point".to_string()
@@ -2816,7 +2822,7 @@ mod tests {
 
     use crate::config::TEST_HERDR_BIN;
     use crate::domain::{EditedField, Item, ItemKind, ReworkBy};
-    use crate::service::bundle::tests::identify;
+    use crate::service::bundle::tests::{branches, identify, shell};
     use crate::service::finish_steps::tests::assert_said_once;
     use crate::test_fake::write_fake;
 
@@ -4358,6 +4364,43 @@ esac
             workspace_id: None,
             created_at: "2026-12-10T00:00:00Z".to_string(),
             archived_at: None,
+        }
+    }
+
+    /// A branch name that the shell would split or expand still reaches Git as one word.
+    #[test]
+    fn the_review_brief_quotes_branches_with_shell_characters() {
+        let names = [("fix\"x", "a$b"), ("a$b", "a;b"), ("a;b", "fix\"x")];
+        for (base, branch) in names {
+            let (_dir, repo) = branches(&[base, branch]);
+            for language in [AgentLanguage::English, AgentLanguage::Chinese] {
+                let prompt = build_review_prompt(
+                    &item(),
+                    &ReviewRecord::default(),
+                    "/repo",
+                    "demo",
+                    "token",
+                    Some(branch),
+                    Some(base),
+                    &ReviewOptions {
+                        language,
+                        ..ReviewOptions::default()
+                    },
+                );
+                let commands: Vec<&str> = prompt
+                    .split('`')
+                    .skip(1)
+                    .step_by(2)
+                    .filter(|part| {
+                        part.starts_with("git log --oneline ") && part.contains("..")
+                            || part.starts_with("git diff ") && part.contains("...")
+                    })
+                    .collect();
+                assert_eq!(commands.len(), 2, "{prompt}");
+                for command in commands {
+                    shell(&repo, command);
+                }
+            }
         }
     }
 }

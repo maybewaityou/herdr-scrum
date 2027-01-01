@@ -1035,6 +1035,28 @@ mod tests {
     }
 
     #[test]
+    fn the_header_waits_for_the_push_address_and_then_counts_what_push_lists() {
+        let desk = Desk::new(&["one"]);
+        let base = desk.at_origin();
+        let pushed = desk.pushed("push.git", &base);
+        desk.merge("S-1", "--no-ff");
+        // The fetch address gets everything; the push address lacks it.
+        desk.git_in(&desk.repo(), &["push", "-q", "origin", "main"]);
+        let pushurl = pushed.to_str().expect("utf8").to_string();
+        desk.set("remote.origin.pushurl", &pushurl);
+        let mut app = window(&desk);
+        assert_eq!(app.view.unpushed, Unpushed::default());
+        assert!(!shown(&app).contains("not pushed"), "{}", shown(&app));
+
+        ask(&mut app);
+        press(&mut app, KeyCode::Esc);
+        settle(&mut app);
+        let shown = shown(&app);
+        assert!(shown.contains("1 item not pushed (>)"), "{shown}");
+        assert_eq!(counted(&app), 1);
+    }
+
+    #[test]
     fn without_a_remote_there_is_nothing_to_see_but_a_reason() {
         let desk = Desk::without_remote(&[]);
         let mut app = window(&desk);
