@@ -29,7 +29,7 @@ HERDR_PLUGIN_STATE_DIR="$T/state" HERDR_PLUGIN_CONFIG_DIR="$T/config" cargo run 
 ## 目录结构
 
 - `herdr-plugin.toml` — Herdr 插件清单
-- `scripts/` — 插件窗格入口(`open-standup.sh`、`show-standup.sh`、`show-diff.sh`),以及列出 `src/` 各模块的 `modules.sh`
+- `scripts/` — 插件窗格入口(`open-standup.sh`、`show-standup.sh`、`show-diff.sh`),列出 `src/` 各模块的 `modules.sh`,以及打印发布说明的 `release-notes.sh`
 - `skills/herdr-scrum/` — 用于从 Agent 驱动看板的可移植 Agent Skill
 - `src/domain/` — 看板/工作项/冲刺类型以及状态机
 - `src/store/` — SQLite schema、迁移与仓储层
@@ -68,6 +68,14 @@ herdr plugin install maybewaityou/herdr-scrum --yes
 ```
 
 给 `vX.Y.Z` 打 tag 会触发 `.github/workflows/release.yml`,先审计依赖,再发布 GitHub release,说明取自 CHANGELOG 中该版本的一节。发布不含预编译包,因为 Herdr 从源码构建插件。
+
+GitHub 的发布说明最多 125,000 个字符。一节超过这个长度时,说明里只有摘要,也就是第一个 `###` 标题之前的内容,再加上指向整节的链接。打 tag 之前想看说明,运行:
+
+```bash
+scripts/release-notes.sh v0.4.0
+```
+
+没有这个版本的一节,或者一节太长又没有摘要时,脚本会失败。
 
 ## 依赖
 

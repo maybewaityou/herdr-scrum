@@ -31,7 +31,8 @@ HERDR_PLUGIN_STATE_DIR="$T/state" HERDR_PLUGIN_CONFIG_DIR="$T/config" cargo run 
 
 - `herdr-plugin.toml` — Herdr plugin manifest
 - `scripts/` — plugin pane entrypoints (`open-standup.sh`, `show-standup.sh`,
-  `show-diff.sh`), and `modules.sh`, which lists the modules of `src/`
+  `show-diff.sh`), `modules.sh`, which lists the modules of `src/`, and
+  `release-notes.sh`, which prints the notes of a release
 - `skills/herdr-scrum/` — portable Agent Skill for driving the board from an agent
 - `src/domain/` — board/item/sprint types and the state machine
 - `src/store/` — SQLite schema, migrations and repository
@@ -86,6 +87,16 @@ Tagging `vX.Y.Z` runs `.github/workflows/release.yml`, which audits
 dependencies and publishes a GitHub release with that version's changelog
 section as its notes. A release has no prebuilt packages, because Herdr builds
 the plugin from source.
+
+GitHub takes no more than 125,000 characters for the notes. Of a longer section, they
+only have the summary, which is what comes before its first `###` heading, and a link to
+the whole section. To see the notes before you tag, run:
+
+```bash
+scripts/release-notes.sh v0.4.0
+```
+
+It fails if the version has no section, or if a section that is too long has no summary.
 
 ## Dependencies
 
