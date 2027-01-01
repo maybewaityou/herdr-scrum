@@ -612,6 +612,7 @@ translations! {
         "{}d left" => "剩 {} 天",
         "overdue {}d" => "已超期 {} 天",
         "X to close" => "按 X 关闭",
+        "{} to close" => "按 {} 关闭",
         "your turn: {} ({})" => "轮到你：{}（{}）",
         "other boards: {} ({})" => "其他看板：{}（{}）",
         "other boards: {}" => "其他看板：{}",

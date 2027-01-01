@@ -289,7 +289,10 @@ fn title_line(view: &BoardView, width: usize) -> Line<'static> {
         shown
     };
     let close = overdue.filter(|_| view.joined.is_none());
-    let close = close.and_then(|_| room.take_whole(tr("X to close"), dot));
+    let close = close.and_then(|_| {
+        let key = view.keymap.key(KeyAction::SprintClose)?;
+        room.take_whole(&fill("{} to close", &[key]), dot)
+    });
     // The view of a sprint names it already.
     let named = sprint.filter(|_| !matches!(view.sprint_view, SprintView::Sprint(_)));
     let name = named.and_then(|sprint| room.take(&sprint.name, dot, LEAST));
@@ -2153,6 +2156,31 @@ pub(super) mod tests {
                 lines.map(|it| format!("Scrum   {it}"))
             );
         }
+    }
+
+    #[test]
+    fn the_header_names_the_key_that_closes_an_overdue_sprint() {
+        TEST_LOCALE.set(Some(Locale::En));
+        let mut view = sprint_board(GOALS[0].1, -1);
+        assert!(title(&view, 200).contains("X to close"));
+        let bind = |key: &str| {
+            let keys = [("sprint_close".to_string(), key.to_string())];
+            Keymap::from_config(&keys.into())
+        };
+        view.keymap = bind("K");
+        let shown = title(&view, 200);
+        assert!(shown.contains("K to close"), "{shown}");
+        assert!(!shown.contains("X to close"), "{shown}");
+        TEST_LOCALE.set(Some(Locale::Zh));
+        let shown = title(&view, 200);
+        assert!(shown.contains("按 K 关闭"), "{shown}");
+        assert!(!shown.contains("按 X 关闭"), "{shown}");
+
+        TEST_LOCALE.set(Some(Locale::En));
+        view.keymap = bind("\t");
+        let shown = title(&view, 200);
+        assert!(!shown.contains("to close"), "{shown}");
+        TEST_LOCALE.set(None);
     }
 
     #[test]
