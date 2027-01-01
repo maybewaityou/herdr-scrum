@@ -348,7 +348,10 @@ mod tests {
                 Ok(file)
             });
             let _held = held.expect("taken over");
-            assert!(!looked_at.recv().expect("a look"), "it found the new process");
+            assert!(
+                !looked_at.recv().expect("a look"),
+                "it found the new process"
+            );
             looks.join().expect("no panic");
         });
     }

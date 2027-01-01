@@ -330,16 +330,27 @@ fn a_quota_that_is_there_again_has_the_same_reviewer_review_once_more() {
     assert_eq!(codex.asked(), 1, "a sync does not wait for the quota");
 
     let transcript = succeeded(board.run_tab());
-    assert!(transcript.contains("asking codex once more"), "{transcript}");
+    assert!(
+        transcript.contains("asking codex once more"),
+        "{transcript}"
+    );
     assert_eq!(board.step(), "reviewing");
-    assert_eq!(codex.asked(), 2, "the same Reviewer is asked without a look again");
+    assert_eq!(
+        codex.asked(),
+        2,
+        "the same Reviewer is asked without a look again"
+    );
     let rounds = codex.rounds();
     let [first, second] = &rounds[..] else {
         panic!("two rounds: {rounds:?}");
     };
     assert_eq!(first["state"], "cancelled");
     assert_eq!(
-        (&second["state"], &second["agent_kind"], &second["instead_of"]),
+        (
+            &second["state"],
+            &second["agent_kind"],
+            &second["instead_of"]
+        ),
         (&json!("pending"), &json!("codex"), &Value::Null)
     );
     assert_eq!(first["commit"], second["commit"]);

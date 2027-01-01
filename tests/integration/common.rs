@@ -19,10 +19,10 @@ use rustix::pty::{OpenptFlags, grantpt, ptsname, unlockpt};
 use rustix::termios::{Winsize, tcsetwinsize};
 use serde_json::Value;
 
-#[path = "../../src/test_script.rs"]
-mod test_script;
 #[path = "../../src/signals.rs"]
 mod signals;
+#[path = "../../src/test_script.rs"]
+mod test_script;
 pub use signals::restore_default_handlers;
 pub use test_script::{for_at_most, while_test_runs, write_script};
 

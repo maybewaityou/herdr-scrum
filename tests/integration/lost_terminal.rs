@@ -687,7 +687,9 @@ fn a_board_that_was_stopped_with_sigstop_takes_its_terminal_back() {
 
         // The shell has the terminal meanwhile, in its own modes.
         let mut modes = tcgetattr(board.user()).expect("its modes");
-        modes.local_modes.insert(LocalModes::ICANON | LocalModes::ECHO);
+        modes
+            .local_modes
+            .insert(LocalModes::ICANON | LocalModes::ECHO);
         let name = ptsname(board.user(), Vec::new()).expect("its name");
         let terminal = File::options()
             .read(true)
@@ -707,7 +709,10 @@ fn a_board_that_was_stopped_with_sigstop_takes_its_terminal_back() {
         let status = board.read_to_the_end();
         assert!(status.success(), "{start:?}: {status}");
         let output = String::from_utf8_lossy(&board.output);
-        assert!(output.contains("\x1b[?1049l"), "{start:?}: it left the screen");
+        assert!(
+            output.contains("\x1b[?1049l"),
+            "{start:?}: it left the screen"
+        );
     }
 }
 

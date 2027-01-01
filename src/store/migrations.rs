@@ -1962,8 +1962,5 @@ CREATE INDEX IF NOT EXISTS idx_finalizer_test_item ON finalizer_test(item_id);
 /// `auto_review.quota_retried` says that it was asked once more already, so that it is not
 /// asked again and again. Like the rest of an Automatic Review, it is not backed up or
 /// restored. Copies have the column.
-const SCHEMA_V70_COLUMNS: &[(&str, &str, &str)] = &[(
-    "auto_review",
-    "quota_retried",
-    "INTEGER NOT NULL DEFAULT 0",
-)];
+const SCHEMA_V70_COLUMNS: &[(&str, &str, &str)] =
+    &[("auto_review", "quota_retried", "INTEGER NOT NULL DEFAULT 0")];
