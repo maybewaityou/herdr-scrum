@@ -1651,6 +1651,84 @@ fn charts(screens: &mut Screens) {
     screens.overlay(Modal::Cfd, "no history", |view| {
         view.cfd.as_mut().unwrap().points.clear();
     });
+    for state in [
+        SprintState::Planned,
+        SprintState::Active,
+        SprintState::Closed,
+        SprintState::Cancelled,
+    ] {
+        screens.overlay(Modal::Flow, &format!("{state}"), |view| {
+            let flow = view.flow.as_mut().unwrap();
+            flow.sprint = sprint(1, state);
+            let item = crate::service::flow::FlowItem {
+                key: "S-1".to_string(),
+                development_minutes: Some(60),
+                review_minutes: Some(30),
+                merge_minutes: Some(10),
+                total_minutes: Some(100),
+                reworks: 1,
+                machine: Some("mini".to_string()),
+                machine_alias: Some("M6 主机".to_string()),
+                points: Some(3),
+            };
+            let summary = crate::service::flow::FlowSummary {
+                completed: 1,
+                development: crate::service::flow::FlowStageStats {
+                    count: 1,
+                    median_minutes: Some(60),
+                    average_minutes: Some(60),
+                    longest_minutes: Some(60),
+                    longest_key: Some("S-1".to_string()),
+                },
+                review: crate::service::flow::FlowStageStats {
+                    count: 1,
+                    median_minutes: Some(30),
+                    average_minutes: Some(30),
+                    longest_minutes: Some(30),
+                    longest_key: Some("S-1".to_string()),
+                },
+                merge: crate::service::flow::FlowStageStats {
+                    count: 1,
+                    median_minutes: Some(10),
+                    average_minutes: Some(10),
+                    longest_minutes: Some(10),
+                    longest_key: Some("S-1".to_string()),
+                },
+                total: crate::service::flow::FlowStageStats {
+                    count: 1,
+                    median_minutes: Some(100),
+                    average_minutes: Some(100),
+                    longest_minutes: Some(100),
+                    longest_key: Some("S-1".to_string()),
+                },
+            };
+            flow.report = crate::service::flow::FlowReport {
+                items: vec![item],
+                machines: vec![crate::service::flow::FlowMachine {
+                    machine: Some("mini".to_string()),
+                    machine_alias: Some("M6 主机".to_string()),
+                    summary: summary.clone(),
+                }],
+                summary,
+                merge_capacity: crate::service::flow::MergeCapacity {
+                    merges: 2,
+                    gaps: 1,
+                    average_gap_minutes: Some(30.0),
+                    merges_per_hour: Some(2.0),
+                    average_in_progress: Some(1.5),
+                },
+            };
+        });
+    }
+    screens.overlay(Modal::Flow, "no items", |view| {
+        let flow = view.flow.as_mut().unwrap();
+        flow.report = crate::service::flow::FlowReport {
+            items: Vec::new(),
+            summary: Default::default(),
+            machines: Vec::new(),
+            merge_capacity: Default::default(),
+        };
+    });
     for group in [
         SwimlaneGroup::Kind,
         SwimlaneGroup::Label,

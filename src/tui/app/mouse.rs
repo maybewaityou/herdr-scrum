@@ -302,6 +302,7 @@ impl App {
             Modal::ItemDetail => &view.item_detail.as_ref()?.scroll,
             Modal::PendingDone => &view.done_scroll,
             Modal::PromptPreview => &view.prompt_preview.as_ref()?.scroll,
+            Modal::Flow => &view.flow.as_ref()?.scroll,
             Modal::Away => &view.away.as_ref()?.scroll,
             Modal::ReworkForm => &view.rework_form.as_ref()?.scroll,
             _ => return None,

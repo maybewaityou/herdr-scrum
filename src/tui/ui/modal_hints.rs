@@ -78,6 +78,7 @@ pub(super) fn modal_hints(view: &BoardView, modal: Modal, scrolls: bool) -> (Vec
         }
         Modal::Help => (vec![SCROLL], (close_help.as_str(), "Close")),
         Modal::Burndown | Modal::Cfd => (Vec::new(), close_q),
+        Modal::Flow => (vec![SCROLL], close_q),
         Modal::Swimlane => (vec![("g", "Change grouping")], close_q),
         Modal::SprintReview => sprint_review_keys(view, &quit_esc, &no_esc),
         Modal::Retro => retro_keys(view, &quit_esc, &no_esc),
@@ -375,24 +376,25 @@ pub(super) mod tests {
     use crate::tui::app::test_support::test_app;
     use crate::tui::app::{
         App, AwayDialog, BatchMovePicker, BoardList, BurndownView, CfdView, ChatRole,
-        CloseSprintPreview, DependencyPicker, FollowUpsView, ItemDetailView, Keymap, LinkField,
-        LinkForm, MachineForm, MachinePicker, MovePicker, NewItemField, NewItemForm, NoteForm,
-        PendingArchive, PendingUnplan, PlannerPreview, PromptForm, PromptPreview, RenameForm,
-        ReworkField, ReworkForm, RoundDialog, SprintEditField, SprintEditForm, SprintEventPrompt,
-        SprintField, SprintForm, SprintHistory, SprintMode, SprintReviewView, SprintView,
-        StandupView, StartField, StartForm, StartMode, SwimlaneGroup, SwimlaneView,
+        CloseSprintPreview, DependencyPicker, FlowView, FollowUpsView, ItemDetailView, Keymap,
+        LinkField, LinkForm, MachineForm, MachinePicker, MovePicker, NewItemField, NewItemForm,
+        NoteForm, PendingArchive, PendingUnplan, PlannerPreview, PromptForm, PromptPreview,
+        RenameForm, ReworkField, ReworkForm, RoundDialog, SprintEditField, SprintEditForm,
+        SprintEventPrompt, SprintField, SprintForm, SprintHistory, SprintMode, SprintReviewView,
+        SprintView, StandupView, StartField, StartForm, StartMode, SwimlaneGroup, SwimlaneView,
     };
     use crate::tui::ui::i18n::{Locale, TEST_LOCALE, tr};
     use crate::tui::ui::test_support::*;
     use crate::tui::ui::{StatusText, draw};
 
     /// All of them, in the order of the enum.
-    pub(in crate::tui::ui) const MODALS: [Modal; 39] = [
+    pub(in crate::tui::ui) const MODALS: [Modal; 40] = [
         Modal::PlannerPreview,
         Modal::Planner,
         Modal::Help,
         Modal::Burndown,
         Modal::Cfd,
+        Modal::Flow,
         Modal::Swimlane,
         Modal::SprintReview,
         Modal::Retro,
@@ -481,6 +483,19 @@ pub(super) mod tests {
                     counts: vec![(Status::Ready, 1)],
                 }];
                 view.cfd = Some(CfdView { sprint, points });
+                "q/Esc Close"
+            }
+            Modal::Flow => {
+                view.flow = Some(FlowView {
+                    sprint,
+                    report: crate::service::flow::FlowReport {
+                        items: Vec::new(),
+                        summary: Default::default(),
+                        machines: Vec::new(),
+                        merge_capacity: Default::default(),
+                    },
+                    scroll: Default::default(),
+                });
                 "q/Esc Close"
             }
             Modal::Swimlane => {
@@ -1212,6 +1227,7 @@ pub(super) mod tests {
             Modal::Help
             | Modal::Burndown
             | Modal::Cfd
+            | Modal::Flow
             | Modal::Swimlane
             | Modal::SprintReview
             | Modal::Retro
@@ -1276,6 +1292,7 @@ pub(super) mod tests {
             Modal::Help => assert!(!app.view.help_open),
             Modal::Burndown => assert!(app.view.burndown.is_none()),
             Modal::Cfd => assert!(app.view.cfd.is_none()),
+            Modal::Flow => assert!(app.view.flow.is_none()),
             Modal::Swimlane => assert!(app.view.swimlane.is_none()),
             Modal::SprintReview => assert!(app.view.sprint_review.is_none()),
             Modal::Retro => assert!(app.view.retro.is_none()),

@@ -402,9 +402,9 @@ const BOARD_HELP: &[(&str, &[HelpEntry])] = {
                     "requirements → sprint planner / daily standup",
                 ),
                 (
-                    "{} / {} / {}",
-                    &[Burndown, Cfd, Swimlane],
-                    "burndown / cumulative flow / swimlanes",
+                    "{} / {} / {} / {}",
+                    &[Burndown, Cfd, Flow, Swimlane],
+                    "burndown / cumulative flow / flow / swimlanes",
                 ),
                 (
                     "{} / {}",

@@ -479,6 +479,7 @@ const SHOWS: &[&str] = &[
     "report cfd",
     "report velocity",
     "report cycle",
+    "report flow",
     "report aging",
     "report impediments",
     "retro actions",

@@ -141,6 +141,7 @@ impl App {
             }
             KeyAction::Burndown => self.open_burndown(),
             KeyAction::Cfd => self.open_cfd(),
+            KeyAction::Flow => self.open_flow(),
             KeyAction::Swimlane => self.open_swimlane(),
             KeyAction::FollowUps => self.open_follow_ups(),
             KeyAction::SprintReview => match self.sprint_for_event() {
@@ -194,6 +195,7 @@ impl App {
             Some(Modal::Help) => self.key_help(code),
             Some(Modal::Burndown) => self.key_burndown(code),
             Some(Modal::Cfd) => self.key_cfd(code),
+            Some(Modal::Flow) => self.key_flow(code),
             Some(Modal::Swimlane) => self.key_swimlane(code),
             Some(Modal::SprintReview) => self.key_sprint_review(code),
             Some(Modal::Retro) => self.key_retro(code),
@@ -321,6 +323,24 @@ impl App {
         if code == KeyCode::Esc || self.view.keymap.is_quit(code) {
             self.view.cfd = None;
             self.view.info(status_text!("cfd closed"));
+        }
+    }
+
+    fn key_flow(&mut self, code: KeyCode) {
+        let quit = self.view.keymap.is_quit(code);
+        let Some(flow) = &self.view.flow else {
+            return;
+        };
+        if code == KeyCode::Esc || quit {
+            self.view.flow = None;
+            self.view.info(status_text!("flow closed"));
+            return;
+        }
+        match code {
+            KeyCode::Up | KeyCode::Char('k') | KeyCode::PageUp => scroll_by(&flow.scroll, -3),
+            KeyCode::Down | KeyCode::Char('j') | KeyCode::PageDown => scroll_by(&flow.scroll, 3),
+            KeyCode::Home => flow.scroll.set(0),
+            _ => {}
         }
     }
 
