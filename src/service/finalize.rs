@@ -2759,6 +2759,8 @@ mod tests {
                 base,
                 ahead: None,
                 reviewed: None,
+                accepted: None,
+                was_reported: &|| Ok(false),
                 built_on: &[],
                 merge_args: &[],
             })
@@ -2787,6 +2789,8 @@ mod tests {
             base: "main",
             ahead: None,
             reviewed: None,
+            accepted: None,
+            was_reported: &|| Ok(false),
             built_on: &[],
             merge_args: &[],
         })
