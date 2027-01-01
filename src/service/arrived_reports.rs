@@ -399,9 +399,11 @@ fn try_to(
             let note = unusable(&from, &error);
             let key = &item.key;
             let text = format!("{key}: {note}; have its agent report again");
-            not_used(store, item, message, &note, Outcome::Problem(text.clone()))?;
+            not_used(store, item, message, &note, Outcome::Problem(text))?;
             if tells {
-                tell(config, board, &text);
+                let shown = unusable(config.display_name(&from), &error);
+                let shown = format!("{key}: {shown}; have its agent report again");
+                tell(config, board, &shown);
             }
             Ok(TakenIn::NotUsed(note))
         }
@@ -503,18 +505,14 @@ fn has_to_wait(
     tells: bool,
 ) -> anyhow::Result<()> {
     let (key, from) = (&item.key, name_of(store, &message.from)?);
-    let text = format!("the report of {key} from {from} has to wait: {error:#}");
+    let waiting = |from: &str| format!("the report of {key} from {from} has to wait: {error:#}");
+    let text = waiting(&from);
     let before = message.problem.as_ref();
     let is_news = before.is_none_or(|before| before.text != text);
-    let problem = Failure::after(
-        before,
-        Timestamp::now(),
-        text.clone(),
-        FailureKind::Temporary,
-    );
+    let problem = Failure::after(before, Timestamp::now(), text, FailureKind::Temporary);
     store.message_has_to_wait(&message.id, &problem)?;
     if tells && is_news && !is_over_soon(error) {
-        tell(config, board, &text);
+        tell(config, board, &waiting(config.display_name(&from)));
     }
     Ok(())
 }
@@ -532,6 +530,5 @@ fn is_over_soon(error: &anyhow::Error) -> bool {
 fn tell(config: &Config, board: &Board, text: &str) {
     // `hub status` and `item show` have it as well.
     let title = notification_title(Some(&board.name));
-    let text = super::notify::with_aliases(text, config);
-    let _ = notify(&config.notifications, &title, &text);
+    let _ = notify(&config.notifications, &title, text);
 }

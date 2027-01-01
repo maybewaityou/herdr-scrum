@@ -90,7 +90,7 @@ standup_at = "off"
 - 两个开关默认都关闭。`[facilitator]` 可以按看板设置,并且需要[有东西定期同步](#facilitator推动者)。
 - Agent 处于 Waiting for Approval 时,每次等待只通知一次:开启 Facilitator 时等它持续一段时间才通知,没有开启时马上通知,例如 `S-1 needs you: its Reviewer is Waiting for Approval`。
 - 同一件事只通知一次,不管最先发现它的是事件钩子、后台定时任务、TUI 还是 `sync`,也不管在哪个 Herdr 会话里。Agent 的沙箱不让它的命令发通知时,由下一次同步发出。
-- 需要你到另一台机器上处理时,通知会[写明那台机器](machines.zh-CN.md#agent-在另一台机器上工作时);机器设了[别名](machines.zh-CN.md#机器别名)时写别名。
+- 需要你到另一台机器上处理时,通知会[写明那台机器](machines.zh-CN.md#agent-在另一台机器上工作时);机器设了[别名](machines.zh-CN.md#机器别名)时写别名。通知里的工作项标题和其他文字照原样保留。
 - `sync --notify` 相当于只对这一次 `sync` 设置 `[notifications] enabled = true`。
 - 超过一天的事不再通知。
 - 通知标题为 `herdr-scrum · <看板>`,用 `[notifications] command` 发送;没有设置时,macOS 使用 `osascript`,Linux 使用 `notify-send`。发送失败时只有一条警告,其他事情照常进行。
@@ -129,7 +129,7 @@ herdr-scrum watch install
 它是由 launchd 或 systemd 保持运行的一个进程:`herdr-scrum hub run`。它对同步服务做的事和定时任务一样,只是更早。它在运行时,定时任务就把这件事留给它;它没有运行时,仍由定时任务来做。
 
 - 连接断开,或一分钟没有收到任何内容时,它会自己重新连接。两次尝试之间,开始时等一秒,之后逐渐延长,最长一分钟。
-- 同步服务只对事件流永久拒绝、其余请求仍然正常时,实时连接会继续处理其他请求,并在 1 分钟后重新尝试事件流,之后每次的间隔加倍,最长 1 小时;事件流恢复以后,它会自己重新连上。
+- 同步服务只对事件流永久拒绝、其余请求仍然正常时,实时连接会继续处理其他请求,并在 1 分钟后重新尝试事件流,之后每次的间隔加倍,最长 1 小时;事件流恢复以后,它会自己重新连上。`hub status` 发现同步服务应答正常时,它会马上重新尝试事件流。
 - 同步服务永久拒绝其他请求时,例如临时的以外的其他 4xx,或者回答的不是 herdr-scrum 的同步服务,它会停止询问,并在 `hub status` 里说明原因和该做什么。运行 `hub connect` 或 `hub status` 以后它会继续;更新 herdr-scrum 后也会再试一次,如果同步服务仍然拒绝,它就保持停止,直到下一次更新。被撤销的连接要等新的连接码。
 - 更新以后,它几秒内就会结束,由 launchd 或 systemd 启动新版本。
 - `watch status` 显示它是否在运行、日志在哪里;[`hub status`](machines.zh-CN.md#查看机器) 显示它是否连着,以及最近一次出了什么问题。

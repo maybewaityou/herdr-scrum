@@ -35,6 +35,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A machine name in the title of an item or in other text of a notification is no longer replaced
+  by the machine's alias. The alias appears only where the notification names a machine.
+- On a joined board, messages in the status line show the machines with the aliases from the copy,
+  as the rest of the board does, and not with those of this computer.
+- When `config.toml` on the main machine cannot be read for a moment, the background timer and the
+  live connection keep the aliases and colours that the copies already have and send no new copy
+  because of it. Once the file is readable again, a change arrives with the next copy.
 - Accepting an item no longer deletes a checkout of your own. If the item's worktree was gone or on a
   detached HEAD and you had its branch checked out in another directory, that directory was merged
   from and then removed, with the files in it that Git ignores. Now the item stays in Review, and the
@@ -78,6 +85,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - `doctor` no longer says `no DoD checks to run before the Reviewer` based only on the global
   `[dod]`. It looks at the boards here that have Automatic Review on, names the ones with no
   checks, and leaves out archived boards and boards joined from another machine.
+- A requirements document is written only when it is whole: the text goes into a temporary file
+  beside it, which is renamed to the document's name. A failed write, such as on a full disk,
+  leaves no partial file behind, and a retry uses the name that it would have had.
+- When `hub status` finds the hub answering, the live connection tries a refused event stream
+  again at once instead of waiting for its next pause of up to an hour.
 - If the disk has too little room for the new files of a Base Branch, `hub follow` does not write
   them to `.git/objects` again every minute only to find that out. It notes how much is needed in
   `scrum-follow-room` in the Git directory, and tries again once there is that much, when the main

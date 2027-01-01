@@ -205,7 +205,9 @@ pub(super) fn forget(store: &Store) {
 }
 
 /// Have the Live Connection do the step within a second or two, because this computer has
-/// something new for the others. The database has to have it already.
+/// something new for the others. The database has to have it already. If the event stream
+/// waits longer after a refusal that will not get better, it tries the stream again at once
+/// as well, since the Hub has just answered.
 ///
 /// This does not wait for the step, and cannot fail. If the process does not run, nothing
 /// happens: it begins with a step when it starts, and until then the Background Timer does
@@ -226,14 +228,19 @@ fn wake_path(database: &Path) -> PathBuf {
 }
 
 /// The step as the Background Timer does it: not if the Live Connection has just done it.
-pub fn check_in_unless_done(store: &mut Store, config: &Config) -> anyhow::Result<()> {
+/// `None` for settings that cannot be read just now, see [`hub::check_in_without_settings`].
+pub fn check_in_unless_done(store: &mut Store, config: Option<&Config>) -> anyhow::Result<()> {
     let is_done = store
         .path()
         .is_some_and(|database| runs(database) && Record::load(database).has_just_stepped());
     if is_done {
         return Ok(());
     }
-    hub::check_in(store, config).map(|_| ())
+    match config {
+        Some(config) => hub::check_in(store, config),
+        None => hub::check_in_without_settings(store),
+    }
+    .map(|_| ())
 }
 
 /// Stay connected to the Hub, and do the step whenever there may be something new.
@@ -245,7 +252,7 @@ pub fn check_in_unless_done(store: &mut Store, config: &Config) -> anyhow::Resul
 /// `say` gets what is worth a line in the log.
 pub fn run(
     store: &mut Store,
-    config: impl Fn() -> Config,
+    config: impl Fn() -> Option<Config>,
     is_replaced: impl Fn() -> bool,
     say: impl FnMut(&str),
 ) -> anyhow::Result<End> {
@@ -254,14 +261,20 @@ pub fn run(
 
 fn run_at(
     store: &mut Store,
-    config: impl Fn() -> Config,
+    config: impl Fn() -> Option<Config>,
     is_replaced: impl Fn() -> bool,
     say: impl FnMut(&str),
     pace: Pace,
 ) -> anyhow::Result<End> {
-    let step = |store: &mut Store| hub::check_in(store, &config());
+    let step = |store: &mut Store| match config() {
+        Some(config) => hub::check_in(store, &config),
+        None => hub::check_in_without_settings(store),
+    };
     let mut bases = BaseWatch::default();
-    let has_news = |store: &Store| bases.has_news(store, &config);
+    let has_news = |store: &Store| {
+        let current = || config().unwrap_or_default();
+        bases.has_news(store, &current)
+    };
     keep_connected(store, pace, step, has_news, is_replaced, say)
 }
 
@@ -279,7 +292,7 @@ pub(super) fn run_in_a_hurry(
         wake: Duration::from_millis(50),
         ..Pace::REAL
     };
-    run_at(store, Config::default, is_replaced, |_| {}, pace)
+    run_at(store, || Some(Config::default()), is_replaced, |_| {}, pace)
 }
 
 /// The pace of the real process. Integration tests make the minute long with
@@ -349,6 +362,9 @@ struct Keeper<Say> {
     /// `None` while only the human can help.
     listener: Option<Listener>,
     stopped: Option<HubStop>,
+    /// The event stream waits longer and longer after a refusal that will not get better
+    /// by itself.
+    stream_refused: bool,
     /// When the next step is due, and when it may be at the earliest.
     due: Instant,
     free: Instant,
@@ -377,6 +393,7 @@ impl<Say: FnMut(&str)> Keeper<Say> {
             credentials: None,
             listener: None,
             stopped: None,
+            stream_refused: false,
             due: Instant::now(),
             free: Instant::now(),
         }
@@ -389,6 +406,7 @@ impl<Say: FnMut(&str)> Keeper<Say> {
             Ok(Standing::Stopped(stop)) => {
                 if self.stopped.as_ref() != Some(&stop) {
                     self.listener = None;
+                    self.stream_refused = false;
                     let reason = HubError::from(stop.clone()).to_string();
                     self.stopped = Some(stop);
                     self.log.problem(STOPPED, &reason);
@@ -421,6 +439,7 @@ impl<Say: FnMut(&str)> Keeper<Say> {
         let stream = self.pace.stream;
         let listener = Listener::start(&credentials.url, &credentials.token, stream);
         self.listener = Some(listener);
+        self.stream_refused = false;
         self.credentials = Some(credentials);
         // It begins with a step as soon as it is connected.
         self.due = Instant::now() + self.pace.minute;
@@ -445,6 +464,7 @@ impl<Say: FnMut(&str)> Keeper<Say> {
                 match signal {
                     Signal::Connected => {
                         self.record.set_connected(true);
+                        self.stream_refused = false;
                         self.log.is_over(STREAM);
                         (self.log.say)("connected to the hub");
                         self.due = self.due.min(self.free);
@@ -455,6 +475,7 @@ impl<Say: FnMut(&str)> Keeper<Say> {
                             // The step finds out as well, and knows what is to be done.
                             self.due = self.due.min(self.free);
                         }
+                        self.stream_refused = !error.is_temporary();
                         let error = error.to_string();
                         self.log.problem(STREAM, &error);
                         self.record.set_connected(false);
@@ -468,6 +489,11 @@ impl<Say: FnMut(&str)> Keeper<Say> {
             // have something that it has missed.
             if fs::remove_file(wake_path(&self.database)).is_ok() {
                 self.due = self.due.min(self.free);
+                if self.stream_refused {
+                    // Whoever asked has just found the Hub answering; waiting for the next
+                    // long pause would be needless.
+                    listener.retry_now();
+                }
             }
             let now = Instant::now();
             if self.due <= now {
@@ -987,6 +1013,39 @@ mod tests {
         });
     }
 
+    /// The event stream waits long after a refusal that will not get better by itself;
+    /// `hub status` has just found the Hub answering and makes it try again at once.
+    #[test]
+    fn hub_status_makes_it_try_the_event_stream_again_at_once() {
+        let mac = Computer::new();
+        thread::scope(|scope| {
+            let running = mac.run(scope, PACE);
+            running.wait_for_a_step();
+            assert_eq!(mac.live().state, LiveState::Connected);
+
+            mac.hub.fail_streams(Some(Fault::Text(404, "")));
+            mac.hub.close_streams();
+            mac.wait_until("refused", || mac.problem().contains("HTTP 404"));
+            assert_eq!(mac.live().state, LiveState::Disconnected);
+            // With PACE the next attempt is half a minute away.
+            mac.hub.fail_streams(None);
+            let asked = mac.hub.times(STREAM).len();
+            let shown = hub::status(&mut mac.store())
+                .expect("status")
+                .expect("a connection");
+            assert!(shown.problem.is_none(), "{:?}", shown.problem);
+            mac.wait_until("connected again", || {
+                mac.live().state == LiveState::Connected && mac.hub.streams() == 1
+            });
+            assert!(
+                mac.hub.times(STREAM).len() > asked,
+                "it tried the stream again"
+            );
+            mac.stop();
+            assert_eq!(running.end(), End::Replaced);
+        });
+    }
+
     #[test]
     fn a_new_build_tries_again_after_an_unusable_stop() {
         let mac = Computer::new();
@@ -1024,7 +1083,7 @@ mod tests {
     #[test]
     fn there_is_only_one_and_the_timer_leaves_the_step_to_it() {
         let mac = Computer::new();
-        let timer = || check_in_unless_done(&mut mac.store(), &Config::default());
+        let timer = || check_in_unless_done(&mut mac.store(), Some(&Config::default()));
         let steps = || mac.hub.times("machines.checkIn").len();
         let before = steps();
         timer().expect("a step");

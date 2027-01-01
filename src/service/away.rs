@@ -470,13 +470,11 @@ fn tell(store: &mut Store, config: &Config, now: Timestamp) -> anyhow::Result<()
         let first = items.first().map(|it| it.board.as_str());
         let board = first.filter(|first| items.iter().all(|it| it.board == *first));
         let title = notification_title(board);
-        let body = super::notify::with_aliases(
-            &text(
-                &machine,
-                &items,
-                board.is_none(),
-                &staying(store, config, &machine)?,
-            ),
+        let body = text(
+            &machine,
+            &items,
+            board.is_none(),
+            &staying(store, config, &machine)?,
             config,
         );
         if let Err(error) = notify(&config.notifications, &title, &body) {
@@ -520,12 +518,20 @@ fn staying(store: &Store, config: &Config, machine: &str) -> Result<Staying, Sto
     Ok(staying)
 }
 
-fn text(machine: &str, items: &[WentOn], with_board: bool, staying: &Staying) -> String {
+fn text(
+    machine: &str,
+    items: &[WentOn],
+    with_board: bool,
+    staying: &Staying,
+    config: &Config,
+) -> String {
     let items = items.iter().map(|it| {
         let name = name_of(with_board.then_some(&it.board), &it.key);
         let place = match &it.to {
-            Some(to) if it.is_not_started => format!("did not start on {to}"),
-            Some(to) => format!("to {to}"),
+            Some(to) if it.is_not_started => {
+                format!("did not start on {}", config.display_name(to))
+            }
+            Some(to) => format!("to {}", config.display_name(to)),
             None if it.is_queued => "waits for a machine".to_string(),
             None => "is not queued any more".to_string(),
         };
@@ -536,8 +542,9 @@ fn text(machine: &str, items: &[WentOn], with_board: bool, staying: &Staying) ->
             } => format!("work as of {}", as_of(at)),
             WorkGoesOn::From { at, left_out: true } => format!(
                 "committed work as of {}; what was not committed was too large to send and is \
-                 only on {machine}",
-                as_of(at)
+                 only on {}",
+                as_of(at),
+                config.display_name(machine)
             ),
             WorkGoesOn::Unsaved => "nothing was saved, so it is begun anew".to_string(),
             WorkGoesOn::Unstarted => "no agent had started".to_string(),
@@ -545,7 +552,11 @@ fn text(machine: &str, items: &[WentOn], with_board: bool, staying: &Staying) ->
         format!("{name} {place} ({with})")
     });
     let items: Vec<String> = items.collect();
-    let mut text = format!("handed over from {machine}: {}", items.join(", "));
+    let mut text = format!(
+        "handed over from {}: {}",
+        config.display_name(machine),
+        items.join(", ")
+    );
     for (why, keys) in staying {
         text += &format!("; {} stays there, because {why}", keys.join(", "));
     }
@@ -822,7 +833,8 @@ pub mod tests {
                 "mini",
                 &items,
                 false,
-                &[(GIVEN, vec!["S-9".to_string()])].into()
+                &[(GIVEN, vec!["S-9".to_string()])].into(),
+                &Config::default()
             ),
             format!(
                 "handed over from mini: S-1 to air (work as of {clock}), S-2 to mac (committed work \
@@ -831,7 +843,16 @@ pub mod tests {
                  of {clock}); S-9 stays there, because you have chosen that machine"
             )
         );
-        assert!(text("mini", &items[..1], true, &Staying::new()).contains("demo S-1 to air"));
+        assert!(
+            text(
+                "mini",
+                &items[..1],
+                true,
+                &Staying::new(),
+                &Config::default()
+            )
+            .contains("demo S-1 to air")
+        );
     }
 
     #[test]
