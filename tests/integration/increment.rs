@@ -836,3 +836,201 @@ fn a_retrospective_action_takes_criteria_that_start_with_a_dash() {
         "- a pull request stays under 300 lines"
     );
 }
+
+#[test]
+fn a_failed_retro_document_write_does_not_need_to_undo_the_board() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["sprint", "start", "--name", "s1", "--json"],
+    );
+    scrum_json(&state, &config, &project, &["sprint", "close", "--json"]);
+    let notes = temp.path().join("notes.md");
+    fs::write(
+        &notes,
+        "## What went well\n\n- calm\n\n## Action items\n\n- [x] Write more tests\n",
+    )
+    .expect("notes");
+    let old = old_document_without_room(&temp, b"old retrospective\n");
+    // Any attempt to take back what a failed write recorded would fail as well.
+    rusqlite::Connection::open(state.join("scrum.db"))
+        .expect("database")
+        .execute_batch(
+            "CREATE TRIGGER refuse_undo BEFORE DELETE ON item
+             BEGIN SELECT RAISE(ABORT, 'undo refused'); END",
+        )
+        .expect("trigger");
+
+    let failed = scrum(
+        &state,
+        &config,
+        &project,
+        &[
+            "retro",
+            "write",
+            "--sprint",
+            "s1",
+            "--from",
+            notes.to_str().unwrap(),
+            "--out",
+            old.to_str().unwrap(),
+            "--force",
+        ],
+    );
+    assert!(!failed.status.success(), "{failed:?}");
+    let stderr = String::from_utf8_lossy(&failed.stderr);
+    assert!(
+        !stderr.contains("undo refused"),
+        "undoing was not needed: {stderr}"
+    );
+    assert_eq!(
+        fs::read(&old).expect("old document"),
+        b"old retrospective\n"
+    );
+    let items = scrum_json(&state, &config, &project, &["item", "list", "--json"]);
+    assert!(items.as_array().unwrap().is_empty(), "{items}");
+    assert_eq!(sprint_column(&state, "retro_held_at"), None);
+}
+
+#[test]
+fn a_failed_undo_of_a_retro_write_reports_both_reasons_and_what_stays() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["sprint", "start", "--name", "s1", "--json"],
+    );
+    scrum_json(&state, &config, &project, &["sprint", "close", "--json"]);
+    let notes = temp.path().join("notes.md");
+    fs::write(&notes, "## Action items\n\n- [x] Write more tests\n").expect("notes");
+    // Writing the document fails after the board was changed, and taking that back fails too.
+    let path = temp.path().join("retro-dir");
+    fs::create_dir(&path).expect("directory");
+    rusqlite::Connection::open(state.join("scrum.db"))
+        .expect("database")
+        .execute_batch(
+            "CREATE TRIGGER refuse_undo BEFORE DELETE ON item
+             WHEN OLD.external_ref LIKE 'retro:%'
+             BEGIN SELECT RAISE(ABORT, 'undo refused'); END",
+        )
+        .expect("trigger");
+
+    let failed = scrum(
+        &state,
+        &config,
+        &project,
+        &[
+            "retro",
+            "write",
+            "--sprint",
+            "s1",
+            "--from",
+            notes.to_str().unwrap(),
+            "--out",
+            path.to_str().unwrap(),
+            "--force",
+        ],
+    );
+    assert!(!failed.status.success(), "{failed:?}");
+    let stderr = String::from_utf8_lossy(&failed.stderr);
+    assert!(stderr.contains("write"), "stderr: {stderr}");
+    assert!(stderr.contains("os error"), "the write failed: {stderr}");
+    assert!(stderr.contains("undo refused"), "stderr: {stderr}");
+    assert!(stderr.contains("S-1"), "leftover item key: {stderr}");
+    assert!(
+        stderr.contains("Write more tests"),
+        "leftover item title: {stderr}"
+    );
+    assert!(
+        stderr.contains("Retrospective of sprint s1"),
+        "leftover held record: {stderr}"
+    );
+    assert!(stderr.contains("recorded as held"), "stderr: {stderr}");
+    assert!(stderr.contains("Product Backlog"), "stderr: {stderr}");
+
+    let items = scrum_json(&state, &config, &project, &["item", "list", "--json"]);
+    let items = items.as_array().unwrap();
+    assert_eq!(items.len(), 1, "{items:?}");
+    assert_eq!(items[0]["key"], "S-1");
+    assert_eq!(items[0]["title"], "Write more tests");
+    assert!(sprint_column(&state, "retro_held_at").is_some());
+    assert!(path.is_dir());
+}
+
+#[test]
+fn a_failed_undo_of_a_sprint_review_write_reports_both_reasons_and_what_stays() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["sprint", "start", "--name", "s1", "--json"],
+    );
+    let path = temp.path().join("review-dir");
+    fs::create_dir(&path).expect("directory");
+    rusqlite::Connection::open(state.join("scrum.db"))
+        .expect("database")
+        .execute_batch(
+            "CREATE TRIGGER refuse_undo BEFORE DELETE ON item
+             WHEN OLD.external_ref LIKE 'review:%'
+             BEGIN SELECT RAISE(ABORT, 'undo refused'); END",
+        )
+        .expect("trigger");
+
+    let failed = scrum(
+        &state,
+        &config,
+        &project,
+        &[
+            "sprint",
+            "review",
+            "--sprint",
+            "s1",
+            "--feedback",
+            "Better search",
+            "--out",
+            path.to_str().unwrap(),
+            "--force",
+        ],
+    );
+    assert!(!failed.status.success(), "{failed:?}");
+    let stderr = String::from_utf8_lossy(&failed.stderr);
+    assert!(stderr.contains("write"), "stderr: {stderr}");
+    assert!(stderr.contains("os error"), "the write failed: {stderr}");
+    assert!(stderr.contains("undo refused"), "stderr: {stderr}");
+    assert!(stderr.contains("S-1"), "leftover item key: {stderr}");
+    assert!(
+        stderr.contains("Better search"),
+        "leftover item title: {stderr}"
+    );
+    assert!(
+        stderr.contains("Sprint Review of sprint s1"),
+        "leftover held record: {stderr}"
+    );
+    assert!(stderr.contains("recorded as held"), "stderr: {stderr}");
+    assert!(stderr.contains("Product Backlog"), "stderr: {stderr}");
+
+    let items = scrum_json(&state, &config, &project, &["item", "list", "--json"]);
+    let items = items.as_array().unwrap();
+    assert_eq!(items.len(), 1, "{items:?}");
+    assert_eq!(items[0]["key"], "S-1");
+    assert_eq!(items[0]["title"], "Better search");
+    assert_eq!(items[0]["external_ref"], "review:s1");
+    assert!(sprint_column(&state, "review_held_at").is_some());
+    assert!(path.is_dir());
+}

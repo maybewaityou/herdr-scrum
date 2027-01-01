@@ -1053,4 +1053,52 @@ mod tests {
         assert!(message.starts_with("wrote "), "message: {message}");
         assert!(message.contains("standup-"), "message: {message}");
     }
+
+    #[test]
+    fn a_failed_undo_is_shown_with_both_reasons_and_what_stays() {
+        let dir = tempfile::tempdir().expect("dir");
+        let db = dir.path().join("scrum.db");
+        let mut store = Store::open(&db).expect("store");
+        let board = store
+            .get_or_create_board("demo", "Demo", Some(dir.path()))
+            .expect("board");
+        let sprint = store
+            .start_sprint(board.id, "s1", 7, Some("ship"))
+            .expect("sprint");
+        // Its place is a directory, so writing the document fails after the board changed.
+        let document = dir.path().join("docs/review/s1.md");
+        std::fs::create_dir_all(&document).expect("document directory");
+        let mut app = App::for_board(store, board, Config::default());
+        app.reload();
+        app.handle_key(KeyCode::Char('I'), KeyModifiers::NONE);
+        app.handle_key(KeyCode::Char('w'), KeyModifiers::NONE);
+        assert!(
+            app.view
+                .sprint_review
+                .as_ref()
+                .and_then(|view| view.existing.as_deref())
+                .is_some(),
+            "asks before replacing"
+        );
+        rusqlite::Connection::open(&db)
+            .expect("database")
+            .execute_batch(
+                "CREATE TRIGGER refuse_undo BEFORE UPDATE OF review_held_at ON sprint
+                 WHEN NEW.review_held_at IS NULL
+                 BEGIN SELECT RAISE(ABORT, 'undo refused'); END",
+            )
+            .expect("trigger");
+        app.handle_key(KeyCode::Char('y'), KeyModifiers::NONE);
+
+        let view = app.view.sprint_review.as_ref().expect("review stays open");
+        let message = view.message.as_deref().expect("why it failed");
+        assert!(message.contains("write"), "{message}");
+        assert!(message.contains("os error"), "{message}");
+        assert!(message.contains("undo refused"), "{message}");
+        assert!(message.contains("Sprint Review of sprint s1"), "{message}");
+        assert!(message.contains("recorded as held"), "{message}");
+        let held = app.store.sprint_by_id(sprint.id).unwrap().unwrap();
+        assert!(held.review_held_at.is_some());
+        assert!(document.is_dir());
+    }
 }

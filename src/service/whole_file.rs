@@ -34,17 +34,48 @@ pub(super) fn write_whole_file(
     write_whole_file_if(path, contents, permissions, || Ok(true)).map(|_| ())
 }
 
-/// Write `contents` to `path` as a whole, but never replace a file that appeared meanwhile.
-/// Returns whether it was written; `false` when `path` exists.
-pub(super) fn write_whole_file_new(path: &Path, contents: &str) -> io::Result<bool> {
+/// A temporary file beside `path` that holds the whole of some contents and waits to take
+/// `path`'s place. Dropping it without publishing deletes it; the directories that the caller
+/// had to make for it are the caller's to clean up.
+pub(super) struct PreparedFile {
+    file: tempfile::NamedTempFile,
+}
+
+impl PreparedFile {
+    /// Replace `path` with the prepared file.
+    pub(super) fn persist(self, path: &Path) -> io::Result<()> {
+        self.file
+            .persist(path)
+            .map(|_| ())
+            .map_err(|error| error.error)
+    }
+
+    /// Replace `path` with the prepared file, but never one that appeared meanwhile. Returns
+    /// whether it was written; `false` when `path` exists.
+    pub(super) fn persist_new(self, path: &Path) -> io::Result<bool> {
+        match self.file.persist_noclobber(path) {
+            Ok(_) => Ok(true),
+            Err(error) if error.error.kind() == ErrorKind::AlreadyExists => Ok(false),
+            Err(error) => Err(error.error),
+        }
+    }
+}
+
+/// Fill a temporary file beside `path` with all of `contents`, ready to take `path`'s place
+/// with [`PreparedFile::persist`] or [`PreparedFile::persist_new`]. Nothing at `path` changes
+/// until then.
+pub(super) fn prepare_whole_file(
+    path: &Path,
+    contents: &str,
+    permissions: Option<Permissions>,
+) -> io::Result<PreparedFile> {
     let mut file = temporary_beside(path)?;
+    if let Some(permissions) = permissions {
+        file.as_file().set_permissions(permissions)?;
+    }
     file.write_all(contents.as_bytes())?;
     file.as_file().sync_all()?;
-    match file.persist_noclobber(path) {
-        Ok(_) => Ok(true),
-        Err(error) if error.error.kind() == ErrorKind::AlreadyExists => Ok(false),
-        Err(error) => Err(error.error),
-    }
+    Ok(PreparedFile { file })
 }
 
 /// A temporary file beside `path` that takes its place when it is complete. It is deleted
@@ -77,16 +108,11 @@ fn write_whole_file_if(
     permissions: Option<Permissions>,
     is_wanted: impl FnOnce() -> io::Result<bool>,
 ) -> io::Result<bool> {
-    let mut file = temporary_beside(path)?;
-    if let Some(permissions) = permissions {
-        file.as_file().set_permissions(permissions)?;
-    }
-    file.write_all(contents.as_bytes())?;
-    file.as_file().sync_all()?;
+    let file = prepare_whole_file(path, contents, permissions)?;
     if !is_wanted()? {
         return Ok(false);
     }
-    file.persist(path).map_err(|error| error.error)?;
+    file.persist(path)?;
     Ok(true)
 }
 

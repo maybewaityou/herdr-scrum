@@ -6,6 +6,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- `retro write` and `sprint review` now write the whole document to a temporary file before they commit
+  the new items and the held record on the board, and only rename it into place at the end, so a
+  document that cannot be written leaves the board as it was even when the disk is full. If the final
+  rename or direct write fails and the board changes cannot be taken back, the command and the board
+  report both reasons and what stayed on the board; notes written on the board are kept.
+
 ## [0.5.0] - 2027-01-01
 
 What is new since 0.4.0, in short:

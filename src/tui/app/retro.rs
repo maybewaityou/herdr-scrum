@@ -412,6 +412,7 @@ mod tests {
     use super::*;
     use crate::service::EditedText;
     use crate::service::retro::{ProposedAction, improvement_items};
+    use crate::store::Store;
     use crate::tui::app::targets::Target;
     use crate::tui::app::test_support::*;
     use crate::tui::app::view::Modal;
@@ -834,5 +835,68 @@ mod tests {
         press(&mut app, KeyCode::Char('y'));
         let document = std::fs::read_to_string(&path).unwrap();
         assert!(document.starts_with("# Sprint Review · s1"), "{document}");
+    }
+
+    #[test]
+    fn a_failed_undo_is_shown_with_both_reasons_and_keeps_the_notes() {
+        let repo = tempfile::tempdir().expect("tempdir");
+        let db = repo.path().join("scrum.db");
+        let mut store = Store::open(&db).expect("store");
+        let board = store
+            .get_or_create_board("demo", "Demo", Some(repo.path()))
+            .expect("board");
+        let sprint = store
+            .start_sprint(board.id, "s1", 7, Some("ship"))
+            .expect("sprint");
+        store.close_sprint(board.id).expect("close");
+        let sprint = store.sprint_by_id(sprint.id).unwrap().unwrap();
+        let mut app = App::for_board(store, board, crate::config::Config::default());
+        app.reload();
+        app.open_retro(&sprint);
+        // Its place is a directory, so writing the document fails after the board changed.
+        let path = repo.path().join("docs/retro/s1.md");
+        std::fs::create_dir_all(&path).unwrap();
+        app.view.retro.as_mut().unwrap().work.notes.actions = vec![ProposedAction {
+            text: "Write more tests".to_string(),
+            selected: true,
+        }];
+        rusqlite::Connection::open(&db)
+            .expect("database")
+            .execute_batch(
+                "CREATE TRIGGER refuse_undo BEFORE DELETE ON item
+                 WHEN OLD.external_ref LIKE 'retro:%'
+                 BEGIN SELECT RAISE(ABORT, 'undo refused'); END",
+            )
+            .expect("trigger");
+
+        press(&mut app, KeyCode::Char('w'));
+        assert!(
+            app.view.retro.as_ref().unwrap().existing.is_some(),
+            "asks before replacing"
+        );
+        press(&mut app, KeyCode::Char('y'));
+
+        let view = app.view.retro.as_ref().expect("retro stays open");
+        let message = view.message.as_deref().expect("why it failed");
+        assert!(message.contains("write"), "{message}");
+        assert!(message.contains("os error"), "{message}");
+        assert!(message.contains("undo refused"), "{message}");
+        assert!(message.contains("S-1"), "{message}");
+        assert!(message.contains("Write more tests"), "{message}");
+        assert!(message.contains("recorded as held"), "{message}");
+        assert!(message.contains("Retrospective of sprint s1"), "{message}");
+        assert!(message.contains("Product Backlog"), "{message}");
+        assert_eq!(
+            view.work.notes.actions,
+            [ProposedAction {
+                text: "Write more tests".to_string(),
+                selected: true,
+            }]
+        );
+        let held = app.store.sprint_by_id(sprint.id).unwrap().unwrap();
+        assert!(held.retro_held_at.is_some());
+        let item = app.store.get_item(app.board.id, "S-1").unwrap().unwrap();
+        assert_eq!(item.title, "Write more tests");
+        assert!(path.is_dir());
     }
 }
