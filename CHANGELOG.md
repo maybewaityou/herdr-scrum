@@ -35,6 +35,18 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Automatic Review no longer stops as interrupted when the process that started a Reviewer was
+  killed before it recorded the step, although the Reviewer round is in the database: the next
+  sync goes on with that Reviewer. A verdict recorded after the Reviewer was taken for stopped
+  still counts when the process that recorded it was killed before it went on.
+- A review that ends while the sync is handling its Reviewer's exit is no longer written down
+  as a Reviewer that exited without a verdict, and the human is not told so after the review
+  was approved.
+- A Completion Report given while a Finalizer already merges an accepted item no longer starts
+  another Automatic Review next to the merge; the report is kept as a correction.
+- Accepting an item no longer takes Definition of Done checks as passed when the checkout got
+  another commit while they ran. With `enforce = "block"` the item stays in Review; with
+  `warn` it moves on with a warning that says to run the checks again.
 - The event hook for agent status changes no longer waits while the checks or tests of an item
   run. It ends at once and holds none of Herdr's 32 plugin command slots, so other events are not
   dropped because the limit is reached. The process that ends the checks or test has the board
