@@ -29,6 +29,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
   usual.
 ### Added
 
+- A sprint plan can write what its items depend on. An item may have a short `id` that only
+  the plan knows, and `depends_on` lists what it waits for: ids in the plan or keys of items
+  already on the board, such as `["csv", "S-20"]`. An item reused with `existing_key` keeps
+  its dependencies and can be named by its key. A repeated `id`, an unknown name, a
+  self-dependency or a cycle rejects the whole plan and names the item, and nothing is
+  written; dependencies are written with the items in the same transaction and checked like
+  `item depend`. The text and JSON dry run, the applied `--json` and the board's plan preview
+  show them, and the sprint planner prompt knows the fields. A plan without them behaves and
+  prints as before.
 - You can choose the colour of a machine on the board with `color` in `[machines.NAME]`, such as
   `color = "violet"`: one of the six names `cyan`, `sky`, `blue`, `violet`, `lavender` and `pink`,
   which suit every theme, or `#rrggbb`, which the dark and the light theme show as it is and `mono`

@@ -159,6 +159,16 @@ pub(super) fn draw_planner_preview(
             .as_deref()
             .map(|key| fill("reuse {}  ", &[key]))
             .unwrap_or_default();
+        let id = item
+            .id
+            .as_deref()
+            .map(|id| fill("id {}  ", &[id]))
+            .unwrap_or_default();
+        let depends_on = if item.depends_on.is_empty() {
+            String::new()
+        } else {
+            fill("  depends on {}", &[item.depends_on.join(", ")])
+        };
         let number = Span::styled(
             format!("{:>2}. ", index + 1),
             Style::default().fg(muted_text()),
@@ -186,12 +196,14 @@ pub(super) fn draw_planner_preview(
                 Style::default().fg(muted_text()),
             ),
             Span::styled(reuse, Style::default().fg(yellow())),
+            Span::styled(id, Style::default().fg(muted_text())),
             Span::styled(
                 if item.goal_item { GOAL.symbol } else { "" },
                 Style::default().fg(accent()),
             ),
             Span::raw(item.title.as_str()),
             machine,
+            Span::styled(depends_on, Style::default().fg(yellow())),
         ]);
         lines.extend(hanging_lines(number, blank, [item], width));
     }
@@ -347,5 +359,27 @@ mod tests {
         ] {
             assert!(screen.contains(text), "{text} in {screen}");
         }
+    }
+
+    #[test]
+    fn the_sprint_plan_preview_shows_ids_and_dependencies() {
+        let mut view = sample_view();
+        view.planner_open = true;
+        view.planner_preview = Some(PlannerPreview {
+            plan: crate::service::parse_plan(
+                r#"{"items":[
+                    {"title":"Write CSV","id":"csv","priority":1,"points":2},
+                    {"title":"Download","priority":1,"points":1,"depends_on":["csv","S-1"]}
+                ]}"#,
+                14,
+            )
+            .expect("plan"),
+            warnings: Vec::new(),
+            scroll: Default::default(),
+        });
+        let cells = screen_cells(120, 40, |frame| draw(frame, &view));
+        let screen = cells.concat().concat();
+        assert!(screen.contains("id csv"), "{screen}");
+        assert!(screen.contains("depends on csv, S-1"), "{screen}");
     }
 }

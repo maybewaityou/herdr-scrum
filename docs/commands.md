@@ -359,7 +359,10 @@ its agent is being started; with `--json`, every item has the same `queued_start
 
 ### Dependencies
 
-`item depend` records a static blocker relationship between two items. Moving an item to
+`item depend` records a static blocker relationship between two items. A [sprint
+plan](sprints.md#plan-a-sprint-from-a-file) writes the dependencies of its new and reused
+items in the same transaction; use `item depend` for items that are already on the board.
+Moving an item to
 In Progress or starting it is refused while any blocker is not Done or Cancelled;
 `--force` overrides the guard in the CLI, and a [queued
 start](working-with-agents.md#items-that-start-by-themselves) waits until they are Done and

@@ -797,7 +797,9 @@ accepting the item it was found on. Agents leave them; the human decides about t
 ### Dependencies: `item depend`
 
 `item depend S-2 --on S-1` records a static planning relationship: S-2 waits
-for S-1. It is separate from the runtime `Blocked` status.
+for S-1. It is separate from the runtime `Blocked` status. A `plan` writes the
+dependencies of its items in the same transaction; `item depend` is for an item that is
+already on the board.
 
 - `item move <key> in-progress` and `item start <key>` fail while any blocker is
   not Done or Cancelled. `--force` overrides the guard; use it only when the user agrees.
@@ -1009,6 +1011,8 @@ in one SQLite transaction.
       "description": "...",
       "acceptance": "- one list item\n- per criterion",
       "existing_key": null,
+      "id": null,
+      "depends_on": [],
       "machine": null,
       "goal_item": true
     }
@@ -1028,6 +1032,16 @@ in one SQLite transaction.
   Only keys from `item list --sprint backlog` are valid; an unknown key aborts
   the whole plan. Done/Cancelled items cannot be reused, and a key may appear
   once.
+- `id` is optional: a short name that only this plan knows. Another item can
+  name it in `depends_on`.
+- `depends_on` is optional: what the item waits for, by an `id` in the plan or
+  by the key of an item on the board, for example `["csv", "S-20"]`. An item
+  reused with `existing_key` can also be named by its key. A repeated `id`, an
+  unknown name, a self-dependency or a cycle rejects the whole plan, and the
+  error names the item. Dependencies are written with the sprint and its items
+  in the same transaction, so when one fails nothing is written. A reused item
+  keeps its existing dependencies and only gains new ones. A plan without these
+  two fields behaves and prints as before.
 - `machine` is optional and assigns the item to a [machine](#machines). Without it, a new
   item has none and a reused one keeps its own.
 - `requirements` is optional; when present it is written to
@@ -1060,9 +1074,12 @@ in one SQLite transaction.
 - An existing document gets a `-2`, `-3`, … suffix.
 - New items are attached to the sprint in the `backlog` status, matching the
   TUI planner. Reused items keep their fields, except for a `machine` or a `difficulty` in
-  the plan, and get `sprint_id` set in the same transaction.
+  the plan, and get `sprint_id` set in the same transaction. Reused items keep their
+  dependencies and only gain the ones that the plan names; the TUI plan preview shows each
+  item's `id` and dependencies too.
 - Dry-run output includes `mode` and each item's `existing_key` and `machine`, and its
-  `difficulty` if the plan has one.
+  `difficulty` if the plan has one. Each item's `id` and `depends_on` are in the text and
+  `--json` preview when the plan has them.
 - If the plan changes a reused item's difficulty so that it is too hard for its machine, the plan
   is still applied and warns like `item edit`; `warnings` in `--json` (dry run or applied) holds
   those warnings, and the text preview shows them under `warning:`.
@@ -1083,7 +1100,9 @@ in one SQLite transaction.
 
 - Applying with `--json` returns
   `{ "mode": "new|append", "sprint": ..., "items": [...], "reused": [...],
-  "requirements_path": ... }`. Its new and reused items are printed as `item show --json` does.
+  "requirements_path": ... }`. Its new and reused items are printed as `item show --json` does,
+  and an item that waits for something has its blockers in `depends_on` as keys. A plan without
+  `depends_on` keeps the old shape.
 
 ## Other commands
 

@@ -10,7 +10,8 @@ use super::{App, PlannerResult, PlannerTurn};
 use crate::service::planner::PlannerError;
 use crate::service::{
     PLAN_REQUEST, PlanTarget, accept_plan, assignable_machines, detect_workflow,
-    guard_plan_machines, parse_plan, plan_warnings, planner_cwd, run_turn,
+    guard_plan_machines, parse_plan, plan_warnings, planner_cwd, resolve_plan_dependencies,
+    run_turn,
 };
 use crate::store::{ItemFilter, SprintFilter};
 use crate::tui::ui::status_text;
@@ -45,6 +46,18 @@ impl App {
                                 let days = self.config.sprint_days();
                                 match parse_plan(&text, days) {
                                     Ok(plan) => {
+                                        if let Err(error) =
+                                            resolve_plan_dependencies(&self.store, &self.board, &plan)
+                                        {
+                                            self.view.planner.note(
+                                                ChatRole::Error,
+                                                status_text!(
+                                                    "could not read the plan: {}. Refine the conversation and generate the plan again.",
+                                                    format!("{error:#}")
+                                                ),
+                                            );
+                                            continue;
+                                        }
                                         let missing_document = result.requirements_expected
                                             && plan.requirements.is_none();
                                         let (items, points) =
@@ -339,7 +352,10 @@ impl App {
                 self.reload_requested = true;
             }
             Err(error) => {
-                if error.downcast_ref::<PlannerError>().is_some() {
+                if matches!(
+                    error.downcast_ref::<PlannerError>(),
+                    Some(PlannerError::SaveDoc { .. })
+                ) {
                     let reason = format!("{error:#}");
                     self.view.planner.note(
                         ChatRole::Error,
