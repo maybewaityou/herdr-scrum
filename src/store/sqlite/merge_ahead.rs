@@ -452,6 +452,7 @@ mod tests {
                     head_ref: Some("scrum/demo/item"),
                     worktree_path: Some("/tmp/wt"),
                     source_checkout: Some("/tmp/repo"),
+                    accepted_commit: None,
                     auto_review: None,
                     chosen_agent: None,
                 });

@@ -340,7 +340,7 @@ fn refused_by_store(view: &BoardView, error: &StoreError, keymap: &Keymap) -> Op
         // Only `item check` does.
         StoreError::ItemNotCheckable { .. } | StoreError::CheckedElsewhere { .. } => return None,
         // `Refusal::MergeCancelled` says it.
-        StoreError::LeftMergeQueue(_) => return None,
+        StoreError::LeftMergeQueue(_) | StoreError::ReportedMeanwhile(_) => return None,
         // The tab that merges the item looks again.
         StoreError::PreparedOtherwise(_) => return None,
         // `Refusal::StartCancelled` says it.

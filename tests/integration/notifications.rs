@@ -68,13 +68,19 @@ pub fn finalizer(board: &Board) -> Value {
 
 /// The report command that the Finalizer was told to use, with a `note`.
 pub fn finalize(board: &Board, outcome: &str, note: &str) -> Output {
+    let output = finalize_command(board, outcome, note).output();
+    output.expect("run herdr-scrum")
+}
+
+/// The same before it runs.
+pub fn finalize_command(board: &Board, outcome: &str, note: &str) -> Command {
     let brief = board.prompts("finalize-demo-s-1").pop().expect("a brief");
     let (_, token) = brief.rsplit_once(" --token ").expect("token");
     let token = token.split_whitespace().next().expect("token");
     let args = [
         "item", "finalize", outcome, "S-1", "--note", note, "--token", token,
     ];
-    board.run(&args)
+    board.command(&args)
 }
 
 /// With Automatic Review, everything up to the approval goes on by itself.

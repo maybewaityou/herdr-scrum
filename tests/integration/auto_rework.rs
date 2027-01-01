@@ -20,7 +20,7 @@ fn blocking_checks() -> String {
 }
 
 /// A board on which S-1 has a Reviewer at work.
-fn under_review(config: &str) -> Board {
+pub fn under_review(config: &str) -> Board {
     let board = Board::new(config);
     list_agent(&board.log, "dev", PANE, "done");
     board.commit("work");
@@ -32,7 +32,7 @@ fn under_review(config: &str) -> Board {
 
 /// The same, but the Reviewer has stopped without a verdict, and Automatic Review
 /// with it. The Developer Agent `dev` is still there.
-fn without_verdict(config: &str) -> Board {
+pub fn without_verdict(config: &str) -> Board {
     let board = under_review(config);
     let pane = board.review()["reviewer_pane"].clone();
     let pane = pane.as_str().expect("a pane");
