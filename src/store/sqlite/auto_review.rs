@@ -764,11 +764,7 @@ impl Store {
              JOIN item i ON i.id = a.item_id
              WHERE i.board_id = ?1 AND a.superseded_at IS NULL
                AND i.archived_at IS NULL AND i.status = 'review'
-               AND (a.step NOT IN ('approved', 'stopped')
-                    OR (a.step = 'stopped' AND a.stop_cause = 'no_verdict'
-                        AND EXISTS (SELECT 1 FROM item_review r
-                                    WHERE r.id = a.review_id
-                                      AND r.state IN ('approved', 'rejected'))))
+               AND a.step NOT IN ('approved', 'stopped')
              ORDER BY a.id"
         ))?;
         let rows = stmt.query_map([board_id], |row| {

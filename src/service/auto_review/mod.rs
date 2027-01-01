@@ -256,13 +256,6 @@ pub(super) fn request(
     if store.is_received(item.id)? {
         return Ok(None);
     }
-    // Once a Finalizer is at work the item is accepted; a report is only a correction.
-    if store
-        .current_finalize(item.id)?
-        .is_some_and(|round| round.is_pending())
-    {
-        return Ok(None);
-    }
     let current = store.current_auto_review(item.id)?;
     if !is_on(config, board) {
         // Nobody reviews what its agent has done since the approval, unless the
@@ -869,16 +862,6 @@ impl<'a> Conductor<'a> {
             if !self.goes_on(&review)? || self.has_to_wait(&item, &review)? {
                 return Ok(None);
             }
-            // The verdict arrived after the Reviewer was taken for stopped, and the process
-            // that recorded it was killed before it could go on: its verdict still counts.
-            if review.step == AutoReviewStep::Stopped
-                && review.stop_cause == Some(StopCause::NoVerdict)
-                && let Some(round) = self.round_of(&review)?
-                && matches!(round.state, ReviewState::Approved | ReviewState::Rejected)
-            {
-                self.store.resume_auto_review(round.id)?;
-                continue;
-            }
             if self.leave_step(&item, &review, Caller::Passing(agents))? {
                 moved = true;
                 continue;
@@ -921,13 +904,6 @@ impl<'a> Conductor<'a> {
         Ok(round.is_some_and(|round| running_place(self.store, &round).is_some()))
     }
 
-    /// Whether the process that set out to do the step is gone.
-    fn start_is_gone(&self, review: &AutoReview) -> bool {
-        let lock = lock_name(review.id);
-        Alive::was_killed(self.store, &lock)
-            || (tab::is_overdue(review.opened_at.as_deref()) && !Alive::is_held(self.store, &lock))
-    }
-
     /// Go to the next step if what the current one waits for has happened.
     /// `false` when it has not, or when another process was faster.
     fn leave_step(
@@ -947,17 +923,6 @@ impl<'a> Conductor<'a> {
                 Ok(true)
             }
             AutoReviewStep::Checking => self.leave_checking(item, review, claimed),
-            // The process that started the Reviewer was gone before it recorded the step, but
-            // the round is in the database: go on with the Reviewer it started.
-            AutoReviewStep::Asking
-                if self.round_of(review)?.is_some() && self.start_is_gone(review) =>
-            {
-                let commit = self.round_of(review)?.and_then(|round| round.commit);
-                let next = NextStep::Reviewing {
-                    commit: commit.as_deref(),
-                };
-                Ok(self.store.step_auto_review(review, next, true)?)
-            }
             AutoReviewStep::Asking | AutoReviewStep::Returning
                 if claimed || review.is_waiting() =>
             {
@@ -992,7 +957,10 @@ impl<'a> Conductor<'a> {
             | AutoReviewStep::Returning
             | AutoReviewStep::Accepting => {
                 let lock = lock_name(review.id);
-                if !self.start_is_gone(review) {
+                let gone = Alive::was_killed(self.store, &lock)
+                    || (tab::is_overdue(review.opened_at.as_deref())
+                        && !Alive::is_held(self.store, &lock));
+                if !gone {
                     return Ok(false);
                 }
                 Alive::forget(self.store, &lock);
