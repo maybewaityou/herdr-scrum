@@ -242,11 +242,12 @@ fn open(
     let mode = config.workspace_mode_for(&board.slug);
     let target = create_side_tab(store, herdr, board, item, mode, &dir, &label)?;
     store.set_check_tab(round.id, &target.workspace_id, target.tab_id.as_deref())?;
+    let round_id = round.id.to_string();
     tab::run(
         herdr,
         board,
         &target,
-        &format!("item check {key} --round {}", round.id),
+        &["item", "check", key, "--round", &round_id],
     )?;
     Ok(Some(Notice::Checking {
         key: key.clone(),

@@ -3,12 +3,11 @@
 use std::fs;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use serde_json::Value;
 
 use crate::common::{
-    command_with_fake, fake_herdr, git_init, item_in_review_with_fake, scrum, scrum_json,
+    command_with_fake, fake_herdr, git_init, item_in_review_with_fake, scrum, scrum_json, start,
     write_config,
 };
 
@@ -775,7 +774,7 @@ fn a_backup_that_is_only_written_in_part_does_not_count_as_one() {
     // Blocks of 512 or of 1024 bytes, depending on the shell.
     let limited = |signal: &str| {
         let sync = sync();
-        let mut command = Command::new("sh");
+        let mut command = start("sh");
         let limit = format!("ulimit -c 0; ulimit -f 5000; {signal} exec \"$@\"");
         command.args(["-c", &limit, "sh"]).arg(sync.get_program());
         command.args(sync.get_args()).current_dir(&project);

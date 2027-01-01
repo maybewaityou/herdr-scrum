@@ -124,6 +124,23 @@ new_pane_id() { # WORKSPACE; sets id
   echo "$number" > "$state/pane_count"
   id="$1:p$number"
 }
+# Sets number to the largest number of a tab that WORKSPACE has, or 0.
+last_tab() { # WORKSPACE
+  number=0
+  for file in "$state"/pane_tabs/*; do
+    [ -f "$file" ] || continue
+    line_of "$file"
+    case "$line" in
+      "$1":t*)
+        tab_number=${line##*:t}
+        case "$tab_number" in
+          ''|*[!0-9]*) continue ;;
+        esac
+        [ "$tab_number" -gt "$number" ] && number="$tab_number"
+        ;;
+    esac
+  done
+}
 pane_json() { # ID
   tab_of "$1"
   line_of "$state/focus"
@@ -297,16 +314,71 @@ case "$1" in
         from="$its_tab"
         flag_value --tab "$@"
         tab="$value"
+        fresh=""
         case " $* " in
-          *" --new-tab "*) flag_value --workspace "$@"; tab="$value:t9" ;;
-          *" --new-workspace "*) tab="w7:t1" ;;
+          *" --new-tab "*)
+            fresh=tab
+            flag_value --workspace "$@"
+            ws="${value:-${from%%:*}}"
+            ;;
+          *" --new-workspace "*) fresh=workspace ;;
         esac
         # Herdr reports this as a success.
-        if [ -f "$state/tabs/$from/zoomed" ] || [ -f "$state/tabs/$tab/zoomed" ] || [ -f "$state/moves_refused" ]; then
+        if [ -f "$state/tabs/$from/zoomed" ] || [ -f "$state/moves_refused" ] ||
+           { [ -z "$fresh" ] && [ -f "$state/tabs/$tab/zoomed" ]; }; then
           printf '{"id":"cli:pane:move","result":{"type":"pane_move","move_result":{"changed":false,"reason":"zoomed_tab","pane":'
           pane_json "$3"
           printf '}}}\n'
           exit 0
+        fi
+        if [ "$fresh" = tab ]; then
+          if [ -d "$state/workspaces" ]; then
+            mkdir -p "$open/${ws#w}/tabs"
+            while :; do
+              count_up "$open/${ws#w}/next_tab"
+              [ -f "$open/${ws#w}/tabs/$counted" ] || break
+            done
+            tab="$ws:t$counted"
+          else
+            last_tab "$ws"
+            line_of "$state/tab_count" 0
+            [ "$((line + 1))" -gt "$number" ] && number=$((line + 1))
+            number=$((number + 1))
+            while :; do
+              panes_in "$ws:t$number"
+              [ -n "$panes" ] || break
+              number=$((number + 1))
+            done
+            tab="$ws:t$number"
+            # `tab create` numbers the next tab with tab_count + 2, and it has to be past this.
+            [ "$line" -ge $((number - 1)) ] || echo $((number - 1)) > "$state/tab_count"
+          fi
+        elif [ "$fresh" = workspace ]; then
+          if [ -d "$state/workspaces" ]; then
+            numbers_in "$open"
+            new=0
+            for one in $numbers; do new=$one; done
+            new=$((new + 1))
+            tab="w$new:t1"
+            mkdir -p "$open/$new/tabs"
+            echo 1 > "$open/$new/next_tab"
+            echo 0 > "$open/$new/next_pane"
+          else
+            # 8 and 9 are the workspaces of `worktree create` and `workspace create`.
+            new=7
+            while :; do
+              case "$new" in 8|9) new=$((new + 1)); continue ;; esac
+              used=""
+              for file in "$state"/pane_tabs/*; do
+                [ -f "$file" ] || continue
+                line_of "$file"
+                case "$line" in "w$new":*) used=1; break ;; esac
+              done
+              [ -n "$used" ] || break
+              new=$((new + 1))
+            done
+            tab="w$new:t1"
+          fi
         fi
         id="$3"
         line_of "$state/panes/$3"
@@ -322,6 +394,7 @@ case "$1" in
         printf '%s' "$tokens" > "$state/panes/$id"
         case " $* " in *" --focus "*) echo "$id" > "$state/focus"; echo "$tab" > "$state/screen" ;; esac
         if [ -d "$state/workspaces" ]; then
+          keep_next_pane "${tab%%:*}" "$id"
           # settle_move and what it calls change `id` and `from` as well.
           moved_pane="$id"
           moved_from="$from"
@@ -654,11 +727,21 @@ pub fn add_pane(log: &Path, pane: &str, tab: &str, tokens: &str) {
     fs::write(tab_dir.join("focused"), pane).expect("write its focus");
 }
 
+/// A program that a test starts, as a command that its arguments and environment are added to.
+///
+/// Every program in the integration tests starts through this. It gives the program the default
+/// handlers of the signals that a test in the background has ignored, and it tells the fake
+/// Herdr the process of the test, so that the waits of the fake end when the test is killed.
+pub fn start(program: impl AsRef<OsStr>) -> Command {
+    let mut command = Command::new(program);
+    command.env("FAKE_HERDR_TEST_PID", process::id().to_string());
+    test_signals::restore_default_handlers(&mut command);
+    command
+}
+
 /// Close a tab or workspace of the fake herdr, as the user would.
 pub fn close_surface(herdr: &Path, log: &Path, kind: &str, id: &str) {
-    let mut command = Command::new(herdr);
-    restore_default_handlers(&mut command);
-    let status = command
+    let status = start(herdr)
         .args([kind, "close", id])
         .env("FAKE_HERDR_LOG", log)
         .stdout(Stdio::null())
@@ -677,8 +760,7 @@ pub fn path_with_git(path: &str) -> String {
         if !cfg!(target_os = "macos") {
             return None;
         }
-        let mut xcrun = Command::new("xcrun");
-        restore_default_handlers(&mut xcrun);
+        let mut xcrun = start("xcrun");
         let found = xcrun.args(["-f", "git"]).output().ok()?;
         let git = String::from_utf8(found.stdout).ok()?;
         let dir = git.trim_end().strip_suffix("/git")?;
@@ -696,7 +778,7 @@ pub fn path_with_git(path: &str) -> String {
 /// A test that needs the settings of whoever runs it passes on their computer and fails on
 /// the CI machine, where nobody has told Git their name.
 pub fn with_git(program: impl AsRef<OsStr>) -> Command {
-    let mut command = Command::new(program);
+    let mut command = start(program);
     let own = env::var("PATH").unwrap_or_default();
     let path = path_with_git(&own);
     if path != own {
@@ -705,9 +787,6 @@ pub fn with_git(program: impl AsRef<OsStr>) -> Command {
     command.envs(["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"].map(|file| (file, "/dev/null")));
     command.envs(["GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"].map(|name| (name, "Test")));
     command.envs(["GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"].map(|name| (name, "t@example.com")));
-    // The stand-ins for Herdr end their waits with the process of the test.
-    command.env("FAKE_HERDR_TEST_PID", process::id().to_string());
-    restore_default_handlers(&mut command);
     command
 }
 
@@ -1051,7 +1130,6 @@ pub fn without_own_steps(command: &mut Command) {
 #[track_caller]
 pub fn output_within(mut command: Command, what: &str) -> Output {
     command.stdin(Stdio::null());
-    restore_default_handlers(&mut command);
     let mut child = command.spawn().expect("start the command");
     let begun = Instant::now();
     loop {
@@ -1141,7 +1219,6 @@ pub fn open_terminal() -> (File, File) {
 pub fn in_terminal(mut command: Command, terminal: &File) -> Command {
     let handle = || Stdio::from(terminal.try_clone().expect("clone the terminal"));
     command.stdin(handle()).stdout(handle()).stderr(handle());
-    restore_default_handlers(&mut command);
     // SAFETY: both functions may be called between fork and exec, and stdin is open.
     unsafe {
         command.pre_exec(|| {
@@ -1310,7 +1387,7 @@ fn the_fake_herdr_moves_a_pane_to_a_new_tab_and_closes_its_empty_source_tab() {
     );
     let moved = &result["move_result"];
     assert_eq!(moved["pane"]["pane_id"], "w1:p2");
-    assert_eq!(moved["pane"]["tab_id"], "w1:t9");
+    assert_eq!(moved["pane"]["tab_id"], "w1:t3");
     assert_eq!(moved["pane"]["workspace_id"], "w1");
     assert!(moved["source_layout"].is_null(), "{result}");
     let listed = by_hand(&herdr, &log, &["tab", "list", "--workspace", "w1"]);
@@ -1320,7 +1397,26 @@ fn the_fake_herdr_moves_a_pane_to_a_new_tab_and_closes_its_empty_source_tab() {
         .iter()
         .map(|tab| tab["tab_id"].as_str().expect("an id").to_string())
         .collect();
-    assert_eq!(tabs, ["w1:t1", "w1:t9"]);
+    assert_eq!(tabs, ["w1:t1", "w1:t3"]);
+
+    // Neither does another tab made afterwards take an id that is there already.
+    let directory = temp.path().to_str().expect("UTF-8");
+    let created = by_hand(
+        &herdr,
+        &log,
+        &[
+            "tab",
+            "create",
+            "--workspace",
+            "w1",
+            "--cwd",
+            directory,
+            "--label",
+            "next",
+        ],
+    );
+    assert_eq!(created["tab"]["tab_id"], "w1:t4");
+    assert_eq!(created["root_pane"]["pane_id"], "w1:p3");
 }
 
 #[test]
@@ -1338,6 +1434,24 @@ fn the_fake_herdr_moves_a_pane_to_another_workspace_with_a_new_id() {
     let pane = by_hand(&herdr, &log, &["pane", "get", "w1:p2"]);
     assert_eq!(pane["pane"]["pane_id"], "w2:p2");
     assert_eq!(pane["pane"]["tab_id"], "w2:t1");
+    // A tab of that workspace made afterwards gets a pane id of its own.
+    let directory = temp.path().to_str().expect("UTF-8");
+    let created = by_hand(
+        &herdr,
+        &log,
+        &[
+            "tab",
+            "create",
+            "--workspace",
+            "w2",
+            "--cwd",
+            directory,
+            "--label",
+            "next",
+        ],
+    );
+    assert_eq!(created["tab"]["tab_id"], "w2:t2");
+    assert_eq!(created["root_pane"]["pane_id"], "w2:p3");
 }
 
 #[test]
@@ -1351,14 +1465,97 @@ fn the_fake_herdr_moves_a_pane_to_a_new_workspace() {
         &["pane", "move", "w1:p1", "--new-workspace", "--no-focus"],
     );
     let moved = &result["move_result"];
-    assert_eq!(moved["pane"]["pane_id"], "w7:p2");
-    assert_eq!(moved["pane"]["tab_id"], "w7:t1");
-    assert_eq!(moved["pane"]["workspace_id"], "w7");
+    assert_eq!(moved["pane"]["pane_id"], "w3:p2");
+    assert_eq!(moved["pane"]["tab_id"], "w3:t1");
+    assert_eq!(moved["pane"]["workspace_id"], "w3");
     let source = &moved["source_layout"];
     assert_eq!(source["tab_id"], "w1:t1");
     assert_eq!(source["workspace_id"], "w1");
     assert_eq!(source["focused_pane_id"], "w1:p9");
     assert_eq!(source["panes"], serde_json::json!([{"pane_id": "w1:p9"}]));
+
+    // A tab of the new workspace made afterwards takes neither its number nor its pane's.
+    let directory = temp.path().to_str().expect("UTF-8");
+    let created = by_hand(
+        &herdr,
+        &log,
+        &[
+            "tab",
+            "create",
+            "--workspace",
+            "w3",
+            "--cwd",
+            directory,
+            "--label",
+            "next",
+        ],
+    );
+    assert_eq!(created["tab"]["tab_id"], "w3:t2");
+    assert_eq!(created["root_pane"]["pane_id"], "w3:p3");
+}
+
+#[test]
+fn the_fake_herdr_numbers_new_tabs_of_moved_panes_without_repeats() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let (herdr, log) = fake_herdr(temp.path());
+    let directory = temp.path().to_str().expect("UTF-8");
+    add_pane(&log, "w1:p1", "w1:t1", "");
+    add_pane(&log, "w1:p2", "w1:t1", "");
+
+    let moved = by_hand(
+        &herdr,
+        &log,
+        &[
+            "pane",
+            "move",
+            "w1:p1",
+            "--new-tab",
+            "--workspace",
+            "w1",
+            "--no-focus",
+        ],
+    );
+    let moved_to = moved["move_result"]["pane"]["tab_id"]
+        .as_str()
+        .expect("a tab");
+    assert_eq!(moved_to, "w1:t2");
+    let created = by_hand(
+        &herdr,
+        &log,
+        &[
+            "tab",
+            "create",
+            "--workspace",
+            "w1",
+            "--cwd",
+            directory,
+            "--label",
+            "next",
+        ],
+    );
+    let created_tab = created["tab"]["tab_id"].as_str().expect("a tab");
+    assert_ne!(created_tab, moved_to);
+    assert_eq!(created_tab, "w1:t3");
+
+    // And a second pane that moves into a tab of its own does not take that one either.
+    let moved = by_hand(
+        &herdr,
+        &log,
+        &[
+            "pane",
+            "move",
+            "w1:p2",
+            "--new-tab",
+            "--workspace",
+            "w1",
+            "--no-focus",
+        ],
+    );
+    let moved_to = moved["move_result"]["pane"]["tab_id"]
+        .as_str()
+        .expect("a tab");
+    assert_ne!(moved_to, created_tab);
+    assert_eq!(moved_to, "w1:t4");
 }
 
 #[test]
@@ -1471,7 +1668,7 @@ fn the_processes_of_tests_start_with_the_default_signal_handlers() {
         // the test again in a process that ignores them, as one in the background has them.
         let own = env::current_exe().expect("the test program");
         let (_, module) = module_path!().split_once("::").expect("a module");
-        let mut command = Command::new("sh");
+        let mut command = start("sh");
         command.args(["-c", r#"trap '' INT HUP TERM QUIT; exec "$0" --exact "$1""#]);
         command
             .arg(own)
@@ -1500,10 +1697,23 @@ fn the_processes_of_tests_start_with_the_default_signal_handlers() {
         assert_eq!(action.sa_sigaction, libc::SIG_IGN, "{signal} is ignored");
 
         // `exec`, because a non-interactive shell of some systems ignores SIGQUIT itself.
-        let mut command = Command::new("sh");
+        let mut command = start("sh");
         command.args(["-c", &format!("exec /bin/kill -{signal} $$")]);
-        restore_default_handlers(&mut command);
         let status = command.status().expect("run sh");
         assert_eq!(status.signal(), Some(signal), "{signal}");
     }
+}
+
+/// The fake Herdr ends its waits when the process of the test is gone.
+#[test]
+fn the_processes_of_tests_know_the_process_of_the_test() {
+    let output = start("sh")
+        .args(["-c", r#"printf '%s' "$FAKE_HERDR_TEST_PID""#])
+        .output()
+        .expect("run sh");
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).expect("utf-8"),
+        process::id().to_string()
+    );
 }

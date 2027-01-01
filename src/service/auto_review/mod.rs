@@ -113,6 +113,21 @@ impl Notice {
     }
 }
 
+impl Notice {
+    /// The notice with a Machine shown otherwise than by its name, as on the board.
+    pub fn text_with(&self, display: impl Fn(&str) -> String) -> String {
+        match self {
+            Notice::Dispatched { key, machine } => {
+                format!(
+                    "{key}: its turn to be started; dispatched to {}",
+                    display(machine)
+                )
+            }
+            _ => self.to_string(),
+        }
+    }
+}
+
 impl fmt::Display for Notice {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -1214,8 +1229,13 @@ impl<'a> Conductor<'a> {
         let tab = target.tab_id.as_deref();
         self.store
             .set_auto_review_tab(review.id, &target.workspace_id, tab)?;
-        let command = format!("item review continue {} --id {}", item.key, review.id);
-        tab::run(herdr, self.board, &target, &command)?;
+        let id = review.id.to_string();
+        tab::run(
+            herdr,
+            self.board,
+            &target,
+            &["item", "review", "continue", &item.key, "--id", &id],
+        )?;
         Ok(target.tab_id.unwrap_or(target.pane_id))
     }
 

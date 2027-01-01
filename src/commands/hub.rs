@@ -5,6 +5,7 @@ use std::io::{BufRead, IsTerminal, Read, Write};
 
 use anyhow::{Context, bail};
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
+use unicode_width::UnicodeWidthStr;
 
 use super::base_branches;
 use super::context::as_of;
@@ -70,7 +71,7 @@ fn connect(args: HubConnectArgs) -> anyhow::Result<()> {
     let mut store = open()?;
     let hub::Connection { link, is_stranger } = hub::connect(&mut store, &code)?;
     println!("connected to the hub as {}", link.name);
-    print_machines(&link, &Config::try_load().unwrap_or_default());
+    print_machines(&link, &Config::try_load().unwrap_or_default(), false);
     if link.can_invite {
         println!("`herdr-scrum hub invite NAME` makes a connection code for another computer");
     }
@@ -194,7 +195,7 @@ fn status(args: HubStatusArgs) -> anyhow::Result<()> {
         } else {
             println!("  machines:");
         }
-        print_machines(link, &config);
+        print_machines(link, &config, true);
     }
     print_shared_boards(&status.shared, &store, &config);
     print_joined_boards(&status.joined, &store);
@@ -352,19 +353,33 @@ pub(super) fn clock_warning(ahead: SignedDuration) -> String {
     )
 }
 
-fn print_machines(link: &HubLink, config: &Config) {
+fn print_machines(link: &HubLink, config: &Config, with_alias: bool) {
     let now = Timestamp::now();
     let widest = |text: fn(&crate::domain::Machine) -> &str| {
         let widths = link.machines.iter().map(|machine| text(machine).len());
         widths.max().unwrap_or_default()
     };
-    let name = widest(|machine| &machine.name);
+    let labels: Vec<String> = link
+        .machines
+        .iter()
+        .map(|machine| {
+            let alias = with_alias
+                .then(|| config.machine(&machine.name).alias)
+                .flatten();
+            match alias {
+                Some(alias) => format!("{} ({alias})", machine.name),
+                None => machine.name.clone(),
+            }
+        })
+        .collect();
+    let name = labels.iter().map(|label| label.width()).max().unwrap_or(0);
+    let blank = " ".repeat(name);
     let platform = widest(|machine| machine.platform.as_deref().unwrap_or("-"));
     let version = widest(|machine| machine.program_version.as_deref().unwrap_or("-"));
-    for machine in &link.machines {
+    for (machine, label) in link.machines.iter().zip(&labels) {
+        let padding = " ".repeat(name.saturating_sub(label.width()));
         println!(
-            "    {:<name$}  {:<platform$}  {:<version$}  {}{}",
-            machine.name,
+            "    {label}{padding}  {:<platform$}  {:<version$}  {}{}",
             machine.platform.as_deref().unwrap_or("-"),
             machine.program_version.as_deref().unwrap_or("-"),
             presence_text(link.presence(&machine.name, now)),
@@ -373,19 +388,18 @@ fn print_machines(link: &HubLink, config: &Config) {
                 .unwrap_or_default(),
         );
         if let Some(away) = machine.away {
-            println!("    {:<name$}  {}", "", away_text(&machine.name, away));
+            println!("    {blank}  {}", away_text(&machine.name, away));
         }
         let settings = config.machine(&machine.name);
         if let Some(since) = settling_since(link, &settings, &machine.name, now) {
             let since = as_of(since);
             println!(
-                "    {:<name$}  back since {since}: the queue chooses it again after 5 minutes \
-                 online",
-                ""
+                "    {blank}  back since {since}: the queue chooses it again after 5 minutes \
+                 online"
             );
         }
         if let Some(late) = late_text(link, &machine.name, now) {
-            println!("    {:<name$}  {late}", "");
+            println!("    {blank}  {late}");
         }
     }
 }
@@ -455,6 +469,7 @@ fn status_json(status: Option<&HubStatus>, config: &Config) -> serde_json::Value
             let settings = config.machine(&machine.name);
             serde_json::json!({
                 "name": machine.name,
+                "alias": settings.alias,
                 "this_computer": link.is_this(&machine.name),
                 "platform": machine.platform,
                 "program_version": machine.program_version,

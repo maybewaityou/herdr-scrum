@@ -217,8 +217,13 @@ fn open_tab(
     let target = create_side_tab(store, &herdr, board, item, mode, repo, &label)?;
     let tab = target.tab_id.as_deref();
     store.set_report_attempt_tab(attempt, &target.workspace_id, tab)?;
-    let command = format!("item take-in {} --attempt {attempt}", item.key);
-    tab::run(&herdr, board, &target, &command)
+    let attempt_id = attempt.to_string();
+    tab::run(
+        &herdr,
+        board,
+        &target,
+        &["item", "take-in", &item.key, "--attempt", &attempt_id],
+    )
 }
 
 /// Whether the item is still at the Machine that has sent the message, with the same Dispatch.
@@ -527,5 +532,6 @@ fn is_over_soon(error: &anyhow::Error) -> bool {
 fn tell(config: &Config, board: &Board, text: &str) {
     // `hub status` and `item show` have it as well.
     let title = notification_title(Some(&board.name));
-    let _ = notify(&config.notifications, &title, text);
+    let text = super::notify::with_aliases(text, config);
+    let _ = notify(&config.notifications, &title, &text);
 }

@@ -51,6 +51,12 @@ count_up() { # FILE; sets counted
   counted=$((line + 1))
   echo "$counted" > "$1"
 }
+# Keep `next_pane` of WORKSPACE past the number of PANE, which is in it now.
+keep_next_pane() { # WORKSPACE PANE
+  line_of "$open/${1#w}/next_pane" 0
+  pane_number="${2##*:p}"
+  if [ "$pane_number" -gt "$line" ]; then echo "$pane_number" > "$open/${1#w}/next_pane"; fi
+}
 # Sets tabs_with_panes to the tab of each pane, for all the calls of `count_panes` after it.
 look_at_panes() {
   tabs_with_panes=""

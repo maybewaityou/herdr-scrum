@@ -18,6 +18,11 @@ const LIST_IS_RECENT: SignedDuration = SignedDuration::from_secs(30);
 /// hears of it. An update of the plugin interrupts it for some seconds.
 const SHORT_BREAK: SignedDuration = SignedDuration::from_mins(2);
 
+/// How a Machine is shown to the human: its alias if it has one, otherwise its name.
+pub fn machine_display_name<'a>(name: &'a str, alias: Option<&'a str>) -> &'a str {
+    alias.unwrap_or(name)
+}
+
 /// The name of a Machine as somebody wrote it, or what is wrong with it.
 pub fn machine_name(text: &str) -> Result<String, DomainError> {
     let name = text.trim();

@@ -14,7 +14,7 @@ use super::theme::{muted_border, muted_text, status_color, text};
 use super::wrap::wrapped;
 use super::{centered_rect, clear_popup, fit_count, fit_line, padded};
 use crate::domain::{CfdPoint, Item, SprintSnapshot, SprintState, Status};
-use crate::tui::app::{BurndownView, CfdView, SwimlaneGroup, SwimlaneView};
+use crate::tui::app::{BoardView, BurndownView, CfdView, SwimlaneGroup, SwimlaneView};
 
 pub(super) fn draw_burndown(frame: &mut Frame, burndown: &BurndownView, area: Rect) {
     let popup = centered_rect(90, 80, area);
@@ -682,7 +682,7 @@ fn band_heights(tops: &Bands<u32>, max: u32, rows: u16) -> Bands<u16> {
     heights
 }
 
-pub(super) fn draw_swimlane(frame: &mut Frame, lane: &SwimlaneView, area: Rect) {
+pub(super) fn draw_swimlane(frame: &mut Frame, view: &BoardView, lane: &SwimlaneView, area: Rect) {
     let popup = centered_rect(95, 85, area);
     clear_popup(frame, popup);
     let mut title = format!(" {} · {} ", tr("Swimlanes"), tr(lane.group_by.label()));
@@ -700,7 +700,7 @@ pub(super) fn draw_swimlane(frame: &mut Frame, lane: &SwimlaneView, area: Rect) 
         return;
     }
 
-    let groups = swimlane_groups(&lane.items, lane.group_by);
+    let groups = swimlane_groups(&lane.items, lane.group_by, view);
     if groups.is_empty() {
         let reason = if lane.hidden > 0 {
             tr("No items here match the filter.")
@@ -798,7 +798,11 @@ fn fit_keys(keys: &[&str], width: usize) -> String {
         .unwrap_or_else(|| format!("+{}", keys.len()))
 }
 
-fn swimlane_groups(items: &[Item], group_by: SwimlaneGroup) -> Vec<(String, Vec<Vec<&Item>>)> {
+fn swimlane_groups<'a>(
+    items: &'a [Item],
+    group_by: SwimlaneGroup,
+    view: &BoardView,
+) -> Vec<(String, Vec<Vec<&'a Item>>)> {
     use std::collections::BTreeMap;
 
     // Without a machine comes last, where no name can get in between.
@@ -840,7 +844,16 @@ fn swimlane_groups(items: &[Item], group_by: SwimlaneGroup) -> Vec<(String, Vec<
         }
     }
     let groups = grouped.into_iter();
-    groups.map(|((_, name), buckets)| (name, buckets)).collect()
+    groups
+        .map(|((is_last, name), buckets)| {
+            let name = if group_by == SwimlaneGroup::Machine && !is_last {
+                view.display_name(&name).to_string()
+            } else {
+                name
+            };
+            (name, buckets)
+        })
+        .collect()
 }
 
 fn short_day(day: &str) -> &str {
@@ -864,7 +877,7 @@ mod tests {
         swimlane_groups,
     };
     use crate::domain::{CfdPoint, Item, Sprint, SprintSnapshot, SprintState, Status};
-    use crate::tui::app::{BurndownView, CfdView, SwimlaneGroup, SwimlaneView};
+    use crate::tui::app::{BoardView, BurndownView, CfdView, SwimlaneGroup, SwimlaneView};
     use crate::tui::ui::draw;
     use crate::tui::ui::i18n::{Locale, TEST_LOCALE, tr};
     use crate::tui::ui::test_support::*;
@@ -1586,7 +1599,7 @@ mod tests {
             item(None, 5),
             item(Some("vps"), 6),
         ];
-        let groups = swimlane_groups(&items, SwimlaneGroup::Machine);
+        let groups = swimlane_groups(&items, SwimlaneGroup::Machine, &BoardView::default());
         let groups: Vec<(&str, usize)> = groups
             .iter()
             .map(|(name, buckets)| (name.as_str(), buckets.iter().map(Vec::len).sum()))
@@ -1595,6 +1608,34 @@ mod tests {
             groups,
             [("air", 1), ("unassigned", 1), ("vps", 2), ("unassigned", 2)]
         );
+    }
+
+    #[test]
+    fn a_swimlane_names_the_alias_of_a_machine() {
+        let item = |id: i64| Item {
+            id,
+            key: format!("S-{id}"),
+            machine: Some("next-m6".to_string()),
+            ..sample_view().items[0].clone()
+        };
+        let items = vec![item(1), item(2)];
+        let mut view = BoardView::default();
+        view.machine_aliases
+            .insert("next-m6".to_string(), "M6 主机".to_string());
+        let groups = swimlane_groups(&items, SwimlaneGroup::Machine, &view);
+        assert_eq!(groups[0].0, "M6 主机");
+        let lane = SwimlaneView {
+            items,
+            filter: String::new(),
+            hidden: 0,
+            group_by: SwimlaneGroup::Machine,
+        };
+        let cells = screen_cells(120, 40, |frame| {
+            draw_swimlane(frame, &view, &lane, frame.area())
+        });
+        let text: String = cells.concat().concat();
+        assert!(text.contains("M6 主机 (2)"), "{text}");
+        assert!(!text.contains("next-m6"), "{text}");
     }
 
     /// Items `S-<number>` with the given label, all in Ready.
@@ -1618,7 +1659,9 @@ mod tests {
             hidden: 0,
             group_by: SwimlaneGroup::Label,
         };
-        let cells = screen_cells(width, 40, |frame| draw_swimlane(frame, &lane, frame.area()));
+        let cells = screen_cells(width, 40, |frame| {
+            draw_swimlane(frame, &BoardView::default(), &lane, frame.area())
+        });
         let mut borders: Option<Vec<usize>> = None;
         let mut rows = Vec::new();
         for row in &cells {
@@ -1737,7 +1780,9 @@ mod tests {
 
     /// The title of the swimlanes and the first row below it, without the frame.
     fn swimlane_top(width: u16, lane: SwimlaneView) -> [String; 2] {
-        let cells = screen_cells(width, 40, |frame| draw_swimlane(frame, &lane, frame.area()));
+        let cells = screen_cells(width, 40, |frame| {
+            draw_swimlane(frame, &BoardView::default(), &lane, frame.area())
+        });
         let is_top = |row: &Vec<String>| row.concat().contains(tr("Swimlanes"));
         let top = cells.iter().position(is_top).expect("the title");
         [&cells[top], &cells[top + 1]].map(|row| {

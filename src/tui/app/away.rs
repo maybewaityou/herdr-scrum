@@ -33,8 +33,9 @@ impl App {
             }
             Err(error) => {
                 let why = format!("{error:#}");
+                let shown = self.config.display_name(name).to_string();
                 self.close_machines();
-                self.view.error(status_text!("{}: {}", name, why));
+                self.view.error(status_text!("{}: {}", shown, why));
             }
         }
     }
@@ -49,14 +50,15 @@ impl App {
 
     fn call_back(&mut self, name: &str) {
         let called = call_back(&mut self.store, name);
+        let shown = self.config.display_name(name).to_string();
         self.close_machines();
         match called {
             Ok(_) => self
                 .view
-                .info(status_text!("{} is back and gets items again", name)),
+                .info(status_text!("{} is back and gets items again", shown)),
             Err(error) => {
                 let why = format!("{error:#}");
-                self.view.error(status_text!("{}: {}", name, why));
+                self.view.error(status_text!("{}: {}", shown, why));
             }
         }
     }
@@ -71,7 +73,8 @@ impl App {
             }
             Err(error) => {
                 let name = self.view.away.take()?.plan.machine;
-                Some(status_text!("{}: {}", name, format_args!("{error:#}")))
+                let shown = self.config.display_name(&name).to_string();
+                Some(status_text!("{}: {}", shown, format_args!("{error:#}")))
             }
         }
     }
@@ -102,37 +105,38 @@ impl App {
 
     fn send_away(&mut self, name: &str, keep: bool) {
         let sent = send_away(&mut self.store, &self.config, name, keep);
+        let shown = self.config.display_name(name).to_string();
         self.close_machines();
         let sent = match sent {
             Ok(sent) => sent,
             Err(error) => {
                 let why = format!("{error:#}");
-                self.view.error(status_text!("{}: {}", name, why));
+                self.view.error(status_text!("{}: {}", shown, why));
                 return;
             }
         };
         let items = sent.handed_over.join(", ");
         let mut status = if items.is_empty() && !sent.staying.is_empty() {
-            status_text!("{} gets no new items; it finishes what it has", name)
+            status_text!("{} gets no new items; it finishes what it has", shown)
         } else if items.is_empty() {
-            status_text!("{} is away and gets no items", name)
+            status_text!("{} is away and gets no items", shown)
         } else if !sent.staying.is_empty() {
             let staying = sent.staying.join(", ");
             status_text!(
                 "{} is away; on their way to another machine: {}; finished there: {}",
-                name,
+                shown,
                 items,
                 staying
             )
         } else {
             status_text!(
                 "{} is away; on their way to another machine: {}",
-                name,
+                shown,
                 items
             )
         };
         for warning in &sent.progress.warnings {
-            status.push(StatusText::from(warning));
+            status.push(StatusText::in_config(&self.config, warning));
         }
         if !sent.is_seen_to {
             status.push(status_text!(

@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use toml::de::{DeTable, DeValue};
+use unicode_width::UnicodeWidthStr;
 
 use crate::domain::{Board, Difficulty, Item, Message};
 
@@ -932,6 +933,9 @@ pub struct MachineConfig {
     /// How hard the hardest items are that it gets. `None` if it gets all.
     #[serde(deserialize_with = "difficulty_limit")]
     pub max_difficulty: Option<Difficulty>,
+    /// How the Machine is shown to the human on the board, if it is not its name. It is trimmed
+    /// and at most [`MAX_ALIAS_WIDTH`] display columns wide.
+    pub alias: Option<String>,
 }
 
 impl Default for MachineConfig {
@@ -941,9 +945,13 @@ impl Default for MachineConfig {
             assign: true,
             hand_over_after_mins: None,
             max_difficulty: None,
+            alias: None,
         }
     }
 }
+
+/// How many display columns a Machine's alias may take.
+const MAX_ALIAS_WIDTH: usize = 20;
 
 impl MachineConfig {
     /// The priority of a Machine without one of its own.
@@ -986,8 +994,8 @@ fn difficulty_limit<'de, D: Deserializer<'de>>(
 fn machine_settings<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<BTreeMap<String, MachineConfig>, D::Error> {
-    let settings: BTreeMap<String, MachineConfig> = by_machine(deserializer)?;
-    for (name, machine) in &settings {
+    let mut settings: BTreeMap<String, MachineConfig> = by_machine(deserializer)?;
+    for (name, machine) in &mut settings {
         let priority = machine.priority;
         if let Some(priority) = priority.filter(|priority| !(1..=5).contains(priority)) {
             return Err(D::Error::custom(format!(
@@ -1000,6 +1008,47 @@ fn machine_settings<'de, D: Deserializer<'de>>(
                  for the machine"
             )));
         }
+        if let Some(alias) = &mut machine.alias {
+            let trimmed = alias.trim();
+            if trimmed.is_empty() {
+                return Err(D::Error::custom(format!(
+                    "[machines.{name}] alias must not be empty"
+                )));
+            }
+            if trimmed.chars().any(char::is_control) {
+                return Err(D::Error::custom(format!(
+                    "[machines.{name}] alias must not contain control characters"
+                )));
+            }
+            let width = UnicodeWidthStr::width(trimmed);
+            if width > MAX_ALIAS_WIDTH {
+                return Err(D::Error::custom(format!(
+                    "[machines.{name}] alias must be at most {MAX_ALIAS_WIDTH} columns wide, not \
+                     {width}"
+                )));
+            }
+            *alias = trimmed.to_string();
+        }
+    }
+    let mut taken_aliases: BTreeMap<&str, &str> = BTreeMap::new();
+    for (name, machine) in &settings {
+        let Some(alias) = machine.alias.as_deref() else {
+            continue;
+        };
+        if let Some(other) = taken_aliases.get(alias) {
+            return Err(D::Error::custom(format!(
+                "[machines.{name}] alias \"{alias}\" is already the alias of {other}"
+            )));
+        }
+        let named = settings
+            .keys()
+            .find(|other| other.as_str() != name.as_str() && other.as_str() == alias);
+        if let Some(other) = named {
+            return Err(D::Error::custom(format!(
+                "[machines.{name}] alias must not be the name of another machine: {other}"
+            )));
+        }
+        taken_aliases.insert(alias, name);
     }
     Ok(settings)
 }
@@ -1492,6 +1541,24 @@ impl Config {
     /// What the human wants of the Machine `name`.
     pub fn machine(&self, name: &str) -> MachineConfig {
         self.machines.get(name).cloned().unwrap_or_default()
+    }
+
+    /// How the Machine `name` is shown to the human: its alias if it has one, otherwise its name.
+    pub fn display_name<'a>(&'a self, name: &'a str) -> &'a str {
+        let alias = self
+            .machines
+            .get(name)
+            .and_then(|machine| machine.alias.as_deref());
+        crate::domain::machine_display_name(name, alias)
+    }
+
+    /// The aliases of the Machines, by their names.
+    pub fn machine_aliases(&self) -> BTreeMap<String, String> {
+        let aliases = self.machines.iter();
+        let alias = |(name, machine): (&String, &MachineConfig)| {
+            Some((name.clone(), machine.alias.clone()?))
+        };
+        aliases.filter_map(alias).collect()
     }
 
     /// Whether the human has written down a priority for any Machine, also the usual one.
@@ -3101,6 +3168,60 @@ mod tests {
     }
 
     #[test]
+    fn a_machine_can_have_an_alias_to_show() {
+        let toml = "[machines.next-m6]\nalias = \"  M6 主机  \"\n[machines.mini]\n";
+        let config: Config = toml::from_str(toml).expect("config");
+        assert_eq!(config.machine("next-m6").alias.as_deref(), Some("M6 主机"));
+        assert_eq!(config.display_name("next-m6"), "M6 主机");
+        assert_eq!(config.display_name("mini"), "mini");
+        assert_eq!(config.machine("mini").alias, None);
+        // Ten Chinese characters take twenty columns.
+        let widest = "一二三四五六七八九十";
+        let config: Config = toml::from_str(&format!("[machines.air]\nalias = \"{widest}\"\n"))
+            .expect("the widest alias");
+        assert_eq!(config.machine("air").alias.as_deref(), Some(widest));
+    }
+
+    #[test]
+    fn a_wrong_alias_says_which_machine_and_what_is_wrong() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        for (toml, expected) in [
+            (
+                "[machines.vps]\nalias = \"   \"\n".to_string(),
+                "[machines.vps] alias must not be empty",
+            ),
+            (
+                "[machines.vps]\nalias = \"a\\tb\"\n".to_string(),
+                "[machines.vps] alias must not contain control characters",
+            ),
+            (
+                format!("[machines.vps]\nalias = \"{}\"\n", "x".repeat(21)),
+                "[machines.vps] alias must be at most 20 columns wide, not 21",
+            ),
+            (
+                format!("[machines.vps]\nalias = \"{}\"\n", "一二三四五六七八九十十"),
+                "[machines.vps] alias must be at most 20 columns wide, not 22",
+            ),
+            (
+                "[machines.air]\nalias = \"M6\"\n[machines.vps]\nalias = \"M6\"\n".to_string(),
+                "[machines.vps] alias \"M6\" is already the alias of air",
+            ),
+            (
+                "[machines.air]\nalias = \"mini\"\n[machines.mini]\n".to_string(),
+                "[machines.air] alias must not be the name of another machine: mini",
+            ),
+        ] {
+            std::fs::write(&path, &toml).expect("write");
+            let error = Config::load_from(&path).expect_err("a wrong alias");
+            let ConfigError::Parse { source, .. } = &error else {
+                panic!("{error}");
+            };
+            assert_eq!(source.message(), expected, "{toml}\n{error}");
+        }
+    }
+
+    #[test]
     fn a_wrong_setting_of_a_machine_says_which_one_it_is() {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("config.toml");
@@ -3122,7 +3243,7 @@ mod tests {
             (
                 "[machines.vps]\nasign = false\n".to_string(),
                 "unknown field `asign`, expected one of `priority`, `assign`, \
-                 `hand_over_after_mins`, `max_difficulty`"
+                 `hand_over_after_mins`, `max_difficulty`, `alias`"
                     .to_string(),
             ),
         ] {

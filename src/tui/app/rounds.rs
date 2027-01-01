@@ -180,7 +180,7 @@ impl App {
                 return;
             }
         };
-        let state = ui::translate(&done.round.standing());
+        let state = ui::translate_in(&self.view, &done.round.standing());
         let mut status = match (&done.round, done.cancelled) {
             (Round::Review(_), true) => {
                 status_text!("{}: review cancelled; it stays in Review", key)
@@ -198,7 +198,7 @@ impl App {
             (Round::Dispatch { dispatch, .. }, true) => status_text!(
                 "{}: start cancelled; it stays Ready and assigned to {}",
                 key,
-                dispatch.machine
+                self.config.display_name(&dispatch.machine)
             ),
             (Round::Review(_), false) => status_text!(
                 "{}: nothing was cancelled, the review was over already ({})",
@@ -220,7 +220,7 @@ impl App {
             }
         };
         for warning in done.warnings {
-            status.push(StatusText::from(&warning));
+            status.push(StatusText::in_board(&self.view, &warning));
         }
         self.view.info(status);
     }

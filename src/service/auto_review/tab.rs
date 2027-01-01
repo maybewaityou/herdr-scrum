@@ -33,7 +33,7 @@ pub(in crate::service) fn run(
     herdr: &Herdr,
     board: &Board,
     target: &StartTarget,
-    args: &str,
+    args: &[&str],
 ) -> anyhow::Result<()> {
     if let Err(error) = herdr.pane_run(&target.pane_id, &command(&board.slug, args)) {
         close_start_target(herdr, target);
@@ -47,7 +47,7 @@ pub(in crate::service) fn run(
 /// Herdr types it. If a startup file of the shell asks something at that moment,
 /// it takes the first character, and a command without that one could be any
 /// other: hence the space.
-fn command(slug: &str, args: &str) -> String {
+fn command(slug: &str, args: &[&str]) -> String {
     let mut command = " ".to_string();
     // The shell does not have the environment of this process, and would look
     // for the board in the default place.
@@ -58,13 +58,25 @@ fn command(slug: &str, args: &str) -> String {
     for (name, dir) in dirs {
         command.push_str(&format!("{name}={} ", shell_quote(&dir.to_string_lossy())));
     }
-    let slug = if slug.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
-        slug.to_string()
-    } else {
-        shell_quote(slug)
-    };
-    command.push_str(&format!("{} --board {slug} {args}", own_command()));
+    let args: Vec<String> = args.iter().map(|arg| argument(arg)).collect();
+    command.push_str(&format!(
+        "{} --board {} {}",
+        own_command(),
+        argument(slug),
+        args.join(" ")
+    ));
     command
+}
+
+/// An argument of the command as the shell has to see it: quoted where it would
+/// split it or give it another meaning, such as an item key that an older
+/// database still has.
+fn argument(text: &str) -> String {
+    if !text.is_empty() && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        text.to_string()
+    } else {
+        shell_quote(text)
+    }
 }
 
 /// Whether a tab opened at that time should have run its command by now.
@@ -261,6 +273,22 @@ mod tests {
 
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc::channel;
+
+    #[test]
+    fn an_old_item_key_is_quoted_in_the_command() {
+        let check = command("demo", &["item", "check", "S-1; touch x", "--round", "3"]);
+        assert!(
+            check.ends_with(" --board demo item check 'S-1; touch x' --round 3"),
+            "{check}"
+        );
+        let review = command("bad slug", &["item", "review", "continue", "S-2'x"]);
+        assert!(
+            review.ends_with(" --board 'bad slug' item review continue 'S-2'\\''x'"),
+            "{review}"
+        );
+        assert_eq!(argument("S-1"), "S-1");
+        assert_eq!(argument(""), "''");
+    }
 
     /// Whoever ends removes the file, and others may have just opened it.
     #[test]

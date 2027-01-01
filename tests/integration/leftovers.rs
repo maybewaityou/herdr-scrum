@@ -14,9 +14,7 @@ use rusqlite::Connection;
 use rustix::process::{Pid, Signal, kill_process, setsid, test_kill_process};
 
 use crate::auto_review::Board;
-use crate::common::{
-    add_pane, in_terminal, open_terminal, restore_default_handlers, run_in_pane, wait_until,
-};
+use crate::common::{add_pane, in_terminal, open_terminal, run_in_pane, start, wait_until};
 use crate::joined_boards::{LiveConnection, herdr_log};
 use crate::take_back::{self, Three};
 use crate::test_dispatch::PANE;
@@ -103,7 +101,7 @@ impl Programs {
     fn command(&self, script: &str, pane: &str, at: &Path) -> (Command, PathBuf) {
         let number = self.apart.borrow().len() + self.shells.borrow().len();
         let file = self.dir.path().join(format!("pid-{number}"));
-        let mut command = Command::new("/bin/sh");
+        let mut command = start("/bin/sh");
         command.args(["-c", script, "sh"]);
         command.arg(self.dir.path().join("dev-server"));
         command.args(["--ignored", "--exact", "leftovers::stay"]);
@@ -111,7 +109,6 @@ impl Programs {
         command.env(NEEDED_WHILE, self.dir.path());
         command.env("HERDR_PANE_ID", pane);
         command.env("HERDR_SOCKET_PATH", &self.socket);
-        restore_default_handlers(&mut command);
         (command, file)
     }
 

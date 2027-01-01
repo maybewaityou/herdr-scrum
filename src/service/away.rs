@@ -470,11 +470,14 @@ fn tell(store: &mut Store, config: &Config, now: Timestamp) -> anyhow::Result<()
         let first = items.first().map(|it| it.board.as_str());
         let board = first.filter(|first| items.iter().all(|it| it.board == *first));
         let title = notification_title(board);
-        let body = text(
-            &machine,
-            &items,
-            board.is_none(),
-            &staying(store, config, &machine)?,
+        let body = super::notify::with_aliases(
+            &text(
+                &machine,
+                &items,
+                board.is_none(),
+                &staying(store, config, &machine)?,
+            ),
+            config,
         );
         if let Err(error) = notify(&config.notifications, &title, &body) {
             store.release_hand_overs(&items)?;

@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use serde_json::{Value, json};
 
@@ -53,9 +53,7 @@ impl Desk {
     }
 
     fn herdr(&self, args: &[&str]) -> Value {
-        let mut command = Command::new(&self.herdr);
-        restore_default_handlers(&mut command);
-        let output = command
+        let output = start(&self.herdr)
             .args(args)
             .env("FAKE_HERDR_LOG", &self.log)
             .output()
