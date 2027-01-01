@@ -66,6 +66,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - A backup keeps the commit that a Rework returned, so a restored board still knows that
   Automatic Review does not judge that commit a second time. Older backups without it restore as
   usual.
+- `boards leave` no longer says that the hub did not answer in time when stopping the agents took
+  longer than one request to the hub. After that the hub gets its own time again, and the board
+  is left once it answers.
 - A pane of another Herdr session with the id of the agent of a dispatched item counted as that
   agent there: `item check`, `item block`, `item unblock`, `item steps` and `item move KEY review`
   changed the item, although every session numbers its panes from `w1:p1`. The pane now counts only
