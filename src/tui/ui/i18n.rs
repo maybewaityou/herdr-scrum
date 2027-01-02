@@ -787,6 +787,10 @@ translations! {
         }
         "{} shows both" => "按 {} 对照两边的内容",
         "{} goes on with what you wrote" => "按 {} 从你写的内容继续",
+        "restore it first (Space · A)" => "请先恢复它（Space · A）",
+        "restore it first (Space · A), then {} goes on with what you wrote" => {
+            "请先恢复它（Space · A），然后再按 {} 从你写的内容继续"
+        }
         "closed; what you wrote is kept until {} has answered" => {
             "已关闭；在 {} 回答之前，你写的内容会一直留着"
         }
@@ -1333,6 +1337,9 @@ translations! {
         "unsaved" => "未保存",
         "Unsaved Text" => "未保存的内容",
         "{} goes on from your text in {}" => "按 {} 从你写的内容继续：{}",
+        "restore it first (Space · A), then {} goes on from your text in {}" => {
+            "请先恢复它（Space · A），然后再按 {} 从你写的内容继续：{}"
+        }
         "auto review" => "自动审核",
         "finalize" => "收尾",
         "extra files" => "额外改动",

@@ -715,3 +715,110 @@ fn taps_are_enough_to_decide_about_both_texts() {
     desk.get_answers();
     assert_eq!(desk.there("S-4").title, "mine");
 }
+
+/// What the board calls each value, as the cards and the details do, in both languages.
+#[test]
+fn a_conflict_shows_values_as_the_cards_and_the_details_do() {
+    let mut desk = Desk::with_settings("[machines.mini]\nmay_change = true\nalias = \"M6\"\n");
+    desk.change_there("S-4", |edit| edit.machine = Some(Some("mac".to_string())));
+    desk.get_copy();
+    desk.change_there("S-4", |edit| {
+        edit.kind = Some(ItemKind::Bug);
+        edit.difficulty = Some(Some(Difficulty::Hard));
+        edit.priority = Some(1);
+        edit.points = Some(Some(8));
+        edit.estimate_minutes = Some(Some(90));
+        edit.machine = Some(Some("mini".to_string()));
+    });
+    let editor = "f() { sed -e 's/^kind:.*$/kind: story/' -e 's/^difficulty:.*$/difficulty: easy/' \
+                  -e 's/^priority:.*$/priority: 2/' -e 's/^points:.*$/points: 3/' \
+                  -e 's/^estimate_minutes:.*$/estimate_minutes: 30/' \
+                  -e 's/^machine:.*$/machine:/' \"$1\" > \"$1.x\" && mv \"$1.x\" \"$1\"; }; f";
+    desk.edit("S-4", editor);
+    desk.get_answers();
+    assert_eq!(desk.app.view.active_modal(), Some(Modal::EditConflict));
+
+    let english = shown(&desk.app);
+    for part in [
+        "fix",
+        "feature",
+        "P1",
+        "P2",
+        "8pt",
+        "3pt",
+        "▲ hard",
+        "▽ easy",
+        "90 min",
+        "30 min",
+        "M6",
+        "(nothing)",
+    ] {
+        assert!(english.contains(part), "{part}:\n{english}");
+    }
+    let chinese = in_chinese(|| shown(&desk.app)).replace(' ', "");
+    for part in [
+        "修复",
+        "功能",
+        "P1",
+        "P2",
+        "8点",
+        "3点",
+        "▲困难",
+        "▽简单",
+        "90分钟",
+        "30分钟",
+        "M6",
+        "（空）",
+    ] {
+        assert!(chinese.contains(part), "{part}:\n{chinese}");
+    }
+    for raw in ["bug", "story", "hard", "easy"] {
+        assert!(!chinese.contains(raw), "{raw}:\n{chinese}");
+    }
+}
+
+/// An edit that comes too late because the item was archived says to restore it first, and what
+/// the human wrote is there again once it is restored.
+#[test]
+fn an_edit_of_an_archived_item_says_to_restore_it_first() {
+    let mut desk = Desk::new();
+    let board = desk.both.demo.id;
+    desk.edit("S-4", &line("title: ", "title: mine"));
+    desk.both
+        .mac
+        .store
+        .archive_item(board, "S-4")
+        .expect("archive");
+    desk.get_answers();
+    let said = "nothing was changed: S-4 is archived now · restore it first (Space · A), then e \
+                goes on with what you wrote";
+    assert_eq!(desk.said(), error(said));
+    desk.app.reload();
+    assert!(desk.kept("S-4").is_some());
+    assert_eq!(desk.app.view.active_modal(), None);
+
+    // The copy brings the archived item, and the human restores it, as the message says.
+    desk.get_copy();
+    desk.on("S-4", " A");
+    assert_eq!(desk.sent(), ["restore S-4: sent to mac…"]);
+    desk.get_answers();
+    desk.get_copy();
+    assert!(desk.there("S-4").archived_at.is_none());
+
+    // `e` opens the kept text, and saving it without changes sends it.
+    desk.on("S-4", "e");
+    desk.in_editor("S-4", AS_IT_IS);
+    desk.get_answers();
+    assert_eq!(desk.there("S-4").title, "mine");
+
+    // The same in Chinese.
+    desk.edit("S-5", &line("title: ", "title: 我的"));
+    desk.both
+        .mac
+        .store
+        .archive_item(board, "S-5")
+        .expect("archive");
+    in_chinese(|| desk.get_answers());
+    let said = "没有修改：S-5 现在已归档 · 请先恢复它（Space · A），然后再按 e 从你写的内容继续";
+    assert_eq!(desk.said(), error(said));
+}

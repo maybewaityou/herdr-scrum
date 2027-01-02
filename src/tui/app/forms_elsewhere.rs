@@ -105,6 +105,7 @@ impl App {
     /// The Main Machine has said whether it has created the item, or nobody knows yet.
     pub(super) fn finish_new_item(&mut self, asking: &Asking, result: anyhow::Result<Done>) {
         let is_unknown = is_unknown(&result);
+        let archived = super::change_elsewhere::is_archived(&result);
         let created = result.as_ref().ok().map(|done| done.key().to_string());
         let (why, failed) = self.read_answer(result);
         let is_open = self.view.new_item.is_some();
@@ -122,7 +123,7 @@ impl App {
         self.starting.remove(NEW_ITEM);
         self.view.pending.remove(NEW_ITEM);
         let Some(key) = created else {
-            let text = self.about_answer(asking, &why, None, failed);
+            let text = self.about_answer(asking, &why, None, failed, archived);
             self.give_back_new_item(why, text);
             return;
         };

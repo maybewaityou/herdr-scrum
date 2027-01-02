@@ -359,6 +359,15 @@ impl NotDone {
         self.why == Why::NoAnswer
     }
 
+    /// Whether nothing was changed because the item has been archived on the Main Machine.
+    pub fn is_archived_now(&self) -> bool {
+        let Why::Answered(why) = &self.why else {
+            return false;
+        };
+        why.code == ChangeProblem::Stale
+            && why.now.as_ref().and_then(|now| now.get("archived")) == Some(&Json::Bool(true))
+    }
+
     /// Why the Main Machine has not saved an edit, if somebody else has changed the same there.
     pub fn is_conflict(&self) -> Option<MeanwhileThere> {
         let Why::Answered(why) = &self.why else {

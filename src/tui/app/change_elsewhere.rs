@@ -243,8 +243,9 @@ impl App {
             }
         }
         let there = conflict_of(&result);
+        let archived = is_archived(&result);
         let (why, failed) = self.read_answer(result);
-        let text = self.about_answer(asking, &why, there.as_ref(), failed);
+        let text = self.about_answer(asking, &why, there.as_ref(), failed, archived);
         if is_unknown {
             let id = asking.id().to_string();
             self.asked_changes.unknown.insert(id, text.clone());
@@ -275,6 +276,7 @@ impl App {
         why: &StatusText,
         there: Option<&MeanwhileThere>,
         failed: bool,
+        archived: bool,
     ) -> StatusText {
         let action = match asking.action() {
             ChangeAction::Edit { .. } => KeyAction::Edit,
@@ -293,10 +295,19 @@ impl App {
                 ),
                 key.map(|key| status_text!("{} shows both", key)),
             ),
-            None => (
-                why.clone(),
-                key.map(|key| status_text!("{} goes on with what you wrote", key)),
-            ),
+            None => {
+                let way_on = match (archived, key) {
+                    (true, Some(key)) => Some(status_text!(
+                        "restore it first (Space · A), then {} goes on with what you wrote",
+                        key
+                    )),
+                    (true, None) => Some(status_text!("restore it first (Space · A)")),
+                    (false, key) => {
+                        key.map(|key| status_text!("{} goes on with what you wrote", key))
+                    }
+                };
+                (why.clone(), way_on)
+            }
         };
         if let Some(way_on) = way_on {
             text.push(way_on);
@@ -315,8 +326,9 @@ impl App {
             return;
         };
         let there = conflict_of(&result);
+        let archived = is_archived(&result);
         let (why, failed) = self.read_answer(result);
-        let text = self.about_answer(asking, &why, there.as_ref(), failed);
+        let text = self.about_answer(asking, &why, there.as_ref(), failed, archived);
         if let ChangeAction::Edit { seen, .. } = asking.action() {
             self.settle_edit(asking, seen, there, &why, failed);
         }
@@ -422,6 +434,13 @@ pub(super) fn is_unknown(result: &anyhow::Result<Done>) -> bool {
     let why = result.as_ref().err();
     let why = why.and_then(|error| error.downcast_ref::<NotDone>());
     why.is_some_and(NotDone::is_unknown)
+}
+
+/// Whether nothing was changed because the item has been archived on the Main Machine.
+pub(super) fn is_archived(result: &anyhow::Result<Done>) -> bool {
+    let why = result.as_ref().err();
+    let why = why.and_then(|error| error.downcast_ref::<NotDone>());
+    why.is_some_and(NotDone::is_archived_now)
 }
 
 /// The names of the fields that are not as the human has seen them, in the language of the board.
