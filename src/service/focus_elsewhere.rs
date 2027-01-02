@@ -15,7 +15,6 @@ use super::awaited::{self, Look, WithoutHub, can_be_answered, is_slow, valid_for
 use super::focus::Nowhere;
 use super::live_connection;
 use crate::config::Config;
-use crate::domain::facilitator::format_lasted;
 use crate::domain::{
     AskedFocus, AskedState, Board, FocusEnd, FocusProblem, JoinedBoard, Message, NotFocused,
     Presence,
@@ -138,13 +137,13 @@ impl NotShown {
         let (key, machine, asked) = (key.clone(), machine.clone(), asked.clone());
         match &self.why {
             Why::CannotAsk => nowhere.message(),
-            Why::Offline(lasted) if is_passed_on => Message::new(
+            Why::Offline(lasted) if is_passed_on => Message::parts(
                 "the agent of {} is on {}; {}, which has to pass that on, has been offline for {}",
-                [key, machine, asked, format_lasted(*lasted)],
+                vec![key.into(), machine.into(), asked.into(), (*lasted).into()],
             ),
-            Why::Offline(lasted) => Message::new(
+            Why::Offline(lasted) => Message::parts(
                 "the agent of {} is on {}, which has been offline for {}",
-                [key, machine, format_lasted(*lasted)],
+                vec![key.into(), machine.into(), (*lasted).into()],
             ),
             Why::NotSent => Message::new(
                 "the agent of {} is on {}; the hub could not be reached in time to ask for it",

@@ -87,6 +87,7 @@ mod rework;
 mod rounds;
 #[cfg(test)]
 mod rounds_tests;
+mod select_elsewhere;
 mod sprints;
 #[cfg(test)]
 mod status_tests;
@@ -721,6 +722,7 @@ impl App {
             self.last_refresh = Instant::now();
             return;
         }
+        let selected = self.selected_key();
         let mut problems = Vec::new();
         problems.extend(self.follow_joined());
         // It may be another board now.
@@ -773,7 +775,7 @@ impl App {
         if let Some(key) = self.pending_select.take() {
             self.select_item(&key);
         }
-        self.select_created();
+        self.select_if_there(selected);
         self.refresh_conflict();
         // Keep the optimistic badges in sync with workers that may have died
         // without sending a result.

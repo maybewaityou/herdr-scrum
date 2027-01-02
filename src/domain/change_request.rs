@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 
 use super::focus_request::{AskedState, as_text, is_about_focus, is_valid_until};
 use super::machine_message::{LARGEST_PAYLOAD, MESSAGE_FORMAT};
-use super::{EditedField, Item, ItemEdit, Status};
+use super::{EditedField, EventKind, Item, ItemEdit, Status};
 
 /// The kind of the message that asks for a change.
 pub const CHANGE: &str = "change";
@@ -266,6 +266,38 @@ impl ChangeAction {
                 ("remove_dependency", json!({ "on": on }), status(seen))
             }
         })
+    }
+
+    /// The entries of the history that say that it was done, and how many there are at most. They
+    /// have the name of the Machine that asks. What follows from it is the doing of the Main
+    /// Machine.
+    pub fn recorded_as(&self) -> (&'static [EventKind], u32) {
+        let kinds: &[EventKind] = match self {
+            // The first of these. An item that waits to be merged is accepted already.
+            Self::Accept(_) => {
+                const ACCEPTED: &[EventKind] = &[
+                    EventKind::FinalizeQueued,
+                    EventKind::FinalizeRequested,
+                    EventKind::Moved,
+                ];
+                return (ACCEPTED, 1);
+            }
+            Self::Rework { .. } => &[EventKind::ReworkRequested],
+            Self::Move { .. } => &[EventKind::Moved],
+            Self::Block { .. } => &[EventKind::Blocked],
+            Self::Unblock { .. } => &[EventKind::Unblocked],
+            // It leaves the one that it is in.
+            Self::AddToSprint { .. } => &[EventKind::RemovedFromSprint, EventKind::AddedToSprint],
+            Self::RemoveFromSprint { .. } => &[EventKind::RemovedFromSprint],
+            Self::Rank { .. } => &[EventKind::Ranked],
+            Self::Archive { .. } => &[EventKind::Archived],
+            Self::Unarchive { .. } => &[EventKind::Unarchived],
+            Self::Edit { .. } => &[EventKind::Edited, EventKind::MachineChanged],
+            Self::Create { .. } => &[EventKind::Created, EventKind::AddedToSprint],
+            Self::AddDependency { .. } => &[EventKind::DependencyAdded],
+            Self::RemoveDependency { .. } => &[EventKind::DependencyRemoved],
+        };
+        (kinds, u32::try_from(kinds.len()).unwrap_or(u32::MAX))
     }
 
     /// The sprint that the human takes for the active one.

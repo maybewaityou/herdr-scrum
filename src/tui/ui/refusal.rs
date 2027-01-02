@@ -582,7 +582,7 @@ fn refused(view: &BoardView, refusal: &Refusal, cause: &str, keymap: &Keymap) ->
             "{} cannot be started on {}, which has been offline for {}",
             keys.join(", "),
             view.display_name(machine),
-            lasted_label(Lasted::of(*lasted))
+            lasted_label(Lasted::since_contact(*lasted))
         ),
         Refusal::MachineNeverConnected { keys, machine } => status_text!(
             "{} cannot be started on {}: nobody has used its connection code yet",

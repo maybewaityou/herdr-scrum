@@ -521,6 +521,8 @@ pub struct ColumnScroll {
 /// How long something has lasted, in the largest unit of which it is at least one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lasted {
+    /// Only [`Self::since_contact`] is that exact.
+    Seconds(i64),
     Minutes(i64),
     Hours(i64),
     Days(i64),
@@ -537,6 +539,15 @@ impl Lasted {
             minutes @ ..60 => Self::Minutes(minutes),
             minutes @ 60..1440 => Self::Hours(minutes / 60),
             minutes => Self::Days(minutes / 1440),
+        }
+    }
+
+    /// For how long a Machine or the Hub has been away: in the first minute, `0m` would look as if
+    /// it was not.
+    pub fn since_contact(lasted: SignedDuration) -> Self {
+        match lasted.as_secs().max(0) {
+            seconds @ ..60 => Self::Seconds(seconds),
+            _ => Self::of(lasted),
         }
     }
 }
@@ -1451,7 +1462,9 @@ impl BoardView {
                 let shown = |at| {
                     let machines = hub.machines.iter();
                     let presence = |machine: &Machine| match hub.presence(&machine.name, at) {
-                        Presence::Offline(lasted) => (Presence::Unknown, Some(Lasted::of(lasted))),
+                        Presence::Offline(lasted) => {
+                            (Presence::Unknown, Some(Lasted::since_contact(lasted)))
+                        }
                         presence => (presence, None),
                     };
                     let is_late = |machine: &Machine| hub.late_since(&machine.name, at).is_some();
