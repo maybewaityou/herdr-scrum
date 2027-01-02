@@ -19,6 +19,9 @@ board (not just the sprint currently in view). `↑`/`↓`, `j`/`k` and PageUp/
 PageDown scroll; `r` rebuilds the snapshot from the latest board state and
 `w` writes `standup-YYYY-MM-DD.md` next to the repository root (or in the
 working directory when the board has no repo). Esc, `q` or `t` closes it.
+The overlay's messages, such as the path `w` wrote or why the write failed, wrap
+at the top of the report and scroll with it when they do not fit on the footer
+line; a message that fits stays centered in the footer line as before.
 
 ## Burndown
 
