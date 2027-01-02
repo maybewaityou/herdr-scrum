@@ -14,7 +14,7 @@ use ratatui::text::{Line, Span};
 use super::fit_line;
 
 /// The least room for text, whatever stands before it: one wide character.
-const MIN_ROOM: usize = 2;
+pub(super) const MIN_ROOM: usize = 2;
 
 /// `lines` in lines of at most `width` columns. Those that continue one are
 /// indented like it.
@@ -196,10 +196,10 @@ fn wrap_into(line: &Line<'_>, width: usize, max_rows: usize) -> Vec<Line<'static
 }
 
 /// What the terminal shows as one character, and the columns it takes there.
-struct Symbol<'a> {
-    text: &'a str,
-    style: Style,
-    width: usize,
+pub(super) struct Symbol<'a> {
+    pub text: &'a str,
+    pub style: Style,
+    pub width: usize,
 }
 
 fn symbols<'a>(span: &'a Span<'_>) -> impl Iterator<Item = Symbol<'a>> {
@@ -212,7 +212,7 @@ fn symbols<'a>(span: &'a Span<'_>) -> impl Iterator<Item = Symbol<'a>> {
     })
 }
 
-fn columns(symbols: &[Symbol<'_>]) -> usize {
+pub(super) fn columns(symbols: &[Symbol<'_>]) -> usize {
     symbols.iter().map(|symbol| symbol.width).sum()
 }
 
@@ -227,13 +227,13 @@ fn push(row: &mut Line<'static>, symbols: &[Symbol<'_>]) {
 }
 
 /// What stays on one row if it can.
-struct Word<'a> {
+pub(super) struct Word<'a> {
     /// The blanks before it.
-    gap: &'a [Symbol<'a>],
-    symbols: &'a [Symbol<'a>],
+    pub gap: &'a [Symbol<'a>],
+    pub symbols: &'a [Symbol<'a>],
 }
 
-fn words<'a>(symbols: &'a [Symbol<'a>]) -> Vec<Word<'a>> {
+pub(super) fn words<'a>(symbols: &'a [Symbol<'a>]) -> Vec<Word<'a>> {
     let is_blank = |symbol: &Symbol<'_>| symbol.text.chars().all(char::is_whitespace);
     let mut words = Vec::new();
     let mut rest = symbols;

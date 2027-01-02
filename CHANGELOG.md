@@ -38,6 +38,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
   `Quit` cannot be clicked, because without a keyboard nothing brings you back to the board.
   [The page about the board](https://github.com/maybewaityou/herdr-scrum/blob/main/docs/board.md#hints-in-the-last-line)
   has the rules.
+- A text of several lines can be written on the board itself: a click or tap on the description or the
+  acceptance criteria of a new item, or on the reason of a rework, opens the text box over the form.
+  The cursor goes where you tap, text and pastes go in there, and Enter begins a new line, so a tablet
+  without a keyboard is enough. `[ Done ]` goes back to the form, `[ Open in editor ]` goes on in your
+  editor and `[ Discard ]` asks first if you have changed something. What you write is saved every
+  second, in case the board ends. Until now these clicks led to your editor. Enter on the field still
+  does, and you can still type right into it. [The text
+  box](https://github.com/maybewaityou/herdr-scrum/blob/main/docs/board.md#the-text-box) also works
+  on the board of another machine and in windows of 34 by 12 cells.
 - Every question of the board has buttons for its answers, such as `[ Accept ]` and `[ No ]`. Taking
   an item back from another machine, which only `y` could do, is one of them.
 - `[machines.NAME] may_change = true` in the `config.toml` of a main machine lets that other machine
@@ -85,9 +94,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
   before.
 - Two clicks on an entry in the list of the columns ask the same as the hint there, for example before
   they accept an item. So far they did it at once.
-- A click that opens your editor asks first and names the editor: on `e Edit`, on `⏎ Edit in $EDITOR`,
-  and two clicks on a field of a form. Without a keyboard you can neither save in an editor such as
-  Neovim nor leave it, so the board did not come back. The keys open it at once, as before.
+- A click that opens your editor asks first and names the editor, for example on `e Edit` and on
+  `[ Open in editor ]`. Without a keyboard you can neither save in an editor such as Neovim nor leave
+  it, so the board did not come back. The keys open it at once, as before.
 - A second quick click is never the answer to a question that the first one has opened, wherever it
   is.
 

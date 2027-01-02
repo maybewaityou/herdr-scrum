@@ -114,11 +114,10 @@ impl BoardView {
         let mut forms = Vec::new();
         for modal in self.open_modals() {
             let form = match modal {
-                Modal::NewItem => self.new_item.as_ref().map(|form| {
-                    (
-                        new_item_key().to_string(),
-                        form.is_changed().then(|| FormDraft::NewItem(form.clone())),
-                    )
+                Modal::NewItem => self.new_item_as_written().map(|form| {
+                    let is_changed = form.is_changed();
+                    let draft = is_changed.then_some(FormDraft::NewItem(form));
+                    (new_item_key().to_string(), draft)
                 }),
                 Modal::RenameForm => self.rename_form.as_ref().map(|form| {
                     (
@@ -142,13 +141,13 @@ impl BoardView {
                     )
                 }),
                 Modal::ReworkForm => self.rework_form.as_ref().map(|form| {
-                    (
-                        rework_key(&form.item_key),
-                        form.is_changed().then(|| FormDraft::Rework {
-                            item_key: form.item_key.clone(),
-                            text: form.text.clone(),
-                        }),
-                    )
+                    let text = self.written_reason().unwrap_or(&form.text);
+                    let is_changed = text != form.opened_with;
+                    let draft = is_changed.then(|| FormDraft::Rework {
+                        item_key: form.item_key.clone(),
+                        text: text.to_string(),
+                    });
+                    (rework_key(&form.item_key), draft)
                 }),
                 Modal::PromptForm => self.prompt_form.as_ref().map(|form| {
                     (
@@ -293,7 +292,7 @@ mod tests {
     use crate::domain::Status;
     use crate::service::{load_form_draft, remove_form_draft, save_form_draft};
     use crate::store::Store;
-    use crate::tui::app::test_support::{load_all_items, sample_new_item, test_app};
+    use crate::tui::app::test_support::{app_in_review, load_all_items, sample_new_item, test_app};
 
     fn app_with_slug(slug: &str) -> App {
         let mut store = Store::open_in_memory().expect("store");
@@ -314,21 +313,6 @@ mod tests {
         app.store
             .start_item_link(app.board.id, "S-1", "w1", "w1:p1", None, "dev")
             .expect("link");
-        load_all_items(&mut app);
-        app.select_item("S-1");
-        app
-    }
-
-    fn app_in_review(slug: &str) -> App {
-        let mut app = app_with_slug(slug);
-        app.store
-            .create_item(app.board.id, &sample_new_item("work"), None)
-            .expect("item");
-        for status in [Status::Ready, Status::InProgress, Status::Review] {
-            app.store
-                .move_item(app.board.id, "S-1", status)
-                .expect("move");
-        }
         load_all_items(&mut app);
         app.select_item("S-1");
         app

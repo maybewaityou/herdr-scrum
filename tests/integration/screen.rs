@@ -63,24 +63,21 @@ impl Screen {
             &["item", "new", "first", "--json"],
         );
 
-        let mut board = herdr_scrum();
-        board
-            .arg("board")
-            .current_dir(path("project"))
-            .env("HERDR_PLUGIN_STATE_DIR", path("state"))
-            .env("HERDR_PLUGIN_CONFIG_DIR", path("config"))
-            .env("HERDR_BIN_PATH", &herdr)
-            .env("FAKE_HERDR_LOG", &log)
-            .env("EDITOR", path("editor"))
-            .env_remove("VISUAL")
-            .env_remove("NO_COLOR")
-            .env_remove("HERDR_PANE_ID")
-            .env_remove("HERDR_PLUGIN_CONTEXT_JSON");
+        let mut board = board_in(root.path());
         if let Some(pane) = pane {
             board.env("HERDR_PANE_ID", pane);
         }
         let mut screen = Self::show(board, root.path());
         screen._temp = Some(root);
+        screen
+    }
+
+    /// End the board without a word, as a crash does, and open it again in another terminal.
+    pub fn crash_and_open_again(mut self) -> Self {
+        self.board.kill().expect("kill the board");
+        self.board.wait().expect("the end of the board");
+        let mut screen = Self::show(board_in(&self.root), &self.root);
+        screen._temp = self._temp.take();
         screen
     }
 
@@ -225,6 +222,25 @@ impl Screen {
         tcsetattr(&self.terminal, OptionalActions::Now, &mode).expect("raw mode");
         rustix::io::ioctl_fionread(&self.terminal).expect("count")
     }
+}
+
+/// The command that opens the board of the project in `root`, outside of Herdr.
+fn board_in(root: &Path) -> Command {
+    let path = |name: &str| root.join(name);
+    let mut board = herdr_scrum();
+    board
+        .arg("board")
+        .current_dir(path("project"))
+        .env("HERDR_PLUGIN_STATE_DIR", path("state"))
+        .env("HERDR_PLUGIN_CONFIG_DIR", path("config"))
+        .env("HERDR_BIN_PATH", path("herdr"))
+        .env("FAKE_HERDR_LOG", path("herdr.log"))
+        .env("EDITOR", path("editor"))
+        .env_remove("VISUAL")
+        .env_remove("NO_COLOR")
+        .env_remove("HERDR_PANE_ID")
+        .env_remove("HERDR_PLUGIN_CONTEXT_JSON");
+    board
 }
 
 /// Something that the fake herdr does for as long as its file exists.

@@ -73,7 +73,7 @@ impl<'a> Input<'a> {
         self.text.pop();
     }
 
-    fn paste(&mut self, pasted: &str) {
+    pub(super) fn paste(&mut self, pasted: &str) {
         // Many terminals send the line breaks of a paste as Enter would.
         let pasted = pasted.replace("\r\n", "\n").replace('\r', "\n");
         for character in pasted.chars() {
@@ -94,6 +94,10 @@ impl App {
         if self.view.filter_mode && !self.has_modal() {
             self.view
                 .edit_filter(|filter| Input::line(filter).paste(pasted));
+        } else if self.view.active_modal() == Some(Modal::TextBox)
+            && let Some(text_box) = &mut self.view.text_box
+        {
+            text_box.paste(pasted);
         } else if let Some(mut input) = self.focused_input() {
             input.paste(pasted);
         } else {
@@ -125,7 +129,8 @@ impl App {
     }
 
     /// The input that typed characters go to; see [`App::handle_key`]. The filter of
-    /// the board is not among them, because [`BoardView::edit_filter`] has to change it.
+    /// the board is not among them, because [`BoardView::edit_filter`] has to change it, and
+    /// neither is the Text Box, which has a cursor.
     ///
     /// [`BoardView::edit_filter`]: super::BoardView::edit_filter
     fn focused_input(&mut self) -> Option<Input<'_>> {
@@ -155,6 +160,7 @@ impl App {
             Some(
                 Modal::PlannerPreview
                 | Modal::ClickQuestion
+                | Modal::TextBox
                 | Modal::Help
                 | Modal::Burndown
                 | Modal::Cfd

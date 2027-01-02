@@ -635,6 +635,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.27",
  "toml",
+ "unicode-segmentation",
  "unicode-width",
  "ureq",
 ]

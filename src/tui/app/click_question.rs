@@ -121,7 +121,6 @@ impl App {
         modifiers: KeyModifiers,
     ) -> Option<(StatusText, &'static str)> {
         let view = &self.view;
-        let is_enter = code == KeyCode::Enter;
         let what = match view.active_modal() {
             Some(modal) if view.form_waits(modal).is_some() => return None,
             None => {
@@ -149,15 +148,11 @@ impl App {
             Some(Modal::EditConflict) if code == KeyCode::Char('e') => {
                 status_text!("Edit {}?", view.conflict.as_ref()?.item_key)
             }
-            Some(Modal::NewItem) if is_enter => {
-                let field = view.new_item.as_ref()?.field;
-                field
-                    .is_long_text()
-                    .then(|| status_text!("Edit this text?"))?
-            }
-            Some(Modal::ReworkForm) if is_enter => {
-                let field = view.rework_form.as_ref()?.field;
-                (field == ReworkField::Reason).then(|| status_text!("Edit this text?"))?
+            // A click on the field or on the hint for Enter opens this one, and not the editor.
+            Some(Modal::TextBox)
+                if code == KeyCode::Char('e') && modifiers.contains(KeyModifiers::CONTROL) =>
+            {
+                status_text!("Edit this text?")
             }
             Some(Modal::Retro) => {
                 let retro = view.retro.as_ref()?;
@@ -514,7 +509,7 @@ mod tests {
     use super::super::test_support::*;
     use super::*;
     use crate::service::Recipient;
-    use crate::tui::app::{FormField, SpawnKind, Target};
+    use crate::tui::app::{SpawnKind, Target, TextTarget};
     use crate::tui::ui::in_chinese;
 
     const SCREEN: Rect = Rect::new(0, 0, 200, 40);
@@ -791,8 +786,8 @@ mod tests {
     enum Way {
         /// With the hint that says this, for this key.
         Hint(&'static str, KeyCode),
-        /// With two clicks on a field.
-        Twice(FormField),
+        /// With the hint that says this, for `Ctrl` and this key.
+        Control(&'static str, char),
         /// With this key, which no hint is for so far.
         Key(char),
     }
@@ -800,19 +795,11 @@ mod tests {
     /// `no_click_opens_the_editor_without_a_question` finds all that can be clicked.
     #[test]
     fn a_click_asks_before_it_opens_the_editor_and_the_key_does_not() {
-        let new_item = |field| {
+        let text_box = || {
             let mut app = with_item(&[Status::Ready]);
-            app.view.new_item = Some(NewItemForm {
-                field,
-                ..NewItemForm::default()
-            });
-            app
-        };
-        let rework = || {
-            let mut app = with_item(&[Status::Ready]);
-            let none = String::new;
-            let form = ReworkForm::new("S-1".to_string(), none(), none(), Recipient::New);
-            app.view.rework_form = Some(form);
+            app.view.new_item = Some(NewItemForm::default());
+            app.open_text_box(TextTarget::NewItem(NewItemField::Description));
+            app.handle_paste("重试");
             app
         };
         let retro = |unedited_draft| {
@@ -823,12 +810,8 @@ mod tests {
             retro.work.unedited_draft = unedited_draft;
             app
         };
-        let in_editor = "Edit in $EDITOR";
-        let (enter, text) = (KeyCode::Enter, "Edit this text?");
-        let (description, acceptance) = (NewItemField::Description, NewItemField::Acceptance);
-        let reason = FormField::Rework(ReworkField::Reason);
         type Place<'a> = (&'a dyn Fn() -> App, Way, &'a str);
-        let places: [Place<'_>; 11] = [
+        let places: [Place<'_>; 6] = [
             (
                 &|| with_item(&[Status::Ready]),
                 Way::Hint("Edit", KeyCode::Char('e')),
@@ -836,20 +819,11 @@ mod tests {
             ),
             (&|| with_item(&[]), Way::Key(','), "Edit config.toml?"),
             (&test_app, Way::Key(','), "Edit config.toml?"),
-            (&|| new_item(description), Way::Hint(in_editor, enter), text),
             (
-                &|| new_item(description),
-                Way::Twice(FormField::NewItem(description)),
-                text,
+                &text_box,
+                Way::Control("Open in editor", 'e'),
+                "Edit this text?",
             ),
-            (&|| new_item(acceptance), Way::Hint(in_editor, enter), text),
-            (
-                &|| new_item(acceptance),
-                Way::Twice(FormField::NewItem(acceptance)),
-                text,
-            ),
-            (&rework, Way::Hint(in_editor, enter), text),
-            (&rework, Way::Twice(reason), text),
             (
                 &|| retro(false),
                 Way::Hint("Edit", KeyCode::Char('e')),
@@ -863,22 +837,20 @@ mod tests {
         ];
         for (open, way, what) in places {
             let mut app = open();
-            press(
-                &mut app,
-                match way {
-                    Way::Hint(_, code) => code,
-                    Way::Twice(_) => KeyCode::Enter,
-                    Way::Key(key) => KeyCode::Char(key),
-                },
-            );
+            match way {
+                Way::Hint(_, code) => press(&mut app, code),
+                Way::Control(_, key) => {
+                    app.handle_key(KeyCode::Char(key), KeyModifiers::CONTROL);
+                }
+                Way::Key(key) => press(&mut app, KeyCode::Char(key)),
+            }
             assert!(app.view.click_question.is_none(), "{what}");
             let by_key = for_the_editor(&app);
             assert!(by_key.is_some(), "{what}");
 
             let mut finger = Finger::on(open());
             let click = |finger: &mut Finger| match way {
-                Way::Hint(does, _) => finger.tap(does),
-                Way::Twice(field) => finger.tap_twice(Target::Field(field)),
+                Way::Hint(does, _) | Way::Control(does, _) => finger.tap(does),
                 Way::Key(key) => finger.app.click_key(KeyCode::Char(key), KeyModifiers::NONE),
             };
             let before = finger.app.view.active_modal();

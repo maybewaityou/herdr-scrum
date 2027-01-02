@@ -93,6 +93,7 @@ mod sprints;
 mod status_tests;
 mod take_back;
 mod targets;
+mod text_box;
 #[cfg(test)]
 mod texts_elsewhere_tests;
 mod view;
@@ -112,8 +113,9 @@ pub use self::forms::{
 // Only the UI tests name these directly.
 pub use self::away::AwayDialog;
 pub use self::column_window::ColumnNeeds;
+pub use self::forms::TextTarget;
 #[cfg(test)]
-pub use self::forms::{PlannedOutcome, PlannedStart, SprintChoice, TextTarget};
+pub use self::forms::{PlannedOutcome, PlannedStart, SprintChoice};
 pub use self::keymap::{KeyAction, Keymap};
 pub use self::machine_form::{MachineField, MachineForm};
 #[cfg(test)]
@@ -123,6 +125,7 @@ pub use self::motion::{CardPlace, Gliding, ShownCards, light_phase};
 pub use self::push::{PushDialog, PushField, PushShows};
 pub use self::take_back::TakeBackDialog;
 pub use self::targets::{FormField, FormView, Target};
+pub use self::text_box::TextBox;
 #[cfg(test)]
 pub use self::view::BoardList;
 pub use self::view::{
@@ -294,6 +297,10 @@ pub struct App {
     edit_requested: Option<String>,
     config_requested: bool,
     long_text_request: Option<TextEditRequest>,
+    /// When what is in the Text Box was last saved.
+    text_kept_at: Option<Instant>,
+    /// It has closed since then, so the draft of its form is not as the form is now.
+    has_closed_text_box: bool,
     pending_select: Option<String>,
     /// Last successful single-item move, for Ctrl-Z.
     last_move: Option<UndoMove>,
@@ -401,6 +408,8 @@ impl App {
             edit_requested: None,
             config_requested: false,
             long_text_request: None,
+            text_kept_at: None,
+            has_closed_text_box: false,
             pending_select: None,
             last_move: None,
             starting: HashMap::new(),

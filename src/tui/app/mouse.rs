@@ -3,9 +3,10 @@
 //! overlay, and the wheel scrolls what is under the pointer. A few buttons need only one click.
 //!
 //! What the header says about the work that is not pushed opens the question with one click, and
-//! there a click on the chosen button is enough as well. A hint in the footer is its key with one
-//! click too; [`click_question`](super::click_question) says which of them ask first, and which
-//! double clicks do.
+//! there a click on the chosen button is enough as well. One on a field for a long text opens the
+//! [Text Box](super::text_box), where each click puts the cursor somewhere. A hint in the footer is
+//! its key with one click too; [`click_question`](super::click_question) says which of them ask
+//! first, and which double clicks do.
 //!
 //! Only these and a double click that opens an overlay or acts in one are a key. All else leaves the
 //! result of the last action on the screen, and the wheel also leaves the question whether to
@@ -15,7 +16,7 @@ use std::cell::Cell;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
-use ratatui::layout::Rect;
+use ratatui::layout::{Position, Rect};
 
 use super::App;
 use super::keymap::KeyAction;
@@ -225,6 +226,20 @@ impl App {
             self.remember_once(x, y, came, target, targets);
             return true;
         }
+        if let Some(text) = self.view.text_behind(target) {
+            // In the editor, which the key opens, nobody can write without a keyboard.
+            self.open_text_box(text);
+            self.remember_once(x, y, came, target, targets);
+            return true;
+        }
+        if target == Target::Text {
+            // However fast two clicks are, each one is for the place that it is at.
+            self.view.asks_to_discard = false;
+            if let Some(text_box) = &mut self.view.text_box {
+                text_box.click(Position { x, y });
+            }
+            return true;
+        }
         if self.view.is_chosen_button(target) {
             // Two taps do what a button says, however slow they are. The first one on the button to
             // begin with only closes the overlay, which needs no second one.
@@ -300,6 +315,8 @@ impl App {
             (Target::Arrow(_) | Target::Scroll(..), _) => {
                 return self.view.select_target(first.target);
             }
+            // No click there is remembered.
+            (Target::Text, _) => return false,
             (Target::Entry(_) | Target::Field(_) | Target::Push, _) => KeyCode::Enter,
         };
         self.double_click_key(key);
@@ -335,6 +352,9 @@ impl App {
         let Some(place) = scroll.place.filter(|place| self.is_on_top(*place)) else {
             return false;
         };
+        if let (Place::Overlay(Modal::TextBox), Some(text_box)) = (place, &mut self.view.text_box) {
+            return text_box.scroll(step);
+        }
         let text = match place {
             Place::Details => {
                 self.view.clamp_details_scroll();
@@ -570,7 +590,7 @@ impl BoardView {
                 }
             }
             // They do something and select nothing.
-            Target::Push | Target::Key(..) => {}
+            Target::Text | Target::Push | Target::Key(..) => {}
         }
         if let Some(column) = target.column()
             && self.expanded_column().is_some()

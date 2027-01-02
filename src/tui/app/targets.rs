@@ -87,6 +87,8 @@ pub enum Target {
     /// An entry in the list of an overlay, by its row there.
     Entry(usize),
     Field(FormField),
+    /// The text in the Text Box, where a click puts the cursor.
+    Text,
     /// What the header says about the work that is not pushed.
     Push,
     /// A row of the scroll bar in the dialog about a push, and the last row there.
@@ -104,6 +106,7 @@ impl Target {
             Self::Arrow(_)
             | Self::Entry(_)
             | Self::Field(_)
+            | Self::Text
             | Self::Push
             | Self::Scroll(..)
             | Self::Key(..) => None,

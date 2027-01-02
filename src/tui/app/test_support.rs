@@ -35,6 +35,24 @@ pub(in crate::tui) fn test_app() -> App {
     App::for_board(store, board, Config::default())
 }
 
+/// The same with this name of the board, and S-1 in Review. Nobody works on it, so nothing here asks
+/// Herdr.
+pub(in crate::tui) fn app_in_review(slug: &str) -> App {
+    let mut store = Store::open_in_memory().expect("in-memory store");
+    let board = store.get_or_create_board(slug, "Demo", None);
+    let board = board.expect("board");
+    let mut app = App::for_board(store, board, Config::default());
+    let (store, board) = (&mut app.store, app.board.id);
+    let created = store.create_item(board, &sample_new_item("work"), None);
+    created.expect("item");
+    for status in [Status::Ready, Status::InProgress, Status::Review] {
+        store.move_item(board, "S-1", status).expect("move");
+    }
+    load_all_items(&mut app);
+    app.select_item("S-1");
+    app
+}
+
 /// How large the board is for [`turn_wheel`].
 pub(in crate::tui) const SCREEN: Rect = Rect::new(0, 0, 170, 40);
 

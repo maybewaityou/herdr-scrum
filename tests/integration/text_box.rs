@@ -1,0 +1,82 @@
+//! Texts of several lines that are written on the board itself, in a real terminal.
+
+use crate::mouse::click;
+use crate::prompt_on_the_board;
+use crate::screen::Screen;
+
+/// A new item, with the Text Box for its description.
+fn open_description(board: &mut Screen) {
+    board.send("n");
+    board.wait_to_see("New item");
+    let field = click(board, "Description");
+    board.send(&field);
+    board.wait_to_see("[ Done ]");
+}
+
+/// What a finger and the keyboard on the screen send, and nothing else.
+#[test]
+fn a_reason_that_was_written_with_taps_alone_reaches_the_agent() {
+    let mut board = prompt_on_the_board::board();
+    for status in ["ready", "in-progress", "review"] {
+        board.scrum(&["item", "move", "S-1", status, "--json"]);
+    }
+    board.wait_to_see("Review (1)");
+    // The selection has stayed in the column that the item was in. The card may still be on its way
+    // to this one, where no click hits it.
+    let column = click(&board, "Review (1)");
+    board.send(&column);
+    board.wait_to_see("▸ S-1");
+    board.send("w");
+    board.wait_to_see("Rework S-1");
+    let reason = click(&board, "(empty");
+    board.send(&reason);
+    board.wait_to_see("[ Done ]");
+    board.send("没有有测试\r看日志");
+    board.wait_to_see("看 日 志");
+    // One character too many in the line above.
+    let test = click(&board, "测");
+    board.send(&format!("{test}\x7f"));
+    board.wait_to_see("没 有 测 试");
+    let done = click(&board, "[ Done ]");
+    board.send(&done);
+    board.wait_until("closed", |shown| !shown.contains("[ Done ]"));
+    let send = click(&board, "[ Return for rework ]");
+    board.send(&send.repeat(2));
+    board.wait_until("sent", |shown| !shown.contains("[ Return for rework ]"));
+    board.wait_to_see("In Progress (1)");
+
+    let shown = board.scrum(&["item", "show", "S-1", "--json"]);
+    let events = shown["events"].as_array().expect("events");
+    let reason = |event: &serde_json::Value| {
+        let note = event["note"].as_str().unwrap_or_default();
+        note.contains("没有测试\n看日志")
+    };
+    assert!(events.iter().any(reason), "{shown}");
+}
+
+#[test]
+fn a_text_that_was_being_written_is_still_there_after_a_crash() {
+    let mut board = Screen::open("[ui]\nrefresh_secs = 300\n");
+    board.wait_to_see("▸ S-1");
+    open_description(&mut board);
+    board.send("first line\r");
+    board.send("\x1b[200~and a\rpaste\x1b[201~");
+    board.wait_to_see("paste");
+    // The first characters are saved at once, and the rest a second later.
+    let drafts = board.root().join("state/unsaved");
+    board.wait_until("saved", |_| {
+        let files = std::fs::read_dir(&drafts).into_iter().flatten().flatten();
+        let mut texts = files.filter_map(|file| std::fs::read_to_string(file.path()).ok());
+        texts.any(|text| text.contains("first line\\nand a\\npaste"))
+    });
+
+    let mut board = board.crash_and_open_again();
+    board.wait_to_see("▸ S-1");
+    open_description(&mut board);
+    board.wait_to_see("first line");
+    let shown = board.shown();
+    assert!(
+        shown.contains("and a") && shown.contains("paste"),
+        "{shown}"
+    );
+}

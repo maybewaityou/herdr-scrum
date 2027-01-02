@@ -28,6 +28,7 @@ thiserror = "2.0.21"
 # So that `config list` shows a table of the config file as it is in there.
 toml = { version = "1.2.3", features = ["preserve_order"] }
 ureq = { version = "3.6.1", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "socks-proxy"] }
+unicode-segmentation = "1.13"
 unicode-width = "0.2.3"
 
 [dev-dependencies]

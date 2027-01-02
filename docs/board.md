@@ -615,7 +615,9 @@ a double click on a card, while one on the title, frame or blank part restores a
 | The list of dependencies | selects the item | adds or removes it, like `Space` |
 | The list of follow-ups | selects the follow-up | nothing more |
 | An action in the Retrospective that is not a work item yet | selects the action | marks it for the Product Backlog or takes the mark away, like `Space` |
-| A field of a form | goes to it | opens its options, or [after a question](#hints-in-the-last-line) `$EDITOR`, or changes a switch; nothing more where you type right into the field |
+| A field of a form | goes to it; one for several lines also opens the [text box](#the-text-box) | opens its options, or changes a switch; nothing more where you type right into the field |
+| The text in the text box | puts the cursor there; below the text, at its end | the same |
+| `[ Done ]`, `[ Open in editor ]` or `[ Discard ]` below it | [does that](#the-text-box) | the same |
 | A button of a form | goes to it | submits the form, or cancels it |
 | A hint in the last line, such as `s Start` or `Esc Close` | is that key, [with a few exceptions](#hints-in-the-last-line) | the same: two quick clicks are not two keys |
 | A button below a question, such as `[ Accept ]` or `[ No ]` | answers it | the same |
@@ -650,8 +652,9 @@ The wheel or a trackpad scrolls what is under the pointer:
 - **An overlay**, wherever the pointer is: a text scrolls by one line for each event, and in
   a list the selected row moves and stops at the ends. A form's reason for not submitting
   scrolls when it is taller than its rows; otherwise the fields of a form scroll when the
-  form is too low for all of them, and the field with the keys stays in sight; questions,
-  charts and forms that fit take no notice. The wheel never changes what you have entered.
+  form is too low for all of them, and the field with the keys stays in sight; in the text box
+  the text scrolls, and its cursor stays in sight; questions, charts and forms that fit take no
+  notice. The wheel never changes what you have entered.
 
 One notch of a wheel moves the selection by about one card, and it stops when your hand
 does. A scroll belongs to the place where it began, until the wheel has been still for 0.3
@@ -665,7 +668,9 @@ The last line shows the keys that work right now, on the board and in every over
 tap on a hint is the same as the key, also if you have [chosen another one](configuration.md#keys)
 for it. So the board can be used without a keyboard, for example on a tablet. `M Machines` is there
 with a [hub](machines.md) or once an item is assigned to a machine. The blanks on both sides of a
-hint belong to it, the `•` between two hints does not. Two kinds of hints are only there to read:
+hint belong to it, the `•` between two hints does not. One hint does something else for a click:
+`⏎ Edit text` in a form opens the [text box](#the-text-box) and not your editor. Two kinds of hints
+are only there to read:
 
 - those for several keys, such as `hjkl Navigate` or `←/→ Change`;
 - `Quit`, because without a keyboard nothing brings you back to the board. What `Esc` and `q` do
@@ -692,15 +697,14 @@ always did. These clicks ask:
   write a document of the standup, the Sprint Review or the Retrospective, add feedback, have the
   planner draft the notes, send a message to the planner, have it write the plan, and clear the
   chat with it;
-- **wherever your editor opens**: edit an item, the description or the acceptance criteria of a new
-  one, the reason of a rework, or the notes of the Retrospective, also if `w` leads there because the
-  draft of the planner has not been edited. The question names the editor. Without a keyboard, answer
-  no: you could not save in there or leave it, and the board would not come back.
+- **wherever your editor opens**: edit an item, `[ Open in editor ]` in the [text
+  box](#the-text-box), or the notes of the Retrospective, also if `w` leads there because the draft
+  of the planner has not been edited. The question names the editor. Without a keyboard, answer no:
+  you could not save in there or leave it, and the board would not come back.
 
 All other keys only show something, open a form, or ask by themselves, such as `d` to accept an item
-or `X` to close the sprint. A double click in the list of the columns, or on a field that opens your
-editor, asks what the hint there asks. In the other lists and on the button of a form it asks
-nothing, because two clicks are not a slip.
+or `X` to close the sprint. A double click in the list of the columns asks what the hint there asks.
+In the other lists and on the button of a form it asks nothing, because two clicks are not a slip.
 
 #### Undo and refresh
 
@@ -787,9 +791,9 @@ entered changes or the form is submitted again. The status line above the column
 says the same.
 
 Kind / Priority / Sprint / Difficulty are dropdowns: Enter or Space opens the list, ↑/↓
-selects and Enter confirms (←/→ also cycles quickly). Description and
-Acceptance open `$EDITOR` for multi-line text, with a preview shown in the
-form. Enter on Create submits and Esc cancels; `q` is a letter in every field of a form,
+selects and Enter confirms (←/→ also cycles quickly). On Description and Acceptance, which can
+have several lines, you can type right away, Enter opens `$EDITOR` and a click opens the [text
+box](#the-text-box); the form shows a preview. Enter on Create submits and Esc cancels; `q` is a letter in every field of a form,
 whichever has the focus, and never cancels. New items follow the Sprint
 field: `auto` joins the active sprint, `current` requires one, and `backlog`
 keeps the item unassigned. The [difficulty](commands.md#difficulty) can stay `not set`. To
@@ -799,13 +803,39 @@ On the board of another machine that [lets this computer change
 it](machines.md#which-machines-may-change-a-board), a form stays open until that machine has
 answered.
 
+### The text box
+
+A click or tap on the description or the acceptance criteria of a new item, or on the [reason of a
+rework](review-and-merge.md#rework), opens a box over the form. In it you can write and change
+several lines on the board itself, also without a keyboard of your own, for example on a tablet. The
+hint `⏎ Edit text` below such a field opens it as well. Enter on the field still opens [your
+editor](#your-editor).
+
+What you type goes in at the cursor, Enter begins a new line, and Backspace deletes the character
+before the cursor. Tap the text to put the cursor there. The wheel or a finger scrolls a long text;
+the cursor comes along, so that it is always on the screen. On a keyboard there are also the arrow
+keys, `Home` and `End` for the row on the screen, `PgUp`, `PgDn` and `Delete`. A Chinese character or
+an emoji is one character, however many it consists of.
+
+Each of the buttons has a key too:
+
+| Button | Key | |
+|---|---|---|
+| `[ Done ]` | `Ctrl-S` | puts the text into the form. You submit that as usual |
+| `[ Open in editor ]` | `Ctrl-E` | goes on with the text in your editor, and from there back to the form; a click [asks first](#hints-in-the-last-line) |
+| `[ Discard ]` | `Esc` | goes back to the form, which has the text from before; if you have changed it, this [asks first](#esc-in-a-form) |
+
+While you write, the text is saved about once a second. If the board ends before you are done, even
+without a warning, [it is there again](#what-goes-on-in-the-background) the next time you open the
+form.
+
 ### Esc in a form
 
 `Esc` closes a form right away only if you have not changed anything in it.
 Otherwise the first `Esc` keeps the form and says
 `Press again to discard what you entered`; a second one closes it, and any other key
-goes on with the form. This holds for every form with a text input, the feedback in the
-Sprint Review and the message in the sprint planner. A form that opens with values, such
+goes on with the form. This holds for every form with a text input, the [text
+box](#the-text-box), the feedback in the Sprint Review and the message in the sprint planner. A form that opens with values, such
 as the length of a sprint or the name of the board, only asks if they differ from those.
 While there is something to lose, the footer shows `Esc Esc Discard`.
 
@@ -816,7 +846,7 @@ triggers a shortcut, and without an input nothing happens. Messages to an agent,
 block reasons and notes, rework reasons, the description, the acceptance criteria
 and the planner keep the line breaks. Inputs of one line, such as the title, the
 labels and the filter, turn them into blanks, and number fields only take the
-digits.
+digits. In the [text box](#the-text-box) the text goes in at the cursor, otherwise at the end.
 
 ### Your editor
 

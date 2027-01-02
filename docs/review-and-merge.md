@@ -404,8 +404,9 @@ stops a Rework like it stops a start; in the CLI, `--force` skips that check.
 
 In the TUI, `w` on a Review item opens a form with a draft of the reason: what the
 Reviewer said, with the unmet Definition of Done entries, which checks failed, or why the
-merge failed, whichever came last. Type to add to it or press Enter to edit it in
-`$EDITOR`, then press Tab and Enter to send it. If sending fails, the next `w` brings your
+merge failed, whichever came last. Type to add to it, click it to change it in the [text
+box](board.md#the-text-box) or press Enter to edit it in `$EDITOR`, then press Tab and Enter to
+send it. If sending fails, the next `w` brings your
 text back. Moving the item to In Progress with `m` still only changes the status.
 
 ## Accept and merge

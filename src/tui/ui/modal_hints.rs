@@ -29,7 +29,9 @@ const CANCEL: Key<'static> = ("Esc", "Cancel", ESC);
 const LOOK: Key<'static> = ("Ctrl-E", "Edit", control('e'));
 /// Something was entered in the form, so the first Esc only asks. So does a click.
 const DISCARD: Key<'static> = ("Esc Esc", "Discard", ESC);
-/// It has asked.
+/// The key opens the editor, and a click the Text Box, so this names neither.
+const EDIT_TEXT: &str = "Edit text";
+/// It has asked, or there is nothing to lose.
 const DISCARD_NOW: Key<'static> = ("Esc", "Discard", ESC);
 
 const fn letter(letter: char) -> Option<Target> {
@@ -98,6 +100,13 @@ pub(super) fn modal_hints(view: &BoardView, modal: Modal, scrolls: bool) -> (Vec
             let yes = view.click_question.as_ref().map_or("", |it| it.yes);
             (vec![("y", yes, letter('y'))], no_q)
         }
+        Modal::TextBox => (
+            vec![
+                ("Ctrl-S", "Done", control('s')),
+                ("Ctrl-E", "Open in editor", control('e')),
+            ],
+            DISCARD_NOW,
+        ),
         Modal::PlannerPreview => (
             vec![("y/⏎", "Create sprint", letter('y')), SCROLL],
             (no_esc.as_str(), "Back", ESC),
@@ -218,7 +227,7 @@ pub(super) fn modal_hints(view: &BoardView, modal: Modal, scrolls: bool) -> (Vec
         Modal::ReworkForm => {
             let field = view.rework_form.as_ref().map(|form| form.field);
             let enter = field.map(|field| match field {
-                ReworkField::Reason => "Edit in $EDITOR",
+                ReworkField::Reason => EDIT_TEXT,
                 ReworkField::Send => "Return for rework",
             });
             let mut keys = form_keys(enter);
@@ -239,7 +248,7 @@ pub(super) fn modal_hints(view: &BoardView, modal: Modal, scrolls: bool) -> (Vec
                     keys.insert(1, ("←/→", "Change", None));
                     keys
                 }
-                Some(field) if field.is_long_text() => form_keys(Some("Edit in $EDITOR")),
+                Some(field) if field.is_long_text() => form_keys(Some(EDIT_TEXT)),
                 Some(NewItemField::Create) => form_keys(Some("Create item")),
                 _ => form_keys(None),
             };
@@ -491,15 +500,16 @@ pub(super) mod tests {
         PlannerPreview, PromptForm, PromptPreview, PushDialog, RenameForm, ReworkField, ReworkForm,
         RoundDialog, SprintEditField, SprintEditForm, SprintEventPrompt, SprintField, SprintForm,
         SprintHistory, SprintMode, SprintReviewView, SprintView, StandupView, StartField,
-        StartForm, StartMode, SwimlaneGroup, SwimlaneView,
+        StartForm, StartMode, SwimlaneGroup, SwimlaneView, TextBox, TextTarget,
     };
     use crate::tui::ui::i18n::{Locale, TEST_LOCALE, tr};
     use crate::tui::ui::test_support::*;
     use crate::tui::ui::{StatusText, draw, status_text};
 
     /// All of them, in the order of the enum.
-    pub(in crate::tui::ui) const MODALS: [Modal; 43] = [
+    pub(in crate::tui::ui) const MODALS: [Modal; 44] = [
         Modal::ClickQuestion,
+        Modal::TextBox,
         Modal::PlannerPreview,
         Modal::Planner,
         Modal::Help,
@@ -562,6 +572,13 @@ pub(super) mod tests {
                     over: None,
                 });
                 "y Archive  • n/q/Esc No"
+            }
+            Modal::TextBox => {
+                // Over the form that the text belongs to.
+                open(view, Modal::NewItem);
+                let target = TextTarget::NewItem(NewItemField::Description);
+                view.text_box = Some(TextBox::new(target, &"会重试\n".repeat(40)));
+                "Ctrl-S Done  • Ctrl-E Open in editor  • Esc Discard"
             }
             Modal::PlannerPreview => {
                 view.planner_open = true;
@@ -835,7 +852,7 @@ pub(super) mod tests {
             Modal::ReworkForm => {
                 let form = ReworkForm::new(key(), String::new(), String::new(), Recipient::New);
                 view.rework_form = Some(form);
-                "⏎ Edit in $EDITOR  • Tab Next field  • Shift-Tab Previous field  • Esc Cancel"
+                "⏎ Edit text  • Tab Next field  • Shift-Tab Previous field  • Esc Cancel"
             }
             Modal::PromptForm => {
                 view.prompt_form = Some(PromptForm::new(key(), String::new()));
@@ -1030,7 +1047,7 @@ pub(super) mod tests {
 
         let fields = "Tab Next field  • Shift-Tab Previous field  • Esc Cancel";
         for (field, enter) in [
-            (NewItemField::Description, "⏎ Edit in $EDITOR  • "),
+            (NewItemField::Description, "⏎ Edit text  • "),
             (NewItemField::Create, "⏎ Create item  • "),
         ] {
             let change = |view: &mut BoardView| view.new_item.as_mut().unwrap().field = field;
@@ -1396,7 +1413,8 @@ pub(super) mod tests {
     fn q_on_modal(modal: Modal) -> QOnModal {
         use QOnModal::*;
         match modal {
-            Modal::Planner
+            Modal::TextBox
+            | Modal::Planner
             | Modal::Dependencies
             | Modal::Machines
             | Modal::LinkForm
@@ -1444,6 +1462,10 @@ pub(super) mod tests {
     fn got_q(app: &App, modal: Modal) -> bool {
         let view = &app.view;
         match modal {
+            Modal::TextBox => view
+                .text_box
+                .as_ref()
+                .is_some_and(|text_box| text_box.text().ends_with('q')),
             Modal::Planner => view.planner.input.ends_with('q'),
             Modal::Dependencies => view
                 .dependency_picker

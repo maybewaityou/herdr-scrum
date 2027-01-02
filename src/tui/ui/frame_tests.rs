@@ -348,6 +348,9 @@ fn full(modal: Modal, text: &str) -> BoardView {
         form.description = list(text);
         form.acceptance = list(text);
     }
+    if let Some(text_box) = &mut view.text_box {
+        text_box.paste(&format!("{}\n{last}", list(text)));
+    }
     if let Some(form) = &mut view.start_form {
         form.agent_kind = text.repeat(2);
     }

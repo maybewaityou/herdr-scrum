@@ -14,7 +14,7 @@ use super::change_elsewhere_tests::{Desk, error, info};
 use super::joined_tests::open_here;
 use super::test_support::*;
 use super::view::Modal;
-use super::{App, Keymap, NewItemField, Target};
+use super::{App, FormField, Keymap, NewItemField, ReworkField, Target};
 use crate::config::Config;
 use crate::domain::{
     ChangeAction, ChangeProblem, Difficulty, Item, ItemEdit, ItemKind, LARGEST_PAYLOAD,
@@ -641,6 +641,130 @@ fn the_reason_of_a_rework_waits_for_who_has_closed_the_form() {
     desk.get_copy();
     desk.on("S-6", "w");
     assert_eq!(desk.reason(), Some("no tests"));
+}
+
+const DESCRIPTION: Target = Target::Field(FormField::NewItem(NewItemField::Description));
+const ACCEPTANCE: Target = Target::Field(FormField::NewItem(NewItemField::Acceptance));
+const CREATE: Target = Target::Field(FormField::NewItem(NewItemField::Create));
+const REASON: Target = Target::Field(FormField::Rework(ReworkField::Reason));
+const SEND: Target = Target::Field(FormField::Rework(ReworkField::Send));
+/// The button of the Text Box that goes back to the form.
+const DONE: Target = Target::Key(KeyCode::Char('s'), KeyModifiers::CONTROL);
+
+impl Desk {
+    /// Tap `target`, so many columns to the right of where it begins.
+    fn tap(&mut self, target: Target, column: u16, now: &mut Instant) {
+        shown(&self.app);
+        let targets = self.app.view.targets.borrow().clone();
+        let mut cells = SCREEN.rows().flat_map(|row| row.columns());
+        let found = cells.find(|cell| targets.at(cell.x, cell.y) == Some(target));
+        let found = found.unwrap_or_else(|| panic!("no {target:?}"));
+        *now += Duration::from_secs(1);
+        click_on(&mut self.app, SCREEN, (found.x + column, found.y), *now);
+    }
+
+    /// The button of a form, which takes two taps.
+    fn tap_twice(&mut self, button: Target, now: &mut Instant) {
+        self.tap(button, 0, now);
+        *now -= Duration::from_millis(900);
+        self.tap(button, 0, now);
+    }
+
+    /// Write this into the Text Box that a tap on `field` opens, and forget the letter that is the
+    /// second one of it at first.
+    fn write(&mut self, field: Target, text: &str, now: &mut Instant) {
+        self.tap(field, 0, now);
+        assert_eq!(self.app.view.active_modal(), Some(Modal::TextBox));
+        let forgotten = text.chars().nth(1).expect("a letter");
+        for (_, character) in text.chars().enumerate().filter(|(at, _)| *at != 1) {
+            self.press(match character {
+                '\n' => KeyCode::Enter,
+                _ => KeyCode::Char(character),
+            });
+        }
+        let behind_first = if text.is_char_boundary(1) { 1 } else { 2 };
+        self.tap(Target::Text, behind_first, now);
+        self.press(KeyCode::Char(forgotten));
+    }
+
+    /// Nothing that can be tapped opens the Text Box.
+    fn assert_waits(&mut self, field: Target, now: &mut Instant) {
+        let modal = self.app.view.active_modal();
+        self.tap(field, 1, now);
+        assert_eq!(self.app.view.active_modal(), modal, "{field:?}");
+        self.press(KeyCode::Enter);
+        assert!(self.app.take_long_text_request().is_none());
+    }
+}
+
+/// The form is the same as on the Main Machine, and so is the box over it.
+#[test]
+fn a_new_item_written_in_the_text_box_is_created_on_the_main_machine() {
+    let mut desk = Desk::new();
+    let now = &mut Instant::now();
+    desk.press(KeyCode::Char('n'));
+    desk.type_in("a login");
+    desk.write(DESCRIPTION, "what\n和原因", now);
+    // The board ends, and is opened again.
+    desk.app.keep_text_box();
+    desk.app = open_here(&desk.both, Config::default());
+    desk.press(KeyCode::Char('n'));
+    desk.tap(DESCRIPTION, 0, now);
+    desk.press(KeyCode::Char('!'));
+    desk.tap(DONE, 0, now);
+    desk.write(ACCEPTANCE, "- 可以\n- it works", now);
+    desk.tap(DONE, 0, now);
+    desk.assert_nothing_is_sent();
+
+    desk.tap_twice(CREATE, now);
+    assert_eq!(desk.sent(), [SENT]);
+    desk.assert_waits(DESCRIPTION, now);
+    desk.assert_waits(ACCEPTANCE, now);
+    desk.get_answers();
+    assert_eq!(desk.app.view.active_modal(), None);
+    let item = desk.there("S-9");
+    assert_eq!(item.description.as_deref(), Some("what\n和原因!"));
+    assert_eq!(item.acceptance.as_deref(), Some("- 可以\n- it works"));
+}
+
+#[test]
+fn a_reason_written_in_the_text_box_is_sent_to_the_main_machine() {
+    let mut desk = Desk::new();
+    let now = &mut Instant::now();
+    desk.on("S-6", "w");
+    desk.write(REASON, "没有测试\nno log", now);
+    desk.tap(DONE, 0, now);
+    assert_eq!(desk.reason(), Some("没有测试\nno log"));
+    desk.tap_twice(SEND, now);
+    assert_eq!(desk.sent(), ["return S-6: sent to mac…"]);
+    desk.assert_waits(REASON, now);
+    desk.get_answers();
+    assert_eq!(desk.app.view.active_modal(), None);
+    let messages = desk.both.hub.messages().into_iter();
+    let asked = messages.rev().find(|message| message.kind == "change");
+    let asked = asked.expect("the request").contents();
+    assert_eq!(asked["args"]["reason"], "没有测试\nno log");
+}
+
+/// As long as nobody knows how the request has ended, the human can write the reason again. Once
+/// it turns out that the Main Machine has it, nothing of that is left for the next item.
+#[test]
+fn a_late_answer_also_closes_the_text_box() {
+    let mut desk = Desk::new();
+    let now = &mut Instant::now();
+    let asking = samples::asking(samples::actions().remove(1));
+    desk.on("S-6", "w");
+    let form = desk.app.view.rework_form.as_mut();
+    form.expect("the form").item_key = "S-12".to_string();
+    let unknown = Err(samples::no_answer().into());
+    desk.app.finish_change(&asking, unknown);
+    desk.write(REASON, "and more", now);
+    let done = samples::done(asking.action().clone(), None, &[]);
+    desk.app.finish_late_change(&asking, Ok(done));
+    assert_eq!(desk.app.view.active_modal(), None);
+    desk.on("S-6", "w");
+    assert_eq!(desk.app.view.active_modal(), Some(Modal::ReworkForm));
+    assert_eq!(desk.reason(), Some(""));
 }
 
 /// A Rework whose item was archived on the Main Machine meanwhile says to restore it first, and
