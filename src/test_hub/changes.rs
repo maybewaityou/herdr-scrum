@@ -148,9 +148,14 @@ fn check_request(payload: &Fields, machine: &str, now: Timestamp) -> Checked {
         return Ok(());
     }
     check_fields("`seen`", seen, seen_of(action))?;
-    // The board moves it there, and says when.
+    check_since(|name| seen.get(name))
+}
+
+/// Check the `status` and the `since` of an item. The board moves it to Review, and says when.
+fn check_since<'a>(field: impl Fn(&str) -> Option<&'a Value>) -> Checked {
+    let is_in_review = field("status") == Some(&json!("review"));
     ensure(
-        seen.get("status") != Some(&json!("review")) || seen.get("since") != Some(&Value::Null),
+        !is_in_review || field("since") != Some(&Value::Null),
         || "`since` is missing for an item in Review".to_string(),
     )
 }
@@ -306,11 +311,10 @@ fn check_now(payload: &Fields, request: &Value) -> Checked {
                 (*value == json!(true), None)
             }
             "sprint" => {
+                // `null` is for a new item in the Backlog, which no sprint is in the way of.
+                let wanted = args.get("sprint").filter(|sprint| !sprint.is_null());
                 let is_sprint = value.is_null() || is_filled(value);
-                (
-                    args.get("sprint").is_some() && is_sprint,
-                    args.get("sprint"),
-                )
+                (wanted.is_some() && is_sprint, wanted)
             }
             _ => {
                 let field = fields.iter().find(|(known, _)| known == name);
@@ -325,6 +329,7 @@ fn check_now(payload: &Fields, request: &Value) -> Checked {
             format!("`now`: `{name}` is as the human has seen it")
         })?;
     }
+    check_since(|name| now.get(name).or_else(|| seen.get(name)))?;
 
     let Some(left_out) = payload.get("left_out") else {
         ensure(!now.is_empty(), || "`now` is empty".to_string())?;

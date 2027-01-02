@@ -773,6 +773,180 @@ fn what_is_as_wanted_already_is_not_stale() {
     assert_eq!(check_stale(&two, &now, Some(left_out)), Ok(()));
 }
 
+/// No sprint is in the way of an item that is to be in none. Another one is if the request names it.
+#[test]
+fn a_new_item_for_the_backlog_does_not_depend_on_the_active_sprint() {
+    let check_create = |wanted: Value, now: Value| {
+        let mut create = example(CREATE);
+        create["args"] = json!({ "sprint": wanted, "fields": { "title": "later" } });
+        let asked = [message(CHANGE, CREATES, &create)];
+        assert_eq!(check_after(&[], &asked[0]), Ok(()), "{create}");
+        let answer = json!({
+            "format": 1, "message": CREATES, "code": "stale", "reason": "another sprint",
+            "now": { "sprint": now },
+        });
+        check_after(&asked, &message(NOT_CHANGED, "another", &answer))
+    };
+    for now in [json!("m3"), Value::Null] {
+        let problem = check_create(Value::Null, now).expect_err("for the backlog");
+        assert!(problem.contains("`sprint`"), "{problem}");
+    }
+    for now in [json!("m3"), Value::Null] {
+        assert_eq!(check_create(json!("m2"), now), Ok(()));
+    }
+}
+
+/// Every object that has some of these fields, with one of their values each, or all of them.
+fn objects(fields: &[(&str, Vec<Value>)], has_all: bool) -> Vec<Value> {
+    fields
+        .iter()
+        .fold(vec![json!({})], |objects, (name, values)| {
+            let mut with = Vec::new();
+            for object in &objects {
+                for value in values {
+                    let mut object = object.clone();
+                    object[*name] = value.clone();
+                    with.push(object);
+                }
+            }
+            if !has_all {
+                with.extend(objects);
+            }
+            with
+        })
+}
+
+/// What `now` can say by the protocol if the request finds this `item` and this active `sprint`.
+/// Nothing if the answer is another one than `stale`.
+fn stale(request: &Value, item: &Value, is_archived: bool, sprint: &Value) -> Vec<Value> {
+    let (args, seen) = (&request["args"], &request["seen"]);
+    let action = request["action"].as_str().expect("an action");
+    let mut now = json!({});
+    if args["sprint"].is_string() && args["sprint"] != *sprint {
+        now["sprint"] = sprint.clone();
+    }
+    if is_archived && !["archive", "unarchive", "create"].contains(&action) {
+        now["archived"] = json!(true);
+    }
+    let wanted = match action {
+        "move" => json!({ "status": args["to"] }),
+        "edit" => args["fields"].clone(),
+        _ => json!({}),
+    };
+    let fields = seen.as_object().expect("an object").iter();
+    let differ = fields.filter(|(name, value)| item[*name] != **value);
+    let (as_wanted, others): (Vec<_>, Vec<_>) = (differ.map(|(name, _)| name))
+        .partition(|name| wanted.get(name.as_str()) == Some(&item[*name]));
+    if now == json!({}) && others.is_empty() {
+        return Vec::new();
+    }
+    for name in others {
+        now[name] = item[name].clone();
+    }
+    // The protocol leaves open whether what is as wanted is named next to what is not.
+    let mut with_all = now.clone();
+    for name in as_wanted {
+        with_all[name] = item[name].clone();
+    }
+    vec![now, with_all]
+}
+
+/// The stand-in takes those answers that some board could have given, and no other.
+#[test]
+fn a_stale_answer_fits_to_its_request() {
+    let (at, later) = ("2026-12-28T22:47:03Z", "2026-12-28T23:09:41Z");
+    let values = |name: &str| match name {
+        "status" => vec![json!("backlog"), json!("ready"), json!("review")],
+        "since" | "reported_at" => vec![json!(at), json!(later), Value::Null],
+        "title" => vec![json!("登录"), json!("验证码"), json!("别的")],
+        "priority" => vec![json!(3), json!(1), json!(2)],
+        _ => panic!("{name}"),
+    };
+    let sprints = [Value::Null, json!("m3-login"), json!("m4")];
+    let (review, backlog) = (
+        example(ACCEPT)["seen"].clone(),
+        json!({ "status": "backlog" }),
+    );
+    let (in_sprint, on) = (json!({ "sprint": "m3-login" }), json!({ "on": "S-11" }));
+    let new = |sprint: Value| json!({ "sprint": sprint, "fields": { "title": "验证码" } });
+    let mut wrong = Vec::new();
+    for (action, args, seen) in [
+        ("accept", json!({}), review.clone()),
+        ("rework", json!({ "reason": "no" }), review),
+        ("move", json!({ "to": "ready" }), backlog.clone()),
+        ("block", json!({ "reason": null }), backlog.clone()),
+        ("unblock", json!({ "reason": null }), backlog.clone()),
+        ("add_to_sprint", in_sprint.clone(), backlog.clone()),
+        ("remove_from_sprint", in_sprint, backlog.clone()),
+        ("rank", json!({ "before": "S-9" }), backlog.clone()),
+        ("archive", json!({}), backlog.clone()),
+        ("unarchive", json!({}), backlog.clone()),
+        ("add_dependency", on.clone(), backlog.clone()),
+        ("remove_dependency", on, backlog),
+        (
+            "edit",
+            json!({ "fields": { "title": "验证码" } }),
+            json!({ "title": "登录" }),
+        ),
+        (
+            "edit",
+            json!({ "fields": { "title": "验证码", "priority": 1 } }),
+            json!({ "title": "登录", "priority": 3 }),
+        ),
+        ("create", new(json!("m3-login")), json!({})),
+        ("create", new(Value::Null), json!({})),
+    ] {
+        let mut request = request(action, args, seen);
+        if action == "create" {
+            set(&mut request, "/key", None);
+        }
+        let asked = [message(CHANGE, ACCEPTS, &request)];
+        assert_eq!(check_after(&[], &asked[0]), Ok(()), "{request}");
+
+        let seen = request["seen"].as_object().expect("an object");
+        let mut fields: Vec<_> = seen.keys().map(|name| (&**name, values(name))).collect();
+        let mut possible = Vec::new();
+        for item in objects(&fields, true) {
+            // The board says since when an item is in Review.
+            if item["status"] == "review" && item.get("since") == Some(&Value::Null) {
+                continue;
+            }
+            for is_archived in [false, true] {
+                for sprint in &sprints {
+                    possible.extend(stale(&request, &item, is_archived, sprint));
+                }
+            }
+        }
+
+        // With what this request has not seen as well.
+        for name in ["status", "title"] {
+            if !seen.contains_key(name) {
+                fields.push((name, values(name)[..1].to_vec()));
+            }
+        }
+        fields.push(("archived", vec![json!(true), json!(false)]));
+        fields.push(("sprint", sprints.to_vec()));
+        for now in objects(&fields, false) {
+            let mut answer = example(STALE);
+            set(&mut answer, "/key", request.get("key").cloned());
+            answer["now"] = now.clone();
+            let is_taken = check_after(&asked, &message(NOT_CHANGED, "another", &answer)).is_ok();
+            if is_taken != possible.contains(&now) {
+                wrong.push(format!(
+                    "{action} {}: {now}, taken: {is_taken}",
+                    request["args"]
+                ));
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} are wrong:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+}
+
 /// A right text at the wrong time, or from somebody else.
 #[test]
 fn a_message_that_nobody_expects_is_not_as_agreed() {
