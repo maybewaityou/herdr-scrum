@@ -18,7 +18,7 @@ use super::i18n::{
     agent_status_label, cycle_label, fill, lasted_label, rework_kind_label, short_column_names, tr,
     translate, with_waiting_keys,
 };
-use super::joined::{copy_is_current, joined_label, joined_problem};
+use super::joined::{JoinedLabel, copy_is_current, joined_label, joined_problem};
 use super::machines::{chosen_on_card, machine_color, machine_on_card, offline_machines};
 use super::marks::{GOAL, MACHINE, MARKED, NEEDS_YOU, REWORK, WAITS, agent_mark, difficulty_mark};
 use super::push::{add_push_target, push_labels};
@@ -256,7 +256,9 @@ fn shared_label(shared: &SharedBoard) -> (&'static str, bool) {
 /// board is shared, the Product Goal, and the dates.
 ///
 /// That a board can only be looked at, and how old its copy is, matters more than all of
-/// these.
+/// these. In a window too narrow for both, what it says about a joined board is shown
+/// before the days left, in a shorter form if it must; the warning that its copy is not
+/// current stays.
 ///
 /// Where the human can change to other boards, the name of this one matters more than
 /// that of its sprint, and more than a view that is the usual one.
@@ -288,7 +290,10 @@ fn title_line(view: &BoardView, width: usize) -> Line<'static> {
         Some(_) => view.progress.map(progress_label),
         None => Some(tr("no active sprint").to_string()),
     };
-    let facts: Vec<String> = [progress, days].into_iter().flatten().collect();
+    let facts: Vec<String> = [progress.clone(), days.clone()]
+        .into_iter()
+        .flatten()
+        .collect();
 
     let taken = [SEPARATOR, mark, &facts.join(DOT), " "];
     let taken: usize = taken.iter().map(|text| Span::raw(*text).width()).sum();
@@ -320,8 +325,11 @@ fn title_line(view: &BoardView, width: usize) -> Line<'static> {
     title.push_span(turns_elsewhere(view, left, wanted));
     title.push_span(GAP);
     let mut room = Room(width.saturating_sub(title.width() + taken));
-    let joined = view.joined.as_ref().and_then(|joined| {
-        let label = joined_label(view, joined, view.now);
+    let label = view
+        .joined
+        .as_ref()
+        .map(|joined| joined_label(view, joined, view.now));
+    let joined = label.as_ref().and_then(|label| {
         let least = name.min(LEAST) + dot;
         let mut texts = label.texts.iter();
         let text = texts.find(|text| Span::raw(*text).width() + least <= room.0)?;
@@ -332,6 +340,19 @@ fn title_line(view: &BoardView, width: usize) -> Line<'static> {
         };
         Some(Span::styled(room.take_whole(text, dot)?, style))
     });
+    if joined.is_none()
+        && let Some(label) = &label
+    {
+        return compact_title_line(
+            width,
+            title,
+            label,
+            progress.as_deref(),
+            days.as_deref(),
+            mark,
+            sprint_style,
+        );
+    }
 
     let mut board = None;
     let mut before = 0;
@@ -396,6 +417,81 @@ fn title_line(view: &BoardView, width: usize) -> Line<'static> {
         sprint_style,
     ));
     title.push_span(" ");
+    fit_line(title, width)
+}
+
+/// The title of a joined board when the usual layout has no room for its label: what
+/// the board says about where it can be changed, and any warning, come first; the
+/// progress and then the days left get what is left.
+fn compact_title_line(
+    width: usize,
+    prefix: Line<'static>,
+    label: &JoinedLabel,
+    progress: Option<&str>,
+    days: Option<&str>,
+    mark: &'static str,
+    sprint_style: Style,
+) -> Line<'static> {
+    const SEPARATOR: &str = "  ·  ";
+    const DOT: &str = " · ";
+
+    let bold = Style::default().add_modifier(Modifier::BOLD);
+    let style = if label.is_warning {
+        bold.fg(yellow())
+    } else {
+        bold
+    };
+    let candidates: &[String] = if label.is_warning && !label.warnings.is_empty() {
+        &label.warnings
+    } else {
+        &label.texts
+    };
+    let essential = candidates.last().expect("a joined label");
+    let dot = Span::raw(DOT).width();
+    let separator = Span::raw(SEPARATOR).width();
+    let mark_width = Span::raw(mark).width();
+    let right_width = |words: &[&str]| -> usize {
+        if words.is_empty() {
+            return 0;
+        }
+        let joined: usize = words
+            .iter()
+            .map(|word| Span::raw(*word).width())
+            .sum::<usize>()
+            + dot * (words.len() - 1);
+        separator + mark_width + joined
+    };
+    let tries: [Vec<&str>; 4] = [
+        [progress, days].into_iter().flatten().collect(),
+        progress.into_iter().collect(),
+        days.into_iter().collect(),
+        Vec::new(),
+    ];
+    let mut facts: Vec<&str> = Vec::new();
+    for try_facts in tries {
+        let used = prefix.width() + Span::raw(essential.as_str()).width() + right_width(&try_facts);
+        if used <= width {
+            facts = try_facts;
+            break;
+        }
+    }
+    let room = width.saturating_sub(prefix.width() + right_width(&facts));
+    let text = candidates
+        .iter()
+        .find(|text| Span::raw(text.as_str()).width() <= room)
+        .unwrap_or(essential);
+    let mut title = prefix;
+    title.push_span(Span::styled(text.clone(), style));
+    if !facts.is_empty() {
+        title.push_span(Span::raw(SEPARATOR));
+        title.push_span(Span::styled(
+            mark.to_string() + &facts.join(DOT),
+            sprint_style,
+        ));
+    }
+    if title.width() < width {
+        title.push_span(" ");
+    }
     fit_line(title, width)
 }
 
