@@ -1,7 +1,6 @@
 //! The buttons below a question, for whoever has no keyboard. They say the same as the footer and
 //! are on the lower side of the frame, so that the text has all the room in it.
 
-use crossterm::event::{KeyCode, KeyModifiers};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -22,10 +21,9 @@ const GAP: u16 = 2;
 pub(super) struct Answers(Vec<Vec<(String, Target)>>);
 
 impl Answers {
-    /// A single button for what an overlay can do without having asked. `does` says more than the
-    /// footer, which has no room for that.
-    pub(super) fn button(does: &'static str, code: KeyCode) -> Self {
-        let target = Target::Key(code, KeyModifiers::NONE);
+    /// A single button for what an overlay can do without having asked, and for which the footer has
+    /// no room or no key.
+    pub(super) fn button(does: &'static str, target: Target) -> Self {
         Self(vec![vec![(label(does), target)]])
     }
 

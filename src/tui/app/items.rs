@@ -87,43 +87,44 @@ impl App {
             self.view.info(status_text!("long text updated"));
             return;
         };
-        let field = match target {
-            TextTarget::NewItem(field) => FormField::NewItem(field),
-            TextTarget::Rework => FormField::Rework(ReworkField::Reason),
-            // The Retrospective has a message of its own.
+        let error = match target {
+            // It has a message of its own.
             TextTarget::Retro => return,
+            TextTarget::NewItem(_) | TextTarget::Rework => {
+                status_text!("your text is in the form, Enter goes on from it: {}", why)
+            }
+            // Enter would send it.
             TextTarget::Prompt | TextTarget::Note | TextTarget::Planner => {
-                // Enter would send it.
-                let error = status_text!("your text is still here, a click on it goes on: {}", why);
-                self.only_text_failed(target, error);
-                return;
+                status_text!("your text is still here, a click on it goes on: {}", why)
             }
         };
-        let error = status_text!("your text is in the form, Enter goes on from it: {}", why);
-        self.form_failed(target.modal(), error, Some(field));
+        self.show_text_failure(target, error);
     }
 
     /// Say that the editor failed before the human had changed the text in it.
     pub fn long_text_failed(&mut self, target: TextTarget, error: &anyhow::Error) {
         let error = status_text!("text edit: {}", format_args!("{error:#}"));
-        match target {
-            TextTarget::Prompt | TextTarget::Note | TextTarget::Planner => {
-                self.only_text_failed(target, error);
-            }
-            TextTarget::NewItem(_) | TextTarget::Rework | TextTarget::Retro => {
-                self.view.error(error);
-            }
-        }
+        self.show_text_failure(target, error);
     }
 
-    /// Say what went wrong with the text of an overlay that has no other field. The planner covers
-    /// the status line, so it is in the conversation there.
-    fn only_text_failed(&mut self, target: TextTarget, error: StatusText) {
-        if target == TextTarget::Planner {
-            self.view.planner.note(ChatRole::Error, error);
-        } else {
-            self.form_failed(target.modal(), error, None);
-        }
+    /// Say what went wrong with a text in the overlay that has it, which may cover the status line.
+    fn show_text_failure(&mut self, target: TextTarget, error: StatusText) {
+        let field = match target {
+            TextTarget::NewItem(field) => Some(FormField::NewItem(field)),
+            TextTarget::Rework => Some(FormField::Rework(ReworkField::Reason)),
+            TextTarget::Prompt | TextTarget::Note => None,
+            TextTarget::Planner => {
+                self.view.planner.note(ChatRole::Error, error);
+                return;
+            }
+            TextTarget::Retro => {
+                if let Some(retro) = &mut self.view.retro {
+                    retro.show_message(error);
+                }
+                return;
+            }
+        };
+        self.form_failed(target.modal(), error, field);
     }
 
     pub(super) fn request_new_item(&mut self) {

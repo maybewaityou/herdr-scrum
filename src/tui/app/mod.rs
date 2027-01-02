@@ -251,11 +251,10 @@ enum WorkerUpdate {
         asking: asked_change::Asking,
         result: anyhow::Result<asked_change::Done>,
     },
-    RetroDrafted {
-        sprint_id: i64,
-        result: Result<RetroDraft, String>,
-    },
 }
+
+/// What the planner has drafted for the Retrospective of the sprint with this id, or why not.
+type RetroDrafted = (i64, Result<RetroDraft, String>);
 
 struct StartResult {
     key: String,
@@ -335,9 +334,14 @@ pub struct App {
     /// Sprint id -> work on its Retrospective that is not in the document yet,
     /// while the overlay is closed.
     retro_work: HashMap<i64, RetroWork>,
-    /// What the planner has sent for the Retrospective of this sprint while its notes are in the
-    /// Text Box. It is saved with them, but joins them only once that has closed.
-    late_retro_draft: Option<(i64, Result<RetroDraft, String>)>,
+    /// Apart from the other results, because these are also taken in while an editor has the
+    /// terminal.
+    retro_tx: Sender<RetroDrafted>,
+    retro_rx: Receiver<RetroDrafted>,
+    /// What the planner has sent for a Retrospective while its notes are in the Text Box, or while
+    /// the human writes in the editor. It is saved with the notes, but joins them only once that has
+    /// closed.
+    late_retro_drafts: Vec<RetroDrafted>,
     /// Review/finalize state captured when the detail overlay was opened.
     /// A reload that changes it refreshes the overlay once, so an async
     /// `finalized` / `finalize failed` verdict appears without pressing `r`.
@@ -394,6 +398,7 @@ impl App {
     fn for_board(store: Store, board: Board, config: Config) -> Self {
         let (start_tx, start_rx) = mpsc::channel();
         let (planner_tx, planner_rx) = mpsc::channel();
+        let (retro_tx, retro_rx) = mpsc::channel();
         Self {
             view: BoardView {
                 board_name: board.name.clone(),
@@ -431,7 +436,9 @@ impl App {
             last_undelivered: None,
             last_leftovers: None,
             retro_work: HashMap::new(),
-            late_retro_draft: None,
+            retro_tx,
+            retro_rx,
+            late_retro_drafts: Vec::new(),
             detail_stamp: None,
             last_refresh: Instant::now(),
             data_version: None,

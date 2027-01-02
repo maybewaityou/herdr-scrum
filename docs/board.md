@@ -617,7 +617,7 @@ a double click on a card, while one on the title, frame or blank part restores a
 | An action in the Retrospective that is not a work item yet | selects the action | marks it for the Product Backlog or takes the mark away, like `Space` |
 | `[ Discard notes ]` on the lower side of the Retrospective | [asks whether to discard them](sprints.md#retrospective) | the same |
 | A field of a form | goes to it; one for several lines also opens the [text box](#the-text-box) | opens its options, or changes a switch; nothing more where you type right into the field |
-| The message to an agent or to the planner, or the reason or note when you block or unblock an item | opens the [text box](#the-text-box) | nothing more |
+| The message to an agent or to the planner, or the reason or note when you block or unblock an item; or `[ Edit text ]` below it | opens the [text box](#the-text-box) | nothing more |
 | The text in the text box | puts the cursor there; below the text, at its end | the same |
 | `[ Done ]`, `[ Open in editor ]` or `[ Discard ]` below it | [does that](#the-text-box) | the same |
 | A button of a form | goes to it | submits the form, or cancels it |
@@ -822,8 +822,9 @@ hint `⏎ Edit text` below such a field opens it as well, and the hint `e Edit` 
 A click or tap on the text opens it too where there is no other field: for a [message to an
 agent](working-with-agents.md#send-a-message-to-an-agent), for the reason when you block an item and
 the note when you unblock it, and for what you write to the [sprint
-planner](sprints.md#sprint-planner). The keys do there what they always did: what you type goes to the
-end of the text, and `⏎` sends it, or blocks or unblocks the item.
+planner](sprints.md#sprint-planner). `[ Edit text ]` on the lower side of the frame does the same. The
+keys do there what they always did: what you type goes to the end of the text, and `⏎` sends it, or
+blocks or unblocks the item.
 
 What you type goes in at the cursor, Enter begins a new line, and Backspace deletes the character
 before the cursor. Tap the text to put the cursor there. The wheel or a finger scrolls a long text;
@@ -907,7 +908,8 @@ names the field and the file, which is in `unsaved/` in the state directory. Edi
 item again, with `item edit KEY` or `e`, and you go on from there, with the reason above
 your text. So you do in the [form on the board](#edit-an-item-on-the-board). The full details of the item (`Enter`) show the reason and the file until
 then. To discard the text, empty the file. Once it is saved, the file is removed. In the
-forms of the board, your text stays in the form if the editor fails.
+forms of the board, your text stays in the form if the editor fails or does not open at all, and the
+form says why. So do the planner and the Retrospective.
 
 Only the fields of the item that you have changed are saved. What an agent or somebody else
 changes in the others while your editor is open stays. If a field that you have changed has got

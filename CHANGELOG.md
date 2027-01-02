@@ -48,8 +48,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
   a click on `e Edit`, or on `w Write` if nobody has edited the draft of the planner yet; the keys
   still open your editor. A click or tap on a message to an agent, on the reason when you block an
   item, on the note when you unblock it or on what you write to the sprint planner opens the text box
-  too; so far, these could only be changed at their end. You still type right into them, and Enter
-  still sends them. [The text
+  too, and so does `[ Edit text ]` below it; so far, these could only be changed at their end. You
+  still type right into them, and Enter still sends them. [The text
   box](https://github.com/maybewaityou/herdr-scrum/blob/main/docs/board.md#the-text-box) also works
   on the board of another machine and in windows of 34 by 12 cells.
 - Notes of a Retrospective that are not written yet can be discarded, with `x` or a tap on
@@ -120,10 +120,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - Notes of a Retrospective that no document has yet are still there after the board has ended, also
   without a warning: `T` brings them back until `w` has written them. So far they were gone once you
   quit. A narrow window now shows `e Edit` and `w Write` there before `d Draft`. A draft of the planner
-  is saved as soon as it arrives, also while you write in the text box or look at another board.
+  is saved as soon as it arrives, also while you write in the text box, edit the notes or the text of
+  a form in your editor, or look at another board.
 
 ### Fixed
 
+- If your editor cannot be opened, for example because `$EDITOR` is wrong, the form for a new item, the
+  one that edits an item, the one for a rework and the Retrospective say so themselves. So far only the
+  status line did, which they cover in a narrow window.
 - On the board, how long a machine has been offline or away is counted in seconds during the first
   minute instead of `0m` or `0分钟`: in the question that takes an item back from a machine that
   is offline, in the hints that an item cannot be started on a machine that is away, and while an

@@ -10,6 +10,7 @@ use super::answers::Answers;
 use super::i18n::{fill, tr};
 use super::machines::machine_color;
 use super::marks::{GOAL, MACHINE, difficulty_label};
+use super::text_box::draw_edit_button;
 use super::theme::{accent, green, muted_text, priority_color, red, yellow};
 use super::wrap::{blanks, hanging, hanging_lines, wrapped};
 use super::{
@@ -98,6 +99,7 @@ pub(super) fn draw_planner(frame: &mut Frame, view: &BoardView, asks: bool, area
     frame.render_widget(input_block, chunks[1]);
     // With its frame, because a short text is only one row high.
     view.targets.borrow_mut().add(chunks[1], Target::Input);
+    draw_edit_button(frame, view, asks, chunks[1], area);
     let last_width = input.last().map(Line::width).unwrap_or_default() as u16;
     let above = input_rows.saturating_sub(input_inner.height);
     frame.render_widget(Paragraph::new(input).scroll((above, 0)), input_inner);

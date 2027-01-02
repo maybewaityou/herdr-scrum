@@ -430,8 +430,8 @@ You can write the notes without a keyboard too: a click or tap on `e Edit` opens
 the [text box](board.md#the-text-box), where `[x]` marks an action as in the editor. Tap
 behind the `-` of a section and type. For a draft that nobody has edited yet, a click on
 `w Write` opens the text box first. `[ Done ]` is enough there, also if you leave the draft
-as it is. A draft that arrives while you write is added once the box closes. It is saved right away,
-so if the board ends before that, your notes come back with the draft in them.
+as it is. A draft that arrives while you write is added once the box or your editor closes. It is
+saved right away, so if the board ends before that, your notes come back with the draft in them.
 
 Notes you have not written yet come back with `T`, also after the board has ended, even
 without a warning. They stay until `w` has written them, also if you have chosen to keep the

@@ -263,7 +263,7 @@ impl App {
     /// Drain results from background starts and fold them into the board. Returns
     /// whether there were any.
     pub fn poll_start_results(&mut self) -> bool {
-        let mut any = self.finish_late_retro_draft();
+        let mut any = self.poll_retro_drafts();
         loop {
             let update = self.start_rx.try_recv();
             any |= update.is_ok();
@@ -280,9 +280,6 @@ impl App {
                 }
                 Ok(WorkerUpdate::AnsweredLate { asking, result }) => {
                     self.finish_late_change(&asking, result);
-                }
-                Ok(WorkerUpdate::RetroDrafted { sprint_id, result }) => {
-                    self.finish_retro_draft(sprint_id, result);
                 }
                 Ok(WorkerUpdate::Queued {
                     key,

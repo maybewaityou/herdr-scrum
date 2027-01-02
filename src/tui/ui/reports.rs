@@ -3,7 +3,7 @@
 use std::cell::Cell;
 use std::ops::Range;
 
-use crossterm::event::KeyCode;
+use crossterm::event::{KeyCode, KeyModifiers};
 use jiff::{Timestamp, tz::TimeZone};
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
@@ -267,7 +267,8 @@ pub(super) fn draw_retro(
     let [content, status_area] = rooms;
     if retro.can_discard_notes() {
         // In a narrow window the footer has no room for it.
-        let discard = Answers::button("Discard notes", KeyCode::Char('x'));
+        let x = Target::Key(KeyCode::Char('x'), KeyModifiers::NONE);
+        let discard = Answers::button("Discard notes", x);
         discard.draw(frame, view, report_place(area), area);
     }
 

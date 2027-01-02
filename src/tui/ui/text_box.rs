@@ -1,4 +1,5 @@
-//! The Text Box, with its buttons and the cursor of the terminal.
+//! The Text Box, with its buttons and the cursor of the terminal, and the button that opens it where
+//! no key does.
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -8,6 +9,7 @@ use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 use super::answers::Answers;
 use super::forms::{note_title, prompt_title};
 use super::i18n::tr;
+use super::modal_hints::EDIT_TEXT;
 use super::{centered_rect_fixed, clear_popup, discard_question, fit_line};
 use crate::tui::app::{BoardView, Modal, NewItemField, Target, TextBox, TextTarget};
 
@@ -54,6 +56,22 @@ pub(super) fn draw_text_box(
     // Before the buttons, which also take clicks in the row above them.
     view.targets.borrow_mut().add(place, Target::Text);
     answers.draw(frame, view, popup, area);
+}
+
+/// Say on the lower side of an `input` that a click on it opens the Text Box. The footer cannot do
+/// that: Enter sends this text, so there is no key to name. `asks` is whether that side has the
+/// question whether to discard the text.
+pub(super) fn draw_edit_button(
+    frame: &mut Frame,
+    view: &BoardView,
+    asks: bool,
+    input: Rect,
+    area: Rect,
+) {
+    if !asks {
+        let edit = Answers::button(EDIT_TEXT, Target::Input);
+        edit.draw(frame, view, input, area);
+    }
 }
 
 /// What is being written.
@@ -254,6 +272,80 @@ mod tests {
                     let noted: Vec<_> = noted.collect();
                     assert_eq!(noted, [Some(CORRECTED.to_string())], "{case}");
                     app.reload();
+                }
+            }
+        }
+        TEST_LOCALE.set(None);
+    }
+
+    /// Who does not know that a click on the text opens the box has to see it, whatever else the
+    /// window shows, and Enter has to stay what sends the text.
+    #[test]
+    fn a_button_below_messages_and_notes_opens_the_text_box() {
+        let inputs = [
+            ('p', TextTarget::Prompt, ["⏎ Send", "⏎ 发送"]),
+            ('b', TextTarget::Note, ["⏎ Block", "⏎ 阻塞"]),
+            ('u', TextTarget::Note, ["⏎ Unblock", "⏎ 解除阻塞"]),
+            ('G', TextTarget::Planner, ["⏎ Send", "⏎ 发送"]),
+        ];
+        let words = [
+            (
+                Locale::En,
+                "[ Edit text ]",
+                ["Esc Cancel", "Esc Close", "Esc Esc Discard"],
+            ),
+            (
+                Locale::Zh,
+                "[ 编辑文字 ]",
+                ["Esc 取消", "Esc 关闭", "Esc Esc 放弃"],
+            ),
+        ];
+        // Nothing, a few words and more than any of the windows has room for.
+        let long = "第一行，重试\n".repeat(40);
+        let texts = ["", "重试 upload", long.as_str()];
+        let cases = inputs
+            .into_iter()
+            .flat_map(|input| texts.map(|text| (input, text)));
+        for (index, (locale, edit, [cancel, close, discard])) in words.into_iter().enumerate() {
+            TEST_LOCALE.set(Some(locale));
+            for (width, height) in [(34, 12), (40, 12), (80, 24)] {
+                let (area, now) = (screen(width, height), &mut Instant::now());
+                for ((key, target, sends), text) in cases.clone() {
+                    let mut app = app_in_review("s413-button");
+                    if key == 'u' {
+                        press(&mut app, KeyCode::Char('b'));
+                        app.handle_paste("no access");
+                        press(&mut app, KeyCode::Enter);
+                        app.reload();
+                    }
+                    app.view.items[0].agent_name = Some("dev".to_string());
+                    press(&mut app, KeyCode::Char(key));
+                    app.handle_paste(text);
+                    let cells = show(&app, width, height);
+                    let case = format!("{key} {locale:?}\n{}", screen_text(&cells));
+                    let there = place(&cells, edit).expect(&case);
+                    let footer = &cells[usize::from(height) - 1..];
+                    let leave = if key == 'G' { close } else { cancel };
+                    // What was entered has to be discarded first.
+                    let leave = if text.is_empty() { leave } else { discard };
+                    for hint in [sends[index], leave] {
+                        assert!(place(footer, hint).is_some(), "no {hint}: {case}");
+                    }
+                    // While the planner thinks, nobody has to wait to go on with the next message.
+                    app.view.planner.busy = true;
+                    assert_eq!(place(&show(&app, width, height), edit), Some(there));
+
+                    tap(&mut app, area, there, now);
+                    let text_box = app.view.text_box.as_ref().expect(&case);
+                    assert_eq!((text_box.target, text_box.text()), (target, text));
+                    press(&mut app, KeyCode::Esc);
+                    assert!(app.view.text_box.is_none(), "{case}");
+                    if !text.is_empty() {
+                        // The question whether to discard it is on that side.
+                        press(&mut app, KeyCode::Esc);
+                        assert!(app.view.asks_to_discard, "{case}");
+                        assert_eq!(place(&show(&app, width, height), edit), None, "{case}");
+                    }
                 }
             }
         }

@@ -103,7 +103,7 @@ fn tap_edit(app: &mut App) {
     tap_hint(app, screen(120, 40), &mut Instant::now());
 }
 
-fn open_form(app: &mut App) {
+pub(super) fn open_form(app: &mut App) {
     tap_edit(app);
     press(app, KeyCode::Char('b'));
     assert_eq!(app.view.active_modal(), Some(Modal::NewItem));
