@@ -29,8 +29,9 @@ const CANCEL: Key<'static> = ("Esc", "Cancel", ESC);
 const LOOK: Key<'static> = ("Ctrl-E", "Edit", control('e'));
 /// Something was entered in the form, so the first Esc only asks. So does a click.
 const DISCARD: Key<'static> = ("Esc Esc", "Discard", ESC);
-/// The key opens the editor, and a click the Text Box, so this names neither.
-const EDIT_TEXT: &str = "Edit text";
+/// The key opens the editor, and a click the Text Box, so this names neither. Where Enter sends the
+/// text, a button has it instead.
+pub(super) const EDIT_TEXT: &str = "Edit text";
 /// It has asked, or there is nothing to lose.
 const DISCARD_NOW: Key<'static> = ("Esc", "Discard", ESC);
 

@@ -418,17 +418,29 @@ mod tests {
         assert!(glides(&app));
     }
 
-    /// The planner takes minutes, and nobody has to wait for it on the board that it drafts for.
+    /// The planner takes minutes, and nobody has to wait for it on the board that it drafts for. On
+    /// the other one, an editor may have the terminal.
     #[test]
     fn a_draft_for_a_board_that_was_left_survives_a_crash() {
+        draft_for_a_board_that_was_left("s412-left", |app| {
+            assert!(tick(app));
+            app.keep_texts();
+        });
+        draft_for_a_board_that_was_left("s413-left", App::keep_drafts_beside_editor);
+    }
+
+    fn draft_for_a_board_that_was_left(name: &str, keep: impl Fn(&mut App)) {
         let dir = tempfile::tempdir().expect("tempdir");
         // A name of its own, because all tests share the directory for what is not submitted.
-        let name = format!("s412-left-{}", std::process::id());
+        let name = format!("{name}-{}", std::process::id());
         let mut app = app_with(dir.path(), &[&name, "two"]);
         let board = app.board.clone();
         let sprint = app.store.start_sprint(board.id, "s1", 7, None);
         let sprint_id = sprint.expect("sprint").id;
-        let drafted = app.start_tx.clone();
+        press(&mut app, "T");
+        app.view.retro.as_mut().expect("open").work.drafting = true;
+        press(&mut app, "q");
+        let drafted = app.retro_tx.clone();
         let key = retro_key(sprint_id);
         let kept = || load_form_draft(&unsaved_dir(), &board, &key);
         assert_eq!(kept(), None);
@@ -438,12 +450,19 @@ mod tests {
             went_well: vec!["S-1 shipped".to_string()],
             ..RetroDraft::default()
         };
-        let result = Ok(draft);
-        let update = WorkerUpdate::RetroDrafted { sprint_id, result };
-        drafted.send(update).expect("the board still listens");
-        assert!(tick(&mut app));
-        app.keep_texts();
+        let sent = drafted.send((sprint_id, Ok(draft)));
+        sent.expect("the board still listens");
+        keep(&mut app);
         assert!(kept().expect("the draft").to_string().contains("shipped"));
+
+        // The human hears of it, and it is there once.
+        tick(&mut app);
+        let listed = app.view.boards.iter().find(|board| board.label == name);
+        assert!(listed.expect("the board").has_report);
+        go_to(&mut app, &name);
+        press(&mut app, "T");
+        let notes = &app.view.retro.as_ref().expect("open").work.notes;
+        assert_eq!(notes.went_well, "- S-1 shipped");
         remove_form_draft(&unsaved_dir(), &board, &key).expect("tidy up");
     }
 

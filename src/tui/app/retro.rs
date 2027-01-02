@@ -9,7 +9,7 @@ use super::agents::shortened;
 use super::drafts::{self, FormDraft};
 use super::forms::{TextEditRequest, TextTarget};
 use super::view::{RetroView, RetroWork, SprintEventPrompt, SprintView};
-use super::{App, WorkerUpdate};
+use super::{App, RetroDrafted};
 use crate::domain::{ScrumEvent, Sprint, SprintState};
 use crate::service::planner_cwd;
 use crate::service::retro::{
@@ -329,30 +329,48 @@ impl App {
         let system = draft_system_prompt(&self.board, &view.retro, &view.work.notes, &language);
         let planner = self.config.sprint_planner.clone();
         let cwd = planner_cwd(&self.board);
-        let tx = self.start_tx.clone();
+        let tx = self.retro_tx.clone();
         std::thread::spawn(move || {
             let result = request_draft(&planner, &system, &cwd);
-            let result = result.map_err(|error| format!("{error:#}"));
-            let _ = tx.send(WorkerUpdate::RetroDrafted { sprint_id, result });
+            let _ = tx.send((sprint_id, result.map_err(|error| format!("{error:#}"))));
         });
     }
 
-    /// Add the draft that came while the human was writing the notes in the Text Box. Returns
-    /// whether there was one.
-    pub(super) fn finish_late_retro_draft(&mut self) -> bool {
-        if self.view.text_box.is_some() {
-            return false;
+    /// Take in what the planner has drafted, and also what came while the human was writing. Returns
+    /// whether there was anything.
+    pub(super) fn poll_retro_drafts(&mut self) -> bool {
+        let mut drafted = Vec::new();
+        if self.view.text_box.is_none() {
+            drafted.append(&mut self.late_retro_drafts);
         }
-        let late = self.late_retro_draft.take();
-        late.map(|(sprint_id, result)| self.finish_retro_draft(sprint_id, result))
-            .is_some()
+        drafted.extend(self.retro_rx.try_iter());
+        let any = !drafted.is_empty();
+        for (sprint_id, result) in drafted {
+            self.finish_retro_draft(sprint_id, result);
+        }
+        any
     }
 
-    pub(super) fn finish_retro_draft(
-        &mut self,
-        sprint_id: i64,
-        result: Result<RetroDraft, String>,
-    ) {
+    /// Save what the planner has drafted while the human writes in the editor, here or for a board
+    /// that was left. Nothing else changes before the editor closes: what the human leaves in it can
+    /// take the place of the notes as they are now.
+    pub fn keep_drafts_beside_editor(&mut self) {
+        for app in self.left.values_mut() {
+            app.keep_drafts_beside_editor();
+        }
+        let drafted: Vec<RetroDrafted> = self.retro_rx.try_iter().collect();
+        for drafted in drafted {
+            self.late_draft_came(drafted);
+        }
+        self.keep_texts();
+    }
+
+    fn late_draft_came(&mut self, drafted: RetroDrafted) {
+        self.has_texts_to_keep |= drafted.1.is_ok();
+        self.late_retro_drafts.push(drafted);
+    }
+
+    fn finish_retro_draft(&mut self, sprint_id: i64, result: Result<RetroDraft, String>) {
         let is_writing = self.view.is_writing_notes();
         let open = self
             .view
@@ -361,10 +379,8 @@ impl App {
             .filter(|view| view.retro.sprint.id == sprint_id);
         let is_open = open.is_some();
         if is_open && is_writing {
-            // The box has the notes from before, and Done would put them in place of these. An
-            // editor has the whole board wait.
-            self.has_texts_to_keep |= result.is_ok();
-            self.late_retro_draft = Some((sprint_id, result));
+            // The box has the notes from before, and Done would put them in place of these.
+            self.late_draft_came((sprint_id, result));
             return;
         }
         let work = match open {
@@ -531,12 +547,7 @@ mod tests {
     }
 
     fn draft(app: &mut App, sprint: &Sprint, result: Result<RetroDraft, String>) {
-        app.start_tx
-            .send(WorkerUpdate::RetroDrafted {
-                sprint_id: sprint.id,
-                result,
-            })
-            .unwrap();
+        app.retro_tx.send((sprint.id, result)).unwrap();
         app.poll_start_results();
     }
 
@@ -1082,6 +1093,91 @@ mod tests {
             assert!(!app.poll_start_results(), "{case}: nothing is left to add");
             let _ = remove_form_draft(&unsaved_dir(), &board, &key);
         }
+    }
+
+    /// The editor has the terminal, and the board can only save what the planner sends.
+    #[test]
+    fn a_draft_that_arrives_while_the_editor_is_open_is_saved_and_added_once() {
+        let slug = format!("s413-editor-{}", std::process::id());
+        // With `e`, and from the Text Box.
+        for from_box in [false, true] {
+            let (mut app, sprint, _repo) = closed_app_called(&slug);
+            let (board, key) = (app.board.clone(), drafts::retro_key(sprint.id));
+            let kept = || load_form_draft(&unsaved_dir(), &board, &key).map(|it| it.to_string());
+            let _ = remove_form_draft(&unsaved_dir(), &board, &key);
+            press(&mut app, KeyCode::Char('s'));
+            app.apply_long_text(TextTarget::Retro, edited("- mine"));
+            app.view.retro.as_mut().unwrap().work.drafting = true;
+            if from_box {
+                app.open_text_box(TextTarget::Retro);
+                app.handle_key(KeyCode::Char('e'), KeyModifiers::CONTROL);
+            } else {
+                press(&mut app, KeyCode::Char('e'));
+            }
+            app.keep_texts();
+            let request = app.take_long_text_request().expect("the editor");
+
+            app.keep_drafts_beside_editor();
+            assert!(!kept().expect("the notes").contains("shipped"));
+            app.retro_tx.send((sprint.id, Ok(sample_draft()))).unwrap();
+            app.keep_drafts_beside_editor();
+            let both = "- mine\\n- S-1 shipped\\n";
+            assert!(kept().expect("the notes").contains(both), "{from_box}");
+            // Nothing else changes while the editor has the notes.
+            app.keep_drafts_beside_editor();
+            assert_eq!(work(&app).notes.went_well, "- mine");
+
+            // After a crash, they go on from there.
+            let (mut again, ..) = closed_app_called(&slug);
+            press(&mut again, KeyCode::Char('s'));
+            assert_eq!(work(&again).notes.went_well, "- mine\n- S-1 shipped");
+            assert!(work(&again).unedited_draft);
+
+            let written = request.initial.replace("- mine", "- mine\n- more");
+            app.apply_long_text(request.target, edited(&written));
+            assert!(app.poll_start_results());
+            assert_eq!(work(&app).notes.went_well, "- mine\n- more\n- S-1 shipped");
+            assert!(work(&app).unedited_draft && !work(&app).drafting);
+            assert!(!app.poll_start_results(), "nothing is left to add");
+            app.keep_texts();
+            let kept = kept().expect("the notes");
+            assert_eq!(kept.matches("S-1 shipped").count(), 1, "{kept}");
+            let _ = remove_form_draft(&unsaved_dir(), &board, &key);
+        }
+    }
+
+    /// The human writes something else meanwhile, and hears of the draft after that.
+    #[test]
+    fn a_draft_that_arrives_while_the_editor_has_another_text_is_saved_too() {
+        let slug = format!("s413-other-{}", std::process::id());
+        let (mut app, sprint, _repo) = closed_app_called(&slug);
+        let (board, key) = (app.board.clone(), drafts::retro_key(sprint.id));
+        let kept = || load_form_draft(&unsaved_dir(), &board, &key);
+        press(&mut app, KeyCode::Char('s'));
+        app.view.retro.as_mut().unwrap().work.drafting = true;
+        press(&mut app, KeyCode::Esc);
+        press(&mut app, KeyCode::Char('n'));
+        app.retro_tx.send((sprint.id, Ok(sample_draft()))).unwrap();
+        app.keep_drafts_beside_editor();
+        assert!(kept().expect("the draft").to_string().contains("shipped"));
+
+        press(&mut app, KeyCode::Esc);
+        assert!(app.poll_start_results());
+        let status = &app.view.status;
+        assert!(status.contains("T to open it"), "{status}");
+        press(&mut app, KeyCode::Char('T'));
+        assert_eq!(work(&app).notes.went_well, "- S-1 shipped");
+        let _ = remove_form_draft(&unsaved_dir(), &board, &key);
+
+        // There is nothing to save if the planner has failed, but the human hears of that as well.
+        app.view.retro.as_mut().unwrap().work = RetroWork::default();
+        let failed = (sprint.id, Err("timed out".to_string()));
+        app.retro_tx.send(failed).unwrap();
+        app.keep_drafts_beside_editor();
+        assert_eq!(kept(), None);
+        app.poll_start_results();
+        let message = app.view.retro.as_ref().unwrap().message.as_deref();
+        assert_eq!(message, Some("draft failed: timed out"));
     }
 
     /// `s1` has a document with these notes, and others that are not in there.

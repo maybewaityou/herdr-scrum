@@ -11,6 +11,7 @@ use ratatui::widgets::{
 use super::i18n::{fill, tr};
 use super::machines::color_with;
 use super::marks::MACHINE;
+use super::text_box::draw_edit_button;
 use super::theme::{cyan, gray, green, muted_text, priority_color, red, yellow};
 use super::wrap::wrapped;
 use super::{
@@ -596,8 +597,8 @@ struct TextForm<'a> {
 }
 
 /// A form with nothing but one text. It grows with the text, and once that is
-/// taller than the screen it shows the end, where typing goes on. A click on the text or
-/// its label opens the Text Box.
+/// taller than the screen it shows the end, where typing goes on. A click on the text, its
+/// label or the button below it opens the Text Box.
 fn draw_text_form(frame: &mut Frame, view: &BoardView, form: TextForm<'_>, area: Rect) -> bool {
     /// Borders and the label.
     const AROUND_THE_TEXT: u16 = 3;
@@ -636,6 +637,7 @@ fn draw_text_form(frame: &mut Frame, view: &BoardView, form: TextForm<'_>, area:
         let place = label.union(text).outer(Margin::new(1, 0));
         view.targets.borrow_mut().add(place, Target::Input);
     };
+    draw_edit_button(frame, view, asks, popup, area);
 
     let need = problem_rows(&problem, inner.height, 1 + 1);
     if need > 0 {

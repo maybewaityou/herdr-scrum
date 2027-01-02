@@ -4,6 +4,7 @@ use std::path::Path;
 use std::thread::sleep;
 use std::time::Duration;
 
+use crate::common::write_script;
 use crate::mouse::click;
 use crate::prompt_on_the_board;
 use crate::screen::Screen;
@@ -209,6 +210,45 @@ fn a_draft_that_arrives_while_the_notes_are_written_survives_a_crash() {
     board.send("y");
     board.wait_to_see("your notes are discarded");
     board.wait_until("gone", |_| !is_kept(&unsaved, "mine"));
+}
+
+/// The board waits for the editor, but not the planner for the board.
+#[test]
+fn a_draft_that_arrives_while_the_editor_is_open_survives_a_crash() {
+    let wait = "n=0; until [ -e go ] || [ $n = 200 ]; do n=$((n + 1)); sleep 0.05; done";
+    let answer = r#"{"went_well":["S-1 shipped"],"to_improve":[],"actions":[]}"#;
+    let mut board = Screen::open(&format!(
+        "[ui]\nrefresh_secs = 300\n\
+         [sprint_planner]\ncommand = \"sh\"\n\
+         args = [\"-c\", '''{wait}; echo '{answer}' ''', \"planner\"]\n"
+    ));
+    // It goes on until the board ends, or for 30 seconds.
+    let (opened, closed) = (board.edited.clone(), board.root().join("closed"));
+    let editor = format!(
+        "#!/bin/sh\ntouch '{}'\nsleep 30\ntouch '{}'\n",
+        opened.display(),
+        closed.display()
+    );
+    write_script(board.root().join("editor"), editor);
+    board.scrum(&["sprint", "start", "--name", "s1", "--days", "7", "--json"]);
+    board.wait_to_see("▸ S-1");
+    board.send("T");
+    board.wait_to_see("Retrospective · s1");
+    board.send("d");
+    board.wait_to_see("the planner is drafting");
+    board.send("e");
+    board.wait_until("the editor opens", |_| opened.exists());
+    std::fs::write(board.root().join("project/go"), "").expect("let the planner finish");
+    let unsaved = board.root().join("state/unsaved");
+    board.wait_until("saved", |_| is_kept(&unsaved, "- S-1 shipped\\n"));
+    assert!(!closed.exists(), "the editor is still open");
+
+    let mut board = board.crash_and_open_again();
+    board.wait_to_see("▸ S-1");
+    board.send("T");
+    board.wait_to_see("- S-1 shipped");
+    let shown = board.shown();
+    assert_eq!(shown.matches("- S-1 shipped").count(), 1, "{shown}");
 }
 
 /// The notes of a Retrospective are in no form, and they stay until they are in the document.

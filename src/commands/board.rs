@@ -306,8 +306,8 @@ fn do_what_was_asked_for(
     // An editor can have the terminal for a long time.
     app.keep_texts();
     if let Some(request) = app.take_long_text_request() {
-        let result = with_the_terminal(terminal, app, input, mouse, |_| {
-            edit_text_interactive(&request.initial)
+        let result = with_the_terminal(terminal, app, input, mouse, |app| {
+            edit_text_interactive(&request.initial, &mut || app.keep_drafts_beside_editor())
         })?;
         match result {
             Ok(edited) => app.apply_long_text(request.target, edited),

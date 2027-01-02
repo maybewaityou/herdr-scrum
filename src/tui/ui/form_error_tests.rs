@@ -5,12 +5,13 @@ use std::time::{Duration, Instant};
 use crossterm::event::{KeyCode, KeyModifiers, MouseEventKind};
 use ratatui::layout::Rect;
 
+use super::edit_form_tests::open_form;
 use super::test_support::*;
 use super::{draw, theme::red};
 use crate::domain::{ItemKind, NewItem, Status};
 use crate::service::{EditedText, Recipient};
 use crate::store::{ItemFilter, SprintFilter};
-use crate::tui::app::test_support::{test_app, turn_wheel};
+use crate::tui::app::test_support::{app_in_review, test_app, turn_wheel};
 use crate::tui::app::{
     App, BoardColumn, LinkField, LinkForm, MachineForm, Modal, NewItemField, NewItemForm,
     NoteAction, NoteForm, PromptForm, RenameForm, ReworkField, ReworkForm, SprintChoice,
@@ -748,6 +749,59 @@ fn an_editor_that_failed_says_so_inside_the_form_and_takes_it_back() {
         !packed(&shown_popup(&app, 60, 8)).contains(&packed(error)),
         "the reason goes when the editor works again"
     );
+}
+
+/// A wrong `$EDITOR` leaves the text as it was. A narrow form covers the status line, and so does
+/// the Retrospective.
+#[test]
+fn an_editor_that_did_not_open_says_so_inside_the_form() {
+    let new_item = TextTarget::NewItem(NewItemField::Description);
+    let acceptance = TextTarget::NewItem(NewItemField::Acceptance);
+    let cases = [
+        ('n', new_item, Modal::NewItem),
+        ('e', acceptance, Modal::NewItem),
+        ('w', TextTarget::Rework, Modal::ReworkForm),
+        ('T', TextTarget::Retro, Modal::Retro),
+    ];
+    for (locale, said) in [(Locale::En, "text edit: "), (Locale::Zh, "编辑长文本：")] {
+        TEST_LOCALE.set(Some(locale));
+        for (key, target, modal) in cases {
+            // A name of its own, because all tests keep what is edited in the same place.
+            let mut app = app_in_review(&format!("s413-no-editor-{}", std::process::id()));
+            let sprint = app.store.start_sprint(app.board.id, "s1", 7, None);
+            sprint.expect("sprint");
+            match key {
+                'e' => open_form(&mut app),
+                _ => press(&mut app, &[KeyCode::Char(key)]),
+            }
+            assert_eq!(app.view.active_modal(), Some(modal), "{key}");
+            let why = "editor exited with exit status: 127";
+            app.long_text_failed(target, &anyhow::anyhow!(why));
+            let error = packed(&format!("{said}{why}"));
+            for (width, height) in [(34, 12), (40, 12), (80, 24)] {
+                let inside = shown_popup(&app, width, height);
+                assert!(
+                    packed(&inside).contains(&error),
+                    "{key} at {width}x{height}:\n{}",
+                    shown(&app, width, height)
+                );
+            }
+            // The next Enter tries it again with the same text.
+            if modal != Modal::Retro {
+                press(&mut app, &[KeyCode::Enter]);
+                let again = app.take_long_text_request().expect("the editor");
+                assert_eq!(again.target, target, "{key}");
+            }
+            let text = EditedText {
+                text: "- done".to_string(),
+                failure: None,
+            };
+            app.apply_long_text(target, text);
+            let inside = shown_popup(&app, 80, 24);
+            assert!(!packed(&inside).contains(&error), "{key}:\n{inside}");
+        }
+    }
+    TEST_LOCALE.set(None);
 }
 
 /// In these, Enter sends the text and does not open the editor again.

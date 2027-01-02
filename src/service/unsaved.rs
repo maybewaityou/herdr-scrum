@@ -527,15 +527,24 @@ pub struct EditedText {
     pub failure: Option<String>,
 }
 
-/// Let the human edit a text that belongs to a form on the board, which keeps it.
-pub fn edit_text_interactive(initial: &str) -> anyhow::Result<EditedText> {
-    edit_text(&std::env::temp_dir(), &editor_command(), initial)
+/// Let the human edit a text that belongs to a form on the board, which keeps it. `meanwhile` is as
+/// for [`run_editor_beside`].
+pub fn edit_text_interactive(
+    initial: &str,
+    meanwhile: &mut dyn FnMut(),
+) -> anyhow::Result<EditedText> {
+    edit_text(&std::env::temp_dir(), &editor_command(), initial, meanwhile)
 }
 
-fn edit_text(dir: &Path, editor: &str, initial: &str) -> anyhow::Result<EditedText> {
+fn edit_text(
+    dir: &Path,
+    editor: &str,
+    initial: &str,
+    meanwhile: &mut dyn FnMut(),
+) -> anyhow::Result<EditedText> {
     let path = dir.join(format!("herdr-scrum-text-{}.md", std::process::id()));
     fs::write(&path, initial).with_context(|| format!("write {}", path.display()))?;
-    let ended = run_editor(editor, &path);
+    let ended = run_editor_beside(editor, &path, meanwhile);
     // If this fails, the file is all there is, so it stays.
     let text = fs::read_to_string(&path)
         .with_context(|| format!("cannot read what you wrote in {}", path.display()))?;
@@ -628,6 +637,13 @@ fn path_of_shell(path: &CommandPath) -> Option<&OsString> {
 
 /// Open `path` in the editor and wait until the human is done.
 pub fn run_editor(editor: &str, path: &Path) -> anyhow::Result<()> {
+    run_editor_beside(editor, path, &mut || {})
+}
+
+/// The same. About four times a second, it calls `meanwhile` for what cannot wait until the human is
+/// done. That has to be quick, and no thread that it starts may go on after the editor: see
+/// [`terminal::with_usual_sigtstp`].
+fn run_editor_beside(editor: &str, path: &Path, meanwhile: &mut dyn FnMut()) -> anyhow::Result<()> {
     let status = Running::spawn(
         Command::new("sh")
             .arg("-c")
@@ -637,7 +653,9 @@ pub fn run_editor(editor: &str, path: &Path) -> anyhow::Result<()> {
             .arg("sh")
             .arg(path),
     )
-    .and_then(|mut running| terminal::with_usual_sigtstp(|| wait_for_editor(&mut running)))
+    .and_then(|mut running| {
+        terminal::with_usual_sigtstp(|| wait_for_editor(&mut running, meanwhile))
+    })
     .with_context(|| format!("run editor: {editor}"))?;
     if status.success() {
         Ok(())
@@ -648,7 +666,10 @@ pub fn run_editor(editor: &str, path: &Path) -> anyhow::Result<()> {
 
 /// Nobody can use the editor any more once the terminal is gone. Not every editor notices that,
 /// and the system may only have told this process, because it was the first one there.
-fn wait_for_editor(editor: &mut Running) -> std::io::Result<ExitStatus> {
+fn wait_for_editor(
+    editor: &mut Running,
+    meanwhile: &mut dyn FnMut(),
+) -> std::io::Result<ExitStatus> {
     loop {
         if let Some(status) = editor.wait_for(Duration::from_millis(250))? {
             return Ok(status);
@@ -656,6 +677,7 @@ fn wait_for_editor(editor: &mut Running) -> std::io::Result<ExitStatus> {
         if terminal::is_gone() {
             break;
         }
+        meanwhile();
     }
     process::hang_up_own_group();
     // Some save the text first. One that goes on all the same, for example because it has a
@@ -747,7 +769,7 @@ mod tests {
         };
         let opened = |path: &CommandPath, own: &OsStr| {
             let editor = installed_editor(path, own);
-            edit_text(root.path(), &editor, "old").map(|edited| edited.text)
+            edit_text(root.path(), &editor, "old", &mut || {}).map(|edited| edited.text)
         };
         let own = std::env::var("PATH").expect("the PATH of the tests");
 
@@ -1050,7 +1072,7 @@ mod tests {
     #[test]
     fn a_text_for_a_form_comes_back_even_if_the_editor_fails() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let edit = |editor: &str| edit_text(dir.path(), editor, "old");
+        let edit = |editor: &str| edit_text(dir.path(), editor, "old", &mut || {});
 
         let edited = edit("printf new >").unwrap();
         assert_eq!((edited.text.as_str(), edited.failure), ("new", None));
@@ -1064,5 +1086,20 @@ mod tests {
         let path = dir.path().display().to_string();
         assert!(error.to_string().contains(&path), "{error}");
         assert_eq!(left_in(dir.path()), 1);
+    }
+
+    #[test]
+    fn there_is_a_moment_for_other_work_while_the_human_edits_a_text() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let sign = tempfile::tempdir().expect("tempdir");
+        let go = sign.path().join("go");
+        // It is done once it sees the file, and gives up after 5 seconds.
+        let wait = "n=0; until [ -e \"$0\" ]; do n=$((n + 1)); [ $n = 500 ] && exit 1; sleep 0.01; \
+                    done; printf new > \"$1\"";
+        let editor = format!("sh -c '{wait}' '{}'", go.display());
+        let edited = edit_text(dir.path(), &editor, "old", &mut || {
+            fs::write(&go, "").expect("write");
+        });
+        assert_eq!(edited.expect("the editor ends").text, "new");
     }
 }
