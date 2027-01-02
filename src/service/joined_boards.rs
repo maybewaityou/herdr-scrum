@@ -1019,7 +1019,7 @@ pub(crate) mod tests {
     use super::super::shared_boards::tests::{
         add_item, board, git, let_a_minute_pass, main_machine,
     };
-    use crate::domain::NewMessage;
+    use crate::domain::{CHANGED, NOT_CHANGED, NewMessage};
     use crate::service::messages::change_tests::fill;
     use crate::store::{ItemFilter, SprintFilter};
     use crate::test_hub::{Fault, TestHub};
@@ -1103,6 +1103,37 @@ pub(crate) mod tests {
         /// Both only exchange messages, which makes no new copy.
         pub fn exchange_with(&mut self, config: &Config) {
             hub::check_in(&mut self.mac.store, config).expect("check in");
+            self.mini.check_in().expect("check in");
+        }
+
+        /// The same with a Main Machine of an older version: its answers to Change Requests do not
+        /// say what the last entry of the history was.
+        pub fn exchange_as_before(&mut self, config: &Config) {
+            let answers = [CHANGED, NOT_CHANGED];
+            answers.iter().for_each(|kind| self.hub.hold_back(kind));
+            hub::check_in(&mut self.mac.store, config).expect("check in");
+            let (credentials, _) = connection(&mut self.mac.store).expect("connected");
+            self.hub.change_messages(|message| {
+                if !answers.contains(&&*message.kind) {
+                    return;
+                }
+                let mut payload = message.contents();
+                let fields = payload.as_object_mut().expect("an object");
+                fields.remove("last_entry");
+                message.payload = payload.to_string();
+                let signed = Signed {
+                    kind: &message.kind,
+                    board_id: &message.board,
+                    from: &message.from,
+                    to: &message.to,
+                    id: &message.id,
+                    sent_at: &message.sent_at,
+                    payload: &message.payload,
+                    ..Signed::default()
+                };
+                message.signature = signed.sign(&credentials.key).expect("sign");
+            });
+            answers.iter().for_each(|kind| self.hub.deliver(kind));
             self.mini.check_in().expect("check in");
         }
 

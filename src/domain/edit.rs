@@ -206,26 +206,6 @@ impl ItemEdit {
         }
     }
 
-    /// Do not set `field`.
-    pub fn leave_out(&mut self, field: EditedField) {
-        match field {
-            EditedField::Title => self.title = None,
-            EditedField::Kind => self.kind = None,
-            EditedField::Priority => self.priority = None,
-            EditedField::Points => self.points = None,
-            EditedField::Difficulty => self.difficulty = None,
-            EditedField::Labels => self.labels = None,
-            EditedField::ExternalRef => self.external_ref = None,
-            EditedField::DueOn => self.due_on = None,
-            EditedField::EstimateMinutes => self.estimate_minutes = None,
-            EditedField::SpentMinutes => self.spent_minutes = None,
-            EditedField::Machine => self.machine = None,
-            EditedField::BaseBranch => self.base_branch = None,
-            EditedField::Description => self.description = None,
-            EditedField::Acceptance => self.acceptance = None,
-        }
-    }
-
     /// The `item` with what this sets. The parent is not part of an item that is shown.
     pub fn onto(self, item: Item) -> Item {
         Item {
@@ -586,12 +566,6 @@ mod tests {
             ..ItemEdit::default()
         };
         assert_eq!(edit.clone().only(&title).fields(), ["title"]);
-        for field in EditedField::ALL {
-            let mut left = edit.clone();
-            left.leave_out(field);
-            let missing = edit.clone().without(&left).fields();
-            assert_eq!(missing, [field.as_str()]);
-        }
 
         let before = item(Some("fast"));
         let after = edit.clone().onto(before.clone());

@@ -207,6 +207,27 @@ impl Asking {
         }
     }
 
+    /// What the Main Machine says about the item in its answer, with the last entry of the history
+    /// by then, which an older version does not name. `None` if it says nothing about that.
+    pub fn answered(&self, result: &anyhow::Result<Done>) -> Option<(Option<i64>, MeanwhileThere)> {
+        match result {
+            Ok(done) => {
+                let now = match self.action() {
+                    ChangeAction::Edit { edit, .. } => edit.as_ref().clone(),
+                    _ => ItemEdit::default(),
+                };
+                let unknown = Vec::new();
+                Some((done.changed.last_entry, MeanwhileThere { now, unknown }))
+            }
+            Err(error) => match &error.downcast_ref::<NotDone>()?.why {
+                Why::Answered(why) if why.code == ChangeProblem::Stale => {
+                    Some((why.last_entry, MeanwhileThere::of(why)))
+                }
+                _ => None,
+            },
+        }
+    }
+
     fn ends(&self, end: ChangeEnd, hub_is_slow: bool) -> anyhow::Result<Done> {
         let why = match end {
             ChangeEnd::Answered(ChangeAnswer::Changed(changed)) => {
@@ -396,25 +417,35 @@ impl NotDone {
             return None;
         };
         let is_edit = matches!(self.wanted.action, ChangeAction::Edit { .. });
-        if why.code != ChangeProblem::Stale || !is_edit {
+        if why.code != ChangeProblem::Stale || !is_edit || self.is_archived_now() {
             return None;
         }
-        let now = why.now.clone().unwrap_or_default();
-        // It has nothing else than fields of an item, unless that was archived.
-        let now: ItemEdit = serde_json::from_value(Json::Object(now)).ok()?;
-        let unknown = why.left_out.iter().filter_map(|it| EditedField::parse(it));
-        let unknown: Vec<EditedField> = unknown.collect();
-        let has_changed = !unknown.is_empty() || !now.fields().is_empty();
-        has_changed.then_some(MeanwhileThere { now, unknown })
+        let there = MeanwhileThere::of(why);
+        let has_changed = !there.unknown.is_empty() || !there.now.fields().is_empty();
+        has_changed.then_some(there)
     }
 }
 
-/// What the Main Machine has in the fields in which it is otherwise than the human has seen it.
-#[derive(Debug, Clone, PartialEq)]
+/// What the Main Machine has in some fields of an item by its answer.
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct MeanwhileThere {
     pub now: ItemEdit,
     /// Those that were too long for its answer.
     pub unknown: Vec<EditedField>,
+}
+
+impl MeanwhileThere {
+    /// The fields in which it is otherwise than the human has seen it.
+    fn of(why: &NotChanged) -> Self {
+        let mut now = why.now.clone().unwrap_or_default();
+        // It can also say that the item is archived, for example.
+        now.retain(|name, _| EditedField::parse(name).is_some());
+        let unknown = why.left_out.iter().filter_map(|it| EditedField::parse(it));
+        Self {
+            now: serde_json::from_value(Json::Object(now)).unwrap_or_default(),
+            unknown: unknown.collect(),
+        }
+    }
 }
 
 /// How the item is otherwise than the human has seen it.
@@ -644,6 +675,7 @@ fn created_in_copy(
                 changed: Changed {
                     key: item.key,
                     status: item.status,
+                    last_entry: None,
                     next: None,
                     notes: Vec::new(),
                 },
@@ -744,10 +776,31 @@ pub mod samples {
             changed: Changed {
                 key: "S-12".to_string(),
                 status: Status::Review,
+                last_entry: None,
                 next,
                 notes: notes.iter().map(ToString::to_string).collect(),
             },
         }
+    }
+
+    /// An edit of the item `key` that the Main Machine has saved, with the last entry that it names.
+    pub fn saved(
+        key: &str,
+        edit: ItemEdit,
+        last_entry: Option<i64>,
+    ) -> (Asking, anyhow::Result<Done>) {
+        let (edit, seen) = (Box::new(edit), Box::default());
+        let mut asking = asking(ChangeAction::Edit { edit, seen });
+        asking.wanted.key = Some(key.to_string());
+        let changed = Changed {
+            key: key.to_string(),
+            status: Status::Backlog,
+            last_entry,
+            next: None,
+            notes: Vec::new(),
+        };
+        let wanted = asking.wanted.clone();
+        (asking, Ok(Done { wanted, changed }))
     }
 
     fn not_done(why: Why) -> NotDone {
@@ -778,6 +831,7 @@ pub mod samples {
             reason: reason.to_string(),
             now: now.as_object().cloned(),
             left_out: Vec::new(),
+            last_entry: None,
         };
         not_done(Why::Answered(why))
     }

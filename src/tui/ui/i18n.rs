@@ -830,6 +830,9 @@ translations! {
             "这期间别处也为 {} 写了内容，同样没有保存；放弃这里的内容，就能从那边继续"
         }
         "{}: what you wrote is discarded" => "{}：已放弃你写的内容",
+        "{} has changed on {} since this copy; edit it once the next one is here" => {
+            "{} 在 {} 上改过，这份副本里还没有；等下一份副本到了再编辑"
+        }
         "the next copy from {} shows what it has now; decide then" => {
             "{} 的下一份副本会带来它现在的内容，到时再决定"
         }

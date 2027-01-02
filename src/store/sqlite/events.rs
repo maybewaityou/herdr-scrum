@@ -78,7 +78,25 @@ pub(super) fn events_of(conn: &Connection, item_id: i64) -> Result<Vec<ItemEvent
     Ok(events)
 }
 
+/// The number of the last entry in the history of the item `key`. `None` if it has none.
+pub(super) fn last_entry(
+    conn: &Connection,
+    board_id: i64,
+    key: &str,
+) -> Result<Option<i64>, StoreError> {
+    let last = "SELECT MAX(id) FROM item_event
+                WHERE item_id = (SELECT id FROM item WHERE board_id = ?1 AND key = ?2)";
+    let mut stmt = conn.prepare_cached(last)?;
+    Ok(stmt.query_row(params![board_id, key], |row| row.get(0))?)
+}
+
 impl Store {
+    /// The number of the last entry in the history of the item `key`. In a copy of the board, every
+    /// entry has the same number as on the Main Machine.
+    pub fn last_entry(&self, board_id: i64, key: &str) -> Result<Option<i64>, StoreError> {
+        last_entry(&self.conn, board_id, key)
+    }
+
     /// Append an informational event that does not change the item's status.
     ///
     /// Used for actions such as sending a prompt to a linked agent. The note

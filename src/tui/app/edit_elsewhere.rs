@@ -38,6 +38,21 @@ impl App {
             .is_some_and(|kept| !kept.conflicts.is_empty())
     }
 
+    /// Say so if the copy does not have yet what was changed from here before this board was opened.
+    /// Whoever edits the item now would begin with what they have replaced themselves.
+    pub(super) fn waits_for_copy(&mut self, key: &str) -> bool {
+        let waits = self.lacks_earlier_change(key);
+        if waits {
+            let text = status_text!(
+                "{} has changed on {} since this copy; edit it once the next one is here",
+                key,
+                self.main_machine()
+            );
+            self.view.error(text);
+        }
+        waits
+    }
+
     /// Show both, if there is anything to decide.
     pub(super) fn open_conflict(&mut self, key: &str) -> bool {
         let kept = self.kept_edit(key);
@@ -150,7 +165,6 @@ impl App {
         let asked = self.send(Some(key), ChangeAction::Edit { edit, seen });
         match asked {
             Ok(asking) => {
-                self.remember_edit(key, &asking);
                 let id = asking.id().to_string();
                 self.asked_changes.edits.insert(id, text);
                 self.asked_changes.watched = Some(key.to_string());
@@ -188,9 +202,9 @@ impl App {
     }
 
     /// Find what the human wrote about the items of this Joined Board and is not saved. What a copy
-    /// has by now is, whether there was an answer or not.
+    /// has by now is, whether there was an answer or not, unless it can be an old one.
     pub(super) fn read_unsaved_elsewhere(&mut self) {
-        self.follow_sent_edits();
+        self.follow_answers();
         let texts = self.texts();
         let mut unsaved = unsaved_items(&texts.root, &texts.board, &self.view.items);
         for item in &self.view.items {
@@ -200,8 +214,8 @@ impl App {
                 unsaved.remove(&item.id);
                 continue;
             }
-            let kept = self.kept_edit(&item.key);
-            if let Some(kept) = kept.filter(KeptEdit::is_saved) {
+            let kept = self.kept_edit(&item.key).filter(KeptEdit::is_saved);
+            if let Some(kept) = kept.filter(|_| !self.can_be_older(&item.key)) {
                 forget(&texts, &item.key, &kept.wish.text);
                 unsaved.remove(&item.id);
             }

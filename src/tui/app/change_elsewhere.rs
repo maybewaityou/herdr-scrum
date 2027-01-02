@@ -12,7 +12,7 @@
 use std::collections::HashMap;
 
 use super::forms::{NoteAction, NoteForm};
-use super::saved_elsewhere::SentEdits;
+use super::saved_elsewhere::Answers;
 use super::select_elsewhere::ToSelect;
 use super::{App, KeyAction, PendingOperation, SentTo, SpawnKind, WorkerUpdate, drafts};
 use crate::domain::{ChangeAction, EditedField, SeenReport};
@@ -40,8 +40,8 @@ pub(super) struct AskedChanges {
     unknown: HashMap<String, StatusText>,
     /// The texts of the edits that were sent, by the ids of the requests.
     pub(super) edits: HashMap<String, String>,
-    /// What has come of them and the copy does not have yet, by the key of their item.
-    pub(super) sent_edits: HashMap<String, SentEdits>,
+    /// What the Main Machine has answered and the copy does not have yet, by the key of the item.
+    pub(super) answers: HashMap<String, Answers>,
     /// The item that was edited last, for as long as the human does nothing but wait for it.
     pub(super) watched: Option<String>,
     /// The items that were created from here.
@@ -239,7 +239,7 @@ impl App {
         let is_unknown = is_unknown(&result);
         if !is_unknown {
             self.settle_selection(asking, &result);
-            self.settle_sent_edit(asking, &result);
+            self.settle_answer(asking, &result);
         }
         if result.is_ok() {
             self.view.marked.remove(key);
@@ -336,7 +336,7 @@ impl App {
             return;
         }
         self.settle_selection(asking, &result);
-        self.settle_sent_edit(asking, &result);
+        self.settle_answer(asking, &result);
         let Some(before) = self.asked_changes.unknown.remove(asking.id()) else {
             return;
         };

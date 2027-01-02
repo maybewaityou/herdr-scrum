@@ -676,7 +676,8 @@ it:
   machine](board.md#your-editor), and `e` goes on with it.
 - The form for an edit closes once it is sent, and the card says what came of it. Once it is saved,
   you can edit the item again at once: you begin with what was saved, even if the card does not show
-  it before the next copy.
+  it before the next copy. Only if you have closed the board and opened it again before that copy
+  was there, `e` says that you have to wait for it.
 - An edit sends only the fields that you have changed. If somebody else has changed one of them
   since you began, nothing is saved, and the board shows both texts, in the words that the cards and
   the details use. `y` sends yours, which then replaces the other one, `e` goes on in the editor, or

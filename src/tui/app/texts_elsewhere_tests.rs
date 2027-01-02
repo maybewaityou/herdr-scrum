@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyModifiers};
-use jiff::SignedDuration;
+use jiff::{SignedDuration, Timestamp};
 use ratatui::layout::Rect;
 use serde_json::json;
 
@@ -14,16 +14,18 @@ use super::change_elsewhere::NEW_ITEM;
 use super::change_elsewhere_tests::{Desk, error, info};
 use super::joined_tests::open_here;
 use super::test_support::*;
-use super::view::Modal;
+use super::view::{BoardList, Modal};
 use super::{App, FormField, Keymap, NewItemField, ReworkField, Target};
 use crate::config::Config;
 use crate::domain::{
-    ChangeAction, ChangeProblem, Difficulty, Item, ItemEdit, ItemKind, LARGEST_PAYLOAD,
-    ReviewVerdict,
+    ChangeAction, ChangeProblem, Difficulty, EventKind, Item, ItemEdit, ItemKind, LARGEST_PAYLOAD,
+    MachineRule, MachineRules, ReviewVerdict,
 };
 use crate::service::change_elsewhere::{Asking, samples};
 use crate::service::edit_elsewhere::edit_copy;
-use crate::store::{EntryVerdicts, ItemFilter, NewReview, SprintFilter};
+use crate::service::joined_boards::tests::facts;
+use crate::store::migrations::SCHEMA_VERSION;
+use crate::store::{EntryVerdicts, ItemFilter, NewQueuedStart, NewReview, SprintFilter, StartAt};
 use crate::test_hub::Fault;
 use crate::tui::ui::in_chinese;
 
@@ -534,7 +536,7 @@ fn an_edit_without_an_answer_is_over_once_a_copy_has_it() {
     desk.get_answers();
     assert_eq!(desk.there("S-4").title, "mine");
     // As if it had not come.
-    desk.app.asked_changes.sent_edits.clear();
+    desk.app.asked_changes.answers.clear();
     let texts = desk.app.texts();
     let here = desk.app.view.items.iter().find(|item| item.key == "S-4");
     let here = here.expect("the item").clone();
@@ -1564,6 +1566,286 @@ fn a_text_that_is_as_in_the_old_copy_is_kept_until_it_is_saved() {
     desk.get_answers();
     desk.app.reload();
     desk.assert_saved(&before);
+}
+
+/// The database of a copy, and when it was made.
+type Then = (Vec<u8>, Timestamp);
+
+impl Desk {
+    fn change_title_there(&mut self, title: &str) {
+        self.change_there("S-4", |edit| edit.title = Some(title.to_string()));
+    }
+
+    fn take_copy(&self) -> Then {
+        (self.both.database(), Timestamp::now())
+    }
+
+    /// A copy from `then` arrives only now.
+    fn get_late_copy(&mut self, (database, then): &Then) {
+        let key = self.both.mac.key();
+        let facts = facts(*then, SCHEMA_VERSION);
+        self.both.hand_over(database, facts, &key);
+        self.both.mini.check_in().expect("check in");
+        self.app.reload();
+    }
+
+    /// [`Self::get_answers`] from a Main Machine whose version does not number them.
+    fn get_answers_as_before(&mut self) {
+        let begun = Instant::now();
+        while !self.app.starting.is_empty() {
+            self.both.exchange_as_before(&self.config);
+            self.app.poll_start_results();
+            assert!(begun.elapsed() < Duration::from_secs(20), "no answer");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        self.app.reload();
+    }
+
+    /// Write this title for S-4 while `mac` is Offline, so that it is not sent.
+    fn write_in_vain(&mut self, title: &str) {
+        let away = |desk: &mut Self, lasted| {
+            desk.both.hub.last_seen("mac", lasted);
+            desk.both.mini.check_in().expect("check in");
+        };
+        away(self, SignedDuration::from_hours(3));
+        self.edit("S-4", &line("title: ", &format!("title: {title}")));
+        assert_eq!(self.kept("S-4").as_deref(), Some(OFFLINE));
+        away(self, SignedDuration::from_secs(1));
+    }
+}
+
+const OFFLINE: &str = "S-4 was not changed: mac has been offline for 3h";
+
+/// That copy is from before the last edit, and the main machine does not have the text any more.
+fn keeps_what_an_older_copy_has_too(get_answers: fn(&mut Desk)) {
+    let mut desk = Desk::new();
+    let before = desk.title_in_copy().to_string();
+    desk.change_title_there("theirs");
+    desk.change_title_there(&before);
+    let late = desk.take_copy();
+    desk.edit("S-4", &line("title: ", "title: mine"));
+    get_answers(&mut desk);
+    assert_eq!(desk.there("S-4").title, "mine");
+    desk.write_in_vain(&before);
+
+    desk.get_late_copy(&late);
+    assert_eq!(desk.title_in_copy(), before);
+    assert_eq!(desk.kept("S-4").as_deref(), Some(OFFLINE));
+    desk.get_copy();
+    assert_eq!(desk.title_in_copy(), "mine");
+    assert_eq!(desk.kept("S-4").as_deref(), Some(OFFLINE));
+    desk.edit("S-4", AS_IT_IS);
+    get_answers(&mut desk);
+    desk.app.reload();
+    desk.assert_saved(&before);
+}
+
+#[test]
+fn a_text_that_was_not_sent_is_kept_if_an_older_copy_has_the_same() {
+    keeps_what_an_older_copy_has_too(Desk::get_answers);
+}
+
+#[test]
+fn such_a_text_is_also_kept_if_the_main_machine_has_an_older_version() {
+    keeps_what_an_older_copy_has_too(Desk::get_answers_as_before);
+}
+
+/// Each time, the history says that the Machine was chosen, but the item only gets it with its
+/// start. Such a copy is from before the edit, and comes before the answer.
+#[test]
+fn a_machine_that_the_start_queue_has_chosen_in_vain_does_not_hide_an_edit() {
+    let mut desk = Desk::new();
+    let (board, keys) = (desk.both.demo.id, ["S-3".to_string()]);
+    let here = MachineRule {
+        name: "mac".to_string(),
+        rank: 1,
+        limit: None,
+        max_difficulty: None,
+    };
+    let rules = MachineRules {
+        machines: vec![here],
+        ..MachineRules::default()
+    };
+    let claude = NewQueuedStart {
+        agent: "claude",
+        agent_args: None,
+        limit: None,
+    };
+    for _ in 0..2 {
+        let store = &mut desk.both.mac.store;
+        let queued = store.queue_starts_at(board, &keys, StartAt::Chosen, &rules, claude);
+        let turn = queued.expect("queue")[0].1.id;
+        assert!(store.fail_queued_start(turn, "no Herdr").expect("fail"));
+    }
+    let item = desk.there("S-3");
+    let history = desk.both.mac.store.events_for_item(item.id);
+    let history = history.expect("history").into_iter();
+    let chosen = history.filter(|event| event.is(EventKind::MachineChanged));
+    assert_eq!((item.machine, chosen.count()), (None, 2));
+    let late = desk.take_copy();
+
+    // The text has no line for a Machine if there is none.
+    desk.edit("S-3", &line("title: ", "title: work 3\\\nmachine: mini"));
+    assert_eq!(desk.sent(), ["edit S-3: sent to mac…"]);
+    desk.get_late_copy(&late);
+    desk.get_answers();
+    assert_eq!(desk.said(), info("S-3 updated"));
+    desk.app.reload();
+    let (to_edit, _) = desk.app.item_there("S-3").expect("the item");
+    assert_eq!(to_edit.machine.as_deref(), Some("mini"));
+    desk.edit("S-3", &line("machine:", "machine: mac"));
+    desk.get_answers();
+    assert_eq!(desk.app.view.active_modal(), None);
+    assert_eq!(desk.said(), info("S-3 updated"));
+    assert_eq!(desk.there("S-3").machine.as_deref(), Some("mac"));
+}
+
+impl Desk {
+    /// Go to the board with this name in the list of all boards.
+    fn go_to(&mut self, label: &str) {
+        self.press(KeyCode::Char('o'));
+        let boards = self.app.view.boards.iter();
+        let mut named = boards.filter(|board| board.label == label);
+        let selected = named.next().expect("the board").id();
+        self.app.view.board_list = Some(BoardList { selected });
+        self.press(KeyCode::Enter);
+        assert_eq!(self.app.view.board_name, label);
+    }
+}
+
+/// The board stays as it was left, also if the answer comes while another one is on the screen.
+#[test]
+fn what_was_just_saved_can_be_edited_again_after_another_board() {
+    let mut desk = Desk::new();
+    let store = &mut desk.both.mini.store;
+    let other = store.get_or_create_board("other", "other", None);
+    other.expect("another board");
+    let (before, here) = (
+        desk.title_in_copy().to_string(),
+        desk.app.view.board_name.clone(),
+    );
+    desk.change_title(EditedIn::Editor, "one");
+    desk.go_to("other");
+    desk.go_to(&here);
+    assert_eq!(desk.title_to_edit(), "one");
+
+    desk.edit("S-4", &line("title: ", "title: two"));
+    desk.go_to("other");
+    let begun = Instant::now();
+    while !desk.app.poll_left_boards() {
+        desk.both.exchange_with(&desk.config);
+        assert!(begun.elapsed() < Duration::from_secs(20), "no answer");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    desk.go_to(&here);
+    assert_eq!(desk.title_in_copy(), before, "no copy has come");
+    assert_eq!(desk.title_to_edit(), "two");
+    desk.change_title(EditedIn::Editor, "three");
+    desk.assert_saved("three");
+}
+
+const COPY_TO_COME: &str =
+    "S-4 has changed on mac since this copy; edit it once the next one is here";
+
+impl Desk {
+    /// Close the board, and open it again.
+    fn open_again(&mut self) {
+        self.app = open_here(&self.both, Config::default());
+        assert!(self.app.asked_changes.answers.is_empty());
+    }
+
+    /// Neither `e` nor a click on it opens anything.
+    fn assert_waits_for_copy(&mut self) {
+        self.on("S-4", "e");
+        assert_eq!(self.app.take_edit_request(), None);
+        assert_eq!(self.said(), error(COPY_TO_COME));
+        self.app.click_key(KeyCode::Char('e'), KeyModifiers::NONE);
+        assert_eq!(self.app.view.click_question, None);
+        assert_eq!(self.app.view.active_modal(), None);
+    }
+}
+
+/// The answer is still known then, but not what it was about.
+#[test]
+fn a_board_that_is_opened_again_waits_for_the_copy_with_the_last_edit() {
+    let mut desk = Desk::new();
+    desk.change_title(EditedIn::Editor, "one");
+    // The answer to this one comes while nobody looks at the board.
+    desk.edit("S-5", &line("title: ", "title: other"));
+    desk.open_again();
+    desk.both.exchange_with(&desk.config);
+    desk.assert_waits_for_copy();
+    in_chinese(|| desk.on("S-5", "e"));
+    let said = "S-5 在 mac 上改过，这份副本里还没有；等下一份副本到了再编辑";
+    assert_eq!(desk.said(), error(said));
+    // Nothing else has to wait, and what this window has asked for itself is known.
+    desk.edit("S-3", &line("title: ", "title: this one"));
+    desk.get_answers();
+    assert_eq!(desk.said(), info("S-3 updated"));
+    desk.edit("S-3", AS_IT_IS);
+    assert_eq!(desk.said(), info("S-3 is as it was, so nothing was sent"));
+
+    desk.get_copy();
+    assert_eq!(desk.kept("S-5"), None);
+    desk.change_title(EditedIn::Editor, "two");
+    desk.assert_saved("two");
+}
+
+/// What the old copy has says nothing about a text that was not sent.
+#[test]
+fn a_board_that_is_opened_again_keeps_what_was_not_sent() {
+    for get_answers in [Desk::get_answers, Desk::get_answers_as_before] {
+        let mut desk = Desk::new();
+        let before = desk.title_in_copy().to_string();
+        desk.edit("S-4", &line("title: ", "title: mine"));
+        get_answers(&mut desk);
+        desk.write_in_vain(&before);
+        desk.open_again();
+        assert_eq!(desk.kept("S-4").as_deref(), Some(OFFLINE));
+        desk.get_copy();
+        assert_eq!(desk.title_in_copy(), "mine");
+        assert_eq!(desk.kept("S-4").as_deref(), Some(OFFLINE));
+        desk.edit("S-4", AS_IT_IS);
+        get_answers(&mut desk);
+        desk.app.reload();
+        desk.assert_saved(&before);
+    }
+}
+
+/// At worst the human sees what they have saved themselves as the text of somebody else, and is
+/// asked once more.
+#[test]
+fn a_main_machine_with_an_older_version_loses_nothing_that_was_written() {
+    let mut desk = Desk::new();
+    for title in ["one", "two"] {
+        desk.edit("S-4", &line("title: ", &format!("title: {title}")));
+        desk.get_answers_as_before();
+        desk.assert_saved(title);
+        assert_eq!(desk.title_to_edit(), title, "no copy has come");
+    }
+    desk.change_title_there("theirs");
+    desk.get_copy();
+    assert_eq!(desk.title_to_edit(), "theirs");
+
+    // The answer comes after a copy that is even newer.
+    desk.both.hub.hold_back("changed");
+    desk.edit("S-4", &line("title: ", "title: three"));
+    desk.both.exchange_with(&desk.config);
+    desk.change_title_there("theirs again");
+    desk.get_copy();
+    desk.get_answers_as_before();
+    assert_eq!(desk.title_in_copy(), "theirs again");
+    desk.edit("S-4", &line("title: ", "title: four"));
+    desk.get_answers_as_before();
+    assert_eq!(desk.app.view.active_modal(), Some(Modal::EditConflict));
+    let text = shown(&desk.app);
+    assert!(
+        text.contains("theirs again") && text.contains("four"),
+        "{text}"
+    );
+    desk.type_in("y");
+    desk.get_answers_as_before();
+    desk.assert_saved("four");
 }
 
 /// The form is the same one, but the answer is about another item.

@@ -12,9 +12,12 @@ use rusqlite::{Error, OptionalExtension, Row, params};
 use super::Store;
 use super::copy::tables_of_a_board;
 use super::error::StoreError;
+use super::events::last_entry;
 use super::hub::machine_name;
 use super::messages::{Handling, send_in_tx};
-use crate::domain::{ChangeAnswer, ChangePayload, ChangeRequest, EventKind, NewMessage};
+use crate::domain::{
+    ChangeAnswer, ChangePayload, ChangeProblem, ChangeRequest, EventKind, NewMessage,
+};
 
 fn map_request(row: &Row<'_>) -> rusqlite::Result<ChangeRequest> {
     let payload: String = row.get("payload")?;
@@ -52,7 +55,9 @@ impl Handling<'_> {
         Ok(self.0.execute(taken, [&request.id])? > 0)
     }
 
-    /// Say what has become of a request, if the Machine that has sent it is still there.
+    /// Say what has become of a request, if the Machine that has sent it is still there. The answer
+    /// gets the last entry of the history here, in the same transaction: so that one is never from
+    /// before what this request has changed.
     pub fn answer_change_request(
         &self,
         request: &ChangeRequest,
@@ -61,7 +66,21 @@ impl Handling<'_> {
         if machine_name(&self.0, &request.from)?.is_none() {
             return Ok(());
         }
-        let (kind, payload) = request.answer(answer);
+        let mut answer = answer.clone();
+        let numbered = match &mut answer {
+            ChangeAnswer::Changed(it) => Some((&it.key, &mut it.last_entry)),
+            ChangeAnswer::NotChanged(it) if it.code == ChangeProblem::Stale => {
+                let key = request.payload.key.as_ref();
+                key.map(|key| (key, &mut it.last_entry))
+            }
+            ChangeAnswer::NotChanged(_) => None,
+        };
+        let board = "SELECT board_id FROM shared_board WHERE hub_board_id = ?1";
+        let board = self.0.query_row(board, [&request.board], |row| row.get(0));
+        if let (Some((key, last)), Some(board)) = (numbered, board.optional()?) {
+            *last = last_entry(&self.0, board, key)?;
+        }
+        let (kind, payload) = request.answer(&answer);
         let message = NewMessage {
             board: &request.board,
             to: &request.from,

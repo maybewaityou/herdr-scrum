@@ -147,8 +147,9 @@ impl App {
                 // The key says that one in the archive has to be restored first.
                 let item = detail.or_else(|| view.selected_item());
                 let item = item.filter(|_| can_edit)?;
-                // If others have changed the same, it only shows that.
-                let opens = item.archived_at.is_none() && !self.has_conflict(&item.key);
+                // If others have changed the same, or the copy is too old, it only says that.
+                let says = self.has_conflict(&item.key) || self.lacks_earlier_change(&item.key);
+                let opens = item.archived_at.is_none() && !says;
                 opens.then_some(&item.key)
             }
             (Some(Modal::EditConflict), KeyCode::Char('e')) => {
