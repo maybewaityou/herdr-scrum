@@ -21,11 +21,10 @@ use super::awaited::{self, Look, WithoutHub, can_be_answered, is_slow, valid_for
 use super::joined_boards::{MayChange, get_newest, get_until, open_copy};
 use super::live_connection::{self, LiveState};
 use crate::config::Config;
-use crate::domain::facilitator::format_lasted;
 use crate::domain::{
     ANSWER_MAY_TAKE, AskedChange, AskedState, ChangeAction, ChangeAnswer, ChangeEnd, ChangeProblem,
-    Changed, EditedField, EventKind, ItemEdit, JoinedBoard, Message, NextStep, NotChanged,
-    Presence, Status, Value,
+    Changed, EditedField, EventKind, ItemEdit, ItemEvent, JoinedBoard, Message, NextStep,
+    NotChanged, Presence, Status, Value,
 };
 use crate::store::{ItemFilter, SprintFilter, Store, StoreError};
 
@@ -171,6 +170,24 @@ impl Asking {
         &self.wanted.action
     }
 
+    /// What the history of the item says about this by now: whether it was done, or that nothing
+    /// has come of it. `None` if it does not say anything yet. `last` is the last entry that was
+    /// there before, and `me` the name of this computer, see [`Store::code_name`].
+    ///
+    /// The Main Machine writes that down for every request that it has done or that has failed
+    /// after it had begun. So a copy can say it before there is an answer, and after one that only
+    /// says that it has begun.
+    pub fn outcome_in(&self, history: &[ItemEvent], last: i64, me: &str) -> Option<bool> {
+        let (done, _) = self.action().recorded_as();
+        history
+            .iter()
+            .filter(|event| event.id > last && event.from_machine.as_deref() == Some(me))
+            .find_map(|event| match event.event_kind()? {
+                EventKind::ChangeFailed => Some(false),
+                kind => done.contains(&kind).then_some(true),
+            })
+    }
+
     /// The request with this id again, for a new item with this title: whoever has sent it is gone.
     pub fn for_new_item(joined: &JoinedBoard, id: &str, title: &str) -> Self {
         let new = ItemEdit {
@@ -214,6 +231,11 @@ impl Done {
     /// That of the item, also if it is new.
     pub fn key(&self) -> &str {
         &self.changed.key
+    }
+
+    /// Whether the Main Machine has only begun with it. It can still fail then.
+    pub fn has_only_begun(&self) -> bool {
+        self.changed.next.is_some()
     }
 
     /// What the board says on the Main Machine after the same, and what else there is to say, one
@@ -276,7 +298,7 @@ impl NotDone {
             ),
             Why::Offline(lasted) => Message::parts(
                 "{}: {} has been offline for {}",
-                vec![unchanged, machine, format_lasted(*lasted).into()],
+                vec![unchanged, machine, (*lasted).into()],
             ),
             Why::HubAway => Message::parts("{}: the hub cannot be reached", vec![unchanged]),
             Why::TooLong(why) => {

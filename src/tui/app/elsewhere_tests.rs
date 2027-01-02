@@ -195,8 +195,8 @@ fn the_other_machine_is_asked_once_and_the_board_goes_on_until_it_answers() {
     assert_eq!(
         refused(&mut app, 'f'),
         [
-            "the agent of S-1 is on mini, which has been offline for 3h 20m",
-            "S-1 的 Agent 在机器 mini 上，它已离线 3h 20m",
+            "the agent of S-1 is on mini, which has been offline for 3h",
+            "S-1 的 Agent 在机器 mini 上，它已离线 3小时",
         ]
     );
     assert!(app.store.outgoing_messages().expect("list").is_empty());

@@ -53,9 +53,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - On a machine with that setting, the header of the shared board says `editable` instead of
   `read-only`, and these keys work as on the main machine, as do clicks on their hints: accept `d`,
   move `m`, block `b`, unblock `u`, sprint `P`, place `[` `]`, archive `A` and dependencies `a`. The
-  card says `sent to mac…` until there is an answer, and moves with the next copy. If the main
-  machine is offline, nothing is sent; if the item has changed meanwhile, the board says how it is
-  now. It takes one item at a time, and `Ctrl-Z` takes nothing back there. Both machines need this
+  card says `sent to mac…` until there is an answer, and moves with the next copy. The item stays
+  selected then, unless you have gone to another one meanwhile. If the main machine is offline,
+  nothing is sent; if the item has changed meanwhile, the board says how it is now. It takes one item at a time, and `Ctrl-Z` takes nothing back there. Both machines need this
   version: with an older main machine the board stays read-only and says so.
 - New items `n`, edits `e` and returning for Rework `w` work there as well. What you write, in a form
   or in the editor of that machine, is kept until the main machine has it, whether that is offline,
@@ -93,6 +93,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- In the first minute after the hub or a machine was gone, the board said `hub out of reach for 0m`
+  or `offline 0m`. Now it counts the seconds, such as `offline 12s`.
+- When a key could not reach a machine, the status line of a board in Chinese did not translate for
+  how long that had been offline: `已离线 2m`. It now says `2分钟` like the header, and in both
+  languages it has the same unit as there, such as `3h` instead of `3h 20m`.
 - On the board of another machine, the dialog that shows what somebody else changed in the same
   fields now writes every value as the cards and the details do, in both languages: `fix` and
   `▲ hard`, `P2`, `3pt` and `90 min`, the alias of a machine, the date, and `(nothing)` for a value

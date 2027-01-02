@@ -365,8 +365,72 @@ fn nothing_is_sent_to_a_machine_that_is_away_and_the_form_stays_open() {
     let form = desk.app.view.note_form.as_ref().expect("the form");
     assert_eq!(form.text, "no key");
     let text = in_chinese(|| shown(&desk.app)).replace(' ', "");
-    assert!(text.contains("S-4没有修改：mac已离线3"), "{text}");
+    assert!(text.contains("S-4没有修改：mac已离线3小时"), "{text}");
     desk.assert_nothing_is_sent();
+}
+
+/// The header above it says the same.
+#[test]
+fn the_time_offline_is_in_the_language_and_the_units_of_the_header() {
+    let mut desk = Desk::new();
+    let minutes = |minutes| SignedDuration::from_mins(minutes);
+    for (ago, english, chinese) in [(minutes(2), "2m", "2分钟"), (minutes(200), "3h", "3小时")]
+    {
+        // Not on the edge of the next minute, and long enough for the Hub to call it offline.
+        let ago = ago + SignedDuration::from_secs(40);
+        desk.both.hub.last_seen("mac", ago);
+        desk.both.mini.check_in().expect("check in");
+        desk.app.reload();
+        desk.app.view.now = Timestamp::now();
+        let label = |desk: &Desk| {
+            let joined = desk.app.view.joined.as_ref().expect("joined");
+            joined_label(&desk.app.view, joined, desk.app.view.now).texts[0].clone()
+        };
+        desk.move_to("S-1", Status::Ready);
+        let said = format!("S-1 was not changed: mac has been offline for {english}");
+        assert_eq!(desk.said(), error(&said));
+        let header = label(&desk);
+        assert!(
+            header.contains(&format!("mac offline {english} ·")),
+            "{header}"
+        );
+
+        in_chinese(|| desk.move_to("S-1", Status::Ready));
+        let said = format!("S-1 没有修改：mac 已离线 {chinese}");
+        assert_eq!(desk.said(), error(&said));
+        let header = in_chinese(|| label(&desk));
+        assert!(
+            header.contains(&format!("mac 离线 {chinese} ·")),
+            "{header}"
+        );
+    }
+    desk.assert_nothing_is_sent();
+}
+
+/// In the first minute, `0m` would look as if it was not away.
+#[test]
+fn a_machine_that_has_just_gone_offline_is_away_for_seconds() {
+    let app = test_app();
+    let message = |seconds| {
+        let lasted = SignedDuration::from_secs(seconds).into();
+        Message::parts(
+            "{}: {} has been offline for {}",
+            vec!["S-1".into(), "mac".into(), lasted],
+        )
+    };
+    for (seconds, english, chinese) in [(0, "0s", "0秒"), (59, "59s", "59秒"), (60, "1m", "1分钟")]
+    {
+        let message = message(seconds);
+        let say = || StatusText::in_board(&app.view, &message).to_string();
+        let said = format!("S-1: mac has been offline for {english}");
+        assert_eq!(say(), said);
+        assert_eq!(
+            message.to_string(),
+            said,
+            "the commands say it like that as well"
+        );
+        assert_eq!(in_chinese(say), format!("S-1：mac 已离线 {chinese}"));
+    }
 }
 
 /// This computer finds out while it tries, and takes it back.
@@ -712,7 +776,7 @@ fn every_ending_has_its_words_in_both_languages() {
         ],
         [
             "S-12 was not changed: mac has been offline for 3h",
-            "S-12 没有修改：mac 已离线 3h",
+            "S-12 没有修改：mac 已离线 3小时",
         ],
         [
             "S-12 was not changed: the hub cannot be reached",
