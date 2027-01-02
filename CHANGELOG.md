@@ -6,6 +6,48 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.6.0] - 2027-01-02
+
+What is new since 0.5.0, in short:
+
+- **Change a board from another computer.** With `[machines.NAME] may_change = true` in the
+  `config.toml` of the main machine, the computer NAME can accept, return, move, block, edit, create
+  and archive items on the shared board, with the same keys. It is off for every machine, and starting
+  agents or writing to them, pushing, starting or closing a sprint, settings and `--force` [stay with
+  the main machine](https://github.com/maybewaityou/herdr-scrum/blob/main/docs/machines.md#which-machines-may-change-a-board).
+- **Write long texts on the board.** A tap on a description, a reason, a message or `e Edit` in the
+  Retrospective opens [a text box](https://github.com/maybewaityou/herdr-scrum/blob/main/docs/board.md#the-text-box)
+  of several lines, so a tablet without a keyboard is enough. Whole items can be edited there as well:
+  tap `e Edit`, then `[ Edit on the board ]`.
+- **Tap what you see.** Every hint in the last line that names a single key, such as `s Start`, can be
+  clicked or tapped, and every question has buttons for its answers. Only `Quit` cannot, because
+  without a keyboard nothing brings you back to the board.
+- **Columns that fit.** A window that is too narrow for all columns shows only those that have room,
+  instead of cutting the keys of the cards. `h` and `l`, or a tap on `‹` and `›` beside the columns,
+  lead to the others.
+- **See every setting.** `herdr-scrum config list` shows what each setting can be, its default and its
+  value now, and `herdr-scrum config template` prints what a new `config.toml` starts with. The new
+  `[agent_tests] max_mins` sets how long the board waits for a command that an agent runs in the
+  background (60 minutes by default).
+- **Merges that changed more.** If a merge commit also changes files that had no conflict, the history
+  and the details of the item name these files and the Git command that shows them. The item is merged
+  as before; this needs Git 2.38 or newer.
+- **Fixes for agents, branches and documents.** A message or a Rework no longer goes to another agent
+  that has taken the name or the pane of the item's own, and a Base Branch such as `origin/main` or a
+  tag works in more places. A Sprint Review or Retrospective that cannot be written leaves the board
+  as it was, and a board in Chinese translates many durations and notices that were still in English.
+- **When you update: the database changes.** Quit every board and stop every `sync --watch` before the
+  update; the first command after it moves the database from schema v80 to v82 and backs it up before.
+  [Updating and going back](https://github.com/maybewaityou/herdr-scrum/blob/main/docs/updating.md)
+  says how to return to 0.5.0 with that backup.
+- **When you update: all computers first, then `may_change`.** Update every computer that shares a
+  board before you set it: 0.5.0 rejects a whole `config.toml` that has `may_change` or
+  `[agent_tests]`, and cannot open the copies of a board that 0.6.0 makes.
+- **When you update: some clicks do something else.** A click on a hint asks first if `Ctrl-Z` cannot
+  take back what its key does at once or if it opens your editor, and so do two clicks in the list of
+  the columns, which used to accept an item without a question. A click or double click on a long text
+  in a form opens the text box, no longer your editor; the keys do what they did before.
+
 ### Added
 
 - `herdr-scrum config list` shows every setting: what it can be, its default, what it is now, and
