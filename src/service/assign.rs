@@ -372,6 +372,25 @@ mod tests {
 
     const WHY: &str = "vps gets no new items: `[machines.vps] assign = false` in config.toml";
 
+    /// Under a minute, the refusal counts seconds.
+    fn assert_away_in_seconds(why: impl std::fmt::Display, machine: &str) {
+        let why = why.to_string();
+        let rest = why
+            .strip_prefix(&format!("{machine} has been away for "))
+            .unwrap_or_else(|| panic!("{why}"));
+        let seconds = rest
+            .strip_suffix("s and gets no new items")
+            .unwrap_or_else(|| panic!("{why}"));
+        assert!(
+            !seconds.is_empty() && seconds.chars().all(|it| it.is_ascii_digit()),
+            "{why}"
+        );
+        assert!(
+            seconds.parse::<u64>().expect("seconds") < 60,
+            "not under a minute: {why}"
+        );
+    }
+
     #[test]
     fn an_excluded_machine_gets_no_items_and_keeps_those_that_it_has() {
         let (mut store, board, config) = demo();
@@ -404,8 +423,7 @@ mod tests {
             store.send_away("m_air", keep, &[], "claude").expect("away");
             let both = ["S-1", "S-2"].map(str::to_string);
             let refused = assign_items(&mut store, &board, &config, &both, Some("air"));
-            let why = "air has been away for 0m and gets no new items";
-            assert_eq!(refused.expect_err("away").to_string(), why);
+            assert_away_in_seconds(refused.expect_err("away"), "air");
             assert_eq!(machine(&store, &board, "S-2"), None);
             let kept = assign_items(&mut store, &board, &config, &first, Some("air"));
             kept.expect("it stays as it is");
@@ -640,11 +658,8 @@ mod tests {
         store.send_away("m_vps", true, &[], "claude").expect("away");
         let copied = copy_item(&mut store, &Config::default(), &board, &other, "S-1");
         let (copy, refusal) = copied.expect("copy");
-        let why = "vps has been away for 0m and gets no new items";
-        assert_eq!(
-            (copy.machine, refusal.expect("why").to_string()),
-            (None, why.to_string())
-        );
+        assert_eq!(copy.machine, None);
+        assert_away_in_seconds(refusal.expect("why"), "vps");
         let first = machine(&store, &board, "S-1");
         assert_eq!(first.as_deref(), Some("vps"), "the other one stays");
     }

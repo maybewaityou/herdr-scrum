@@ -19,6 +19,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- On the board of another machine, a refusal that the main machine sends no longer shows `0m` or
+  `0秒` for less than a minute: it counts the actual seconds, such as `20s` in English and `20秒`
+  in Chinese, as do offline reasons. A minute and more reads as before, and a `0m` from an older
+  main machine still shows in the language of the board. The CLI and `--json` now count seconds as
+  well where they used to say `0m`, in the refusal and its event note; messages to the Hub keep
+  their format, which older machines can read.
 - On the board of another machine, an item that you edit twice in a row no longer says that others
   have changed it too. The main machine can answer before the next copy is there; the second edit, in
   the editor or in the form, now begins with what you have just saved instead of the old copy. What

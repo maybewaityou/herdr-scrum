@@ -220,6 +220,45 @@ fn the_main_machine_does_what_the_human_wants_and_they_hear_the_same_as_there() 
     assert_eq!(status.last_problem, None);
 }
 
+/// What the Main Machine sends keeps the seconds of a Machine that has just been sent away, so
+/// the board of this computer can show them.
+#[test]
+fn a_refusal_keeps_the_seconds_of_a_machine_that_has_just_gone() {
+    let mut team = Team::new();
+    let mini = team.pair.hub.machine_id("mini");
+    team.pair
+        .mac
+        .store
+        .send_away(&mini, true, &[], "claude")
+        .expect("away");
+    let action = ChangeAction::Edit {
+        edit: Box::new(ItemEdit {
+            machine: Some(Some("mini".to_string())),
+            ..ItemEdit::default()
+        }),
+        seen: Box::new(ItemEdit {
+            machine: Some(None),
+            ..ItemEdit::default()
+        }),
+    };
+    let said = team.change("S-1", action);
+    let Err(reason) = said else {
+        panic!("{said:?}");
+    };
+    let seconds = reason
+        .strip_prefix("mini has been away for ")
+        .and_then(|rest| rest.strip_suffix("s and gets no new items"))
+        .unwrap_or_else(|| panic!("{reason}"));
+    assert!(
+        !seconds.is_empty() && seconds.chars().all(|it| it.is_ascii_digit()),
+        "{reason}"
+    );
+    assert!(
+        seconds.parse::<u64>().expect("seconds") < 60,
+        "not under a minute: {reason}"
+    );
+}
+
 #[test]
 fn the_human_hears_why_the_main_machine_has_changed_nothing() {
     let mut team = Team::new();

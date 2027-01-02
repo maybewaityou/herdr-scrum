@@ -13,7 +13,7 @@ use std::path::Path;
 use jiff::SignedDuration;
 
 use crate::config::session_name;
-use crate::domain::facilitator::format_lasted;
+use crate::domain::facilitator::format_age;
 use crate::domain::{
     CheckRound, Difficulty, Item, ItemFinalize, JoinedBoard, Message, Status, event_note,
 };
@@ -110,7 +110,7 @@ pub enum Refusal {
     MachineExcluded { machine: String },
 
     /// The human has sent it away, see [`away`](super::away).
-    #[error("{machine} has been away for {} and gets no new items", format_lasted(*.lasted))]
+    #[error("{machine} has been away for {} and gets no new items", format_age(*.lasted))]
     MachineAway {
         machine: String,
         lasted: SignedDuration,
@@ -119,7 +119,7 @@ pub enum Refusal {
     /// The item was assigned to it before that.
     #[error(
         "{key} cannot be started on {machine}, which has been away for {}",
-        format_lasted(*.lasted)
+        format_age(*.lasted)
     )]
     StartAway {
         key: String,
@@ -172,7 +172,7 @@ pub enum Refusal {
     #[error(
         "{} cannot be started on {machine}, which has been offline for {}",
         .keys.join(", "),
-        format_lasted(*.lasted)
+        format_age(*.lasted)
     )]
     MachineOffline {
         keys: Vec<String>,
