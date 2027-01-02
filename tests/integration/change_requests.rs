@@ -135,6 +135,8 @@ fn others_are_served_while_an_accepted_item_is_checked() {
     let told = ["kind", "key", "status", "next", "notes"].map(|field| &said[field]);
     let expected = json!(["changed", "S-1", "review", "checking", []]);
     assert_eq!(json!(told), expected);
+    // The answer comes before the check begins.
+    wait_until("the check runs", || runs(&mac) == 1);
 
     // The live connection, and the next request.
     let unknown = json!({ "format": 1, "key": "S-2", "dispatch": null });
