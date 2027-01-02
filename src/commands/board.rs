@@ -311,9 +311,7 @@ fn do_what_was_asked_for(
         })?;
         match result {
             Ok(edited) => app.apply_long_text(request.target, edited),
-            Err(error) => app
-                .view
-                .error(status_text!("text edit: {}", format_args!("{error:#}"))),
+            Err(error) => app.long_text_failed(request.target, &error),
         }
     }
     if let Some(path) = app.take_config_request() {

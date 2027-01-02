@@ -16,7 +16,7 @@ use super::{
     centered_rect, clear_popup, discard_question, keep_in_range, max_scroll, points_label,
     translate_in,
 };
-use crate::tui::app::{BoardView, ChatRole, Modal, PlannerPreview};
+use crate::tui::app::{BoardView, ChatRole, Modal, PlannerPreview, Target};
 
 pub(super) fn draw_planner(frame: &mut Frame, view: &BoardView, asks: bool, area: Rect) -> bool {
     let planner = &view.planner;
@@ -96,10 +96,13 @@ pub(super) fn draw_planner(frame: &mut Frame, view: &BoardView, asks: bool, area
         .title_bottom(discard_question(asks));
     let input_inner = input_block.inner(chunks[1]);
     frame.render_widget(input_block, chunks[1]);
+    // With its frame, because a short text is only one row high.
+    view.targets.borrow_mut().add(chunks[1], Target::Input);
     let last_width = input.last().map(Line::width).unwrap_or_default() as u16;
     let above = input_rows.saturating_sub(input_inner.height);
     frame.render_widget(Paragraph::new(input).scroll((above, 0)), input_inner);
-    if !input_inner.is_empty() {
+    // With something over it, such as the Text Box, nobody types here.
+    if view.active_modal() == Some(Modal::Planner) && !input_inner.is_empty() {
         let cursor_x = last_width.min(input_inner.width).saturating_sub(1);
         let cursor_y = input_rows.min(input_inner.height) - 1;
         frame.set_cursor_position((input_inner.x + cursor_x, input_inner.y + cursor_y));

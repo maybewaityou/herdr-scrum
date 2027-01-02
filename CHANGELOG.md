@@ -46,7 +46,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   second, in case the board ends. Until now these clicks led to your editor. Enter on the field still
   does, and you can still type right into it. The notes of the Retrospective open there as well, with
   a click on `e Edit`, or on `w Write` if nobody has edited the draft of the planner yet; the keys
-  still open your editor. [The text
+  still open your editor. A click or tap on a message to an agent, on the reason when you block an
+  item, on the note when you unblock it or on what you write to the sprint planner opens the text box
+  too; so far, these could only be changed at their end. You still type right into them, and Enter
+  still sends them. [The text
   box](https://github.com/maybewaityou/herdr-scrum/blob/main/docs/board.md#the-text-box) also works
   on the board of another machine and in windows of 34 by 12 cells.
 - An item can be edited on the board itself: the question after a click or tap on `e Edit` now has

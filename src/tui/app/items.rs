@@ -6,6 +6,7 @@ use super::forms::{
     SprintChoice, TextEditRequest, TextTarget,
 };
 use super::joined::Joined;
+use super::view::ChatRole;
 use super::{App, FormField, KeyAction, Modal, SprintView, clean_option};
 use crate::domain::{NewItem, Status, can_transition};
 use crate::herdr::Herdr;
@@ -75,33 +76,53 @@ impl App {
                 }
             }
             TextTarget::Retro => self.apply_retro_text(&text, failure.as_deref()),
+            TextTarget::Prompt | TextTarget::Note | TextTarget::Planner => {
+                if let Some(input) = self.view.only_text(target) {
+                    *input = text;
+                }
+            }
         }
-        match (&failure, target) {
-            (None, TextTarget::NewItem(_)) => {
-                self.view.clear_form_problem(Modal::NewItem);
-                self.view.info(status_text!("long text updated"));
-            }
-            (None, TextTarget::Rework) => {
-                self.view.clear_form_problem(Modal::ReworkForm);
-                self.view.info(status_text!("long text updated"));
-            }
-            (None, TextTarget::Retro) => self.view.info(status_text!("long text updated")),
-            (Some(why), TextTarget::NewItem(field)) => {
-                let error =
-                    status_text!("your text is in the form, Enter goes on from it: {}", why);
-                self.form_failed(Modal::NewItem, error, Some(FormField::NewItem(field)));
-            }
-            (Some(why), TextTarget::Rework) => {
-                let error =
-                    status_text!("your text is in the form, Enter goes on from it: {}", why);
-                self.form_failed(
-                    Modal::ReworkForm,
-                    error,
-                    Some(FormField::Rework(ReworkField::Reason)),
-                );
-            }
+        let Some(why) = failure else {
+            self.view.clear_form_problem(target.modal());
+            self.view.info(status_text!("long text updated"));
+            return;
+        };
+        let field = match target {
+            TextTarget::NewItem(field) => FormField::NewItem(field),
+            TextTarget::Rework => FormField::Rework(ReworkField::Reason),
             // The Retrospective has a message of its own.
-            (Some(_), TextTarget::Retro) => {}
+            TextTarget::Retro => return,
+            TextTarget::Prompt | TextTarget::Note | TextTarget::Planner => {
+                // Enter would send it.
+                let error = status_text!("your text is still here, a click on it goes on: {}", why);
+                self.only_text_failed(target, error);
+                return;
+            }
+        };
+        let error = status_text!("your text is in the form, Enter goes on from it: {}", why);
+        self.form_failed(target.modal(), error, Some(field));
+    }
+
+    /// Say that the editor failed before the human had changed the text in it.
+    pub fn long_text_failed(&mut self, target: TextTarget, error: &anyhow::Error) {
+        let error = status_text!("text edit: {}", format_args!("{error:#}"));
+        match target {
+            TextTarget::Prompt | TextTarget::Note | TextTarget::Planner => {
+                self.only_text_failed(target, error);
+            }
+            TextTarget::NewItem(_) | TextTarget::Rework | TextTarget::Retro => {
+                self.view.error(error);
+            }
+        }
+    }
+
+    /// Say what went wrong with the text of an overlay that has no other field. The planner covers
+    /// the status line, so it is in the conversation there.
+    fn only_text_failed(&mut self, target: TextTarget, error: StatusText) {
+        if target == TextTarget::Planner {
+            self.view.planner.note(ChatRole::Error, error);
+        } else {
+            self.form_failed(target.modal(), error, None);
         }
     }
 

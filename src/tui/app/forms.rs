@@ -331,12 +331,32 @@ pub struct Dropdown {
     pub current: usize,
 }
 
-/// Where a text edited in `$EDITOR` goes.
+/// Where a text from the Text Box or from `$EDITOR` goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextTarget {
     NewItem(NewItemField),
     Rework,
     Retro,
+    /// The message to the agent of an item.
+    Prompt,
+    /// Why an item is blocked, or the note about what unblocks it.
+    Note,
+    /// The message to the sprint planner.
+    Planner,
+}
+
+impl TextTarget {
+    /// The overlay that has the text.
+    pub(super) fn modal(self) -> Modal {
+        match self {
+            Self::NewItem(_) => Modal::NewItem,
+            Self::Rework => Modal::ReworkForm,
+            Self::Retro => Modal::Retro,
+            Self::Prompt => Modal::PromptForm,
+            Self::Note => Modal::NoteForm,
+            Self::Planner => Modal::Planner,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]

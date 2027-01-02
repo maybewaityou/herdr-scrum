@@ -3,10 +3,10 @@
 //! overlay, and the wheel scrolls what is under the pointer. A few buttons need only one click.
 //!
 //! What the header says about the work that is not pushed opens the question with one click, and
-//! there a click on the chosen button is enough as well. One on a field for a long text opens the
-//! [Text Box](super::text_box), where each click puts the cursor somewhere. A hint in the footer is
-//! its key with one click too; [`click_question`](super::click_question) says which of them ask
-//! first, and which double clicks do.
+//! there a click on the chosen button is enough as well. One on a text of several lines in a form or
+//! in the planner opens the [Text Box](super::text_box), where each click puts the cursor somewhere.
+//! A hint in the footer is its key with one click too; [`click_question`](super::click_question)
+//! says which of them ask first, and which double clicks do.
 //!
 //! Only these and a double click that opens an overlay or acts in one are a key. All else leaves the
 //! result of the last action on the screen, and the wheel also leaves the question whether to
@@ -316,7 +316,7 @@ impl App {
                 return self.view.select_target(first.target);
             }
             // No click there is remembered.
-            (Target::Text, _) => return false,
+            (Target::Input | Target::Text, _) => return false,
             (Target::Entry(_) | Target::Field(_) | Target::Push, _) => KeyCode::Enter,
         };
         self.double_click_key(key);
@@ -590,7 +590,7 @@ impl BoardView {
                 }
             }
             // They do something and select nothing.
-            Target::Text | Target::Push | Target::Key(..) => {}
+            Target::Input | Target::Text | Target::Push | Target::Key(..) => {}
         }
         if let Some(column) = target.column()
             && self.expanded_column().is_some()

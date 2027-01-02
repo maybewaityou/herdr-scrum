@@ -750,6 +750,52 @@ fn an_editor_that_failed_says_so_inside_the_form_and_takes_it_back() {
     );
 }
 
+/// In these, Enter sends the text and does not open the editor again.
+#[test]
+fn an_editor_that_failed_says_so_where_a_message_or_a_note_is_written() {
+    let mut prompt = test_app();
+    prompt.view.prompt_form = Some(PromptForm::new("S-1".to_string(), String::new()));
+    let mut note = test_app();
+    note.view.note_form = Some(NoteForm {
+        item_key: "S-1".to_string(),
+        action: NoteAction::Block,
+        text: String::new(),
+    });
+    let mut planner = test_app();
+    planner.view.planner_open = true;
+    for (mut app, target) in [
+        (prompt, TextTarget::Prompt),
+        (note, TextTarget::Note),
+        (planner, TextTarget::Planner),
+    ] {
+        let case = format!("{target:?}");
+        let failed = EditedText {
+            text: "two\nlines".to_string(),
+            failure: Some("editor exited with signal: 9".to_string()),
+        };
+        app.apply_long_text(target, failed);
+        let screen = shown(&app, 60, 12);
+        let error = "your text is still here, a click on it goes on: editor exited with signal: 9";
+        assert!(
+            packed(&screen).contains(&packed(error)),
+            "{case}:\n{screen}"
+        );
+        assert!(
+            screen.contains("two") && screen.contains("lines_"),
+            "{case}:\n{screen}"
+        );
+
+        // It was not even there, so nothing was written.
+        app.long_text_failed(target, &anyhow::anyhow!("no vi"));
+        let screen = shown(&app, 60, 12);
+        assert!(
+            packed(&screen).contains(&packed("text edit: no vi")),
+            "{case}:\n{screen}"
+        );
+        assert!(screen.contains("lines_"), "{case}:\n{screen}");
+    }
+}
+
 #[test]
 fn the_acceptance_question_shows_its_reason_at_every_size() {
     let reason = "S-1 cannot be checked";

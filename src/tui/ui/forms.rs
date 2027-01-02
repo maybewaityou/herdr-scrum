@@ -549,6 +549,14 @@ pub(super) fn draw_link_form(
     false
 }
 
+pub(super) fn note_title(form: &NoteForm) -> String {
+    let title = match form.action {
+        NoteAction::Block => tr("Block"),
+        NoteAction::Unblock => tr("Unblock"),
+    };
+    format!("{title} {}", form.item_key)
+}
+
 pub(super) fn draw_note_form(
     frame: &mut Frame,
     view: &BoardView,
@@ -556,11 +564,11 @@ pub(super) fn draw_note_form(
     asks: bool,
     area: Rect,
 ) -> bool {
-    let (title, label) = match form.action {
-        NoteAction::Block => (tr("Block"), tr("Reason")),
-        NoteAction::Unblock => (tr("Unblock"), tr("Note")),
+    let title = note_title(form);
+    let label = match form.action {
+        NoteAction::Block => tr("Reason"),
+        NoteAction::Unblock => tr("Note"),
     };
-    let title = format!("{title} {}", form.item_key);
     let label = format!("{label}:");
     draw_text_form(
         frame,
@@ -588,7 +596,8 @@ struct TextForm<'a> {
 }
 
 /// A form with nothing but one text. It grows with the text, and once that is
-/// taller than the screen it shows the end, where typing goes on.
+/// taller than the screen it shows the end, where typing goes on. A click on the text or
+/// its label opens the Text Box.
 fn draw_text_form(frame: &mut Frame, view: &BoardView, form: TextForm<'_>, area: Rect) -> bool {
     /// Borders and the label.
     const AROUND_THE_TEXT: u16 = 3;
@@ -622,6 +631,11 @@ fn draw_text_form(frame: &mut Frame, view: &BoardView, form: TextForm<'_>, area:
     let inner = block.inner(popup);
     clear_popup(frame, popup);
     frame.render_widget(block, popup);
+    let add_target = |label: Rect, text: Rect| {
+        // From border to border, like the fields of the other forms.
+        let place = label.union(text).outer(Margin::new(1, 0));
+        view.targets.borrow_mut().add(place, Target::Input);
+    };
 
     let need = problem_rows(&problem, inner.height, 1 + 1);
     if need > 0 {
@@ -636,6 +650,7 @@ fn draw_text_form(frame: &mut Frame, view: &BoardView, form: TextForm<'_>, area:
         frame.render_widget(Paragraph::new(label), label_area);
         let above = max_scroll(&text, text_area.height);
         frame.render_widget(Paragraph::new(text).scroll((above, 0)), text_area);
+        add_target(label_area, text_area);
         return draw_problem(frame, view, modal, &problem, problem_area);
     }
     let chunks = Layout::default()
@@ -645,6 +660,7 @@ fn draw_text_form(frame: &mut Frame, view: &BoardView, form: TextForm<'_>, area:
     frame.render_widget(Paragraph::new(label), chunks[0]);
     let above = max_scroll(&text, chunks[1].height);
     frame.render_widget(Paragraph::new(text).scroll((above, 0)), chunks[1]);
+    add_target(chunks[0], chunks[1]);
     false
 }
 
@@ -871,6 +887,10 @@ pub(super) fn draw_rework_form(
     last > 0 || overflow
 }
 
+pub(super) fn prompt_title(form: &PromptForm) -> String {
+    format!("{} {}", tr("Prompt"), form.item_key)
+}
+
 pub(super) fn draw_prompt_form(
     frame: &mut Frame,
     view: &BoardView,
@@ -878,7 +898,7 @@ pub(super) fn draw_prompt_form(
     asks: bool,
     area: Rect,
 ) -> bool {
-    let title = format!("{} {}", tr("Prompt"), form.item_key);
+    let title = prompt_title(form);
     draw_text_form(
         frame,
         view,

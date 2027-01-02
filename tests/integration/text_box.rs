@@ -71,6 +71,36 @@ fn a_reason_that_was_written_with_taps_alone_reaches_the_agent() {
 }
 
 #[test]
+fn a_message_that_was_written_with_taps_alone_reaches_the_agent() {
+    let mut board = prompt_on_the_board::board();
+    board.send("p");
+    board.wait_to_see("Message:");
+    let input = click(&board, "Message:");
+    board.send(&input);
+    board.wait_to_see("[ Done ]");
+    board.send("heello\ragain");
+    board.wait_to_see("again");
+    // One letter too many in the line above.
+    let letter = click(&board, "ello");
+    board.send(&format!("{letter}\x7f"));
+    board.wait_to_see("hello");
+    let done = click(&board, "[ Done ]");
+    board.send(&done);
+    board.wait_to_see("again_");
+    // The hint for Done was where this one is now, and right after that a click still belongs to it.
+    sleep(Duration::from_millis(450));
+    let send = click(&board, "⏎ Send");
+    board.send(&send);
+    board.wait_to_see("Send this message to the agent of S-1?");
+    sleep(Duration::from_millis(450));
+    let yes = click(&board, "[ Send ]");
+    board.send(&yes);
+    board.wait_to_see("sent 11 chars to dev (S-1)");
+    let log = std::fs::read_to_string(board.herdr_log()).expect("log");
+    assert!(log.contains("agent prompt dev hello\nagain"), "{log}");
+}
+
+#[test]
 fn a_text_that_was_being_written_is_still_there_after_a_crash() {
     let mut board = Screen::open("[ui]\nrefresh_secs = 300\n");
     board.wait_to_see("▸ S-1");
