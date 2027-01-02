@@ -249,15 +249,9 @@ fn a_new_item_is_not_sent_again_before_it_is_known_what_became_of_it() {
         assert_eq!(desk.title_in_form(), Some("a login"));
     }
     desk.app.save_drafts();
-    assert_eq!(
-        desk.both
-            .mini
-            .store
-            .outgoing_messages()
-            .expect("read")
-            .len(),
-        1
-    );
+    // Whoever waits for the answer may have sent it by now.
+    let asked = desk.both.mini.store.open_requests().expect("read");
+    assert_eq!(asked.len(), 1);
 
     // The copy does not have it.
     let [_, not_there] = samples::new_item();
