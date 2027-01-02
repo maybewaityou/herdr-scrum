@@ -648,6 +648,67 @@ fn the_reason_of_a_rework_waits_for_who_has_closed_the_form() {
     assert_eq!(desk.reason(), Some("no tests"));
 }
 
+/// A Rework whose item was archived on the Main Machine meanwhile says to restore it first, and
+/// what was written is sent once the item is restored.
+#[test]
+fn a_rework_of_an_archived_item_says_to_restore_it_first() {
+    let mut desk = Desk::new();
+    let board = desk.both.demo.id;
+    desk.open_rework("no tests");
+    desk.press(KeyCode::Enter);
+    assert_eq!(desk.sent(), ["return S-6: sent to mac…"]);
+    desk.both
+        .mac
+        .store
+        .archive_item(board, "S-6")
+        .expect("archive");
+    desk.get_answers();
+    let said = "nothing was changed: S-6 is archived now · restore it first (Space · A), then w \
+                goes on with what you wrote";
+    assert_eq!(desk.in_form(Modal::ReworkForm), said);
+    assert_eq!(desk.said(), error(said));
+    assert_eq!(desk.reason(), Some("no tests"));
+
+    // The item is restored, and the form sends the reason that is still in it.
+    desk.both
+        .mac
+        .store
+        .unarchive_item(board, "S-6")
+        .expect("restore");
+    desk.get_copy();
+    desk.press(KeyCode::Enter);
+    assert_eq!(desk.sent(), ["return S-6: sent to mac…"]);
+    let asked = desk
+        .both
+        .hub
+        .messages()
+        .into_iter()
+        .filter(|message| message.kind == "change")
+        .last()
+        .expect("the request");
+    assert_eq!(asked.contents()["args"]["reason"], "no tests");
+    desk.get_answers();
+}
+
+/// The same in Chinese.
+#[test]
+fn a_rework_of_an_archived_item_says_in_chinese_to_restore_it_first() {
+    let mut desk = Desk::new();
+    let board = desk.both.demo.id;
+    desk.open_rework("没有测试");
+    desk.press(KeyCode::Enter);
+    desk.both
+        .mac
+        .store
+        .archive_item(board, "S-6")
+        .expect("archive");
+    in_chinese(|| desk.get_answers());
+    let said = "没有修改：S-6 现在已归档 · 请先恢复它（Space · A），然后再按 w 从你写的内容继续";
+    assert_eq!(desk.in_form(Modal::ReworkForm), said);
+    assert_eq!(desk.said(), error(said));
+    assert_eq!(desk.reason(), Some("没有测试"));
+}
+
 /// The form starts with what speaks against the work, as on the Main Machine.
 #[test]
 fn the_form_for_a_rework_has_the_verdict_of_the_reviewer() {
@@ -821,4 +882,34 @@ fn an_edit_of_an_archived_item_says_to_restore_it_first() {
     in_chinese(|| desk.get_answers());
     let said = "没有修改：S-5 现在已归档 · 请先恢复它（Space · A），然后再按 e 从你写的内容继续";
     assert_eq!(desk.said(), error(said));
+}
+
+/// The reason of kept text in the details names the fields as the conflict dialog and the status
+/// line do, in the language of the board.
+#[test]
+fn the_reason_of_kept_text_names_fields_in_the_language_of_the_board() {
+    let mut desk = Desk::new();
+    desk.change_there("S-4", |edit| edit.title = Some("theirs".to_string()));
+    desk.edit("S-4", &line("title: ", "title: mine"));
+    desk.type_in("j");
+    desk.get_answers();
+    desk.app.reload();
+    assert_eq!(
+        desk.kept("S-4").as_deref(),
+        Some("nothing was changed: changed on the board in the meantime: title")
+    );
+
+    desk.change_there("S-5", |edit| edit.title = Some("他们的".to_string()));
+    desk.edit("S-5", &line("title: ", "title: 我的"));
+    desk.type_in("j");
+    in_chinese(|| desk.get_answers());
+    desk.app.reload();
+    assert_eq!(
+        desk.kept("S-5").as_deref(),
+        Some("没有修改：看板上这期间改过：标题")
+    );
+    desk.app.select_item("S-5");
+    desk.app.view.show_details = true;
+    let details = in_chinese(|| shown(&desk.app)).replace(' ', "");
+    assert!(details.contains("看板上这期间改过：标题"), "{details}");
 }
