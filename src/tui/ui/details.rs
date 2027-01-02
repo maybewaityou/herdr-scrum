@@ -696,7 +696,13 @@ fn check_text(view: &BoardView, round: &CheckRound) -> String {
 fn unsaved_text(view: &BoardView, item: &Item) -> Option<String> {
     let kept = view.unsaved.get(&item.id)?;
     let key = view.keymap.label(KeyAction::Edit);
-    let way = fill("{} goes on from your text in {}", &[&key, &kept.path]);
+    let way = match item.archived_at {
+        Some(_) => fill(
+            "restore it first (Space · A), then {} goes on from your text in {}",
+            &[&key, &kept.path],
+        ),
+        None => fill("{} goes on from your text in {}", &[&key, &kept.path]),
+    };
     Some(match &kept.problem {
         Some(problem) => format!("{problem}\n{way}"),
         None => way,
@@ -1439,6 +1445,21 @@ mod tests {
             assert!(text.contains("egoesonfromyourtextin"), "{text}");
             let problem = "titlemustnotbeempty;prioritymustbeanumber";
             assert!(text.contains(problem), "{text}");
+        }
+        // An archived item cannot be edited until it is restored.
+        let archived = Some("2026-12-26T12:00:00Z".to_string());
+        view.items[0].archived_at = archived.clone();
+        view.item_detail.as_mut().unwrap().item.archived_at = archived;
+        view.show_archived = true;
+        let columns = view.columns();
+        let archived_col = columns
+            .iter()
+            .position(|it| matches!(it, crate::tui::app::BoardColumn::Archived));
+        view.selected_col = archived_col.expect("the archived column");
+        for details in [false, true] {
+            let text = narrow(&view, details);
+            let restore = "restoreitfirst(Space·A),thenegoesonfromyourtextin";
+            assert!(text.contains(restore), "{text}");
         }
     }
 

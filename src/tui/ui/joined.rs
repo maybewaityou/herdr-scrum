@@ -28,6 +28,8 @@ enum Supply {
 pub struct JoinedLabel {
     /// The longest one first.
     pub texts: Vec<String>,
+    /// Shorter forms that keep the warning, the longest one first. Empty if all is well.
+    pub warnings: Vec<String>,
     pub is_warning: bool,
 }
 
@@ -90,6 +92,51 @@ pub fn joined_label(view: &BoardView, joined: &JoinedView, now: Timestamp) -> Jo
         Some(at) => fill("as of {}", &[clock(at, now)]),
     };
 
+    let warnings = match supply {
+        Supply::Works => Vec::new(),
+        Supply::MainIsOffline(since) => {
+            let offline = fill("offline {}", &[lasted(since)]);
+            let offline_short = tr("offline").to_string();
+            let form = |parts: &[&str]| parts.join(DOT);
+            vec![
+                form(&[access, &main, &age]),
+                form(&[access, &name, &age]),
+                form(&[access, &offline, &age]),
+                form(&[access, &offline_short, &age]),
+                form(&[access, &offline]),
+                form(&[access, &offline_short]),
+            ]
+        }
+        Supply::HubIsAway(since) => {
+            let full = state.clone().expect("a state");
+            let short = tr("hub out of reach").to_string();
+            let tiny = tr("hub down").to_string();
+            let form = |parts: &[&str]| parts.join(DOT);
+            let mut forms = vec![
+                form(&[access, &main, &full, &age]),
+                form(&[access, &name, &full, &age]),
+                form(&[access, &full, &age]),
+            ];
+            if since.is_some() {
+                forms.push(form(&[access, &short, &age]));
+                forms.push(form(&[access, &full]));
+            }
+            forms.push(form(&[access, &short]));
+            forms.push(form(&[access, &tiny]));
+            forms
+        }
+        Supply::Stopped => {
+            let full = state.as_deref().expect("a state");
+            let form = |parts: &[&str]| parts.join(DOT);
+            vec![
+                form(&[access, &main, full, &age]),
+                form(&[access, &name, full, &age]),
+                form(&[access, full, &age]),
+                form(&[access, full]),
+            ]
+        }
+    };
+
     let (access, age) = (Some(access.to_string()), Some(age));
     let texts = [
         [&access, &Some(main), &state, &age],
@@ -104,6 +151,7 @@ pub fn joined_label(view: &BoardView, joined: &JoinedView, now: Timestamp) -> Jo
     });
     JoinedLabel {
         texts: texts.into(),
+        warnings,
         is_warning: supply != Supply::Works,
     }
 }
@@ -197,6 +245,7 @@ pub(super) fn joined_problem(view: &BoardView, joined: &JoinedView) -> Option<St
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::{Sprint, SprintProgress};
     use crate::tui::app::NoCards;
     use crate::tui::ui::draw;
     use crate::tui::ui::i18n::{Locale, TEST_LOCALE};
@@ -207,6 +256,215 @@ mod tests {
         view.status = StatusText::default();
         show_joined(&mut view, "mac");
         view
+    }
+
+    /// A joined board with an active sprint that ends in three days.
+    fn sprinting_joined_board() -> BoardView {
+        let mut view = joined_board();
+        let today = jiff::ZonedDateTime::now().date();
+        let day = |offset: i64| {
+            today
+                .checked_add(jiff::Span::new().days(offset))
+                .expect("a date")
+                .to_string()
+        };
+        let sprint = Sprint {
+            name: "sprint-12".to_string(),
+            starts_on: day(-11),
+            ends_on: day(2),
+            ..burndown_sprint()
+        };
+        view.sprints = vec![sprint.clone()];
+        view.sprint = Some(sprint);
+        view.progress = Some(SprintProgress::Points {
+            done: 12,
+            total: 40,
+        });
+        view
+    }
+
+    /// The first row of the board, without its frame.
+    fn title_at(view: &BoardView, width: u16, height: u16) -> String {
+        let rows = rows(view, width, height);
+        rows[0].trim_matches(['┌', '─', '┐']).trim().to_string()
+    }
+
+    #[test]
+    fn a_narrow_window_says_whether_the_board_can_be_changed_from_here() {
+        for (may_change, locale, access, other, progress) in [
+            (
+                MayChange::No,
+                Locale::En,
+                "read-only",
+                "editable",
+                "12/40pt",
+            ),
+            (MayChange::No, Locale::Zh, "只读", "可以修改", "12/40点"),
+            (
+                MayChange::Yes,
+                Locale::En,
+                "editable",
+                "read-only",
+                "12/40pt",
+            ),
+            (MayChange::Yes, Locale::Zh, "可以修改", "只读", "12/40点"),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            let mut view = sprinting_joined_board();
+            joined(&mut view).may_change = may_change;
+            for (width, height) in [(40, 12), (34, 12)] {
+                let shown = title_at(&view, width, height);
+                assert!(shown.contains(access), "{width}x{height}: {shown}");
+                assert!(!shown.contains(other), "{width}x{height}: {shown}");
+                assert!(shown.contains(progress), "{width}x{height}: {shown}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_narrow_window_still_says_when_the_main_machine_is_offline() {
+        for (may_change, locale, access, offline) in [
+            (MayChange::No, Locale::En, "read-only", "offline"),
+            (MayChange::No, Locale::Zh, "只读", "离线"),
+            (MayChange::Yes, Locale::En, "editable", "offline"),
+            (MayChange::Yes, Locale::Zh, "可以修改", "离线"),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            let mut view = sprinting_joined_board();
+            joined(&mut view).may_change = may_change;
+            let now = view.now;
+            let main = &mut joined(&mut view).hub.as_mut().expect("connected").machines[0];
+            main.online = false;
+            main.last_seen_at = Some(now - MINUTE * 5);
+            for (width, height) in [(40, 12), (34, 12)] {
+                let shown = title_at(&view, width, height);
+                assert!(shown.contains(access), "{width}x{height}: {shown}");
+                assert!(shown.contains(offline), "{width}x{height}: {shown}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_narrow_window_keeps_the_warning_that_the_copy_is_stale() {
+        for (may_change, locale, access, stale, hub, hub_short) in [
+            (
+                MayChange::No,
+                Locale::En,
+                "read-only",
+                "not updated",
+                "hub out of reach",
+                "hub down",
+            ),
+            (
+                MayChange::No,
+                Locale::Zh,
+                "只读",
+                "内容不会更新",
+                "连不上同步服务",
+                "同步断开",
+            ),
+            (
+                MayChange::Yes,
+                Locale::En,
+                "editable",
+                "not updated",
+                "hub out of reach",
+                "hub down",
+            ),
+            (
+                MayChange::Yes,
+                Locale::Zh,
+                "可以修改",
+                "内容不会更新",
+                "连不上同步服务",
+                "同步断开",
+            ),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            // No timer runs, so the copy is not updated.
+            let mut stopped = sprinting_joined_board();
+            joined(&mut stopped).may_change = may_change;
+            joined(&mut stopped).live.state = LiveState::Off;
+            joined(&mut stopped).timer_runs = false;
+            let shown = title_at(&stopped, 40, 12);
+            assert!(shown.contains(access), "{shown}");
+            assert!(shown.contains(stale), "{shown}");
+            let shown = title_at(&stopped, 34, 12);
+            assert!(shown.contains(access), "{shown}");
+            assert!(shown.contains(stale), "{shown}");
+
+            // The hub is out of reach.
+            let mut away = sprinting_joined_board();
+            joined(&mut away).may_change = may_change;
+            let now = away.now;
+            joined(&mut away).live.state = LiveState::Disconnected;
+            joined(&mut away).live.since = Some(now - MINUTE * 2);
+            let shown = title_at(&away, 40, 12);
+            assert!(shown.contains(access), "{shown}");
+            assert!(shown.contains(hub) || shown.contains(hub_short), "{shown}");
+            let shown = title_at(&away, 34, 12);
+            assert!(shown.contains(access), "{shown}");
+            assert!(shown.contains(hub) || shown.contains(hub_short), "{shown}");
+        }
+    }
+
+    #[test]
+    fn wide_joined_headers_and_local_boards_do_not_change() {
+        let expected = [
+            (
+                Locale::En,
+                MayChange::No,
+                "Scrum   read-only · main machine mac · 3s ago  ·  Curre…  ·  12/40pt · 3d le…",
+                "Scrum   Curre…  ·  12/40pt · 3d left",
+                "Scrum   demo  ·  Current work  ·  sprint-12 · 12/40pt · 3d left",
+            ),
+            (
+                Locale::En,
+                MayChange::Yes,
+                "Scrum   editable · main machine mac · 3s ago  ·  Curren…  ·  12/40pt · 3d le…",
+                "Scrum   Curre…  ·  12/40pt · 3d left",
+                "Scrum   demo  ·  Current work  ·  sprint-12 · 12/40pt · 3d left",
+            ),
+            (
+                Locale::Zh,
+                MayChange::No,
+                "Scrum   只读 · 主机 mac · 3 秒前  ·  当前工作  ·  12/40点 · 剩 3 天",
+                "Scrum   当前…  ·  12/40点 · 剩 3 天",
+                "Scrum   demo  ·  当前工作  ·  sprint-12 · 12/40点 · 剩 3 天",
+            ),
+            (
+                Locale::Zh,
+                MayChange::Yes,
+                "Scrum   可以修改 · 主机 mac · 3 秒前  ·  当前工作  ·  12/40点 · 剩 3 天",
+                "Scrum   当前…  ·  12/40点 · 剩 3 天",
+                "Scrum   demo  ·  当前工作  ·  sprint-12 · 12/40点 · 剩 3 天",
+            ),
+        ];
+        for (locale, may_change, at_80, local_at_40, local_at_80) in expected {
+            TEST_LOCALE.set(Some(locale));
+            let mut view = sprinting_joined_board();
+            joined(&mut view).may_change = may_change;
+            assert_eq!(title_at(&view, 80, 12), at_80);
+            let wide = title_at(&view, 120, 12);
+            let access = match (locale, may_change) {
+                (Locale::En, MayChange::No) => "read-only · main machine mac · 3s ago",
+                (Locale::En, MayChange::Yes) => "editable · main machine mac · 3s ago",
+                (Locale::Zh, MayChange::No) => "只读 · 主机 mac · 3 秒前",
+                (Locale::Zh, MayChange::Yes) => "可以修改 · 主机 mac · 3 秒前",
+                _ => unreachable!(),
+            };
+            assert!(wide.contains(access), "{wide}");
+            let progress = match locale {
+                Locale::En => "12/40pt · 3d left",
+                Locale::Zh => "12/40点 · 剩 3 天",
+            };
+            assert!(wide.contains(progress), "{wide}");
+
+            let mut local = sprinting_joined_board();
+            local.joined = None;
+            assert_eq!(title_at(&local, 40, 12), local_at_40);
+            assert_eq!(title_at(&local, 80, 12), local_at_80);
+        }
     }
 
     fn joined(view: &mut BoardView) -> &mut JoinedView {
