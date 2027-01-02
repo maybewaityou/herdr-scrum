@@ -13,7 +13,6 @@ use anyhow::Context;
 use jiff::Timestamp;
 
 use crate::config::Config;
-use crate::domain::facilitator::format_lasted;
 use crate::domain::{
     HubLink, Incoming, Item, Message, NotDeliveredPayload, Outcome, Outgoing, PROMPT, Presence,
     PromptPayload, Undeliverable,
@@ -46,10 +45,10 @@ impl PassedOn {
             Presence::Online | Presence::Here => {
                 Message::new("sent to {}, where the agent of {} works", [machine, key])
             }
-            Presence::Offline(lasted) => Message::new(
+            Presence::Offline(lasted) => Message::parts(
                 "sent to {}, which has been offline for {}; the agent of {} gets it once that \
                  machine is back",
-                [machine, format_lasted(lasted), key],
+                vec![machine.into(), lasted.into(), key.into()],
             ),
             Presence::Unknown | Presence::NeverConnected | Presence::NotRegistered => Message::new(
                 "kept for {}, where the agent of {} works; this computer has not heard from the \

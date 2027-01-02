@@ -5,11 +5,13 @@
 //! with other items. The item itself moves with the next copy.
 //!
 //! What the human writes for that is not lost if nothing comes of it: [`super::forms_elsewhere`]
-//! has the forms, and [`super::edit_elsewhere`] what comes from the editor.
+//! has the forms, and [`super::edit_elsewhere`] what comes from the editor. What is selected when
+//! the item has moved is in [`super::select_elsewhere`].
 
 use std::collections::HashMap;
 
 use super::forms::{NoteAction, NoteForm};
+use super::select_elsewhere::ToSelect;
 use super::{App, KeyAction, PendingOperation, SentTo, SpawnKind, WorkerUpdate, drafts};
 use crate::domain::{ChangeAction, EditedField, ItemEdit, SeenReport};
 use crate::service::change_elsewhere::{
@@ -44,8 +46,8 @@ pub(super) struct AskedChanges {
     pub(super) meanwhile: HashMap<String, (ItemEdit, MeanwhileThere)>,
     /// The items that were created from here.
     pub(super) created: Vec<String>,
-    /// The last of them, until a copy has it, and what was selected when it was created.
-    pub(super) to_select: Option<(String, Option<String>)>,
+    /// The item that was created or moved last, until a copy has that.
+    pub(super) to_select: Option<ToSelect>,
 }
 
 impl App {
@@ -138,6 +140,7 @@ impl App {
             return Err(why);
         }
         let asking = self.send(Some(key), action(seen))?;
+        self.select_when_moved(key, &asking);
         self.wait_for_answer(asking, None);
         Ok(())
     }
@@ -234,6 +237,9 @@ impl App {
         self.starting.remove(key);
         self.view.pending.remove(key);
         let is_unknown = is_unknown(&result);
+        if !is_unknown {
+            self.settle_selection(asking, result.is_ok());
+        }
         if result.is_ok() {
             self.view.marked.remove(key);
             for action in [NoteAction::Block, NoteAction::Unblock] {
@@ -311,6 +317,7 @@ impl App {
             self.finish_new_item(asking, result);
             return;
         }
+        self.settle_selection(asking, result.is_ok());
         let Some(before) = self.asked_changes.unknown.remove(asking.id()) else {
             return;
         };

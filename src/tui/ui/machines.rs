@@ -158,7 +158,10 @@ fn presence_label(view: &BoardView, name: &str) -> Option<String> {
     Some(match presence {
         Presence::Here => tr("this computer").to_string(),
         Presence::Online => tr("online").to_string(),
-        Presence::Offline(lasted) => fill("offline {}", &[lasted_label(Lasted::of(lasted))]),
+        Presence::Offline(lasted) => {
+            let lasted = lasted_label(Lasted::since_contact(lasted));
+            fill("offline {}", &[lasted])
+        }
         Presence::NeverConnected => tr("not connected yet").to_string(),
         Presence::Unknown => tr("unknown").to_string(),
         Presence::NotRegistered => tr("not registered").to_string(),

@@ -68,7 +68,7 @@ pub fn joined_label(view: &BoardView, joined: &JoinedView, now: Timestamp) -> Jo
         MayChange::No | MayChange::MainIsTooOld => "read-only",
     });
     let supply = supply(joined, now);
-    let lasted = |lasted| lasted_label(Lasted::of(lasted));
+    let lasted = |lasted| lasted_label(Lasted::since_contact(lasted));
 
     let mut main = fill("main machine {}", &[&machine]);
     let mut name = machine.clone();
@@ -285,6 +285,33 @@ mod tests {
                 [
                     "read-only · main machine mac · hub out of reach for 2m · as of 14:04",
                     "只读 · 主机 mac · 连不上同步服务 2分钟 · 内容截至 14:04",
+                ],
+                ["", ""],
+            ),
+            // In the first minute, as for the age of the copy.
+            (
+                |view| {
+                    let now = view.now;
+                    let main = &mut joined(view).hub.as_mut().expect("connected").machines[0];
+                    main.online = false;
+                    main.last_seen_at = Some(now - SignedDuration::from_secs(12));
+                },
+                [
+                    "read-only · main machine mac offline 12s · as of 14:04",
+                    "只读 · 主机 mac 离线 12秒 · 内容截至 14:04",
+                ],
+                ["", ""],
+            ),
+            (
+                |view| {
+                    let now = view.now;
+                    let live = &mut joined(view).live;
+                    live.state = LiveState::Disconnected;
+                    live.since = Some(now - SignedDuration::from_secs(59));
+                },
+                [
+                    "read-only · main machine mac · hub out of reach for 59s · as of 14:04",
+                    "只读 · 主机 mac · 连不上同步服务 59秒 · 内容截至 14:04",
                 ],
                 ["", ""],
             ),

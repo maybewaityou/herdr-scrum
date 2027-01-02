@@ -21,7 +21,6 @@ use super::awaited::{self, Look, WithoutHub, can_be_answered, is_slow, valid_for
 use super::joined_boards::{MayChange, get_newest, get_until, open_copy};
 use super::live_connection::{self, LiveState};
 use crate::config::Config;
-use crate::domain::facilitator::format_lasted;
 use crate::domain::{
     ANSWER_MAY_TAKE, AskedChange, AskedState, ChangeAction, ChangeAnswer, ChangeEnd, ChangeProblem,
     Changed, EditedField, EventKind, ItemEdit, JoinedBoard, Message, NextStep, NotChanged,
@@ -276,7 +275,7 @@ impl NotDone {
             ),
             Why::Offline(lasted) => Message::parts(
                 "{}: {} has been offline for {}",
-                vec![unchanged, machine, format_lasted(*lasted).into()],
+                vec![unchanged, machine, (*lasted).into()],
             ),
             Why::HubAway => Message::parts("{}: the hub cannot be reached", vec![unchanged]),
             Why::TooLong(why) => {

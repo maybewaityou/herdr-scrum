@@ -132,8 +132,7 @@ impl App {
         if is_open {
             // Whoever has closed the form is busy with something else.
             self.view.clear_filter();
-            let selected = self.view.selected_item().map(|item| item.key.clone());
-            self.asked_changes.to_select = Some((key, selected));
+            self.select_when_created(&key, asking);
         }
         // A copy with it may be on the screen already.
         self.reload_requested = true;
@@ -154,22 +153,6 @@ impl App {
             self.save_draft(drafts::new_item_key(), &FormDraft::NewItem(form));
         }
         self.report(text, true);
-    }
-
-    /// Select the new item once a copy has it, unless the human has gone to another one meanwhile.
-    pub(super) fn select_created(&mut self) {
-        let Some((key, selected)) = self.asked_changes.to_select.take() else {
-            return;
-        };
-        let now = self.view.selected_item().map(|item| item.key.clone());
-        if now != selected && now.is_some() {
-            return;
-        }
-        // If a copy has it and this view does not, it stays there.
-        match self.store.get_item(self.board.id, &key) {
-            Ok(Some(_)) => self.select_item(&key),
-            _ => self.asked_changes.to_select = Some((key, selected)),
-        }
     }
 
     /// Who does the Rework of an item whose agent is with the Main Machine or another one.

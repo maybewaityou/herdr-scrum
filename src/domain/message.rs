@@ -2,7 +2,10 @@
 
 use std::fmt;
 
+use jiff::SignedDuration;
 use serde::{Serialize, Serializer};
+
+use super::facilitator::format_age;
 
 /// What stands for a `{}` in a [`Message`]: text from elsewhere, which stays as it
 /// is in every language, or a message of its own, which is translated with the
@@ -19,6 +22,8 @@ pub enum Value {
     /// What herdr-scrum on another Machine says in English. It is translated if this version knows
     /// that sentence, and stays as it is otherwise.
     Written(String),
+    /// For how long something has been so. Each language has its own units.
+    Lasted(SignedDuration),
 }
 
 impl Value {
@@ -42,6 +47,12 @@ impl From<&str> for Value {
     }
 }
 
+impl From<SignedDuration> for Value {
+    fn from(lasted: SignedDuration) -> Self {
+        Self::Lasted(lasted)
+    }
+}
+
 impl From<Message> for Value {
     fn from(message: Message) -> Self {
         Self::Message(message)
@@ -52,6 +63,7 @@ impl fmt::Display for Value {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Text(text) | Self::Written(text) => f.write_str(text),
+            Self::Lasted(lasted) => f.write_str(&format_age(*lasted)),
             Self::Message(message) => message.fmt(f),
             Self::Joined {
                 separator,

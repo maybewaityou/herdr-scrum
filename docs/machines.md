@@ -648,7 +648,7 @@ refuses for the same reasons, and merges, notifies and goes on with the Start Qu
 **Until there is an answer**, the card says `sent to mac…`, and the status line also says what for.
 The item stays where it is, and you can go on with others, but not change that one again. The answer
 is what you would read on the main machine. The item moves with the next copy, mostly within
-seconds.
+seconds, and stays selected, unless you have gone to another one meanwhile.
 
 - If the main machine is offline or the hub is out of reach, the board says so at once and sends
   nothing.

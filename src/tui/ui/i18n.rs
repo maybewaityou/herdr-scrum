@@ -136,6 +136,9 @@ pub fn translate_with(message: &Message, machine: &dyn Fn(&str) -> Option<String
             },
             Some(Value::Text(text)) => output.push_str(text),
             Some(Value::Written(text)) => output.push_str(&translate_written(text, machine)),
+            Some(Value::Lasted(lasted)) => {
+                output.push_str(&lasted_label(Lasted::since_contact(*lasted)));
+            }
             Some(Value::Message(message)) => output.push_str(&translate_with(message, machine)),
             Some(Value::Joined {
                 separator,
@@ -190,7 +193,7 @@ pub(super) fn with_waiting_keys(message: &mut Message, keymap: &Keymap) {
                     with_waiting_keys(message, keymap);
                 }
             }
-            Value::Text(_) | Value::Written(_) => {}
+            Value::Text(_) | Value::Written(_) | Value::Lasted(_) => {}
         }
     }
 }
@@ -229,6 +232,7 @@ pub(super) fn agent_status_label(status: &str) -> &str {
 /// Chinese has no blank before the unit, as in `3点`.
 pub(super) fn lasted_label(lasted: Lasted) -> String {
     let (count, english, chinese) = match lasted {
+        Lasted::Seconds(seconds) => (seconds, "s", "秒"),
         Lasted::Minutes(minutes) => (minutes, "m", "分钟"),
         Lasted::Hours(hours) => (hours, "h", "小时"),
         Lasted::Days(days) => (days, "d", "天"),
