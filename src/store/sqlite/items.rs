@@ -180,14 +180,14 @@ fn move_by_hand(
     waits_after_move(tx, &before)
 }
 
+/// A date as `2027-01-31`, however it was entered: dates are compared as texts.
 pub(super) fn validate_due_on(value: Option<&str>) -> Result<Option<String>, StoreError> {
     let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) else {
         return Ok(None);
     };
-    value
-        .parse::<Date>()
-        .map_err(|_| StoreError::InvalidDueDate(value.to_string()))?;
-    Ok(Some(value.to_string()))
+    let date = value.parse::<Date>();
+    let date = date.map_err(|_| StoreError::InvalidDueDate(value.to_string()))?;
+    Ok(Some(date.to_string()))
 }
 
 /// Refuse an `edit` of somebody who has seen the item as in `seen`, if it sets a field that has
@@ -1065,6 +1065,37 @@ mod tests {
         assert_eq!(second.key, "S-2");
         assert_eq!(first.status, Status::Backlog);
         assert_eq!(first.labels, vec!["test".to_string()]);
+    }
+
+    /// What is not a date at all is refused.
+    #[test]
+    fn a_due_date_is_kept_in_one_way_however_it_was_entered() {
+        let mut store = store();
+        let board = board(&mut store);
+        let due = |text: &str| Some(text.to_string());
+        for entered in ["2027-01-31", " 20270131 ", "2027-01-31T10:00"] {
+            let new = NewItem {
+                due_on: due(entered),
+                ..new_item("made", None)
+            };
+            let made = store.create_item(board.id, &new, None).expect("create");
+            let other = store.create_item(board.id, &new_item("edited", None), None);
+            let edit = ItemEdit {
+                due_on: Some(due(entered)),
+                ..ItemEdit::default()
+            };
+            let key = other.expect("create").key;
+            let edited = store.update_item(board.id, &key, &edit, None);
+            for item in [made, edited.expect("edit")] {
+                assert_eq!(item.due_on, due("2027-01-31"), "{entered}");
+            }
+        }
+        let new = NewItem {
+            due_on: due("soon"),
+            ..new_item("never", None)
+        };
+        let refused = store.create_item(board.id, &new, None);
+        assert!(matches!(refused, Err(StoreError::InvalidDueDate(_))));
     }
 
     #[test]

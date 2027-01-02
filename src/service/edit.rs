@@ -262,7 +262,7 @@ pub fn parse_template(text: &str) -> anyhow::Result<ItemEdit> {
                         external_ref = (!value.is_empty()).then(|| value.to_string());
                     }
                     "due_on" => match given.map(str::parse::<Date>).transpose() {
-                        Ok(_) => due_on = given.map(str::to_string),
+                        Ok(date) => due_on = date.map(|date| date.to_string()),
                         Err(_) => wrong("a date like 2026-12-31"),
                     },
                     "estimate_minutes" => match given.map(str::parse).transpose() {
@@ -515,6 +515,16 @@ mod tests {
         assert!(rendered.contains("external_ref: github:o/r#7"));
         let edit = parse_template(&rendered).expect("parse");
         assert_eq!(edit.external_ref, Some(value.external_ref));
+    }
+
+    /// Dates are compared as texts, and sent to other machines as they are here.
+    #[test]
+    fn a_date_is_written_in_one_way_however_it_was_entered() {
+        for entered in ["2027-01-31", "20270131", "2027-01-31T10:00"] {
+            let edit = parse_template(&format!("title: t\ndue_on: {entered}\n"));
+            let expected = Some(Some("2027-01-31".to_string()));
+            assert_eq!(edit.expect("parse").due_on, expected, "{entered}");
+        }
     }
 
     #[test]
