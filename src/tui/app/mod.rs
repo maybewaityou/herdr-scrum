@@ -50,6 +50,7 @@ mod dependencies;
 mod dispatch_tests;
 mod drafts;
 mod edit_elsewhere;
+mod edit_in_form;
 #[cfg(test)]
 mod elsewhere_tests;
 mod focus_elsewhere;
@@ -101,7 +102,7 @@ mod view;
 #[cfg(test)]
 pub(super) mod test_support;
 
-pub use self::click_question::ClickQuestion;
+pub use self::click_question::{ClickQuestion, EDIT_ON_BOARD};
 pub use self::edit_elsewhere::ConflictDialog;
 pub use self::follow_ups::FollowUpsView;
 pub use self::forms::{

@@ -108,7 +108,7 @@ impl App {
         let archived = super::change_elsewhere::is_archived(&result);
         let created = result.as_ref().ok().map(|done| done.key().to_string());
         let (why, failed) = self.read_answer(result);
-        let is_open = self.view.new_item.is_some();
+        let is_open = self.view.form_of_new_item().is_some();
         if is_unknown {
             if let Some(pending) = self.view.pending.get_mut(key_of(asking))
                 && let Some(sent) = &mut pending.sent
@@ -127,10 +127,10 @@ impl App {
             self.give_back_new_item(why, text);
             return;
         };
-        self.view.new_item = None;
         self.discard_draft(drafts::new_item_key());
         self.asked_changes.created.push(key.clone());
         if is_open {
+            self.view.new_item = None;
             // Whoever has closed the form is busy with something else.
             self.view.clear_filter();
             self.select_when_created(&key);
@@ -143,7 +143,7 @@ impl App {
     /// It was not created, so the form can be changed and sent again. `text` also says how to get
     /// back to it.
     fn give_back_new_item(&mut self, why: StatusText, text: StatusText) {
-        if let Some(form) = &mut self.view.new_item {
+        if let Some(form) = self.view.form_of_new_item() {
             form.asked = None;
             self.save_own_drafts();
             self.form_failed(Modal::NewItem, why, None);

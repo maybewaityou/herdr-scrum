@@ -355,7 +355,7 @@ const BOARD_HELP: &[(&str, &[HelpEntry])] = {
                 ("j / k  ↓ / ↑", &[], "next / previous item"),
                 ("{}", &[YourTurn], "next item that is your turn"),
                 ("{}", &[Boards], "all boards: what waits there, and switch"),
-                ("Enter", &[], "full details (read-only)"),
+                ("Enter", &[], "open / close full details"),
                 ("{}", &[ToggleDetails], "show / hide details"),
                 ("J / K  PgDn / PgUp", &[], "scroll details (when shown)"),
                 ("Home / End", &[], "details top / bottom (when shown)"),
@@ -529,9 +529,8 @@ const OVERLAY_HELP: &[(&str, &[OverlayHelp])] = {
                 (
                     "Full details",
                     &[
-                        ("{}", &[Reload], "refresh"),
+                        ("{} / {}", &[Edit, Reload], "edit / refresh"),
                         ("Home / End", &[], "top / bottom"),
-                        ("Enter", &[], "close"),
                     ],
                 ),
                 (
@@ -1488,7 +1487,7 @@ mod tests {
                     "[/nokeyup/down",
                     "–/l←/→previous/nextcolumn",
                     "–/k↓/↑next/previousitem",
-                    "Fulldetailsnokeyrefresh",
+                    "Fulldetailse/nokeyedit/refresh",
                 ],
             ),
             (
@@ -1498,7 +1497,7 @@ mod tests {
                     "[/未绑定在同一优先级组内",
                     "–/l←/→上一列/下一列",
                     "–/k↓/↑下一项/上一项",
-                    "完整详情未绑定刷新",
+                    "完整详情e/未绑定编辑/刷新",
                 ],
             ),
         ] {

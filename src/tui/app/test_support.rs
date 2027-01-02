@@ -242,7 +242,7 @@ pub(super) fn detail_test_item(app: &mut App) -> Item {
         .expect("item")
 }
 
-pub(super) fn sample_new_item(title: &str) -> NewItem {
+pub(in crate::tui) fn sample_new_item(title: &str) -> NewItem {
     NewItem {
         kind: ItemKind::Task,
         title: title.to_string(),

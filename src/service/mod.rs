@@ -30,6 +30,7 @@ pub mod dod;
 mod earlier_work;
 pub mod edit;
 pub mod edit_elsewhere;
+pub mod edit_in_form;
 mod extra_changes;
 pub mod facilitator;
 mod file_lock;

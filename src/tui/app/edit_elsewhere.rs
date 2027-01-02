@@ -28,7 +28,7 @@ pub struct ConflictDialog {
 impl App {
     /// An item as the Main Machine has it, as far as this computer knows: an answer can say more
     /// than the copy. Also the fields of which only the next copy says it.
-    fn item_there(&self, key: &str) -> Option<(Item, Vec<EditedField>)> {
+    pub(super) fn item_there(&self, key: &str) -> Option<(Item, Vec<EditedField>)> {
         let item = self.store.get_item(self.board.id, key).ok().flatten()?;
         let Some((seen, there)) = self.asked_changes.meanwhile.get(key) else {
             return Some((item, Vec::new()));
@@ -121,7 +121,7 @@ impl App {
         }
     }
 
-    fn kept_for_later(&self, key: &str) -> StatusText {
+    pub(super) fn kept_for_later(&self, key: &str) -> StatusText {
         let edit = self.view.keymap.label(KeyAction::Edit);
         status_text!("{}: what you wrote is kept; {} goes on with it", key, edit)
     }
@@ -147,6 +147,18 @@ impl App {
     }
 
     fn send_wish(&mut self, key: &str, wish: Wish) {
+        if let Err(mut why) = self.ask_to_save(key, wish) {
+            if let Some(key) = self.view.keymap.key(KeyAction::Edit) {
+                why.push(status_text!("{} goes on with what you wrote", key));
+            }
+            self.view.error(why);
+        }
+    }
+
+    /// Have the Main Machine save a `wish`, and wait for the answer. The error says why nothing was
+    /// sent; then the text stays where it is.
+    pub(super) fn ask_to_save(&mut self, key: &str, wish: Wish) -> Result<(), StatusText> {
+        self.reload_requested = true;
         // What is under way is told apart by this: a late answer may be about an earlier text.
         let text = wish.text;
         let (edit, seen) = (Box::new(wish.edit), Box::new(wish.seen));
@@ -157,16 +169,13 @@ impl App {
                 self.asked_changes.edits.insert(id, text);
                 self.asked_changes.watched = Some(key.to_string());
                 self.wait_for_answer(asking, None);
+                Ok(())
             }
-            Err(mut why) => {
+            Err(why) => {
                 not_saved(&self.texts(), key, &text, &why.to_string());
-                if let Some(key) = self.view.keymap.key(KeyAction::Edit) {
-                    why.push(status_text!("{} goes on with what you wrote", key));
-                }
-                self.view.error(why);
+                Err(why)
             }
         }
-        self.reload_requested = true;
     }
 
     /// Show both at once if somebody else has changed the same. Whoever is busy with something else

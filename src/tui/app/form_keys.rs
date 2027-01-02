@@ -548,6 +548,7 @@ impl App {
 
     pub(super) fn key_new_item(&mut self, code: KeyCode) {
         match code {
+            KeyCode::Esc if self.view.is_editing() => self.close_edit_form(),
             KeyCode::Esc => {
                 self.view.new_item = None;
                 self.view.dropdown = None;
@@ -562,6 +563,8 @@ impl App {
                     self.open_dropdown();
                 } else if field.is_long_text() {
                     self.request_long_text();
+                } else if field == NewItemField::Create && self.view.is_editing() {
+                    self.save_edit_form();
                 } else if field == NewItemField::Create {
                     self.create_item_from_form();
                 } else if let Some(form) = &mut self.view.new_item {

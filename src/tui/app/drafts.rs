@@ -114,6 +114,8 @@ impl BoardView {
         let mut forms = Vec::new();
         for modal in self.open_modals() {
             let form = match modal {
+                // `App::keep_edit_form` keeps what it has.
+                Modal::NewItem if self.is_editing() => None,
                 Modal::NewItem => self.new_item_as_written().map(|form| {
                     let is_changed = form.is_changed();
                     let draft = is_changed.then_some(FormDraft::NewItem(form));
@@ -233,18 +235,19 @@ impl App {
 
     /// Keep what is in the open forms of this board and of the boards that were left until
     /// they are submitted or discarded.
-    pub fn save_drafts(&self) {
+    pub fn save_drafts(&mut self) {
         self.save_own_drafts();
-        for app in self.left.values() {
+        for app in self.left.values_mut() {
             app.save_own_drafts();
         }
     }
 
-    pub(super) fn save_own_drafts(&self) {
+    pub(super) fn save_own_drafts(&mut self) {
         self.save_drafts_at(&self.texts().root);
     }
 
-    fn save_drafts_at(&self, root: &Path) {
+    fn save_drafts_at(&mut self, root: &Path) {
+        self.keep_edit_form();
         let board = self.texts().board;
         for (key, draft) in self.view.open_form_drafts() {
             match draft {

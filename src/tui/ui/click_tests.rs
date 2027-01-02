@@ -792,7 +792,8 @@ fn no_click_opens_the_editor_without_a_question() {
                 assert_eq!(for_the_editor(&desk.app), None, "{case}, twice");
             }
             let question = desk.app.view.click_question;
-            if question.is_some_and(|question| question.yes == "Edit") {
+            let opens_editor = ["Edit", "Open in editor"];
+            if question.is_some_and(|question| opens_editor.contains(&question.yes)) {
                 asked.insert(case);
             }
         };
@@ -817,6 +818,7 @@ fn no_click_opens_the_editor_without_a_question() {
     let expected = [
         "Board: e",
         "EditConflict: e",
+        "ItemDetail: e",
         "NewItem at NewItem(Acceptance): e",
         "NewItem at NewItem(Description): e",
         "Retro with a draft: e",

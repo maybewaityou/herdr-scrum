@@ -8,7 +8,7 @@ use jiff::civil::Date;
 use super::assign::{EditedItem, update_item_since};
 use super::unsaved::{UnsavedText, editor_command};
 use crate::config::{Config, unsaved_dir};
-use crate::domain::{Board, Difficulty, Item, ItemEdit, ItemKind, machine_name};
+use crate::domain::{Board, Difficulty, EditedField, Item, ItemEdit, ItemKind, machine_name};
 use crate::store::Store;
 
 /// Let the human edit the item, and save the fields that they have changed. The others keep what
@@ -103,14 +103,22 @@ fn parse_whole(text: &str) -> anyhow::Result<ItemEdit> {
 }
 
 pub fn render_template(item: &Item) -> String {
-    let points = item
-        .points
-        .map(|points| points.to_string())
-        .unwrap_or_default();
-    let description = item.description.as_deref().unwrap_or("");
-    let acceptance = item.acceptance.as_deref().unwrap_or("");
-    // Who has one computer never sees this field.
-    let machine = item.machine.as_deref();
+    render(&template_of(item))
+}
+
+/// What the template of an item says. Who has one computer never sees the field for the Machine.
+pub(super) fn template_of(item: &Item) -> ItemEdit {
+    ItemEdit {
+        machine: item.machine.clone().map(Some),
+        ..ItemEdit::of(item)
+    }
+}
+
+/// The template that [`read_template`] reads as this `edit`, which sets every field. Without a
+/// Machine, it has no line for that.
+pub(super) fn render(edit: &ItemEdit) -> String {
+    let of = |field| edit.text_of(field).unwrap_or_default();
+    let machine = edit.text_of(EditedField::Machine);
     let machine = machine.map(|name| format!("machine: {name}\n"));
 
     format!(
@@ -131,25 +139,19 @@ pub fn render_template(item: &Item) -> String {
          \n\
          # Acceptance\n\
          {acceptance}\n",
-        title = item.title,
-        kind = item.kind.as_str(),
-        priority = item.priority,
-        points = points,
-        difficulty = item.difficulty.map(Difficulty::as_str).unwrap_or_default(),
-        labels = item.labels.join(", "),
-        external_ref = item.external_ref.as_deref().unwrap_or(""),
-        due_on = item.due_on.as_deref().unwrap_or(""),
-        estimate_minutes = item
-            .estimate_minutes
-            .map(|minutes| minutes.to_string())
-            .unwrap_or_default(),
-        spent_minutes = item
-            .spent_minutes
-            .map(|minutes| minutes.to_string())
-            .unwrap_or_default(),
+        title = of(EditedField::Title),
+        kind = of(EditedField::Kind),
+        priority = of(EditedField::Priority),
+        points = of(EditedField::Points),
+        difficulty = of(EditedField::Difficulty),
+        labels = of(EditedField::Labels),
+        external_ref = of(EditedField::ExternalRef),
+        due_on = of(EditedField::DueOn),
+        estimate_minutes = of(EditedField::EstimateMinutes),
+        spent_minutes = of(EditedField::SpentMinutes),
         machine = machine.unwrap_or_default(),
-        description = escape_text(description),
-        acceptance = escape_text(acceptance),
+        description = escape_text(&of(EditedField::Description)),
+        acceptance = escape_text(&of(EditedField::Acceptance)),
     )
 }
 
@@ -189,6 +191,16 @@ fn unescape_line(line: &str) -> &str {
 /// Read an edited template. It sets every field, except for the Machine if that has no line. The
 /// error names every field that is wrong.
 pub fn parse_template(text: &str) -> anyhow::Result<ItemEdit> {
+    let (edit, problems) = read_template(text);
+    if !problems.is_empty() {
+        bail!(problems.join("; "));
+    }
+    Ok(edit)
+}
+
+/// The same with what is wrong with it. A field that is wrong has the value that it has without a
+/// line, except for too many points.
+pub(super) fn read_template(text: &str) -> (ItemEdit, Vec<String>) {
     let mut title = "";
     let mut kind = ItemKind::Task;
     let mut priority = 3;
@@ -243,8 +255,13 @@ pub fn parse_template(text: &str) -> anyhow::Result<ItemEdit> {
                         _ => wrong("a number from 1 to 5"),
                     },
                     "points" => match given.map(str::parse).transpose() {
-                        Ok(value @ (None | Some(0..=100))) => points = value,
-                        _ => wrong("a number from 0 to 100"),
+                        Ok(value) => {
+                            points = value;
+                            if value.is_some_and(|value| value > 100) {
+                                wrong("a number from 0 to 100");
+                            }
+                        }
+                        Err(_) => wrong("a number from 0 to 100"),
                     },
                     "difficulty" => match given.map(str::parse).transpose() {
                         Ok(value) => difficulty = value,
@@ -296,11 +313,8 @@ pub fn parse_template(text: &str) -> anyhow::Result<ItemEdit> {
             "\"{line}\" is not a field; other text belongs below # Description or # Acceptance"
         ));
     }
-    if !problems.is_empty() {
-        bail!(problems.join("; "));
-    }
 
-    Ok(ItemEdit {
+    let edit = ItemEdit {
         title: Some(title.to_string()),
         kind: Some(kind),
         priority: Some(priority),
@@ -316,7 +330,8 @@ pub fn parse_template(text: &str) -> anyhow::Result<ItemEdit> {
         machine,
         base_branch: None,
         parent: None,
-    })
+    };
+    (edit, problems)
 }
 
 fn section_text(lines: &[&str]) -> Option<String> {

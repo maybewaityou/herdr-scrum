@@ -73,7 +73,9 @@ pub fn edit_copy(texts: &Texts, item: &Item, editor: &str) -> anyhow::Result<Opt
     }
 }
 
-fn wish(edit: ItemEdit, now: &Item, text: String) -> Wish {
+/// The Main Machine is to save this `edit`, which is in `text`. The human knows the item as it is
+/// `now`.
+pub(super) fn wish(edit: ItemEdit, now: &Item, text: String) -> Wish {
     let edit = edit.trimmed();
     Wish {
         seen: ItemEdit::of(now).trimmed().only(&edit),

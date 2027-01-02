@@ -89,6 +89,10 @@ fn questions() -> Vec<(String, Modal, BoardView)> {
     .into_iter()
     .map(of)
     .collect();
+    let mut editor = opened(Modal::ClickQuestion);
+    let question = editor.click_question.as_mut().expect("the question");
+    (question.yes, question.has_form) = ("Open in editor", true);
+    questions.push(("Editor or form".to_string(), Modal::ClickQuestion, editor));
     let mut round = opened(Modal::Round);
     round.round_dialog.as_mut().expect("the round").confirms = true;
     questions.push(("Round, confirms".to_string(), Modal::Round, round));

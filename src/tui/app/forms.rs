@@ -4,16 +4,18 @@ use std::cell::Cell;
 
 use serde::{Deserialize, Serialize};
 
-use super::App;
 use super::forms_elsewhere::AskedNewItem;
 use super::input::Input;
 use super::targets::FormField;
 use super::view::{BoardView, Modal, scroll_by};
+use super::{App, clean_option};
 use crate::domain::{
-    Difficulty, GoalOutcome, GoalProgress, Item, ItemKind, Message, QueuedStart, Sprint, Status,
+    Difficulty, EditedField, GoalOutcome, GoalProgress, Item, ItemEdit, ItemKind, Message,
+    QueuedStart, Sprint, Status,
 };
+use crate::service::edit_in_form::FormEdit;
 use crate::service::{Recipient, Round, ScopeChange};
-use crate::tui::ui::{StatusText, difficulty_label, tr};
+use crate::tui::ui::{StatusText, difficulty_label, status_text, tr};
 
 /// Why a form was not submitted, and the field that has to change first.
 #[derive(Debug, Clone, Default)]
@@ -117,17 +119,7 @@ impl BoardView {
         Some(match modal {
             Modal::NewItem => {
                 let form = self.new_item.as_ref()?;
-                vec![
-                    form.title.clone(),
-                    format!("{:?}", form.kind),
-                    form.priority.to_string(),
-                    format!("{:?}", form.sprint),
-                    form.points.clone(),
-                    format!("{:?}", form.difficulty),
-                    form.labels.clone(),
-                    form.description.clone(),
-                    form.acceptance.clone(),
-                ]
+                form.content()
             }
             Modal::StartForm => {
                 let form = self.start_form.as_ref()?;
@@ -212,6 +204,19 @@ impl NewItemField {
         Self::Description,
         Self::Acceptance,
         Self::Create,
+    ];
+
+    /// All but the button, from top to bottom.
+    pub const INPUTS: [Self; 9] = [
+        Self::Title,
+        Self::Kind,
+        Self::Priority,
+        Self::Sprint,
+        Self::Points,
+        Self::Difficulty,
+        Self::Labels,
+        Self::Description,
+        Self::Acceptance,
     ];
 
     fn index(self) -> usize {
@@ -1019,7 +1024,16 @@ impl LinkForm {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// The item that a form changes instead of creating one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EditedInForm {
+    pub edit: FormEdit,
+    /// What was in the form at first.
+    opened_with: Vec<String>,
+}
+
+/// The form for a new item, which is also the one for changing an item on the board.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NewItemForm {
     pub title: String,
     pub kind: ItemKind,
@@ -1035,6 +1049,10 @@ pub struct NewItemForm {
     /// created it or not.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asked: Option<AskedNewItem>,
+    /// Set if it changes an item. What the human writes then is kept as an edit and not as a
+    /// draft of this form, so that their editor can go on with it.
+    #[serde(skip)]
+    pub edits: Option<Box<EditedInForm>>,
 }
 
 impl Default for NewItemForm {
@@ -1051,12 +1069,95 @@ impl Default for NewItemForm {
             acceptance: String::new(),
             field: NewItemField::Title,
             asked: None,
+            edits: None,
         }
     }
 }
 
 impl NewItemForm {
+    /// The form for this `edit`, with what is written in it.
+    pub fn editing(edit: FormEdit) -> Self {
+        let text = |field| edit.written().text_of(field).unwrap_or_default();
+        let mut form = Self {
+            title: text(EditedField::Title),
+            kind: edit.written().kind.unwrap_or(ItemKind::Task),
+            priority: edit.written().priority.unwrap_or(3),
+            points: text(EditedField::Points),
+            difficulty: edit.written().difficulty.flatten(),
+            labels: text(EditedField::Labels),
+            description: text(EditedField::Description),
+            acceptance: text(EditedField::Acceptance),
+            ..Self::default()
+        };
+        let opened_with = form.content();
+        form.edits = Some(Box::new(EditedInForm { edit, opened_with }));
+        form
+    }
+
+    /// The key of the item that it changes, if it is not for a new one.
+    pub fn edited_key(&self) -> Option<&str> {
+        self.edits.as_ref().map(|edits| edits.edit.key())
+    }
+
+    /// All that the human can change in it, as they see it.
+    fn content(&self) -> Vec<String> {
+        vec![
+            self.title.clone(),
+            format!("{:?}", self.kind),
+            self.priority.to_string(),
+            format!("{:?}", self.sprint),
+            self.points.clone(),
+            format!("{:?}", self.difficulty),
+            self.labels.clone(),
+            self.description.clone(),
+            self.acceptance.clone(),
+        ]
+    }
+
+    /// The fields of an item as they are in the form. Which sprint it is in is not one of them.
+    pub(super) fn fields(&self) -> ItemEdit {
+        let labels = self.labels.split(',').map(str::trim);
+        let labels = labels.filter(|label| !label.is_empty());
+        ItemEdit {
+            title: Some(self.title.trim().to_string()),
+            kind: Some(self.kind),
+            priority: Some(self.priority),
+            points: Some(self.points.trim().parse().ok()),
+            difficulty: Some(self.difficulty),
+            description: Some(clean_option(&self.description)),
+            acceptance: Some(clean_option(&self.acceptance)),
+            labels: Some(labels.map(str::to_string).collect()),
+            ..ItemEdit::default()
+        }
+    }
+
+    /// What has to change before an item can be as in the form, and where.
+    pub(super) fn problem(&self) -> Option<(StatusText, NewItemField)> {
+        let is_new = self.edits.is_none();
+        if self.title.trim().is_empty() {
+            let text = if is_new {
+                status_text!("new item: title is required")
+            } else {
+                status_text!("edit: title is required")
+            };
+            return Some((text, NewItemField::Title));
+        }
+        let points = self.points.trim();
+        let fits = points.is_empty() || points.parse().is_ok_and(|points: u32| points <= 100);
+        let text = || {
+            if is_new {
+                status_text!("new item: points must be 0..=100")
+            } else {
+                status_text!("edit: points must be 0..=100")
+            }
+        };
+        (!fits).then(|| (text(), NewItemField::Points))
+    }
+
     pub(super) fn is_changed(&self) -> bool {
+        if let Some(edits) = &self.edits {
+            return self.content() != edits.opened_with;
+        }
         let unchanged = Self {
             field: self.field,
             ..Self::default()
@@ -1064,12 +1165,23 @@ impl NewItemForm {
         *self != unchanged
     }
 
+    /// Whether it has this field. Another key moves an item to a sprint.
+    pub fn has(&self, field: NewItemField) -> bool {
+        field != NewItemField::Sprint || self.edits.is_none()
+    }
+
     pub fn next_field(&mut self) {
         self.field = self.field.next();
+        if !self.has(self.field) {
+            self.field = self.field.next();
+        }
     }
 
     pub fn prev_field(&mut self) {
         self.field = self.field.prev();
+        if !self.has(self.field) {
+            self.field = self.field.prev();
+        }
     }
 
     /// The input that has the keyboard.

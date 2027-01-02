@@ -14,6 +14,7 @@ use crate::domain::machine_color::NoMachineColor;
 use crate::domain::{
     AliasProblem, Difficulty, MAX_ALIAS_WIDTH, Message, Status, TransitionError, Waiting,
 };
+use crate::service::edit_in_form::NoForm;
 use crate::service::machine_look::LookRefusal;
 use crate::service::push::{NotPushed, PASSWORD};
 use crate::service::{GivenUp, NotStartable, Refusal};
@@ -69,6 +70,9 @@ pub fn explain_in(view: &BoardView, error: &anyhow::Error, keymap: &Keymap) -> S
     }
     if let Some(refusal) = error.downcast_ref::<LookRefusal>() {
         return look_refused(refusal).to_string();
+    }
+    if let Some(why) = error.downcast_ref::<NoForm>() {
+        return no_form(why).to_string();
     }
     if let Some(ConfigError::Parse {
         line: Some(line),
@@ -193,6 +197,25 @@ fn not_pushed(why: &NotPushed) -> StatusText {
 
 /// Why the alias or the colour of a Machine was not set. The Machines have their real names here:
 /// this is about what they are called.
+fn no_form(why: &NoForm) -> StatusText {
+    match why {
+        NoForm::Unreadable(key) => status_text!(
+            "what you wrote about {} cannot be read here; go on with it in your editor",
+            key
+        ),
+        NoForm::Mistake { key, problems } => status_text!(
+            "what you wrote about {} has a mistake; go on with it in your editor: {}",
+            key,
+            problems
+        ),
+        NoForm::WrittenElsewhere(key) => status_text!(
+            "somebody else has written about {} meanwhile, and that is not saved either; discard \
+             this to go on with that",
+            key
+        ),
+    }
+}
+
 fn look_refused(refusal: &LookRefusal) -> StatusText {
     match refusal {
         LookRefusal::OnMainMachine { machine, .. } => status_text!(

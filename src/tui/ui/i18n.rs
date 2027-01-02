@@ -619,7 +619,7 @@ translations! {
         "next / previous item" => "下一项 / 上一项",
         "next item that is your turn" => "下一个轮到你的工作项",
         "all boards: what waits there, and switch" => "所有看板：哪些在等你，并可切换",
-        "full details (read-only)" => "完整详情(只读)",
+        "open / close full details" => "打开 / 关闭完整详情",
         "show / hide details" => "显示 / 隐藏详情",
         "scroll details (when shown)" => "滚动详情(显示时)",
         "details top / bottom (when shown)" => "详情顶部 / 底部(显示时)",
@@ -804,6 +804,29 @@ translations! {
         }
         "{} is as it was, so nothing was sent" => "{} 没有改动，所以没有发送",
         "{}: what you wrote is kept; {} goes on with it" => "{}：你写的内容已保留，按 {} 继续",
+        "{} is as it was" => "{} 没有改动",
+        "edit cancelled" => "已取消编辑",
+        "edit: title is required" => "编辑：必须填写标题",
+        "edit: points must be 0..=100" => "编辑：点数必须在 0 到 100 之间",
+        "this is what you wrote about {} before; it is not saved yet" => {
+            "这是你之前为 {} 写的内容，还没有保存"
+        }
+        "{} has changed on the board since you started: {}. Saving replaces that if you have changed the same field, and keeps it otherwise." => {
+            "你开始编辑之后，看板上的 {} 有改动：{}。你也改过的内容，保存时会换成你写的；其他的保持不变。"
+        }
+        "{} was not saved: {}" => "{} 没有保存：{}",
+        "{} was not saved, because others have changed the same since you began. On the board now: {}. Save again to replace that with what you wrote." => {
+            "{} 没有保存，因为你开始编辑之后，别人也改了同样的内容。看板上现在是：{}。再保存一次，就会换成你写的内容。"
+        }
+        "what you wrote about {} cannot be read here; go on with it in your editor" => {
+            "这里读不出你为 {} 写的内容，请在编辑器里继续"
+        }
+        "what you wrote about {} has a mistake; go on with it in your editor: {}" => {
+            "你为 {} 写的内容有错误，请在编辑器里继续：{}"
+        }
+        "somebody else has written about {} meanwhile, and that is not saved either; discard this to go on with that" => {
+            "这期间别处也为 {} 写了内容，同样没有保存；放弃这里的内容，就能从那边继续"
+        }
         "{}: what you wrote is discarded" => "{}：已放弃你写的内容",
         "the next copy from {} shows what it has now; decide then" => {
             "{} 的下一份副本会带来它现在的内容，到时再决定"
@@ -1175,6 +1198,7 @@ translations! {
         "close; where you write it is a letter" => "关闭；输入文字时就是字母",
         "quit" => "退出",
         "scroll" => "滚动",
+        "edit / refresh" => "编辑 / 刷新",
         "refresh" => "刷新",
         "write Markdown" => "写入 Markdown",
         "close" => "关闭",
@@ -1645,6 +1669,8 @@ translations! {
         " Move {} · from {} " => " 移动 {} · 从“{}” ",
         // Overlay titles and buttons
         "New item" => "新建工作项",
+        "Edit {}" => "编辑 {}",
+        "Edit on the board" => "在看板里编辑",
         "Start sprint" => "开始冲刺",
         "Plan sprint" => "计划冲刺",
         "Confirm Done" => "确认完成",
@@ -1889,7 +1915,11 @@ translations! {
         "Plan this sprint?" => "计划这个冲刺？",
         "Save the changes to this sprint?" => "保存对这个冲刺的修改？",
         "Save how {} looks?" => "保存 {} 的别名和颜色？",
+        "Save the changes to {}?" => "保存对 {} 的修改？",
         "Edit {}?" => "编辑 {}？",
+        "Edit {}? The editor is {}: without a keyboard you cannot save there or come back to the board." => {
+            "编辑 {}？编辑器是 {}：没有键盘就不能在里面保存，也回不到看板。"
+        }
         "Edit this text?" => "编辑这段文字？",
         "Edit the notes?" => "编辑笔记？",
         "Edit the draft first?" => "先编辑草稿？",

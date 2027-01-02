@@ -9,9 +9,9 @@ use crate::service::Round;
 use crate::service::away::SendAway;
 use crate::service::edit_elsewhere::KeptEdit;
 use crate::tui::app::{
-    BoardView, KeyAction, LinkField, MachineField, MachinePicker, Modal, NewItemField, NoteAction,
-    PushField, PushShows, ReworkField, SprintEditField, SprintField, SprintMode, StartField,
-    TakeBackDialog, Target,
+    BoardView, EDIT_ON_BOARD, KeyAction, LinkField, MachineField, MachinePicker, Modal,
+    NewItemField, NewItemForm, NoteAction, PushField, PushShows, ReworkField, SprintEditField,
+    SprintField, SprintMode, StartField, TakeBackDialog, Target,
 };
 
 /// The keys as the footer shows them, what they do, and which of them a click is.
@@ -71,6 +71,7 @@ fn no_keys(view: &BoardView) -> String {
 pub(super) fn modal_hints(view: &BoardView, modal: Modal, scrolls: bool) -> (Vec<Hint>, Hint) {
     let is_joined = view.joined.is_some();
     let reload = overlay_key(&view.keymap, KeyAction::Reload);
+    let edit = overlay_key(&view.keymap, KeyAction::Edit);
     let help = overlay_key(&view.keymap, KeyAction::Help);
     let boards = overlay_key(&view.keymap, KeyAction::Boards);
     let other_boards = boards.map_or("⏎".to_string(), |key| format!("{key}/⏎"));
@@ -97,8 +98,13 @@ pub(super) fn modal_hints(view: &BoardView, modal: Modal, scrolls: bool) -> (Vec
             (keys, (quit_esc.as_str(), "Later", ESC))
         }
         Modal::ClickQuestion => {
-            let yes = view.click_question.as_ref().map_or("", |it| it.yes);
-            (vec![("y", yes, letter('y'))], no_q)
+            let question = view.click_question.as_ref();
+            let yes = question.map_or("", |it| it.yes);
+            // Before the editor, because whoever clicks may have no keyboard.
+            let form = question.filter(|it| it.has_form);
+            let form = form.map(|_| ("b", "Edit on the board", press(EDIT_ON_BOARD)));
+            let keys = form.into_iter().chain([("y", yes, letter('y'))]);
+            (keys.collect(), no_q)
         }
         Modal::TextBox => (
             vec![
@@ -141,7 +147,16 @@ pub(super) fn modal_hints(view: &BoardView, modal: Modal, scrolls: bool) -> (Vec
         Modal::ItemDetail => {
             let target = letter(view.keymap.get(KeyAction::Reload));
             let refresh = reload.as_deref().map(|key| (key, "Refresh", target));
-            ([SCROLL].into_iter().chain(refresh).collect(), close_q)
+            // The line of the board has this for some items only, and not if it is narrow.
+            let detail = view.item_detail.as_ref();
+            let can_edit = detail.is_some_and(|detail| detail.item.archived_at.is_none())
+                && !view.read_only()
+                && view.offers(KeyAction::Edit);
+            let target = letter(view.keymap.get(KeyAction::Edit));
+            let edit = edit.as_deref().filter(|_| can_edit);
+            let edit = edit.map(|key| (key, "Edit", target));
+            let keys = edit.into_iter().chain([SCROLL]).chain(refresh);
+            (keys.collect(), close_q)
         }
         Modal::PendingDone => (vec![("y", "Accept", letter('y')), SCROLL], no_q),
         Modal::Round => round_keys(view, &quit_esc, &no_esc),
@@ -242,13 +257,16 @@ pub(super) fn modal_hints(view: &BoardView, modal: Modal, scrolls: bool) -> (Vec
         }
         Modal::RenameForm => (vec![("⏎", "Save", ENTER)], CANCEL),
         Modal::NewItem => {
-            let keys = match view.new_item.as_ref().map(|form| form.field) {
+            let form = view.new_item.as_ref();
+            let edited = form.and_then(NewItemForm::edited_key);
+            let keys = match form.map(|form| form.field) {
                 Some(field) if field.is_select() => {
                     let mut keys = form_keys(Some("Open list"));
                     keys.insert(1, ("←/→", "Change", None));
                     keys
                 }
                 Some(field) if field.is_long_text() => form_keys(Some(EDIT_TEXT)),
+                Some(NewItemField::Create) if edited.is_some() => form_keys(Some("Save")),
                 Some(NewItemField::Create) => form_keys(Some("Create item")),
                 _ => form_keys(None),
             };
@@ -570,6 +588,7 @@ pub(super) mod tests {
                     yes: "Archive",
                     key: (KeyCode::Char('A'), KeyModifiers::SHIFT),
                     over: None,
+                    has_form: false,
                 });
                 "y Archive  • n/q/Esc No"
             }
@@ -698,7 +717,7 @@ pub(super) mod tests {
                     events: Vec::new(),
                     scroll: Default::default(),
                 });
-                "r Refresh  • q/Esc Close"
+                "e Edit  • r Refresh  • q/Esc Close"
             }
             Modal::PendingDone => {
                 view.items[0].acceptance = Some("- 会重试\n".repeat(6));
@@ -1298,8 +1317,14 @@ pub(super) mod tests {
 
         // The keys of overlays that `[keys]` changes. Their own come first: `j` scrolls.
         for (modal, name, key, expected) in [
-            (Modal::ItemDetail, "reload", "x", "x Refresh  • q/Esc Close"),
-            (Modal::ItemDetail, "reload", "j", "q/Esc Close"),
+            (
+                Modal::ItemDetail,
+                "reload",
+                "x",
+                "e Edit  • x Refresh  • q/Esc Close",
+            ),
+            (Modal::ItemDetail, "reload", "j", "e Edit  • q/Esc Close"),
+            (Modal::ItemDetail, "edit", "j", "r Refresh  • q/Esc Close"),
             (Modal::Help, "help", "x", "↑/↓ Scroll  • x/q/Esc Close"),
             (Modal::Help, "help", "j", "↑/↓ Scroll  • q/Esc Close"),
             (
@@ -1826,7 +1851,7 @@ pub(super) mod tests {
             ),
             (Modal::Help, "↑/↓ Scroll  • ?/x/Esc Close"),
             (Modal::Burndown, "x/Esc Close"),
-            (Modal::ItemDetail, "r Refresh  • x/Esc Close"),
+            (Modal::ItemDetail, "e Edit  • r Refresh  • x/Esc Close"),
             (Modal::Deleted, "o/⏎ Other boards  • x/Esc Quit"),
             (
                 Modal::NewItem,
@@ -1854,7 +1879,7 @@ pub(super) mod tests {
             ("reload".to_string(), "q".to_string()),
         ];
         view.keymap = Keymap::from_config(&keys.into());
-        assert_eq!(footer(&view), "q Refresh  • x/Esc Close");
+        assert_eq!(footer(&view), "e Edit  • q Refresh  • x/Esc Close");
 
         // Without a key for quit, Esc is the only way back.
         let mut view = opened(Modal::PendingDone);
@@ -1867,7 +1892,10 @@ pub(super) mod tests {
     fn the_close_and_no_hints_are_in_chinese_too() {
         TEST_LOCALE.set(Some(Locale::Zh));
         assert_eq!(footer(&opened(Modal::PendingDone)), "y 接受  • n/q/Esc 否");
-        assert_eq!(footer(&opened(Modal::ItemDetail)), "r 刷新  • q/Esc 关闭");
+        assert_eq!(
+            footer(&opened(Modal::ItemDetail)),
+            "e 编辑  • r 刷新  • q/Esc 关闭"
+        );
         assert_eq!(
             footer(&opened(Modal::MovePicker)),
             "↑/↓ 选择  • ⏎ 移动  • q/Esc 取消"

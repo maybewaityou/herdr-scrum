@@ -25,6 +25,9 @@ use crate::service::retro::retro_doc_path;
 use crate::service::{editor_name, scope_change};
 use crate::tui::ui::{self, StatusText, status_text};
 
+/// The answer that opens a form on the board instead of the editor.
+pub const EDIT_ON_BOARD: KeyCode = KeyCode::Char('b');
+
 /// The question before a click does what its key does.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ClickQuestion {
@@ -34,6 +37,8 @@ pub struct ClickQuestion {
     pub key: (KeyCode, KeyModifiers),
     /// The overlay that the click was in.
     pub over: Option<Modal>,
+    /// Whether the key opens an item in the editor, which a form on the board can do as well.
+    pub has_form: bool,
 }
 
 impl App {
@@ -78,7 +83,9 @@ impl App {
             self.view.click_question = None;
             return;
         }
-        if !matches!(code, KeyCode::Char('y' | 'Y')) {
+        let asked = self.view.click_question.as_ref();
+        let in_form = asked.is_some_and(|asked| asked.has_form) && code == EDIT_ON_BOARD;
+        if !in_form && !matches!(code, KeyCode::Char('y' | 'Y')) {
             return;
         }
         let Some(asked) = self.view.click_question.take() else {
@@ -96,6 +103,10 @@ impl App {
             Some(now) if now.text != asked.text => self.view.click_question = Some(now),
             _ => self.dispatch_key(code, modifiers),
         }
+        // The key has found out whether the item can be edited now, and only asks for the editor.
+        if in_form && let Some(key) = self.take_edit_request() {
+            self.open_edit_form(&key);
+        }
     }
 
     /// What to ask before a click presses this key. `None` if it can do so at once.
@@ -111,7 +122,32 @@ impl App {
             yes,
             key: (code, modifiers),
             over,
+            has_form: self.item_for_editor(code, modifiers).is_some(),
         })
+    }
+
+    /// The item that this key opens in the human's editor.
+    fn item_for_editor(&self, code: KeyCode, modifiers: KeyModifiers) -> Option<&str> {
+        let view = &self.view;
+        match (view.active_modal(), code) {
+            (None | Some(Modal::ItemDetail), KeyCode::Char(character))
+                if !view.filter_mode && modifiers.is_empty() =>
+            {
+                let is_edit = view.keymap.action_for(character) == Some(KeyAction::Edit);
+                let can_edit = is_edit && !view.read_only() && view.offers(KeyAction::Edit);
+                let detail = view.item_detail.as_ref().map(|detail| &detail.item);
+                // The key says that one in the archive has to be restored first.
+                let item = detail.or_else(|| view.selected_item());
+                let item = item.filter(|_| can_edit)?;
+                // If others have changed the same, it only shows that.
+                let opens = item.archived_at.is_none() && !self.has_conflict(&item.key);
+                opens.then_some(&item.key)
+            }
+            (Some(Modal::EditConflict), KeyCode::Char('e')) => {
+                Some(&view.conflict.as_ref()?.item_key)
+            }
+            _ => None,
+        }
     }
 
     /// Everything that opens the human's editor is here, also what two clicks do.
@@ -120,6 +156,15 @@ impl App {
         code: KeyCode,
         modifiers: KeyModifiers,
     ) -> Option<(StatusText, &'static str)> {
+        if let Some(key) = self.item_for_editor(code, modifiers) {
+            let text = status_text!(
+                "Edit {}? The editor is {}: without a keyboard you cannot save there or come back \
+                 to the board.",
+                key,
+                editor_name()
+            );
+            return Some((text, "Open in editor"));
+        }
         let view = &self.view;
         let what = match view.active_modal() {
             Some(modal) if view.form_waits(modal).is_some() => return None,
@@ -132,21 +177,8 @@ impl App {
                 }
                 match view.keymap.action_for(character)? {
                     KeyAction::EditConfig => status_text!("Edit {}?", "config.toml"),
-                    KeyAction::Edit if !view.read_only() && view.offers(KeyAction::Edit) => {
-                        // The key says that one in the archive has to be restored first.
-                        let item = view.selected_item();
-                        let item = item.filter(|item| item.archived_at.is_none())?;
-                        if self.has_conflict(&item.key) {
-                            // It only shows that.
-                            return None;
-                        }
-                        status_text!("Edit {}?", item.key)
-                    }
                     _ => return None,
                 }
-            }
-            Some(Modal::EditConflict) if code == KeyCode::Char('e') => {
-                status_text!("Edit {}?", view.conflict.as_ref()?.item_key)
             }
             // A click on the field or on the hint for Enter opens this one, and not the editor.
             Some(Modal::TextBox)
@@ -434,8 +466,11 @@ impl App {
             }
             Modal::NewItem => {
                 let form = view.new_item.as_ref()?;
-                let creates = form.field == NewItemField::Create && !form.title.trim().is_empty();
-                creates.then(|| (status_text!("Create this item?"), "Create item"))
+                let submits = form.field == NewItemField::Create && !form.title.trim().is_empty();
+                submits.then(|| match form.edited_key() {
+                    Some(key) => (status_text!("Save the changes to {}?", key), "Save"),
+                    None => (status_text!("Create this item?"), "Create item"),
+                })
             }
             Modal::LinkForm => {
                 let form = view.link_form.as_ref()?;
@@ -856,7 +891,11 @@ mod tests {
             let before = finger.app.view.active_modal();
             click(&mut finger);
             let asked = finger.asks().expect("a question");
-            let editor = format!("This opens {}. Without a keyboard", editor_name());
+            // For an item, the question has another answer besides the editor.
+            let editor = match what {
+                "Edit S-1?" => format!("The editor is {}: without a keyboard", editor_name()),
+                _ => format!("This opens {}. Without a keyboard", editor_name()),
+            };
             assert!(
                 asked.starts_with(what) && asked.contains(&editor),
                 "{asked}"
@@ -898,6 +937,19 @@ mod tests {
         assert!(!asks(&app), "it is in the archive");
         app.click_key(edit.0, edit.1);
         assert_eq!(for_the_editor(&app), None);
+        assert!(app.view.status.contains("restore it first"));
+
+        // The form on the board is no way around that, if it was archived after the question.
+        let mut app = with_item(&[]);
+        app.view.show_archived = true;
+        app.click_key(edit.0, edit.1);
+        assert!(app.view.click_question.is_some());
+        let archived = app.store.archive_item(app.board.id, "S-1");
+        archived.expect("archive");
+        app.reload();
+        app.select_item("S-1");
+        press(&mut app, EDIT_ON_BOARD);
+        assert_eq!(app.view.active_modal(), None);
         assert!(app.view.status.contains("restore it first"));
     }
 
@@ -1115,7 +1167,7 @@ mod tests {
         assert!(text.contains("归档") && text.contains("S-1"), "{text}");
         let ask = || app.question_before(KeyCode::Char('e'), KeyModifiers::NONE);
         let text = in_chinese(ask).expect("a question").text.to_string();
-        let opens = format!("编辑 S-1？会打开 {}。", editor_name());
+        let opens = format!("编辑 S-1？编辑器是 {}：没有键盘", editor_name());
         assert!(text.starts_with(&opens), "{text}");
     }
 }
