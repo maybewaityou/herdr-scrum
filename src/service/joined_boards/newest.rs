@@ -685,12 +685,11 @@ mod tests {
     }
 
     /// Ask the fake Hub once for the copy and the Machines, with time enough however busy the
-    /// computer is. Returns the `Sought` after that question, the Machines, who is asking and
-    /// when they were listed.
+    /// computer is. Returns the `Sought` after that question, the Machines and who is asking.
     fn ask_once_with_time<'a>(
         store: &mut Store,
         joined: &'a JoinedBoard,
-    ) -> (Sought<'a>, Vec<Machine>, String, Timestamp) {
+    ) -> (Sought<'a>, Vec<Machine>, String) {
         let (credentials, link) = hub::connection(store).expect("connected");
         let hub = hub::hub(&credentials).within(LONG).without_retries();
         let files = Files::of(store, joined.board_id).expect("files");
@@ -702,7 +701,7 @@ mod tests {
         };
         sought.fetch(&hub, &credentials.key).expect("get the copy");
         let machines = refresh(store, &link, &hub).expect("machines");
-        (sought, machines, link.machine_id, Timestamp::now())
+        (sought, machines, link.machine_id)
     }
 
     /// A later question might be answered with another copy, and `mac` has just been heard from.
@@ -710,7 +709,15 @@ mod tests {
     #[test]
     fn what_was_found_out_before_the_time_was_up_still_holds() {
         let (mut both, next) = with_the_next_copy();
-        let (mut sought, machines, me, at) = ask_once_with_time(&mut both.mini.store, &both.joined);
+        // `mac` has been quiet for longer than a Main Machine with a Live Connection may be
+        // silent, and has none. The first question finds that out, whatever the timing of its
+        // steps.
+        both.hub.last_seen("mac", SignedDuration::from_secs(20));
+        let (mut sought, machines, me) = ask_once_with_time(&mut both.mini.store, &both.joined);
+        let asked = sought.files.asked().expect("a question");
+        // One second after the question was answered: not enough to stop waiting, also when
+        // the computer was busy between the steps.
+        let at = Timestamp::from_millisecond(asked.since + 1_000).expect("a time");
         sought.decide(&machines, &me, at, true);
         assert_eq!(sought.verdict, None, "worth waiting for another one yet");
 
