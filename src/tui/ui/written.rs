@@ -4,8 +4,10 @@
 //! know which language the other one shows. The board says the same there in its own language, so
 //! this looks for the sentence in the table of translations. What is not in there stays as it is.
 
-use super::i18n::{Locale, TRANSLATIONS, edited_field_label, locale, tr};
+use super::i18n::{Locale, TRANSLATIONS, edited_field_label, lasted_label, locale, tr};
+use crate::domain::facilitator::parse_lasted;
 use crate::domain::{AgentRole, Difficulty, EditedField, Status};
+use crate::tui::app::Lasted;
 
 /// The shown name of a Machine, if it has another one than its own.
 type Aliases<'a> = &'a dyn Fn(&str) -> Option<String>;
@@ -13,13 +15,24 @@ type Aliases<'a> = &'a dyn Fn(&str) -> Option<String>;
 /// A template with fewer letters would fit to all kinds of texts.
 const LETTERS: usize = 8;
 
+/// The only sentence with a list of fields. In the others, the same word is something else: a
+/// Machine can be called `title`.
+const CHANGED_FIELDS: &str = "changed on the board in the meantime: {}";
+
 /// `text` in the language of the TUI.
 pub(super) fn translate_written(text: &str, machine: Aliases<'_>) -> String {
     let known = match locale() {
         Locale::En => None,
-        Locale::Zh => sentence(text, machine),
+        Locale::Zh => lasted(text).or_else(|| sentence(text, machine)),
     };
     known.unwrap_or_else(|| text.to_string())
+}
+
+/// A duration as herdr-scrum writes it in English, such as `21m` or `4h 30m`, in the
+/// language and units of the board.
+fn lasted(text: &str) -> Option<String> {
+    let lasted = parse_lasted(text)?;
+    Some(lasted_label(Lasted::since_contact(lasted)))
 }
 
 /// The Chinese of an English sentence of herdr-scrum. The template that leaves the least open is
@@ -29,21 +42,24 @@ fn sentence(text: &str, machine: Aliases<'_>) -> Option<String> {
         let letters = template.chars().filter(|it| it.is_alphabetic());
         letters.count()
     };
-    let fitting = TRANSLATIONS.iter().filter_map(|(english, chinese)| {
+    // A single word is no sentence, but it can be the name of a Machine, such as `description`.
+    let sentences = TRANSLATIONS.iter().filter(|(it, _)| it.contains(' '));
+    let fitting = sentences.filter_map(|(english, chinese)| {
         let letters = letters(english);
         let values = (letters >= LETTERS).then(|| values_in(text, english))??;
-        Some((letters, chinese, values))
+        Some((letters, english, chinese, values))
     });
-    let (_, chinese, values) = fitting.max_by_key(|(letters, ..)| *letters)?;
+    let (_, english, chinese, values) = fitting.max_by_key(|(letters, ..)| *letters)?;
 
     let mut parts = chinese.split("{}");
     let mut output = parts.next().unwrap_or_default().to_string();
     for (value, part) in values.into_iter().zip(parts) {
         // A setting has the real name and the value that stands in the file.
         let is_of_config = output.ends_with("machines.") || output.ends_with("= \"");
-        match is_of_config {
-            true => output.push_str(value),
-            false => output.push_str(&shown(value, machine)),
+        match *english {
+            _ if is_of_config => output.push_str(value),
+            CHANGED_FIELDS => output.push_str(&field_names(value)),
+            _ => output.push_str(&shown(value, machine)),
         }
         output.push_str(part);
     }
@@ -77,16 +93,14 @@ fn shown(value: &str, machine: Aliases<'_>) -> String {
     let status = status.map(|status| (status.as_str(), status.label()));
     let roles = AgentRole::ALL.map(|role| (role.label(), role.label()));
     let difficulties = Difficulty::ALL.map(|it| (it.as_str(), it.as_str()));
-    let fields = EditedField::ALL.into_iter();
-    let fields = fields.map(|field| (field.as_str(), edited_field_label(field)));
-    let mut names = status.chain(roles).chain(difficulties).chain(fields);
+    let mut names = status.chain(roles).chain(difficulties);
     if let Some((_, label)) = names.find(|(name, label)| [name, label].contains(&&value)) {
         return tr(label).to_string();
     }
-    if let Some(fields) = field_names(value) {
-        return fields;
-    }
     if let Some(text) = machine(value).or_else(|| sentence(value, machine)) {
+        return text;
+    }
+    if let Some(text) = lasted(value) {
         return text;
     }
     let lists = ["; ", ", "].into_iter().filter_map(|separator| {
@@ -102,18 +116,14 @@ fn shown(value: &str, machine: Aliases<'_>) -> String {
     list.unwrap_or_else(|| value.to_string())
 }
 
-/// The names of the fields that an edit changed, if `value` names one or several of them.
-fn field_names(value: &str) -> Option<String> {
-    let names: Vec<&str> = value.split(", ").collect();
-    let known: Vec<Option<&str>> = names
-        .iter()
-        .map(|name| EditedField::parse(name).map(edited_field_label))
-        .collect();
-    known.iter().any(Option::is_some).then(|| {
-        let parts = names.into_iter().zip(known);
-        let parts = parts.map(|(name, label)| label.unwrap_or(name));
-        parts.collect::<Vec<_>>().join(tr(", "))
-    })
+/// The names of fields in the language of the TUI, for `names` with a comma between them.
+fn field_names(names: &str) -> String {
+    let names = names.split(", ");
+    let names = names.map(|name| match EditedField::parse(name) {
+        Some(field) => edited_field_label(field),
+        None => name,
+    });
+    names.collect::<Vec<_>>().join(tr(", "))
 }
 
 #[cfg(test)]
@@ -290,7 +300,16 @@ mod tests {
                     lasted: SignedDuration::from_hours(3),
                 }
                 .to_string(),
-                "小机 已离开 3h，不会得到新的工作项",
+                "小机 已离开 3小时，不会得到新的工作项",
+            ),
+            (
+                Refusal::MachineOffline {
+                    keys: vec![key()],
+                    machine: "mini".to_string(),
+                    lasted: SignedDuration::from_mins(2),
+                }
+                .to_string(),
+                "S-2 不能在 小机 上启动：这台机器已离线 2分钟",
             ),
             (DomainError::EmptyTitle.to_string(), "标题不能为空"),
             (
@@ -362,14 +381,57 @@ mod tests {
     /// name them.
     #[test]
     fn changed_fields_are_named_in_chinese() {
-        assert_eq!(
-            shown_here("changed on the board in the meantime: title"),
-            "看板上这期间改过：标题"
-        );
-        assert_eq!(
-            shown_here("changed on the board in the meantime: points, acceptance"),
-            "看板上这期间改过：点数、验收标准"
-        );
+        for (fields, chinese) in [
+            ("title", "看板上这期间改过：标题"),
+            ("points, acceptance", "看板上这期间改过：点数、验收标准"),
+        ] {
+            let error = StoreError::ChangedMeanwhile(fields.to_string());
+            assert_eq!(shown_here(&error.to_string()), chinese);
+        }
+    }
+
+    /// Every field of one word is a possible name.
+    #[test]
+    fn a_machine_with_the_name_of_a_field_keeps_it() {
+        let dispatched = |machine: &str| {
+            let (key, machine) = (key(), machine.to_string());
+            StoreError::Dispatched { key, machine }.to_string()
+        };
+        for field in EditedField::ALL.map(EditedField::as_str) {
+            let chinese = format!("S-2 已派发给机器 {field}");
+            assert_eq!(shown_here(&dispatched(field)), chinese);
+        }
+        let unknown = StoreError::MachineNotRegistered {
+            name: "labels".to_string(),
+            registered: vec!["mac".to_string(), "title".to_string()],
+        };
+        let chinese = "同步服务上没有登记名为 labels 的机器；已登记的有：mac, title";
+        assert_eq!(shown_here(&unknown.to_string()), chinese);
+
+        // Its alias is shown as that of any other.
+        let alias = |name: &str| (name == "title").then(|| "书房".to_string());
+        let shown = in_chinese(|| translate_written(&dispatched("title"), &alias));
+        assert_eq!(shown, "S-2 已派发给机器 书房");
+    }
+
+    /// A duration that herdr-scrum wrote in the words of the CLI.
+    #[test]
+    fn a_duration_is_said_in_the_units_of_the_board() {
+        for (english, chinese) in [
+            ("0s", "0秒"),
+            ("12s", "12秒"),
+            ("21m", "21分钟"),
+            ("4h", "4小时"),
+            ("4h 30m", "4小时"),
+            ("2d", "2天"),
+            ("2d 3h", "2天"),
+            // What is not such a duration stays as it is.
+            ("3", "3"),
+            ("1h 0m", "1h 0m"),
+            ("mini", "mini"),
+        ] {
+            assert_eq!(shown_here(english), chinese, "{english}");
+        }
     }
 
     #[test]

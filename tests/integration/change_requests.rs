@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use crate::auto_review::succeeded;
 use crate::common::{git_run, list_agent, list_agents, wait_until, write_config};
 use crate::joined_boards::{LiveConnection, herdr_log, json_of};
-use crate::messages::{main_machine, send};
+use crate::messages::{main_machine, send, signed};
 use crate::test_hub::TestHub;
 use crate::watch::Home;
 
@@ -46,7 +46,16 @@ fn ask(
         "format": 1, "key": key, "machine": "mini", "expires_at": until.to_string(),
         "action": action, "args": args, "seen": seen,
     });
-    send(hub, mac, number, "change", &payload)
+    // What a test writes by hand is checked as a request that a machine sends would be. A test
+    // that sends one which is wrong on purpose calls `hub.leave_unchecked("change")` first and
+    // says why there.
+    let id = format!("6f1f7c1e-0000-4000-8000-{number:012}");
+    let message = signed(hub, mac, ("mini", "mac"), &id, "change", &payload, None);
+    if let Err(problem) = hub.check_change(&message) {
+        panic!("the change request is not as in the protocol: {problem}");
+    }
+    hub.put_message(message);
+    id
 }
 
 /// What `mac` has answered to the message with this id, one answer at most.

@@ -332,7 +332,7 @@ fn refused_by_store(view: &BoardView, error: &StoreError, keymap: &Keymap) -> Op
             status_label(*from),
             status_label(*to)
         ),
-        StoreError::ItemArchived(key) => archived(key),
+        StoreError::ItemArchived(key) => restore_first(key, keymap),
         StoreError::ItemNotFound(key) => status_text!("item not found: {}", key),
 
         // Only Automatic Review comes across these two.
@@ -428,8 +428,13 @@ fn refused_by_store(view: &BoardView, error: &StoreError, keymap: &Keymap) -> Op
     Some(text)
 }
 
-fn archived(key: &str) -> StatusText {
-    status_text!("{} is archived; restore it first (Space · A)", key)
+/// An archived item does not change until it is restored.
+pub fn restore_first(key: &str, keymap: &Keymap) -> StatusText {
+    status_text!(
+        "{} is archived; restore it first ({})",
+        key,
+        keymap.restore_keys()
+    )
 }
 
 /// The status line loses its end first, so what may get long comes last.
@@ -495,7 +500,9 @@ fn refused(view: &BoardView, refusal: &Refusal, cause: &str, keymap: &Keymap) ->
             session,
             another_agent(*status, keymap)
         ),
-        Refusal::StartArchived { key } | Refusal::ReviewArchived { key } => archived(key),
+        Refusal::StartArchived { key } | Refusal::ReviewArchived { key } => {
+            restore_first(key, keymap)
+        }
         Refusal::StartOutsideReady { key, status } => status_text!(
             "{} is {}; move it to Ready before starting",
             key,

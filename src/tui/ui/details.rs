@@ -360,7 +360,10 @@ fn item_info(view: &BoardView, item: &Item, events: &[ItemEvent]) -> Vec<Info> {
     if item.archived_at.is_some() {
         infos.push(Info::meta(
             "archived",
-            tr("yes · Space + A restores").to_string(),
+            fill(
+                "yes · {} + {} restores",
+                &[KeyAction::Mark, KeyAction::Archive].map(|it| view.keymap.label(it)),
+            ),
             Emphasis::Muted,
         ));
     }
@@ -698,8 +701,8 @@ fn unsaved_text(view: &BoardView, item: &Item) -> Option<String> {
     let key = view.keymap.label(KeyAction::Edit);
     let way = match item.archived_at {
         Some(_) => fill(
-            "restore it first (Space · A), then {} goes on from your text in {}",
-            &[&key, &kept.path],
+            "restore it first ({}), then {} goes on from your text in {}",
+            &[&view.keymap.restore_keys(), &key, &kept.path],
         ),
         None => fill("{} goes on from your text in {}", &[&key, &kept.path]),
     };
@@ -3010,6 +3013,39 @@ mod tests {
                 chinese,
                 "{note}"
             );
+        }
+    }
+
+    #[test]
+    fn the_history_says_in_chinese_how_long_a_machine_was_offline_before_take_back() {
+        let event = |note: &str| ItemEvent {
+            id: 1,
+            item_id: 1,
+            at: String::new(),
+            kind: EventKind::TakenBack.to_string(),
+            from_status: None,
+            to_status: None,
+            note: Some(note.to_string()),
+            edit: None,
+            extra_changes: None,
+            from_machine: None,
+            rework: None,
+        };
+        let view = sample_view();
+        for (english, chinese) in [
+            (
+                "taken back from mini, which has been offline for 21m; it goes on elsewhere",
+                "从 mini 收回：它已离线 21分钟，转给其他机器接着做",
+            ),
+            // An event from before has the same English wording, with the units of the header.
+            (
+                "taken back from mini, which has been offline for 5h 30m; it goes on elsewhere",
+                "从 mini 收回：它已离线 5小时，转给其他机器接着做",
+            ),
+        ] {
+            let event = event(english);
+            assert_eq!(note_text(&view, &event, english), english);
+            assert_eq!(in_chinese(|| note_text(&view, &event, english)), chinese);
         }
     }
 

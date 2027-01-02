@@ -3,6 +3,7 @@
 //! in its own language.
 
 use super::auto_review::values_in;
+use super::facilitator::parse_lasted;
 use super::{
     AgentRole, Assignment, AutoReview, CheckRound, Difficulty, EventKind, ItemFinalize, Message,
     QueuedStart, Shortage, StopCause, Undeliverable, Value, agent_sync,
@@ -360,7 +361,21 @@ impl EventKind {
         let mut templates = self.note_templates().into_iter();
         templates.find_map(|template| {
             let values = values_in(template, note)?;
-            let values = values.into_iter().map(Value::Text).collect();
+            let values = values
+                .into_iter()
+                .enumerate()
+                .map(|(index, value)| {
+                    // The time that a Machine was offline is written as the CLI writes it;
+                    // the TUI shows it in the language and units of the board.
+                    let is_duration = index == 1
+                        && template == TAKEN_FROM_OFFLINE
+                        && parse_lasted(&value).is_some();
+                    match is_duration {
+                        true => Value::Written(value),
+                        false => Value::Text(value),
+                    }
+                })
+                .collect();
             Some(Message::parts(template, values))
         })
     }

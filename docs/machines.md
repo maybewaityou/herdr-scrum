@@ -677,15 +677,16 @@ it:
   the details use. `y` sends yours, which then replaces the other one, `e` goes on in the editor, and
   `x` discards what you wrote. `Esc` leaves it for later: `e` on the item shows it again. If the item
   was archived meanwhile, the board says to restore it first; what you wrote stays until then, and
-  `e` after restoring goes on with it.
+  `e` after restoring goes on with it. That is also so if you have sent yours with `y`.
 - A new item is selected once the next copy has it. Without an answer, the form waits for a copy that
   shows whether the item was created, and sends nothing before that, so you never get two.
 - Which machines and difficulties are possible is up to the settings of the main machine. Its
   refusals and warnings show here.
 - The form for a Rework begins with what the Reviewer or a failed merge had to say, as on the main
   machine. The agent there gets the reason, or a new one starts with it. If the item was archived
-  meanwhile, the form says to restore it first; the reason stays and is sent once the item is
-  restored.
+  meanwhile, the form says so: keep it open, restore the item on the main machine, then send the
+  reason again with `[ Return for rework ]`. `Esc` would discard it. If you had closed the form
+  while it waited, restore the item and press `w`.
 - At most 256 KB can be sent at once, and an edit has the old text with it as well. If yours is too
   long, the board says how much has to go before it sends anything.
 

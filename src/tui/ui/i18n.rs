@@ -791,9 +791,12 @@ translations! {
         }
         "{} shows both" => "按 {} 对照两边的内容",
         "{} goes on with what you wrote" => "按 {} 从你写的内容继续",
-        "restore it first (Space · A)" => "请先恢复它（Space · A）",
-        "restore it first (Space · A), then {} goes on with what you wrote" => {
-            "请先恢复它（Space · A），然后再按 {} 从你写的内容继续"
+        "restore it first ({})" => "请先恢复它（{}）",
+        "restore it first ({}), then {} goes on with what you wrote" => {
+            "请先恢复它（{}），然后再按 {} 从你写的内容继续"
+        }
+        "keep this form open, restore the item on the main machine {}, then send it again with {}" => {
+            "请让表单开着，先在主机 {} 上恢复它，再用 {} 重新发送"
         }
         "closed; what you wrote is kept until {} has answered" => {
             "已关闭；在 {} 回答之前，你写的内容会一直留着"
@@ -1341,8 +1344,8 @@ translations! {
         "unsaved" => "未保存",
         "Unsaved Text" => "未保存的内容",
         "{} goes on from your text in {}" => "按 {} 从你写的内容继续：{}",
-        "restore it first (Space · A), then {} goes on from your text in {}" => {
-            "请先恢复它（Space · A），然后再按 {} 从你写的内容继续：{}"
+        "restore it first ({}), then {} goes on from your text in {}" => {
+            "请先恢复它（{}），然后再按 {} 从你写的内容继续：{}"
         }
         "auto review" => "自动审核",
         "finalize" => "收尾",
@@ -1351,7 +1354,7 @@ translations! {
         "Start Queue" => "启动队列",
         "arrived from {}, on its way into Review" => "已从 {} 送到，正在进入评审",
         "archived" => "归档",
-        "yes · Space + A restores" => "是 · 按 Space + A 恢复",
+        "yes · {} + {} restores" => "是 · 按 {} + {} 恢复",
         "description" => "描述",
         "acceptance" => "验收标准",
         "report" => "完工报告",
@@ -1835,7 +1838,7 @@ translations! {
         "selection cleared" => "已清除选择",
         "nothing to undo" => "没有可撤销的操作",
         "no items marked" => "没有已标记的工作项",
-        "mark items with Space before archiving" => "归档前请先用 Space 标记工作项",
+        "mark items with {} before archiving" => "归档前请先用 {} 标记工作项",
         "move cancelled" => "已取消移动",
         "rework: check the reason, then send it" => "返工：请核对原因，然后发送",
         "rework: a reason is required" => "返工：必须填写原因",
@@ -2020,7 +2023,7 @@ translations! {
         }
         "some marked items are not visible; reload with r" => "部分标记项不可见;按 r 刷新",
         "the marked items have no legal move in common" => "已标记项没有共同的合法流转",
-        "{} is archived; restore it first (Space · A)" => "{} 已归档；请先恢复它（Space · A）",
+        "{} is archived; restore it first ({})" => "{} 已归档；请先恢复它（{}）",
         "{} is no longer available" => "{} 已不可用",
         "{}: {}…" => "{}：{}…",
         // The planner and its plan

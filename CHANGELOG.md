@@ -93,6 +93,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- In the history of a board in Chinese, an item that was taken back from a machine that had been
+  offline said how long in English, as in `它已离线 21m`. It now says `21分钟` like the header, for
+  events that were already in the history too; the CLI and `--json` still write `21m`. The reasons
+  that another machine sends when a machine is away or offline also translate their duration, such
+  as `3小时` instead of `3h`.
+- In the machine list (`M`), the time without contact to the hub is written in seconds during the
+  first minute, as in the header, instead of `0m` or `0分钟`.
 - In the first minute after the hub or a machine was gone, the board said `hub out of reach for 0m`
   or `offline 0m`. Now it counts the seconds, such as `offline 12s`.
 - When a key could not reach a machine, the status line of a board in Chinese did not translate for
@@ -105,11 +112,17 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - An edit that comes too late because the item was archived now says to restore it first, and that
   `e` goes on with what you wrote afterwards; the details of the unsaved text say the same. After
   restoring the item, `e` still opens the text that was kept.
+- If you send your text from the dialog that shows both, and it is not saved for another reason, such
+  as that the item was archived meanwhile, the board says so and how to go on. Before, the same
+  dialog came back without the reason.
+- The hints that say how to restore an archived item, in the status line and in the details, name the
+  keys that you have set for `mark` and `archive` under `[keys]`. They always said `Space · A`.
 - On the board of another machine in Chinese, the reason of the unsaved text in the details names
   the fields that changed meanwhile in Chinese, as the conflict dialog and the status line do; the
-  English text stays as it is. A Rework form that is still open when the item was archived on the
-  main machine now says to restore it first, and after restoring, the reason that was written is
-  still there and is sent again.
+  English text stays as it is. A machine that has the name of a field, such as `title`, keeps its
+  name in the messages there. A Rework form that is still open when the item was archived on the
+  main machine now says to keep it open, to restore the item there, and to send the reason again
+  with `[ Return for rework ]`.
 - The header of a joined board in a narrow window says `read-only` or `editable` before it gives up
   the days left, in a shorter form if it must, such as `read-only · offline 5m` or
   `editable · not updated`. The warning does not disappear when the main machine is offline or the

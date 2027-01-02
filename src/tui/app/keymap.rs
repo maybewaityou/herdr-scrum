@@ -74,6 +74,12 @@ impl Keymap {
         key.unwrap_or_else(|| fill("`{}` (no key)", &[Self::name(action)]))
     }
 
+    /// The keys that restore the selected item, which has to be marked for that.
+    pub fn restore_keys(&self) -> String {
+        let keys = [KeyAction::Mark, KeyAction::Archive].map(|action| self.label(action));
+        keys.join(" · ")
+    }
+
     /// How a sentence names a key: in backticks when the action has one, and as
     /// [`Self::label`] names the action when it has none.
     pub fn named(&self, action: KeyAction) -> String {

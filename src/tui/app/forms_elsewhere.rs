@@ -17,7 +17,7 @@ use super::{App, Modal};
 use crate::domain::{ChangeAction, Item, ItemEdit, NewItem};
 use crate::service::change_elsewhere::{Asking, Done};
 use crate::service::{Recipient, rework_recipient_there};
-use crate::tui::ui::{StatusText, status_text};
+use crate::tui::ui::{SEND_REWORK, StatusText, status_text, tr};
 
 /// The request for the new item in a form, of which nobody knows yet how it has ended.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -185,6 +185,21 @@ impl App {
     pub(super) fn reworks_in_form(&self, key: &str) -> bool {
         let form = self.view.rework_form.as_ref();
         form.is_some_and(|form| form.item_key == key)
+    }
+
+    /// What the form says about an answer. It takes every key as long as it is open, so those that
+    /// the status line names would not restore the item, and `Esc` would discard the reason.
+    pub(super) fn said_in_rework_form(&self, why: &StatusText, archived: bool) -> StatusText {
+        let mut said = why.clone();
+        if archived {
+            said.push(status_text!(
+                "keep this form open, restore the item on the main machine {}, then send it again \
+                 with {}",
+                self.main_machine(),
+                tr(SEND_REWORK)
+            ));
+        }
+        said
     }
 
     /// The Main Machine has the reason, or the form keeps it. Returns whether the form is open and
