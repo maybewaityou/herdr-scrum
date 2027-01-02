@@ -40,6 +40,12 @@ const IN_EVERY_COPY: [&str; 4] = [
     "away_machine",
 ];
 
+/// The tables whose rows make up a board as others see it: those of its rows that a copy has.
+pub(super) fn tables_of_a_board() -> impl Iterator<Item = &'static str> {
+    let tables = ROWS_OF_A_BOARD.iter().map(|(table, _)| *table);
+    tables.filter(|table| !LEFT_OUT.contains(table))
+}
+
 /// A board as it was at one moment.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoardCopy {

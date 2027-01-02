@@ -10,6 +10,7 @@ use rusqlite::types::Type;
 use rusqlite::{Error, OptionalExtension, Row, params};
 
 use super::Store;
+use super::copy::tables_of_a_board;
 use super::error::StoreError;
 use super::hub::machine_name;
 use super::messages::{Handling, send_in_tx};
@@ -141,7 +142,8 @@ impl Store {
                item_id INTEGER,
                kinds TEXT NOT NULL,
                most INTEGER NOT NULL,
-               written INTEGER NOT NULL
+               written INTEGER NOT NULL,
+               has_changed INTEGER NOT NULL
              );
              DELETE FROM temp.acting_for;
              CREATE TEMP TRIGGER IF NOT EXISTS says_who_has_asked
@@ -157,9 +159,19 @@ impl Store {
                UPDATE acting_for SET written = written + 1;
              END;",
         )?;
+        // Together with what they see they are rolled back.
+        for table in tables_of_a_board() {
+            for change in ["INSERT", "UPDATE", "DELETE"] {
+                self.conn.execute_batch(&format!(
+                    "CREATE TEMP TRIGGER IF NOT EXISTS sees_{change}_in_{table}
+                     AFTER {change} ON main.{table}
+                     BEGIN UPDATE acting_for SET has_changed = 1 WHERE NOT has_changed; END;"
+                ))?;
+            }
+        }
         self.conn.execute(
-            "INSERT INTO temp.acting_for (machine, item_id, kinds, most, written)
-             VALUES (?1, ?2, ?3, ?4, 0)",
+            "INSERT INTO temp.acting_for (machine, item_id, kinds, most, written, has_changed)
+             VALUES (?1, ?2, ?3, ?4, 0, 0)",
             params![machine, item_id, serde_json::to_string(&kinds)?, most],
         )?;
         Ok(())
@@ -169,6 +181,14 @@ impl Store {
     pub fn has_acted(&self) -> Result<bool, StoreError> {
         let written = "SELECT written > 0 FROM temp.acting_for";
         Ok(self.conn.query_row(written, [], |row| row.get(0))?)
+    }
+
+    /// Whether this store has changed a board in any way since [`Self::act_for`], also by what goes
+    /// with the thing that was asked for, such as the end of a review. What was rolled back and
+    /// what others write do not count.
+    pub fn has_changed_a_board(&self) -> Result<bool, StoreError> {
+        let changed = "SELECT has_changed FROM temp.acting_for";
+        Ok(self.conn.query_row(changed, [], |row| row.get(0))?)
     }
 }
 
@@ -255,6 +275,45 @@ mod tests {
         assert_eq!(code_name(&store).as_deref(), Some("mini"));
         connect(&mut store, "m_2", "pro", None);
         assert_eq!(code_name(&store).as_deref(), Some("pro"));
+    }
+
+    #[test]
+    fn whatever_is_kept_of_a_board_counts_as_a_change_and_what_is_rolled_back_does_not() {
+        let mut store = store();
+        connect_to_sample_hub(&mut store);
+        let board = board(&mut store);
+        let created = store.create_item(board.id, &new_item("one", None), None);
+        let item = created.expect("create");
+        let act = |store: &mut Store| {
+            let acts = store.act_for("mini", Some(item.id), &[EventKind::Moved], 1);
+            acts.expect("act");
+        };
+        let changed = |store: &Store| store.has_changed_a_board().expect("read");
+        act(&mut store);
+        assert!(!changed(&store));
+        let refused = store.move_item(board.id, &item.key, Status::Review);
+        refused.expect_err("from the Backlog");
+        let none = store.conn.execute("UPDATE item SET rank = 2 WHERE 0", []);
+        assert_eq!(none.expect("update"), 0);
+        let allowed = names(&["mini"]);
+        store.show_allowed_machines(&allowed).expect("no board");
+        assert!(!changed(&store));
+        let tx = store.write_tx().expect("begin");
+        tx.execute("UPDATE item SET rank = 2", []).expect("update");
+        drop(tx);
+        assert!(!changed(&store));
+
+        for write in [
+            "UPDATE item SET rank = 2",
+            "INSERT INTO product_goal (board_id, text, created_at) VALUES (1, 'a', 'b')",
+            "DELETE FROM product_goal",
+        ] {
+            act(&mut store);
+            assert!(!changed(&store), "{write}");
+            let written = store.conn.execute(write, []).expect("write");
+            assert!(written > 0 && changed(&store), "{write}");
+            assert!(!store.has_acted().expect("read"), "{write}");
+        }
     }
 
     #[test]

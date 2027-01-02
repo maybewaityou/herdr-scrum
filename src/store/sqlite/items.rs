@@ -7,7 +7,7 @@ use jiff::civil::Date;
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 
 use super::agents::{clear_link, is_any_agent, this_server};
-use super::auto_review::review_is_due;
+use super::auto_review::{review_is_due, review_is_not_due};
 use super::checks::end_checks;
 use super::dispatches::{NOT_RECEIVED, guard_may_leave_board};
 use super::error::StoreError;
@@ -592,6 +592,23 @@ impl Store {
 
     pub fn move_item(&mut self, board_id: i64, key: &str, to: Status) -> Result<Item, StoreError> {
         self.move_as(board_id, key, to, EventKind::Moved)
+    }
+
+    /// The same, but if it gets to Review, no Automatic Review begins because of that.
+    pub fn move_unreviewed(
+        &mut self,
+        board_id: i64,
+        key: &str,
+        to: Status,
+    ) -> Result<Item, StoreError> {
+        let tx = self.write_tx()?;
+        move_by_hand(&tx, board_id, key, to, EventKind::Moved)?;
+        let item = query_item(&tx, board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
+        // Nobody else has seen that it was: this is one step.
+        review_is_not_due(&tx, item.id)?;
+        tx.commit()?;
+        Ok(item)
     }
 
     /// Take back the last move of an item, which goes back `to` where it was.

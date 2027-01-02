@@ -586,7 +586,9 @@ machine](#start-on-another-machine).
   that came of one has `from_machine` in `item show --json`, the real name of that machine, and its
   line in `item show` ends with `, from mini`; the field is missing for everything that was done on
   this computer. `change_failed` says why nothing came of a request after all, for example because a
-  check has failed: the item is still where it was. See [Which machines may change a
+  check has failed: the item is still where it was. An item that was moved to Review `from mini` is
+  not reviewed by itself, also with `[review] auto`, because no request starts a Reviewer. See
+  [Which machines may change a
   board](https://github.com/maybewaityou/herdr-scrum/blob/main/docs/machines.md#which-machines-may-change-a-board).
 - Events are recorded as `machine_changed`, with a note such as `assigned to mini`,
   `reassigned from mini to studio` or `no longer assigned to studio`.

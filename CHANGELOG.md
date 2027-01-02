@@ -45,7 +45,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
   restore items, and to change their sprint, place and dependencies. The main machine does it by its
   own rules, as if you had done it there, and the history of the item says `from` which machine it
   came; `from_machine` in `item show --json` has the real name. Nobody can start an agent, push,
-  change settings or use `--force` that way. It is off for every machine, and neither the hub nor
+  change settings or use `--force` that way, and an item that is moved to Review like this gets no
+  Automatic Review. It is off for every machine, and neither the hub nor
   another machine can switch it on. This is the part of the main machine: the board on the other
   machines is still read-only, until a later version lets it ask. `hub status`, `doctor` and `config
   list` show the setting. See [Which machines may change a

@@ -204,9 +204,9 @@ fn what_was_begun_is_not_done_again_and_the_history_says_what_became_of_it() {
     ticks_until("accepted", &|| status(&mac, "S-1") == "done");
 }
 
-/// A computer that shares its board, with S-1 in Review. Its agent works in a worktree, in which
+/// A computer that shares its board, with S-1 In Progress. Its agent works in a worktree, in which
 /// it has made a commit.
-fn with_worktree(hub: &TestHub, settings: &str) -> (Home, LiveConnection) {
+fn at_work(hub: &TestHub, settings: &str) -> Home {
     let mac = main_machine(hub);
     let settings = format!("workspace_mode = \"worktree\"\n{ALLOWED}{settings}");
     write_config(&mac.path("config"), &settings);
@@ -218,6 +218,12 @@ fn with_worktree(hub: &TestHub, settings: &str) -> (Home, LiveConnection) {
     fs::write(checkout.join("work.txt"), "change\n").expect("write");
     git_run(&checkout, &["add", "work.txt"]);
     git_run(&checkout, &["commit", "--quiet", "-m", "feature"]);
+    mac
+}
+
+/// The same with S-1 in Review.
+fn with_worktree(hub: &TestHub, settings: &str) -> (Home, LiveConnection) {
+    let mac = at_work(hub, settings);
     mac.ok(&["item", "move", "S-1", "review", "--summary", "it works"]);
     let live = LiveConnection::of(&mac);
     (mac, live)
@@ -264,6 +270,43 @@ fn a_returned_item_goes_to_its_agent_or_to_a_new_one() {
         (logged(&mac, subject), logged(&mac, "agent start ")),
         (1, 2)
     );
+}
+
+/// Nobody can start an agent from another machine, except for the one that an item is returned to.
+#[test]
+fn no_reviewer_starts_for_an_item_that_another_machine_moves_to_review() {
+    let hub = TestHub::start();
+    let mac = at_work(&hub, "[review]\nauto = true\n");
+    let _live = LiveConnection::of(&mac);
+    let sync = || {
+        for _ in 0..2 {
+            succeeded(with_herdr(&mac, &["sync"]).output().expect("sync"));
+        }
+    };
+    let review = || json_of(&mac, &["item", "show", "S-1", "--json"])["auto_review"].clone();
+    let started = ["agent start ", "tab create", "pane run"];
+    let started = || started.map(|what| logged(&mac, what));
+    let before = started();
+
+    let args = json!({ "to": "review" });
+    let moved = ask((&hub, &mac), 1, "S-1", "move", args);
+    let said = answered(&hub, &moved);
+    assert_eq!(
+        (&said["kind"], &said["status"]),
+        (&json!("changed"), &json!("review"))
+    );
+    let notes = said["notes"].to_string();
+    assert!(notes.contains("Automatic Review does not begin"), "{notes}");
+    sync();
+    assert_eq!((review(), started()), (Value::Null, before));
+
+    // The same on this computer.
+    mac.ok(&["item", "move", "S-1", "in-progress"]);
+    let here = with_herdr(&mac, &["item", "move", "S-1", "review"]).output();
+    succeeded(here.expect("move"));
+    sync();
+    assert_ne!(review(), Value::Null);
+    assert_ne!(started(), before);
 }
 
 #[test]

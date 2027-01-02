@@ -18,7 +18,7 @@ use serde_json::{Map, Value, json};
 
 use super::archive::{ArchiveAction, ArchiveResult, archive_items};
 use super::assign::{guard_new_item, update_item_since};
-use super::auto_review::tab::Alive;
+use super::auto_review::{self, tab::Alive};
 use super::live_connection;
 use super::moves::{MoveOptions, MoveOutcome, block_item, move_one_telling, unblock_item};
 use super::queue;
@@ -38,6 +38,20 @@ use crate::store::{NewRework, ReorderTarget, Store, StoreError};
 
 /// The lock of the process that carries the requests out.
 const LOCK: &str = "changes";
+
+/// What is different from a move on this computer: nobody can start an agent from another Machine.
+const UNREVIEWED: &str = "Automatic Review does not begin if the item was moved from another \
+                          machine; start the review on the main machine";
+
+/// How a request moves an item. What it can change of that is up to the protocol.
+const MOVE: MoveOptions = MoveOptions {
+    force: false,
+    undo: false,
+    skip_herdr: false,
+    accepting: None,
+    unreviewed: true,
+    say_ahead: None,
+};
 
 /// How long the next request waits for one that is neither done nor has begun what takes long. It
 /// is valid for half a minute.
@@ -470,10 +484,17 @@ impl Change {
         match done {
             Ok(done) => answers.changed(done),
             Err(error) if answers.is_given() => self.has_failed(&mut store, &error),
-            // Nobody can say that the board is as before.
-            Err(_) if store.has_acted().unwrap_or(true) => return,
+            // It was done, and something after that went wrong.
+            Err(_) if store.has_acted().unwrap_or(true) => {}
+            // An answer would say that the board is as before, but a Reviewer that had given up was
+            // cancelled, for example.
+            Err(error) if store.has_changed_a_board().unwrap_or(true) => {
+                self.has_failed(&mut store, &error);
+            }
             Err(error) => answers.give(&self.why_not(&store, &error)),
         }
+        // The next request need not wait for what follows.
+        drop(answers);
         if self.makes_room() {
             // What comes of that is for the human here, who sees it on the board.
             queue::go_on(&mut store, &self.board, &self.config);
@@ -536,10 +557,9 @@ impl Change {
         match &self.action {
             ChangeAction::Accept(_) => {
                 let mut begun = |next| answers.has_begun(next);
-                let options = MoveOptions::default();
                 let begun = Some(&mut begun as _);
                 let to = Status::Done;
-                let outcome = move_one_telling(store, board, config, key, to, options, begun)?;
+                let outcome = move_one_telling(store, board, config, key, to, MOVE, begun)?;
                 notes = notes_of(&outcome);
             }
             ChangeAction::Rework { reason, .. } => {
@@ -568,9 +588,11 @@ impl Change {
                 notes = outcome.warnings.iter().map(Message::to_string).collect();
             }
             ChangeAction::Move { to, .. } => {
-                let options = MoveOptions::default();
-                let outcome = move_one_telling(store, board, config, key, *to, options, None)?;
+                let outcome = move_one_telling(store, board, config, key, *to, MOVE, None)?;
                 notes = notes_of(&outcome);
+                if *to == Status::Review && auto_review::is_on(config, board) {
+                    notes.push(UNREVIEWED.to_string());
+                }
             }
             ChangeAction::Block { reason, .. } => {
                 block_item(store, board, config, key, reason.as_deref(), None)?;
@@ -718,8 +740,8 @@ impl Change {
         ChangeAnswer::NotChanged(NotChanged::new(code, one_line(&in_short(error))))
     }
 
-    /// It was said that it has begun, so the history has to say why nothing came of it. On this
-    /// computer, the one who has pressed the key would see that.
+    /// The Machine that asks does not hear any more why nothing came of it, so the history has to
+    /// say that. On this computer, the one who has pressed the key would see it.
     fn has_failed(&self, store: &mut Store, error: &anyhow::Error) {
         let Some(item) = &self.item else {
             return;

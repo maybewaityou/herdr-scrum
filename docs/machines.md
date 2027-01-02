@@ -644,6 +644,10 @@ close a sprint, to change boards, machines or settings, or to do anything with `
 to you on the main machine. There is no command for a request either, because an agent could use it
 to accept its own work.
 
+With [Automatic Review](review-and-merge.md#automatic-review), an item that you move to Review from
+there is not reviewed by itself either, because that would start a Reviewer. The answer says so; start
+the review on the main machine. When the agent reports the item, it is reviewed as always.
+
 **Only allow a machine that you trust.** What is accepted from there gets merged, queued items start
 after the merge, and what somebody writes into a description is what an agent works by.
 
@@ -671,7 +675,9 @@ background timer, it looks once a minute, so most requests come too late.
 
 Checks, merges and the start of an agent go on after the other machine has got its answer. If
 nothing comes of the request then, because a check fails, for example, the item stays in Review and
-its history has the event `change_failed` with the reason.
+its history has the event `change_failed` with the reason. The same event is there, and no answer, if
+the main machine refuses a request after it has already cancelled a Reviewer or a Finalizer that had
+stopped.
 
 [ADR 0008](adr/0008-the-main-machine-changes-a-board-for-others.md) has the reasons.
 

@@ -12,14 +12,17 @@ use super::*;
 use crate::config::TEST_HERDR_BIN;
 use crate::domain::{
     Board, Difficulty, EntryVerdict, ItemEdit, ItemKind, NewItem, ReviewVerdict, ReworkBy,
-    ReworkKind, Status,
+    ReworkKind, Status, StopCause,
 };
 use crate::service::archive::{ArchiveAction, ArchiveResult, archive_items};
 use crate::service::assign::update_item;
-use crate::service::moves::{MoveOptions, block_item, move_one, unblock_item};
+use crate::service::moves::{MoveOptions, block_item, move_one, report_completion, unblock_item};
 use crate::service::rework::rework_item;
 use crate::service::start::StartOptions;
-use crate::store::{EntryVerdicts, ItemFilter, NewReview, NewRework, ReorderTarget, SprintFilter};
+use crate::store::{
+    EntryVerdicts, FirstStep, ItemFilter, NewFinalize, NewReport, NewReview, NewRework, NextStep,
+    ReorderTarget, SprintFilter,
+};
 use crate::test_fake::write_fake;
 use crate::test_hub::TestHub;
 
@@ -325,6 +328,32 @@ impl Here {
             other => panic!("{other}"),
         }
         Ok(())
+    }
+}
+
+/// Write to a database without the rules of the store.
+fn write(store: &Store, sql: &str) {
+    let path = store.path().expect("a file");
+    let database = rusqlite::Connection::open(path).expect("open");
+    assert!(database.execute(sql, []).expect("write") > 0, "{sql}");
+}
+
+fn new_review(key: &str) -> NewReview<'_> {
+    NewReview {
+        auto_review: None,
+        board_id: 1,
+        key,
+        reviewer_agent: "review-demo-s-6",
+        agent_kind: "claude",
+        instead_of: None,
+        reviewer_pane: None,
+        reviewer_workspace: None,
+        reviewer_tab: None,
+        token: "t",
+        base_ref: None,
+        head_ref: None,
+        commit: None,
+        settled: &[],
     }
 }
 
@@ -656,22 +685,7 @@ fn what_is_known_to_speak_against_an_item_is_refused_without_checks() {
     ))
     .expect("settings");
     let (store, board) = (&mut pair.mac.store, pair.demo.id);
-    let review = NewReview {
-        auto_review: None,
-        board_id: board,
-        key: "S-6",
-        reviewer_agent: "review-demo-s-6",
-        agent_kind: "claude",
-        instead_of: None,
-        reviewer_pane: None,
-        reviewer_workspace: None,
-        reviewer_tab: None,
-        token: "t",
-        base_ref: None,
-        head_ref: None,
-        commit: None,
-        settled: &[],
-    };
+    let review = new_review("S-6");
     store.start_review(review).expect("start the review");
     let unmet = [EntryVerdict {
         text: "documented".to_string(),
@@ -694,6 +708,141 @@ fn what_is_known_to_speak_against_an_item_is_refused_without_checks() {
     assert_eq!(code, "refused");
     assert!(reason.starts_with(expected), "{reason}");
     assert!(!ran.exists());
+}
+
+/// On this computer, both moves have a Reviewer start.
+#[test]
+fn what_another_machine_moves_to_review_gets_no_reviewer() {
+    let (mut pair, mut here) = (Pair::new(), Here::new());
+    for config in [&mut pair.config, &mut here.config] {
+        config.review.auto = Some(true);
+    }
+    let item = |store: &Store, key: &str| {
+        let item = store.get_item(1, key).expect("read");
+        item.expect("there")
+    };
+    let review = |store: &Store, key: &str| {
+        let review = store.current_auto_review(item(store, key).id);
+        review.expect("read")
+    };
+    for (key, from) in [("S-4", "in_progress"), ("S-5", "blocked")] {
+        here.move_to(key, Status::Review).expect("move");
+        assert!(review(&here.computer.store, key).is_some(), "{key}");
+
+        let (kind, answer) = pair.ask(key, "move", json!({ "to": "review" }), seen(from));
+        assert_eq!((&*kind, &answer["status"]), ("changed", &json!("review")));
+        let notes = answer["notes"].as_array().expect("a list");
+        let note = notes.last().and_then(Value::as_str).expect("a note");
+        assert!(
+            note.starts_with("Automatic Review does not begin"),
+            "{note}"
+        );
+        let store = &pair.mac.store;
+        assert_eq!(item(store, key).status, Status::Review);
+        assert!(review(store, key).is_none(), "{key}");
+        // Nor does a sync find one that somebody has not got to begin.
+        let due = store.due_reviews(1).expect("read");
+        assert!(due.iter().all(|(due, _)| due != key), "{key}");
+        let moved = ("moved".to_string(), "mini".to_string());
+        assert_eq!(pair.asked_for(key), [moved]);
+    }
+
+    // What an agent reports is another matter: that did not come from another machine.
+    let (store, config) = (&mut pair.mac.store, &pair.config);
+    let (report, options) = (NewReport::from("done"), MoveOptions::default());
+    report_completion(store, &pair.demo, config, "S-4", report, options, None).expect("report");
+    assert!(review(store, "S-4").is_some());
+}
+
+#[test]
+fn nobody_hears_that_an_acceptance_has_changed_nothing_if_it_has() {
+    refused_after_taking_over("accept", json!({}));
+}
+
+#[test]
+fn nobody_hears_that_a_return_has_changed_nothing_if_it_has() {
+    refused_after_taking_over("rework", json!({ "reason": "no" }));
+}
+
+/// Whoever accepts or returns an item takes it over first, and may be refused after that.
+fn refused_after_taking_over(action: &str, args: Value) {
+    type Prepare = fn(&mut Store, &Board);
+    let stopped_merge: Prepare = |store, board| {
+        let merge = NewFinalize {
+            queued: None,
+            board_id: board.id,
+            key: "S-6",
+            agent: "finalize-demo-s-6",
+            pane_id: None,
+            workspace_id: None,
+            tab_id: None,
+            token: "t",
+            base_ref: None,
+            head_ref: None,
+            worktree_path: None,
+            source_checkout: None,
+            auto_review: None,
+            ahead: None,
+        };
+        let merge = store.start_finalize(merge).expect("start the merge");
+        assert!(merge.is_pending());
+        write(store, "UPDATE item_finalize SET stopped_at = requested_at");
+    };
+    let silent_reviewer: Prepare = |store, board| {
+        let item = store.get_item(board.id, "S-6").expect("read");
+        let asking = store.start_auto_review(item.expect("there").id, None, FirstStep::Asking);
+        let asking = asking.expect("ask");
+        let review = NewReview {
+            auto_review: Some(asking.id),
+            ..new_review("S-6")
+        };
+        store.start_review(review).expect("start the review");
+        let gives_up = NextStep::Stopped {
+            cause: StopCause::NoVerdict,
+            note: None,
+        };
+        let stopped = store.step_auto_review(&asking, gives_up, false);
+        assert!(stopped.expect("give up"));
+    };
+    let mut pair = Pair::new();
+    pair.config.dod =
+        toml::from_str("enforce = \"block\"\nitems = [{ text = \"tests\", check = \"true\" }]")
+            .expect("settings");
+    // It needs a worktree, which cannot be made here: this is no repository.
+    let dir = pair.mac.dir.path().display().to_string();
+    let store = &pair.mac.store;
+    write(store, "UPDATE item SET always_worktree = 1");
+    write(store, &format!("UPDATE board SET repo_root = '{dir}'"));
+
+    let seen_review = pair.seen_review("S-6");
+    // What speaks against it is known at once.
+    let (code, reason) = pair.refused("S-6", action, args.clone(), seen_review.clone());
+    assert_eq!(code, "refused", "{reason}");
+    let mut failed = Vec::new();
+    for (prepare, cancelled) in [
+        (stopped_merge, "finalize_cancelled"),
+        (silent_reviewer, "review_cancelled"),
+    ] {
+        prepare(&mut pair.mac.store, &pair.demo);
+        let id = pair.send(pair.payload("S-6", action, args.clone(), seen_review.clone()));
+        pair.step();
+        assert_eq!(pair.answer(&id), None, "{cancelled}");
+
+        // The board says what has happened.
+        let item = pair.mac.store.get_item(pair.demo.id, "S-6").expect("read");
+        let item = item.expect("there");
+        assert_eq!(item.status, Status::Review);
+        let events = pair.mac.store.events_for_item(item.id).expect("events");
+        let [.., before, last] = &*events else {
+            panic!("{events:?}");
+        };
+        assert_eq!((&*before.kind, &*last.kind), (cancelled, "change_failed"));
+        assert!(before.from_machine.is_none() && last.note.is_some());
+        failed.push(("change_failed".to_string(), "mini".to_string()));
+        assert_eq!(pair.asked_for("S-6"), failed);
+    }
+    let (kind, _) = pair.ask("S-3", "archive", json!({}), seen("ready"));
+    assert_eq!(kind, "changed");
 }
 
 /// Neither the one that is not known, nor what is known with something in it that is not, such as

@@ -51,6 +51,9 @@ pub struct MoveOptions {
     /// For a move to Done: the Automatic Review that accepts the item. Without
     /// one, a human does.
     pub accepting: Option<i64>,
+    /// If the item gets to Review, have no Automatic Review begin. For what another Machine asks
+    /// for: that is not to start an agent (ADR 0008).
+    pub unreviewed: bool,
     /// Told how many other runs of checks come first while the DoD gate waits for its turn,
     /// whenever that has changed.
     pub say_ahead: Option<fn(u32)>,
@@ -201,13 +204,14 @@ pub(super) fn move_one_telling(
     let mut after = match options.accepting {
         Some(id) => store.accept_reviewed(board.id, key, id)?,
         None if options.undo => store.undo_move(board.id, key, target)?,
+        None if options.unreviewed => store.move_unreviewed(board.id, key, target)?,
         None => store.move_item(board.id, key, target)?,
     };
     if let Some(hand_back) = hand_back {
         let warnings = hand_back.finish(store, slice::from_mut(&mut after), config);
         outcome.warn(warnings);
     }
-    if target == Status::Review {
+    if target == Status::Review && !options.unreviewed {
         request_auto_review(store, board, config, &after, &mut outcome);
     }
     settle_move(store, board, config, before, after, options, &mut outcome);
@@ -466,7 +470,7 @@ fn start_auto_review(
     options: MoveOptions,
     outcome: &mut MoveOutcome,
 ) {
-    if options.skip_herdr || !auto_review::is_on(config, board) {
+    if options.skip_herdr || options.unreviewed || !auto_review::is_on(config, board) {
         return;
     }
     let keys: Vec<String> = outcome.items.iter().map(|item| item.key.clone()).collect();
@@ -1033,6 +1037,7 @@ pub(super) mod tests {
         undo: false,
         skip_herdr: true,
         accepting: None,
+        unreviewed: false,
         say_ahead: None,
     };
 
