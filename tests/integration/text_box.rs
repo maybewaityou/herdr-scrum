@@ -37,6 +37,8 @@ fn a_reason_that_was_written_with_taps_alone_reaches_the_agent() {
     for status in ["ready", "in-progress", "review"] {
         board.scrum(&["item", "move", "S-1", status, "--json"]);
     }
+    // On the way through Ready it has lost its agent.
+    prompt_on_the_board::link_agent(&board);
     board.wait_to_see("Review (1)");
     // The selection has stayed in the column that the item was in. The card may still be on its way
     // to this one, where no click hits it.
@@ -69,6 +71,8 @@ fn a_reason_that_was_written_with_taps_alone_reaches_the_agent() {
         note.contains("没有测试\n看日志")
     };
     assert!(events.iter().any(reason), "{shown}");
+    let log = std::fs::read_to_string(board.herdr_log()).expect("log");
+    assert!(log.contains("agent prompt dev "), "{log}");
 }
 
 #[test]

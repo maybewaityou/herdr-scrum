@@ -464,6 +464,11 @@ fn a_new_agent_that_cannot_start_leaves_the_name_of_the_one_before_it_on_the_car
     let outcome = demo.json(&rework);
     assert_eq!(outcome["started"]["agent_name"], AGENT);
     assert_eq!(demo.events("rework_requested").len(), 1);
+    let codex = json!({
+        "agent": "codex", "name": AGENT, "pane_id": outcome["started"]["pane_id"],
+        "agent_status": "working",
+    });
+    list_agents_as(&demo.log, vec![codex]);
     let board = demo.board();
     board.wait_to_see("⬡ codex");
     assert!(!board.shown().contains("claude"), "{}", board.shown());
@@ -671,8 +676,10 @@ fn the_board_shows_a_return_on_the_card_and_in_both_details() {
 #[test]
 fn an_item_moved_back_by_hand_is_not_returned_for_rework() {
     let demo = Demo::new("");
+    demo.agent_is("idle");
     demo.json(&["item", "move", "S-1", "in-progress", "--json"]);
     let shown = demo.show();
+    assert_eq!(shown["item"]["status"], "in_progress", "{shown}");
     assert!(shown["rework"].is_null(), "{shown}");
     let text = stdout(&demo.run(&["item", "show", "S-1"]));
     assert!(
@@ -688,8 +695,10 @@ fn an_item_moved_back_by_hand_is_not_returned_for_rework() {
     let demo = Demo::new("");
     demo.json(&["item", "rework", "S-1", "no tests", "--json"]);
     demo.json(&["item", "move", "S-1", "review", "--json"]);
+    demo.agent_is("idle");
     demo.json(&["item", "move", "S-1", "in-progress", "--json"]);
     let shown = demo.show();
+    assert_eq!(shown["item"]["status"], "in_progress", "{shown}");
     assert_eq!(shown["rework"]["kind"], "human", "{shown}");
     let text = stdout(&demo.run(&["item", "show", "S-1"]));
     assert!(

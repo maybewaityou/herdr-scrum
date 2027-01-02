@@ -825,6 +825,10 @@ pub fn herdr_scrum() -> Command {
 /// It is short enough that a test that waits for the stop does not wait twenty seconds, and long
 /// enough for what a test does right after starting one. A test that relies on a fresh link not
 /// becoming a stop while it runs uses `LONG_SETTLE_GRACE_MS` instead.
+///
+/// The same grace is all that keeps an item In Progress that goes back to an agent that the fake
+/// herdr does not list, for example after `item unblock`. If the agent is meant to be still
+/// there, list it with [`list_agent`]; if it is meant to be gone, use the long grace.
 pub const SETTLE_GRACE_MS: &str = "1500";
 /// How long between two copies of a shared board, so that a copy follows a change at once.
 pub const COPY_INTERVAL_MS: &str = "50";
