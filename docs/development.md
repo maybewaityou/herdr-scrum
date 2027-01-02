@@ -194,7 +194,7 @@ first `###` heading, and a link to the whole section. To see the notes before yo
 run:
 
 ```bash
-scripts/release-notes.sh v0.5.0
+scripts/release-notes.sh v0.6.0
 ```
 
 It fails if the version has no section, or if a section that is too long has no summary.
