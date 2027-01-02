@@ -12,7 +12,7 @@ use super::forms::{
 };
 use super::view::{BoardView, Modal, RetroWork};
 use crate::config::unsaved_dir;
-use crate::service::retro::RetroNotes;
+use crate::service::retro::{RetroDraft, RetroNotes};
 use crate::service::{Texts, load_form_draft, remove_form_draft, save_form_draft};
 
 /// A form that was being filled in when the board ended.
@@ -71,8 +71,16 @@ pub(super) enum FormDraft {
     },
 }
 
+/// What the planner has sent for the Retrospective of this sprint, while it is not among the notes.
+type LateDraft<'a> = Option<(i64, &'a RetroDraft)>;
+
 impl FormDraft {
-    fn of_retro(work: &RetroWork) -> Option<Self> {
+    /// The notes of this sprint, with the draft that is `late`. They go on from this only if the
+    /// board ends before they get it, so it is never in them twice.
+    fn of_retro(sprint_id: i64, mut work: RetroWork, late: LateDraft<'_>) -> Option<Self> {
+        if let Some((_, draft)) = late.filter(|(id, _)| *id == sprint_id) {
+            work.add_draft(draft);
+        }
         work.is_unwritten().then(|| Self::Retro {
             text: work.notes.sections(),
             unedited_draft: work.unedited_draft,
@@ -148,7 +156,7 @@ pub(super) fn retro_key(sprint_id: i64) -> String {
 impl BoardView {
     /// Every open built-in form that keeps a draft, topmost first: the key of
     /// its draft, and the draft if the form has something that was not submitted.
-    fn open_form_drafts(&self) -> Vec<(String, Option<FormDraft>)> {
+    fn open_form_drafts(&self, late: LateDraft<'_>) -> Vec<(String, Option<FormDraft>)> {
         let mut forms = Vec::new();
         for modal in self.open_modals() {
             let form = match modal {
@@ -256,8 +264,9 @@ impl BoardView {
                         work.notes = RetroNotes::parse(text);
                         work.changed = true;
                     }
-                    let key = retro_key(view.retro.sprint.id);
-                    (key, FormDraft::of_retro(&work))
+                    let sprint_id = view.retro.sprint.id;
+                    let draft = FormDraft::of_retro(sprint_id, work, late);
+                    (retro_key(sprint_id), draft)
                 }),
                 _ => None,
             };
@@ -297,12 +306,14 @@ impl App {
     fn save_drafts_at(&mut self, root: &Path) {
         self.keep_edit_form();
         let board = self.texts().board;
+        let late = self.late_retro_draft.as_ref();
+        let late = late.and_then(|(sprint_id, result)| Some((*sprint_id, result.as_ref().ok()?)));
         // The notes of a Retrospective stay when that closes.
         let closed = self.retro_work.iter().filter_map(|(sprint_id, work)| {
-            let draft = FormDraft::of_retro(work)?;
+            let draft = FormDraft::of_retro(*sprint_id, work.clone(), late)?;
             Some((retro_key(*sprint_id), Some(draft)))
         });
-        for (key, draft) in self.view.open_form_drafts().into_iter().chain(closed) {
+        for (key, draft) in self.view.open_form_drafts(late).into_iter().chain(closed) {
             match draft {
                 Some(draft) => {
                     let Ok(value) = serde_json::to_value(&draft) else {

@@ -38,7 +38,7 @@ use crate::service::flow::FlowReport;
 use crate::service::joined_boards::{CopyTrouble, MayChange};
 use crate::service::live_connection::LiveStatus;
 use crate::service::push_apart::BoardPush;
-use crate::service::retro::{Retro, RetroNotes};
+use crate::service::retro::{Retro, RetroDraft, RetroNotes};
 use crate::service::unpushed::Unpushed;
 use crate::service::{
     AgentKinds, ArrivedReport, BoardOverview, Changes, KeptText, SprintPlan, StandupReport,
@@ -223,6 +223,13 @@ impl RetroWork {
     pub(super) fn is_unwritten(&self) -> bool {
         self.changed && self.notes != RetroNotes::default()
     }
+
+    /// Add what the planner proposes. It gets into the document only once the human has edited it.
+    pub(super) fn add_draft(&mut self, draft: &RetroDraft) {
+        self.notes.add_draft(draft);
+        self.changed = true;
+        self.unedited_draft = true;
+    }
 }
 
 /// Retrospective overlay: the sprint's data and the human's notes.
@@ -238,6 +245,8 @@ pub struct RetroView {
     pub show_action: Cell<bool>,
     /// The document that exists already, while the human decides about it.
     pub existing: Option<String>,
+    /// Whether the human is asked about discarding the notes that no document has.
+    pub asks_to_discard_notes: bool,
     pub message: Option<StatusText>,
 }
 
@@ -250,6 +259,17 @@ impl SprintReviewView {
 }
 
 impl RetroView {
+    /// Whether it asks something. That comes before everything else in it, for clicks as well as
+    /// for keys.
+    pub fn asks(&self) -> bool {
+        self.existing.is_some() || self.asks_to_discard_notes
+    }
+
+    /// Whether there are notes to discard, which the document does not have.
+    pub fn can_discard_notes(&self) -> bool {
+        self.work.is_unwritten() && !self.asks()
+    }
+
     /// Show `message` where the human can see it, even when the text was scrolled down
     /// or a selected action asked to be brought into view.
     pub(super) fn show_message(&mut self, message: StatusText) {

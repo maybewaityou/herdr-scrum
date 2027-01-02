@@ -571,6 +571,7 @@ translations! {
         "Cancel" => "取消",
         "No" => "否",
         "Discard" => "放弃",
+        "Discard notes" => "放弃笔记",
         "Press again to discard what you entered" => "再按一次放弃已输入的内容",
         "Back" => "返回",
         "Later" => "以后再说",
@@ -1023,6 +1024,9 @@ translations! {
             "已关闭回顾 · 按 T 可恢复未写入的笔记"
         }
         "retrospective refreshed" => "已刷新回顾",
+        "Discard these notes?" => "放弃这些笔记？",
+        "your notes are discarded" => "已放弃你的笔记",
+        "these are the notes in the document" => "这里是文档里的笔记",
         "Edit the notes. Mark an action with [x] to put it into the Product Backlog." => {
             "请修改笔记。把行动项标记为 [x]，它就会进入 Product Backlog。"
         }
@@ -1243,7 +1247,8 @@ translations! {
         "change grouping" => "换分组",
         "add feedback" => "添加反馈",
         "write docs/review" => "写入 docs/review",
-        "write docs/retro" => "写入 docs/retro",
+        "write" => "写入",
+        "discard notes" => "放弃笔记",
         "draft" => "起草",
         "edit in $EDITOR" => "在 $EDITOR 中编辑",
         "select it" => "选中它",

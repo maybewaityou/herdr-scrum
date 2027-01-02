@@ -671,7 +671,7 @@ fn reacting(desk: &Desk) -> Vec<Rect> {
     let modal = desk.modal;
     if let Some(retro) = &desk.app.view.retro {
         // The rest of the text has no list, and a question comes before that.
-        if retro.existing.is_some() {
+        if retro.asks() {
             return answers(&desk.overlay());
         }
         let overlay = desk.overlay();
@@ -760,6 +760,10 @@ fn clicks_on_nothing_change_nothing() {
         assert_eq!(has_item, offset > 0, "{offset} {existing:?}");
         views.push((Modal::Retro, desk.app.view));
     }
+    let mut view = retro_with_actions(u16::MAX, None);
+    let retro = view.retro.as_mut().expect("the retrospective");
+    retro.asks_to_discard_notes = true;
+    views.push((Modal::Retro, view));
     let left = MouseEventKind::Down(MouseButton::Left);
     for (modal, view) in views {
         let mut desk = Desk::new(modal, view, SCREEN);

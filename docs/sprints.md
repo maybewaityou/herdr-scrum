@@ -430,11 +430,15 @@ You can write the notes without a keyboard too: a click or tap on `e Edit` opens
 the [text box](board.md#the-text-box), where `[x]` marks an action as in the editor. Tap
 behind the `-` of a section and type. For a draft that nobody has edited yet, a click on
 `w Write` opens the text box first. `[ Done ]` is enough there, also if you leave the draft
-as it is. A draft that arrives while you write is added once the box closes.
+as it is. A draft that arrives while you write is added once the box closes. It is saved right away,
+so if the board ends before that, your notes come back with the draft in them.
 
 Notes you have not written yet come back with `T`, also after the board has ended, even
-without a warning. They stay until `w` has written them. If you delete all of them, `T`
-shows those of the document again the next time.
+without a warning. They stay until `w` has written them, also if you have chosen to keep the
+document that exists. To go back to what that has, press `x` or tap `[ Discard notes ]`, which is
+there as long as some of your notes are not written. It asks first, and then shows the notes of the
+document, or none if there is no document yet. Deleting all of your notes does the same the next
+time you press `T`.
 
 Retrospective action items are tracked work, not checkboxes in a document.
 `retro add-action [--sprint NAME] "..."` creates an `improvement` item in the

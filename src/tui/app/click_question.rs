@@ -397,7 +397,7 @@ impl App {
 
     fn question_in_retro(&self, code: KeyCode) -> Option<(StatusText, &'static str)> {
         let retro = self.view.retro.as_ref()?;
-        if retro.existing.is_some() {
+        if retro.asks() {
             return None;
         }
         match code {

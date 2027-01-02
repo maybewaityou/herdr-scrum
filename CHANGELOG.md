@@ -52,6 +52,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   still sends them. [The text
   box](https://github.com/maybewaityou/herdr-scrum/blob/main/docs/board.md#the-text-box) also works
   on the board of another machine and in windows of 34 by 12 cells.
+- Notes of a Retrospective that are not written yet can be discarded, with `x` or a tap on
+  `[ Discard notes ]`. It asks first, and then shows the notes of the document. Until now, whoever had
+  chosen to keep a document that exists had to delete all of their notes to see what it says. See
+  [Retrospective](https://github.com/maybewaityou/herdr-scrum/blob/main/docs/sprints.md#retrospective).
 - An item can be edited on the board itself: the question after a click or tap on `e Edit` now has
   `[ Edit on the board ]` too. It opens the form of a new item with the title, kind, priority, points,
   difficulty, labels, description and acceptance criteria that the item has. Saving does the same as
@@ -115,7 +119,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
   is.
 - Notes of a Retrospective that no document has yet are still there after the board has ended, also
   without a warning: `T` brings them back until `w` has written them. So far they were gone once you
-  quit. A narrow window now shows `e Edit` and `w Write` there before `d Draft`.
+  quit. A narrow window now shows `e Edit` and `w Write` there before `d Draft`. A draft of the planner
+  is saved as soon as it arrives, also while you write in the text box or look at another board.
 
 ### Fixed
 
