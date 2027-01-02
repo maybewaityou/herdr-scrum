@@ -119,6 +119,8 @@ pub(super) struct DoneEvidence<'a> {
     pub open_checks: Option<&'static str>,
     /// Why the item cannot be accepted as it is, see [`BoardView::done_obstacle`].
     pub obstacle: Option<&'a str>,
+    /// What the Main Machine is called here, if the board is not that of this computer.
+    pub main_machine: Option<&'a str>,
 }
 
 pub(super) fn draw_done_modal(
@@ -136,6 +138,7 @@ pub(super) fn draw_done_modal(
         dod,
         open_checks,
         obstacle,
+        main_machine,
     } = evidence;
     let width = area.width.saturating_sub(4).min(72);
     let inner_width = usize::from(width.saturating_sub(2)).max(1);
@@ -157,6 +160,12 @@ pub(super) fn draw_done_modal(
             None => "Verify the acceptance criteria.",
         }
     })));
+    if let Some(machine) = main_machine {
+        lines.push(Line::styled(
+            fill("{} checks and merges it as its settings say.", &[*machine]),
+            Style::default().fg(muted_text()),
+        ));
+    }
     if !acceptance.is_empty() {
         let mut heading = tr("Acceptance criteria").to_string();
         if acceptance.is_judged() {

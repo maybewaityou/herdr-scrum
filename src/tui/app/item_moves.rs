@@ -3,7 +3,7 @@
 use super::App;
 use super::forms::{BatchMovePicker, MovePicker, PendingArchive};
 use super::view::{Place, ReadyPlace};
-use crate::domain::{Item, Status, allowed_transitions};
+use crate::domain::{ChangeAction, Item, Place as RankPlace, Status, allowed_transitions};
 use crate::herdr::Herdr;
 use crate::service::auto_review;
 use crate::service::dod::why_uncheckable;
@@ -103,6 +103,18 @@ impl App {
             return;
         };
 
+        if self.is_joined() {
+            let place = if down {
+                RankPlace::After(neighbor_key)
+            } else {
+                RankPlace::Before(neighbor_key)
+            };
+            self.change_elsewhere(&item.key, |seen| ChangeAction::Rank {
+                place,
+                seen: seen.status,
+            });
+            return;
+        }
         let target = if down {
             ReorderTarget::After(neighbor_key)
         } else {
@@ -285,6 +297,16 @@ impl App {
     }
 
     pub(super) fn apply_archive(&mut self, keys: Vec<String>, restoring: Vec<String>) {
+        if self.is_joined() {
+            // The key has refused more than one.
+            for key in &keys {
+                self.change_elsewhere(key, |seen| match restoring.contains(key) {
+                    true => ChangeAction::Unarchive { seen: seen.status },
+                    false => ChangeAction::Archive { seen: seen.status },
+                });
+            }
+            return;
+        }
         let herdr = Herdr::new();
         let mut groups = [
             (ArchiveAction::Toggle, Vec::new()),
@@ -447,6 +469,9 @@ impl App {
 
     /// Whether `Ctrl-Z` brings back all that moving the single `item` to `target` changes.
     pub(super) fn can_undo_move(&self, item: &Item, target: Status) -> bool {
+        if self.is_joined() {
+            return false;
+        }
         let (view, id) = (&self.view, &item.id);
         let accepts = item.status == Status::Review && target == Status::Done;
         // The link is gone, or the agent goes on with what it has been told.
@@ -463,6 +488,12 @@ impl App {
     }
 
     pub(super) fn undo_last_move(&mut self) {
+        if self.may_change_elsewhere() {
+            self.view.error(status_text!(
+                "a move on the board of another machine cannot be undone; move the item back instead"
+            ));
+            return;
+        }
         if self.guard_on_main_machine() {
             return;
         }
@@ -519,13 +550,15 @@ impl App {
         if self.guard_read_only() {
             return;
         }
-        if !self.view.marked.is_empty() {
+        if !self.view.marked.is_empty() && !self.is_joined() {
             self.open_batch_move_picker();
             return;
         }
-        let Some((key, from)) = self
-            .view
-            .selected_item()
+        // On the board of another Machine, one marked item is moved as if it was selected.
+        let marked = self.view.marked.iter().next();
+        let marked = marked.and_then(|key| self.view.items.iter().find(|item| &item.key == key));
+        let Some((key, from)) = marked
+            .or_else(|| self.view.selected_item())
             .map(|item| (item.key.clone(), item.status))
         else {
             self.view.error(status_text!("no item selected"));
@@ -570,6 +603,11 @@ impl App {
                 item.key,
                 ui::status_label(item.column())
             ));
+        } else if self.is_joined() {
+            // What speaks against it is up to the Main Machine, which has the work.
+            self.view.done_obstacle = None;
+            self.view.pending_done = Some(item.key);
+            self.view.done_scroll.set(0);
         } else if !self.show_merge(&item) {
             // What cannot be read here is an error once the human has accepted.
             let obstacle = self.why_not_done(&item).ok().flatten();

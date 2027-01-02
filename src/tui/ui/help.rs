@@ -69,14 +69,17 @@ fn hints(view: &BoardView) -> Vec<Hint> {
         .collect();
     let batch = !marked.is_empty() && !view.read_only();
     if batch {
-        let actions = batch_actions(&marked, view.sprint.as_ref());
+        let mut actions = batch_actions(&marked, view.sprint.as_ref());
+        // Another Machine is only asked to change one item at a time.
+        let is_possible = view.joined.is_none() || marked.len() == 1;
+        actions.retain(|(action, _)| is_possible && view.offers(*action));
         hints.extend(actions.into_iter().filter_map(bound));
     }
     if let Some(item) = view.selected_item() {
         let mut own = item_actions(item, view.read_only());
         if view.joined.is_some() {
-            // What it is about is on the Main Machine.
-            own.clear();
+            // The code and the agents are on the Main Machine.
+            own.retain(|(action, _)| action.can_be_asked_for());
         }
         if batch {
             // These two are about the marked items now.
@@ -95,7 +98,7 @@ fn hints(view: &BoardView) -> Vec<Hint> {
         });
         hints.extend(hint(view, KeyAction::ToggleDetails, "Details"));
     }
-    if !view.read_only() {
+    if !view.read_only() && view.offers(KeyAction::NewItem) {
         hints.extend(hint(view, KeyAction::NewItem, "New"));
     }
     if view.follow_ups.iter().any(FollowUp::is_open) {
@@ -271,7 +274,8 @@ fn machines_hint(view: &BoardView) -> Option<Hint> {
         || view
             .selected_item()
             .is_some_and(|item| item.archived_at.is_none());
-    let is_useful = has_machines && has_items && !view.read_only() && !view.filter_mode;
+    let is_possible = !view.read_only() && view.offers(KeyAction::Assign);
+    let is_useful = has_machines && has_items && is_possible && !view.filter_mode;
     is_useful.then(|| hint(view, KeyAction::Assign, "Machines"))?
 }
 
@@ -881,6 +885,7 @@ mod tests {
         AgentRole, Completion, CurrentRework, Rework, ReworkBy, ReworkKind, Sprint, SprintState,
         Status,
     };
+    use crate::service::joined_boards::MayChange;
     use crate::tui::app::{BoardView, Keymap, SprintView};
     use crate::tui::ui::draw;
     use crate::tui::ui::i18n::{Locale, TEST_LOCALE};
@@ -966,6 +971,36 @@ mod tests {
                 "⏎ Full details  • i Details  • / Filter  • hjkl Navigate  • r Reload  \
                  • z Expand  • ? Help  • q Quit"
             );
+        }
+    }
+
+    /// What needs the code, an agent or a long text is done on the Main Machine.
+    #[test]
+    fn the_footer_has_the_keys_that_a_joined_board_may_be_changed_with() {
+        for (status, keys) in [
+            (Status::Backlog, "m Move  • a Dependencies  • "),
+            (Status::Ready, "m Move  • a Dependencies  • "),
+            (Status::InProgress, "m Move  • b Block  • "),
+            (Status::Blocked, "u Unblock  • m Move  • "),
+            (Status::Review, "d Accept  • m Move  • "),
+            (Status::Done, "m Move  • "),
+        ] {
+            let mut view = view_of(status);
+            show_joined(&mut view, "mac");
+            view.joined.as_mut().expect("joined").may_change = MayChange::Yes;
+            let others = "⏎ Full details  • i Details  • / Filter  • hjkl Navigate  • r Reload  \
+                          • z Expand  • ? Help  • q Quit";
+            assert_eq!(footer(&view, 200), format!("{keys}{others}"), "{status}");
+
+            view.marked.insert("S-1".to_string());
+            assert!(footer(&view, 200).contains("A Archive"), "{status}");
+            let mut other = view.items[0].clone();
+            (other.id, other.key) = (77, "S-77".to_string());
+            view.items.push(other);
+            view.marked.insert("S-77".to_string());
+            let footer = footer(&view, 200);
+            assert!(!footer.contains("A Archive"), "one at a time: {footer}");
+            assert!(!footer.contains("m Move"), "one at a time: {footer}");
         }
     }
 

@@ -14,7 +14,7 @@ use super::view::PromptPreview;
 use super::{
     App, BoardView, FormField, KeyAction, Keymap, Modal, SpawnKind, StartResult, WorkerUpdate,
 };
-use crate::domain::{EventKind, Item, Message, QueuedStart, Status, short_commit};
+use crate::domain::{ChangeAction, EventKind, Item, Message, QueuedStart, Status, short_commit};
 use crate::herdr::Herdr;
 use crate::service::quota;
 use crate::service::{
@@ -274,6 +274,14 @@ impl App {
                 Ok(WorkerUpdate::PassedOn(sent)) => self.finish_passing_on(&sent),
                 Ok(WorkerUpdate::FocusedElsewhere { key, result }) => {
                     self.finish_focus_elsewhere(&key, result);
+                }
+                Ok(WorkerUpdate::ChangedElsewhere {
+                    key,
+                    asking,
+                    result,
+                }) => self.finish_change(&key, &asking, result),
+                Ok(WorkerUpdate::AnsweredLate { asking, result }) => {
+                    self.finish_late_change(&asking, result);
                 }
                 Ok(WorkerUpdate::RetroDrafted { sprint_id, result }) => {
                     self.finish_retro_draft(sprint_id, result);
@@ -1043,6 +1051,10 @@ impl App {
                 key,
                 ui::status_label(item.column())
             ));
+            return;
+        }
+        if self.is_joined() {
+            self.change_elsewhere(&key, ChangeAction::Accept);
             return;
         }
         if self.guard_busy(&key) {

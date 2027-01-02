@@ -17,6 +17,7 @@ use crate::domain::{
     Item, ItemFinalize, ItemReview, JoinedBoard, NewItem, PreparedAhead, QueueChoice, QueuedStart,
     ReviewState, Shortage, Sprint, SprintProgress, SprintState, StartState, Status, UnmergedWork,
 };
+use crate::service::joined_boards::MayChange;
 use crate::service::live_connection::{LiveState, LiveStatus};
 use crate::service::retro::build_retro;
 use crate::service::{BoardOverview, Changes, JoinedOverview};
@@ -108,6 +109,7 @@ pub(super) fn show_joined(view: &mut BoardView, main_machine: &str) {
         },
         timer_runs: true,
         hub: Some(hub),
+        may_change: MayChange::No,
     });
 }
 

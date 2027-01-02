@@ -487,7 +487,9 @@ impl App {
             action,
             text: String::new(),
         };
-        if let Some(FormDraft::Note {
+        if let Some(text) = self.unsent_note(&form.item_key, action) {
+            form.text = text;
+        } else if let Some(FormDraft::Note {
             item_key,
             action: saved,
             text,
@@ -508,6 +510,10 @@ impl App {
             return;
         };
         let note = clean_option(&form.text);
+        if self.is_joined() {
+            self.submit_note_elsewhere(&form, note);
+            return;
+        }
         let key = form.item_key.as_str();
         let result = match form.action {
             NoteAction::Block => block_item(

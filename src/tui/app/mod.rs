@@ -15,6 +15,7 @@ use crate::config::{Config, ConfigError, UiConfig, WorkspaceMode, unsaved_dir};
 use crate::domain::{Board, Item, Message, QueuedStart, Status, valid_machine_colors};
 use crate::herdr::{Agent, Herdr};
 use crate::service::auto_review::{self, Progress};
+use crate::service::change_elsewhere as asked_change;
 use crate::service::check_queue::CheckQueue;
 use crate::service::focus_elsewhere::{Asking, ShownElsewhere};
 use crate::service::moves;
@@ -38,6 +39,9 @@ mod agents;
 mod another_session_tests;
 mod away;
 mod boards;
+mod change_elsewhere;
+#[cfg(test)]
+mod change_elsewhere_tests;
 mod changes;
 mod click_question;
 mod column_window;
@@ -123,6 +127,7 @@ pub use self::view::{
 };
 
 use self::agents::StartReport;
+use self::change_elsewhere::AskedChanges;
 use self::changes::Counting;
 use self::forms::TextEditRequest;
 use self::item_moves::UndoMove;
@@ -140,6 +145,8 @@ pub enum SpawnKind {
     Finalize,
     Rework,
     Prompt,
+    /// A request to the Main Machine of a Joined Board.
+    Change,
 }
 
 impl SpawnKind {
@@ -153,6 +160,7 @@ impl SpawnKind {
             SpawnKind::Finalize => "finalizing",
             SpawnKind::Rework => "returning",
             SpawnKind::Prompt => "messaging",
+            SpawnKind::Change => "changing",
         }
     }
 }
@@ -164,11 +172,26 @@ pub struct PendingOperation {
     /// How far the Preparation of a start is, and since when. `None` before
     /// and after it.
     pub step: Option<(PreparationStep, Instant)>,
+    /// Who was asked to change the item, and for what.
+    pub sent: Option<SentTo>,
+}
+
+/// A request that has no answer yet.
+#[derive(Debug, Clone)]
+pub struct SentTo {
+    /// What the Main Machine is called here.
+    pub machine: String,
+    /// The whole sentence, such as `accept S-12: sent to mac…`.
+    pub what: StatusText,
 }
 
 impl From<SpawnKind> for PendingOperation {
     fn from(kind: SpawnKind) -> Self {
-        Self { kind, step: None }
+        Self {
+            kind,
+            step: None,
+            sent: None,
+        }
     }
 }
 
@@ -207,6 +230,17 @@ enum WorkerUpdate {
     FocusedElsewhere {
         key: String,
         result: anyhow::Result<ShownElsewhere>,
+    },
+    /// The Main Machine of this Joined Board has answered a request, or has not in time.
+    ChangedElsewhere {
+        key: String,
+        asking: asked_change::Asking,
+        result: anyhow::Result<asked_change::Done>,
+    },
+    /// It has answered after all.
+    AnsweredLate {
+        asking: asked_change::Asking,
+        result: anyhow::Result<asked_change::Done>,
     },
     RetroDrafted {
         sprint_id: i64,
@@ -277,6 +311,8 @@ pub struct App {
     /// The agents that other Machines have been asked to show, by the keys of their items. The
     /// items are not busy: whoever works on them does not notice.
     asking: HashMap<String, Asking>,
+    /// The requests to the Main Machine of this Joined Board.
+    asked_changes: AskedChanges,
     /// The last event about a message that an agent on another Machine did not get, or 0.
     /// `None` before the board was loaded: what is in the history by then is no news.
     last_undelivered: Option<i64>,
@@ -372,6 +408,7 @@ impl App {
             rework_drafts: HashMap::new(),
             prompt_drafts: HashMap::new(),
             asking: HashMap::new(),
+            asked_changes: AskedChanges::default(),
             last_undelivered: None,
             last_leftovers: None,
             retro_work: HashMap::new(),

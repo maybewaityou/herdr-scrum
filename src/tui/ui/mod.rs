@@ -42,6 +42,7 @@ mod reports;
 mod status_text;
 mod theme;
 mod wrap;
+mod written;
 
 #[cfg(test)]
 mod click_tests;
@@ -360,15 +361,20 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal, area: Rect) -> 
         Modal::PendingDone => {
             if let Some(key) = &view.pending_done {
                 let item = view.items.iter().find(|item| &item.key == key);
+                let main = view.joined.as_ref().map(|joined| &joined.main_machine);
                 let evidence = DoneEvidence {
                     agent_approved: item
                         .and_then(|item| view.reviews.get(&item.id))
                         .is_some_and(|review| review.state == ReviewState::Approved),
                     completion: item.and_then(|item| view.completions.get(&item.id)),
                     acceptance: item.map(|item| view.acceptance(item)).unwrap_or_default(),
-                    dod: item.and_then(|item| view.dod.get(&item.id)),
+                    // That of another Machine is not known here.
+                    dod: item
+                        .filter(|_| main.is_none())
+                        .and_then(|item| view.dod.get(&item.id)),
                     open_checks: item.and_then(|item| view.open_checks(item.id)),
                     obstacle: view.done_obstacle.as_deref(),
+                    main_machine: main.map(|name| view.display_name(name)),
                 };
                 return draw_done_modal(frame, view, key, &evidence, &view.done_scroll, area);
             }
@@ -420,8 +426,11 @@ fn step_label(step: &PreparationStep) -> Option<String> {
 }
 
 /// What a worker is doing for an item. A step that can take minutes also shows
-/// for how long it has been running.
+/// for how long it has been running. What another Machine is asked for says who that is.
 fn pending_label(pending: &PendingOperation) -> String {
+    if let Some(sent) = &pending.sent {
+        return fill("sent to {}…", &[sent.machine.as_str()]);
+    }
     let step = pending.step.as_ref();
     match step.and_then(|(step, since)| Some((step_label(step)?, since))) {
         Some((step, since)) => fill("{}… {}s", &[step, since.elapsed().as_secs().to_string()]),

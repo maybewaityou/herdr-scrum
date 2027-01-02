@@ -1,5 +1,5 @@
-//! What the header says about the board of another Machine: that nothing can be changed here,
-//! whose it is, and how old the copy is that it is shown from.
+//! What the header says about the board of another Machine: whether it can be changed here, whose
+//! it is, and how old the copy is that it is shown from.
 
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
@@ -7,7 +7,7 @@ use jiff::{SignedDuration, Timestamp};
 use super::i18n::{fill, lasted_label, tr};
 use super::status_text::{StatusText, status_text};
 use crate::domain::{HubLink, HubStop, Presence};
-use crate::service::joined_boards::CopyTrouble;
+use crate::service::joined_boards::{CopyTrouble, MayChange};
 use crate::service::live_connection::LiveState;
 use crate::store::migrations::SCHEMA_VERSION;
 use crate::tui::app::{BoardView, JoinedView, Lasted};
@@ -63,7 +63,10 @@ pub(super) fn copy_is_current(joined: &JoinedView, now: Timestamp) -> bool {
 
 pub fn joined_label(view: &BoardView, joined: &JoinedView, now: Timestamp) -> JoinedLabel {
     let machine = view.display_name(&joined.main_machine).to_string();
-    let read_only = tr("read-only").to_string();
+    let access = tr(match joined.may_change {
+        MayChange::Yes => "editable",
+        MayChange::No | MayChange::MainIsTooOld => "read-only",
+    });
     let supply = supply(joined, now);
     let lasted = |lasted| lasted_label(Lasted::of(lasted));
 
@@ -87,13 +90,13 @@ pub fn joined_label(view: &BoardView, joined: &JoinedView, now: Timestamp) -> Jo
         Some(at) => fill("as of {}", &[clock(at, now)]),
     };
 
-    let (read_only, age) = (Some(read_only), Some(age));
+    let (access, age) = (Some(access.to_string()), Some(age));
     let texts = [
-        [&read_only, &Some(main), &state, &age],
-        [&read_only, &Some(name), &state, &age],
-        [&read_only, &None, &state, &age],
-        [&read_only, &None, &None, &age],
-        [&read_only, &None, &None, &None],
+        [&access, &Some(main), &state, &age],
+        [&access, &Some(name), &state, &age],
+        [&access, &None, &state, &age],
+        [&access, &None, &None, &age],
+        [&access, &None, &None, &None],
     ];
     let texts = texts.map(|parts| {
         let parts: Vec<&str> = parts.into_iter().flatten().map(String::as_str).collect();
@@ -474,6 +477,28 @@ mod tests {
                 "Scrum   read-only  ·  Current work  ·  no active sprint",
             ]
         );
+    }
+
+    #[test]
+    fn the_header_says_whether_the_board_can_be_changed_from_here() {
+        for (may_change, locale, says) in [
+            (MayChange::Yes, Locale::En, "editable · main machine mac · "),
+            (MayChange::Yes, Locale::Zh, "可以修改 · 主机 mac · "),
+            (MayChange::No, Locale::En, "read-only · main machine mac · "),
+            (MayChange::No, Locale::Zh, "只读 · 主机 mac · "),
+            (MayChange::MainIsTooOld, Locale::En, "read-only · "),
+            (MayChange::MainIsTooOld, Locale::Zh, "只读 · "),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            let mut view = joined_board();
+            joined(&mut view).may_change = may_change;
+            let [title, _] = header(&view, 160);
+            assert!(title.contains(says), "{title}");
+            // It is the last of all this to go.
+            let says = says.split(" · ").next().expect("a word");
+            let [title, _] = header(&view, 60);
+            assert!(title.contains(says), "{title}");
+        }
     }
 
     #[test]
