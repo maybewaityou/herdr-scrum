@@ -4,8 +4,8 @@
 //! know which language the other one shows. The board says the same there in its own language, so
 //! this looks for the sentence in the table of translations. What is not in there stays as it is.
 
-use super::i18n::{Locale, TRANSLATIONS, locale, tr};
-use crate::domain::{AgentRole, Difficulty, Status};
+use super::i18n::{Locale, TRANSLATIONS, edited_field_label, locale, tr};
+use crate::domain::{AgentRole, Difficulty, EditedField, Status};
 
 /// The shown name of a Machine, if it has another one than its own.
 type Aliases<'a> = &'a dyn Fn(&str) -> Option<String>;
@@ -77,9 +77,14 @@ fn shown(value: &str, machine: Aliases<'_>) -> String {
     let status = status.map(|status| (status.as_str(), status.label()));
     let roles = AgentRole::ALL.map(|role| (role.label(), role.label()));
     let difficulties = Difficulty::ALL.map(|it| (it.as_str(), it.as_str()));
-    let mut names = status.chain(roles).chain(difficulties);
+    let fields = EditedField::ALL.into_iter();
+    let fields = fields.map(|field| (field.as_str(), edited_field_label(field)));
+    let mut names = status.chain(roles).chain(difficulties).chain(fields);
     if let Some((_, label)) = names.find(|(name, label)| [name, label].contains(&&value)) {
         return tr(label).to_string();
+    }
+    if let Some(fields) = field_names(value) {
+        return fields;
     }
     if let Some(text) = machine(value).or_else(|| sentence(value, machine)) {
         return text;
@@ -95,6 +100,20 @@ fn shown(value: &str, machine: Aliases<'_>) -> String {
     });
     let list = { lists }.next();
     list.unwrap_or_else(|| value.to_string())
+}
+
+/// The names of the fields that an edit changed, if `value` names one or several of them.
+fn field_names(value: &str) -> Option<String> {
+    let names: Vec<&str> = value.split(", ").collect();
+    let known: Vec<Option<&str>> = names
+        .iter()
+        .map(|name| EditedField::parse(name).map(edited_field_label))
+        .collect();
+    known.iter().any(Option::is_some).then(|| {
+        let parts = names.into_iter().zip(known);
+        let parts = parts.map(|(name, label)| label.unwrap_or(name));
+        parts.collect::<Vec<_>>().join(tr(", "))
+    })
 }
 
 #[cfg(test)]
@@ -337,6 +356,20 @@ mod tests {
         let chinese = shown_here(&excluded.to_string());
         assert!(chinese.starts_with("不给 小机 "), "{chinese}");
         assert!(chinese.contains("[machines.mini]"), "{chinese}");
+    }
+
+    /// The fields that somebody else changed are named as the conflict dialog and the details
+    /// name them.
+    #[test]
+    fn changed_fields_are_named_in_chinese() {
+        assert_eq!(
+            shown_here("changed on the board in the meantime: title"),
+            "看板上这期间改过：标题"
+        );
+        assert_eq!(
+            shown_here("changed on the board in the meantime: points, acceptance"),
+            "看板上这期间改过：点数、验收标准"
+        );
     }
 
     #[test]
