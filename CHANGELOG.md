@@ -17,6 +17,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
   leave something out, and then another hint can move into the list, such as `w Write` in the
   Retrospective in 40 columns.
 
+### Changed
+
+- On the board of another machine, the answer of the main machine now usually comes within a second
+  instead of two or three, if both computers have the live connection. `f` to an agent on
+  another machine, messages, dispatches and reports take the same way and are faster as well.
+  After a quiet time the live connection now asks the hub up to five times in a row with only 0.2
+  seconds in between. As long as something keeps happening, it still asks no more than 60 times a
+  minute. It needs the new version on both computers, but no new hub.
+
 ### Fixed
 
 - On the board of another machine, a refusal that the main machine sends no longer shows `0m` or
