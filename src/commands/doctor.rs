@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 
-use super::hub::{clock_warning, late_text, settings_text, timer_warning};
+use super::hub::{NO_EFFECT_HERE, clock_warning, late_text, settings_text, timer_warning};
 use super::watch;
 use crate::cli;
 use crate::config;
@@ -222,8 +222,14 @@ fn report_machines(config: &config::Config, link: Option<&HubLink>) {
     for (name, settings) in &config.machines {
         if link.is_some_and(|link| link.machine(name).is_none()) {
             println!("[machines.{name}]: WARNING the hub knows no machine with this name");
-        } else if let Some(settings) = settings_text(settings) {
+            continue;
+        }
+        let is_here = link.is_some_and(|link| link.is_this(name));
+        if let Some(settings) = settings_text(settings, is_here) {
             println!("[machines.{name}]: OK ({settings})");
+        }
+        if settings.may_change && is_here {
+            println!("[machines.{name}]: WARNING {NO_EFFECT_HERE}");
         }
     }
 }

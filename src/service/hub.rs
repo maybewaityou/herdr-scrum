@@ -249,7 +249,14 @@ pub fn connect(store: &mut Store, text: &str) -> anyhow::Result<Connection> {
         .with_context(|| format!("write {}", path.display()))?;
     // What was wrong with the token before is over.
     live_connection::forget(store);
-    store.connect_hub(&me.machine_id, &me.name, me.can_invite, &machines)?;
+    let code_name = Some(code.name.as_str());
+    store.connect_hub_with(
+        &me.machine_id,
+        &me.name,
+        me.can_invite,
+        &machines,
+        code_name,
+    )?;
     store.record_clock(me.clock_ahead)?;
     Ok(Connection {
         link: store.hub()?.context("the connection was just recorded")?,

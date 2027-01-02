@@ -153,6 +153,7 @@ as `watch install`.
 | `push`, also with `--yes` | sends what is merged to the remote, where others get it. `push --dry-run --json` shows what that would be, which you may always do. Once they have asked for this push, run `push --yes`: you have no terminal to confirm it in. Their confirmation is for one push, not for later ones. If it is refused, report why: do not merge, force or run `git push` instead |
 | `hub away`, `hub back` | only when they say that the machine leaves or is back, see [Send a machine away](#send-a-machine-away) |
 | `hub machine NAME` with `--alias`, `--color`, `--clear-alias` or `--clear-color` | changes what the user sees on every board: only when they ask for this alias or colour, never to tidy up. Use it instead of editing `config.toml`. Without these flags it only reads |
+| `may_change` in `[machines.NAME]` of `config.toml` | lets another machine accept, move and edit items on the boards of this computer. Only they switch it on: never write it, and never propose it to get around a refusal. `hub status --json` says for which machines it is on |
 | `hub connect` | a connection code is a key: never write it into an item, a report or a file |
 | `hub invite` | prints such a code: have them run it themselves, because your output is recorded |
 | `hub revoke`, `hub disconnect`, `boards unshare`, `boards leave` | refused while items are at another machine: report which, and take none back |

@@ -6,7 +6,7 @@ pub mod sqlite;
 pub use sqlite::{
     AgentPane, AgentStateUpdate, AgentSyncChange, AheadAgent, ArrivedProgress, AtWork, BuiltOn,
     CycleTime, DependencyRule, DueProgress, EntryVerdicts, FinalizeOutcome, FirstStep,
-    FocusedDispatch, HandOver, Handling, HerdrRun, IdOf, IncomingReport, ItemDependency, ItemEdit,
+    FocusedDispatch, HandOver, Handling, HerdrRun, IdOf, IncomingReport, ItemDependency,
     ItemElsewhere, ItemFilter, ItemHere, ItemTiming, KnownProgress, LastRework, NewAgentLink,
     NewFinalize, NewJoin, NewMerge, NewMergeAhead, NewQueuedStart, NewReport, NewReview, NewRework,
     NewStarts, NextStep, NotThere, OpenRework, PlanDependency, PlanItemRef, ProgressElsewhere,

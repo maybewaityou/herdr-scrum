@@ -228,10 +228,10 @@ impl Look {
 mod tests {
     use super::*;
 
+    use crate::domain::ItemEdit;
     use crate::service::bundle::tests::{commit, git, path};
     use crate::service::push::ask_remote;
     use crate::service::push::tests::{Desk, keys};
-    use crate::store::ItemEdit;
 
     fn looked(desk: &Desk, last: Option<Look>) -> Option<Look> {
         let looked = Looked::of(&desk.board, None).expect("a repository");

@@ -15,6 +15,9 @@
 mod agents;
 mod away;
 pub(super) mod base;
+mod change;
+#[cfg(test)]
+mod change_tests;
 pub(super) mod commits;
 pub(super) mod files;
 mod focus;
@@ -48,7 +51,7 @@ use crate::config::Config;
 use crate::domain::dispatch::{PROGRESS, START};
 use crate::domain::{
     ANSWER_MAY_TAKE, Failure, FailureKind, Incoming, MESSAGE_FORMAT, NOT_UNDERSTOOD, NewMessage,
-    Outcome, Outgoing, Topic, is_about_focus,
+    Outcome, Outgoing, Topic, is_awaited_by_human,
 };
 use crate::hub::{
     Credentials, Hub, HubError, MESSAGES_AT_ONCE, Received, SignatureError, Signed, Withdrawn,
@@ -290,7 +293,7 @@ impl<'a> Exchange<'a> {
             }
             let is_due = left.is_due(message.problem.as_ref());
             // Nothing else waits for one of these, whatever is wrong with it.
-            let is_alone = is_about_focus(&message.kind);
+            let is_alone = is_awaited_by_human(&message.kind);
             if is_alone && !is_due {
                 continue;
             }
@@ -366,12 +369,12 @@ impl<'a> Exchange<'a> {
         message: &Outgoing,
         error: &HubError,
     ) -> anyhow::Result<()> {
-        if is_about_focus(&message.kind) {
+        if is_awaited_by_human(&message.kind) {
             let why = match error {
                 HubError::NotJoined => "it has left the board, or that is not shared any more",
                 error => &error.to_string(),
             };
-            return Ok(store.focus_message_is_refused(&message.id, why)?);
+            return Ok(store.awaited_message_is_refused(&message.id, why)?);
         }
         let to = name_of(store, &message.to)?;
         let what = describe(&message.kind, message.key.as_deref());

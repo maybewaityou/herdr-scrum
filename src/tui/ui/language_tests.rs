@@ -247,6 +247,7 @@ fn event(kind: EventKind, note: Option<&str>) -> ItemEvent {
         note: note.map(str::to_string),
         edit: None,
         extra_changes: None,
+        from_machine: None,
         rework: None,
     }
 }
@@ -268,6 +269,7 @@ fn rework_event(
         note: Some(note.to_string()),
         edit: None,
         extra_changes: None,
+        from_machine: None,
         rework: (rework_kind.is_some() || agent_kind.is_some()).then(|| ReworkDetail {
             kind: rework_kind,
             agent_kind: agent_kind.map(str::to_string),
@@ -1097,6 +1099,7 @@ fn expanded_cards(screens: &mut Screens) {
                     note: Some("等待接口密钥".to_string()),
                     edit: None,
                     extra_changes: None,
+                    from_machine: None,
                     rework: None,
                 },
             );

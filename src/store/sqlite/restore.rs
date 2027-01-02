@@ -357,8 +357,9 @@ impl Store {
                     };
                     tx.execute(
                         "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note,
-                                                 payload_json, announced_at, by_human)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?2, ?8)",
+                                                 payload_json, announced_at, by_human,
+                                                 from_machine)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?2, ?8, ?9)",
                         params![
                             item_id,
                             event.at,
@@ -367,7 +368,8 @@ impl Store {
                             event.to_status.map(Status::as_str),
                             event.note,
                             payload,
-                            by_human(event)
+                            by_human(event),
+                            event.from_machine
                         ],
                     )?;
                 }

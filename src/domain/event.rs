@@ -29,6 +29,9 @@ pub struct ItemEvent {
     /// but [`EventKind::ExtraChanges`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extra_changes: Option<ExtraChanges>,
+    /// The name of the Machine whose human has asked for it. `None` if it was done here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_machine: Option<String>,
 }
 
 impl ItemEvent {
@@ -183,6 +186,9 @@ pub enum EventKind {
     /// The Facilitator brought a long Impediment or Waiting for Approval
     /// to the human.
     Escalated,
+    /// What another Machine has asked for had begun, and has not worked out; the note says why.
+    /// Whoever asked has an answer already, so the history is where they hear of it.
+    ChangeFailed,
 }
 
 impl EventKind {
@@ -262,6 +268,7 @@ impl EventKind {
         EventKind::DorBypassed,
         EventKind::Refined,
         EventKind::Escalated,
+        EventKind::ChangeFailed,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -339,6 +346,7 @@ impl EventKind {
             EventKind::DorBypassed => "dor_bypassed",
             EventKind::Refined => "refined",
             EventKind::Escalated => "escalated",
+            EventKind::ChangeFailed => "change_failed",
         }
     }
 

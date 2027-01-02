@@ -416,9 +416,9 @@ impl Store {
         Ok(())
     }
 
-    /// The Hub will never take this message about a Focus Request, and nobody tries again. That
-    /// is only of interest to whoever waits for the answer.
-    pub fn focus_message_is_refused(&mut self, id: &str, why: &str) -> Result<(), StoreError> {
+    /// The Hub will never take this message that a human waits for, and nobody tries again. If it
+    /// was a Focus Request, whoever has asked hears of it. An answer is of no use to anybody then.
+    pub fn awaited_message_is_refused(&mut self, id: &str, why: &str) -> Result<(), StoreError> {
         let tx = self.write_tx()?;
         tx.execute("DELETE FROM outgoing_message WHERE id = ?1", [id])?;
         if asked(&tx, id)?.is_some_and(|asked| asked.state == AskedState::Open) {

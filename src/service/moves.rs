@@ -14,7 +14,7 @@ use anyhow::anyhow;
 use crate::config::{Config, WorkspaceMode};
 use crate::domain::{
     AutoReview, Board, CheckState, DodCheckResult, Enforce, EventKind, Item, ItemFinalize, Message,
-    Status,
+    NextStep, Status,
 };
 use crate::herdr::Herdr;
 use crate::store::{IncomingReport, NewReport, Store, StoreError};
@@ -51,6 +51,9 @@ pub struct MoveOptions {
     /// For a move to Done: the Automatic Review that accepts the item. Without
     /// one, a human does.
     pub accepting: Option<i64>,
+    /// If the item gets to Review, have no Automatic Review begin. For what another Machine asks
+    /// for: that is not to start an agent (ADR 0008).
+    pub unreviewed: bool,
     /// Told how many other runs of checks come first while the DoD gate waits for its turn,
     /// whenever that has changed.
     pub say_ahead: Option<fn(u32)>,
@@ -103,6 +106,24 @@ pub fn move_one(
     target: Status,
     options: MoveOptions,
 ) -> anyhow::Result<MoveOutcome> {
+    move_one_telling(store, board, config, key, target, options, None)
+}
+
+/// Told that something has begun that can take minutes, and what: nothing that is known at once
+/// speaks against the change any more. It may be told of several, one after the other.
+pub(super) type Begun<'a, 'b> = &'a mut (dyn FnMut(NextStep) + 'b);
+
+/// [`move_one`] for somebody who does not wait until it is over. To them, checks that are still to
+/// run say nothing new if the item is refused in any case.
+pub(super) fn move_one_telling(
+    store: &mut Store,
+    board: &Board,
+    config: &Config,
+    key: &str,
+    target: Status,
+    options: MoveOptions,
+    mut begun: Option<Begun<'_, '_>>,
+) -> anyhow::Result<MoveOutcome> {
     let before = store
         .get_item(board.id, key)?
         .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
@@ -130,7 +151,16 @@ pub fn move_one(
             // a Finalizer that had stopped must not merge it.
             store.take_over_item(before.id)?;
         }
-        dod_gate(store, board, config, &before, options, &mut outcome)?;
+        let telling = begun.as_deref_mut();
+        dod_gate(
+            store,
+            board,
+            config,
+            &before,
+            options,
+            &mut outcome,
+            telling,
+        )?;
         if let Some(id) = options.accepting {
             auto_review::confirm(store, board, config, &before, id)?;
         }
@@ -143,7 +173,16 @@ pub fn move_one(
                 accepted,
                 ..finalizer
             };
-            match request_merge(store, board, config, &before, &finalizer, &mut outcome)? {
+            let merge = request_merge_telling(
+                store,
+                board,
+                config,
+                &before,
+                &finalizer,
+                &mut outcome,
+                begun,
+            )?;
+            match merge {
                 Some(Merge::Started(mut started)) => {
                     // Never hand the finalizer's token back to a front end.
                     started.prompt.clear();
@@ -165,13 +204,14 @@ pub fn move_one(
     let mut after = match options.accepting {
         Some(id) => store.accept_reviewed(board.id, key, id)?,
         None if options.undo => store.undo_move(board.id, key, target)?,
+        None if options.unreviewed => store.move_unreviewed(board.id, key, target)?,
         None => store.move_item(board.id, key, target)?,
     };
     if let Some(hand_back) = hand_back {
         let warnings = hand_back.finish(store, slice::from_mut(&mut after), config);
         outcome.warn(warnings);
     }
-    if target == Status::Review {
+    if target == Status::Review && !options.unreviewed {
         request_auto_review(store, board, config, &after, &mut outcome);
     }
     settle_move(store, board, config, before, after, options, &mut outcome);
@@ -193,8 +233,20 @@ pub fn request_merge(
     options: &FinalizeOptions,
     outcome: &mut MoveOutcome,
 ) -> anyhow::Result<Option<Merge>> {
+    request_merge_telling(store, board, config, item, options, outcome, None)
+}
+
+fn request_merge_telling(
+    store: &mut Store,
+    board: &Board,
+    config: &Config,
+    item: &Item,
+    options: &FinalizeOptions,
+    outcome: &mut MoveOutcome,
+    begun: Option<Begun<'_, '_>>,
+) -> anyhow::Result<Option<Merge>> {
     let settings = config.finalize_for(&board.slug);
-    let merge = request_finalize(store, board, item, &settings, options);
+    let merge = request_finalize(store, board, item, &settings, options, begun);
     // If its Finalizer did not start, whoever was accepted meanwhile has waited for
     // nothing. It may also have found nobody at work, but others before it.
     if !options.dry_run && matches!(merge, Err(_) | Ok(Some(Merge::Queued(_)))) {
@@ -418,7 +470,7 @@ fn start_auto_review(
     options: MoveOptions,
     outcome: &mut MoveOutcome,
 ) {
-    if options.skip_herdr || !auto_review::is_on(config, board) {
+    if options.skip_herdr || options.unreviewed || !auto_review::is_on(config, board) {
         return;
     }
     let keys: Vec<String> = outcome.items.iter().map(|item| item.key.clone()).collect();
@@ -527,7 +579,7 @@ pub fn move_many(
                 store.guard_not_queued(item)?;
             }
             store.take_over_item(item.id)?;
-            dod_gate(store, board, config, item, options, &mut outcome)?;
+            dod_gate(store, board, config, item, options, &mut outcome, None)?;
         }
     }
 
@@ -671,6 +723,7 @@ fn dod_gate(
     item: &Item,
     options: MoveOptions,
     outcome: &mut MoveOutcome,
+    begun: Option<Begun<'_, '_>>,
 ) -> anyhow::Result<()> {
     let dod = config.dod_for(&board.slug);
     if dod.enforce == Enforce::Off || dod.is_empty() {
@@ -759,6 +812,14 @@ fn dod_gate(
                     outcome.warn([warning]);
                 }
                 let mut checks = Checks::plan(store, dod, item, dir.clone())?;
+                if let Some(begun) = begun
+                    && !checks.all_passed()
+                {
+                    if dod.enforce == Enforce::Block && !failures.is_empty() {
+                        return Err(unmet(item, failures));
+                    }
+                    begun(NextStep::Checking);
+                }
                 // A human may take over while the checks of Automatic Review run.
                 let mut wanted = || match options.accepting {
                     Some(id) => store.is_accepting(id).unwrap_or(true),
@@ -815,16 +876,17 @@ fn dod_gate(
         return Err(anyhow!(AutoReview::DOD_UNMET.replace("{}", &failures)));
     }
     match dod.enforce {
-        Enforce::Block => Err(Refusal::DodUnmet {
-            key: item.key.clone(),
-            failures,
-        }
-        .into()),
+        Enforce::Block => Err(unmet(item, failures)),
         Enforce::Warn | Enforce::Off => {
             outcome.warn([own_warnings::dod_not_met(&item.key, &failures)]);
             Ok(())
         }
     }
+}
+
+fn unmet(item: &Item, failures: Vec<Message>) -> anyhow::Error {
+    let key = item.key.clone();
+    Refusal::DodUnmet { key, failures }.into()
 }
 
 /// Whether a move has dropped the link of an item.
@@ -975,6 +1037,7 @@ pub(super) mod tests {
         undo: false,
         skip_herdr: true,
         accepting: None,
+        unreviewed: false,
         say_ahead: None,
     };
 
@@ -1088,7 +1151,7 @@ pub(super) mod tests {
         let finalizer = FinalizeOptions::from_config(&config, &board, Some(claude));
         let finalizer = finalizer.expect("a Finalizer");
         let settings = config.finalize_for(&board.slug);
-        let merge = request_finalize(&mut store, &board, &item, &settings, &finalizer);
+        let merge = request_finalize(&mut store, &board, &item, &settings, &finalizer, None);
         refused(merge.expect_err("refused"));
         // No check has run for it either.
         let after = store.events_for_item(item.id).unwrap();

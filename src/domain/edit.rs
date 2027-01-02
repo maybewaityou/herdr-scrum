@@ -1,11 +1,11 @@
-//! Edits of an item: which fields one has changed, and what the description and the acceptance
-//! criteria said before.
+//! Edits of an item: what one sets, which fields it has changed, and what the description and the
+//! acceptance criteria said before.
 
 use std::collections::BTreeMap;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
-use super::{EventKind, Item, ItemEvent, Status};
+use super::{Difficulty, DomainError, EventKind, Item, ItemEvent, ItemKind, Status};
 
 /// A field of an item that an edit can change, in the order in which the history names them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -95,6 +95,156 @@ impl EditedField {
 fn says_the_same(one: &Option<String>, other: &Option<String>) -> bool {
     let text = |text: &Option<String>| text.as_deref().unwrap_or_default().trim().to_string();
     text(one) == text(other)
+}
+
+/// What an edit sets. `None` keeps the value that the item has when the edit is written, which may
+/// be another one than the editor has seen; `Some(None)` clears it.
+///
+/// As JSON it has only the fields that it sets, as the protocol of the Hub writes them, and reading
+/// it refuses any other. The Base Branch and the parent are not among them.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ItemEdit {
+    #[serde(deserialize_with = "set", skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(deserialize_with = "set", skip_serializing_if = "Option::is_none")]
+    pub kind: Option<ItemKind>,
+    #[serde(deserialize_with = "set", skip_serializing_if = "Option::is_none")]
+    pub priority: Option<u8>,
+    #[serde(deserialize_with = "set", skip_serializing_if = "Option::is_none")]
+    pub points: Option<Option<u32>>,
+    #[serde(deserialize_with = "set", skip_serializing_if = "Option::is_none")]
+    pub difficulty: Option<Option<Difficulty>>,
+    #[serde(deserialize_with = "set", skip_serializing_if = "Option::is_none")]
+    pub description: Option<Option<String>>,
+    #[serde(deserialize_with = "set", skip_serializing_if = "Option::is_none")]
+    pub acceptance: Option<Option<String>>,
+    #[serde(deserialize_with = "set", skip_serializing_if = "Option::is_none")]
+    pub labels: Option<Vec<String>>,
+    #[serde(deserialize_with = "set", skip_serializing_if = "Option::is_none")]
+    pub external_ref: Option<Option<String>>,
+    #[serde(deserialize_with = "set", skip_serializing_if = "Option::is_none")]
+    pub due_on: Option<Option<String>>,
+    #[serde(deserialize_with = "set", skip_serializing_if = "Option::is_none")]
+    pub estimate_minutes: Option<Option<u32>>,
+    #[serde(deserialize_with = "set", skip_serializing_if = "Option::is_none")]
+    pub spent_minutes: Option<Option<u32>>,
+    #[serde(deserialize_with = "set", skip_serializing_if = "Option::is_none")]
+    pub machine: Option<Option<String>>,
+    #[serde(skip)]
+    pub base_branch: Option<Option<String>>,
+    #[serde(skip)]
+    pub parent: Option<Option<String>>,
+}
+
+impl ItemEdit {
+    /// Sets every field to what `item` has.
+    pub fn of(item: &Item) -> Self {
+        Self {
+            title: Some(item.title.clone()),
+            kind: Some(item.kind),
+            priority: Some(item.priority),
+            points: Some(item.points),
+            difficulty: Some(item.difficulty),
+            description: Some(item.description.clone()),
+            acceptance: Some(item.acceptance.clone()),
+            labels: Some(item.labels.clone()),
+            external_ref: Some(item.external_ref.clone()),
+            due_on: Some(item.due_on.clone()),
+            estimate_minutes: Some(item.estimate_minutes),
+            spent_minutes: Some(item.spent_minutes),
+            machine: Some(item.machine.clone()),
+            base_branch: Some(item.base_branch.clone()),
+            parent: None,
+        }
+    }
+
+    /// Leaves out what `other` sets to the same.
+    pub fn without(self, other: &Self) -> Self {
+        fn new<T: PartialEq>(mine: Option<T>, other: &Option<T>) -> Option<T> {
+            mine.filter(|mine| other.as_ref() != Some(mine))
+        }
+        Self {
+            title: new(self.title, &other.title),
+            kind: new(self.kind, &other.kind),
+            priority: new(self.priority, &other.priority),
+            points: new(self.points, &other.points),
+            difficulty: new(self.difficulty, &other.difficulty),
+            description: new(self.description, &other.description),
+            acceptance: new(self.acceptance, &other.acceptance),
+            labels: new(self.labels, &other.labels),
+            external_ref: new(self.external_ref, &other.external_ref),
+            due_on: new(self.due_on, &other.due_on),
+            estimate_minutes: new(self.estimate_minutes, &other.estimate_minutes),
+            spent_minutes: new(self.spent_minutes, &other.spent_minutes),
+            machine: new(self.machine, &other.machine),
+            base_branch: new(self.base_branch, &other.base_branch),
+            parent: new(self.parent, &other.parent),
+        }
+    }
+
+    /// The same without the blanks around a text, and with none where nothing else is left.
+    pub fn trimmed(self) -> Self {
+        let trimmed = |text: String| text.trim().to_string();
+        let said = |text: Option<String>| text.map(trimmed).filter(|text| !text.is_empty());
+        let labels = |labels: Vec<String>| {
+            let labels = labels.into_iter().map(trimmed);
+            labels.filter(|label| !label.is_empty()).collect()
+        };
+        Self {
+            title: self.title.map(trimmed),
+            labels: self.labels.map(labels),
+            external_ref: self.external_ref.map(said),
+            due_on: self.due_on.map(said),
+            machine: self.machine.map(said),
+            base_branch: self.base_branch.map(said),
+            description: self.description.map(said),
+            acceptance: self.acceptance.map(said),
+            ..self
+        }
+    }
+
+    /// The names of the fields that it sets, as the human's editor shows them.
+    pub fn fields(&self) -> Vec<&'static str> {
+        [
+            ("title", self.title.is_some()),
+            ("kind", self.kind.is_some()),
+            ("priority", self.priority.is_some()),
+            ("points", self.points.is_some()),
+            ("difficulty", self.difficulty.is_some()),
+            ("labels", self.labels.is_some()),
+            ("external_ref", self.external_ref.is_some()),
+            ("due_on", self.due_on.is_some()),
+            ("estimate_minutes", self.estimate_minutes.is_some()),
+            ("spent_minutes", self.spent_minutes.is_some()),
+            ("machine", self.machine.is_some()),
+            ("base_branch", self.base_branch.is_some()),
+            ("description", self.description.is_some()),
+            ("acceptance", self.acceptance.is_some()),
+            ("parent", self.parent.is_some()),
+        ]
+        .into_iter()
+        .filter_map(|(field, is_set)| is_set.then_some(field))
+        .collect()
+    }
+
+    pub fn validate(&self) -> Result<(), DomainError> {
+        if self.title.as_deref().is_some_and(|it| it.trim().is_empty()) {
+            return Err(DomainError::EmptyTitle);
+        }
+        if self.priority.is_some_and(|it| !(1..=5).contains(&it)) {
+            return Err(DomainError::InvalidPriority);
+        }
+        if self.points.flatten().is_some_and(|points| points > 100) {
+            return Err(DomainError::InvalidPoints);
+        }
+        Ok(())
+    }
+}
+
+/// A field that is there sets something, if only that there is no value.
+fn set<'de, T: Deserialize<'de>, D: Deserializer<'de>>(value: D) -> Result<Option<T>, D::Error> {
+    T::deserialize(value).map(Some)
 }
 
 /// What the history keeps of an edit that has changed the description or the acceptance criteria.
@@ -257,6 +407,7 @@ mod tests {
             rework: None,
             edit: None,
             extra_changes: None,
+            from_machine: None,
         }
     }
 

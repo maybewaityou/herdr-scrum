@@ -343,9 +343,9 @@ impl Store {
 mod tests {
     use super::*;
 
-    use crate::domain::{DomainError, Status};
+    use crate::domain::{DomainError, ItemEdit, Status};
+    use crate::store::NewQueuedStart;
     use crate::store::sqlite::test_support::*;
-    use crate::store::{ItemEdit, NewQueuedStart};
 
     fn keys(keys: &[&str]) -> Vec<String> {
         keys.iter().map(ToString::to_string).collect()

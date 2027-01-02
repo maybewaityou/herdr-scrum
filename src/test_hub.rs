@@ -550,6 +550,18 @@ impl TestHub {
         machine.expect("a machine").id.clone()
     }
 
+    /// Give each of two machines the name of the other, as somebody could who controls the Hub.
+    pub fn swap_names(&self, one: &str, other: &str) {
+        for machine in &mut self.state().machines {
+            let name = match &*machine.name {
+                name if name == one => other,
+                name if name == other => one,
+                _ => continue,
+            };
+            machine.name = name.to_string();
+        }
+    }
+
     /// Have a machine join a board, as if it had asked for that. Returns the id of the board.
     pub fn join(&self, slug: &str, name: &str) -> String {
         let machine = self.machine_id(name);

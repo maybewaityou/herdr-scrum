@@ -1639,6 +1639,9 @@ pub enum HubCommand {
     /// Have Herdr show the agents that other machines have asked for
     #[command(hide = true)]
     ShowAgent,
+    /// Make the changes to the boards here that other machines have asked for
+    #[command(hide = true)]
+    MakeChanges,
 }
 
 #[derive(Debug, Args)]

@@ -16,6 +16,7 @@ mod backup;
 mod base_branches;
 mod board_pane;
 mod cancel_on_the_board;
+mod change_requests;
 mod changes;
 mod check_queue;
 mod command_path;

@@ -364,6 +364,7 @@ pub(super) fn event_label(event: &ItemEvent) -> &str {
         EventKind::DorBypassed => "跳过就绪定义",
         EventKind::Refined => "细化",
         EventKind::Escalated => "升级提醒",
+        EventKind::ChangeFailed => "请求未完成",
     }
 }
 
@@ -1451,6 +1452,8 @@ translations! {
         "`{}` did not finish" => "`{}` 没有运行完",
         "`{}` failed on {}" => "`{}` 失败，机器：{}",
         "{} pts" => "{} 点",
+        "from {}" => "来自 {}",
+        "{}, from {}" => "{}，来自 {}",
         " Move {} · from {} " => " 移动 {} · 从“{}” ",
         // Overlay titles and buttons
         "New item" => "新建工作项",
