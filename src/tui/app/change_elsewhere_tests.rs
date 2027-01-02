@@ -938,7 +938,7 @@ fn every_ending_has_its_words_in_both_languages() {
             json!({ "title": "another" }),
             [
                 "nothing was changed: changed on the board in the meantime: title",
-                "没有修改：看板上这期间改过：title",
+                "没有修改：看板上这期间改过：标题",
             ],
         ),
     ] {

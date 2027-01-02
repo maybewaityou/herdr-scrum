@@ -105,6 +105,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - An edit that comes too late because the item was archived now says to restore it first, and that
   `e` goes on with what you wrote afterwards; the details of the unsaved text say the same. After
   restoring the item, `e` still opens the text that was kept.
+- On the board of another machine in Chinese, the reason of the unsaved text in the details names
+  the fields that changed meanwhile in Chinese, as the conflict dialog and the status line do; the
+  English text stays as it is. A Rework form that is still open when the item was archived on the
+  main machine now says to restore it first, and after restoring, the reason that was written is
+  still there and is sent again.
 - The header of a joined board in a narrow window says `read-only` or `editable` before it gives up
   the days left, in a shorter form if it must, such as `read-only · offline 5m` or
   `editable · not updated`. The warning does not disappear when the main machine is offline or the
