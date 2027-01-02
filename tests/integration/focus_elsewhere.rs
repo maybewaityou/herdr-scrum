@@ -7,6 +7,7 @@ use std::process::{Child, Output, Stdio};
 
 use serde_json::{Value, json};
 
+use crate::auto_review::succeeded;
 use crate::common::*;
 use crate::dispatches::database;
 use crate::joined_boards::{LiveConnection, Machines, json_of, open_board};
@@ -215,26 +216,21 @@ fn a_request_that_comes_too_late_does_not_move_the_focus_any_more() {
     let asked = asked.iter().find(|message| message.kind == "focus");
     assert!(asked.expect("a request").is_withdrawn);
 
-    // This one was taken before the time was over.
-    hub.hold_back("focus");
-    let mut asking = begin_to_ask(mac, "S-1", 1500);
-    wait_until("too late", || {
-        // The hub first: a request is in the database before it gets there.
-        let has_asked = hub
-            .messages()
-            .iter()
-            .filter(|it| it.kind == "focus")
-            .count()
-            == 2;
-        let states = "SELECT count(*) FROM asked_focus WHERE state = 'open'";
-        let open = database(mac).query_row(states, [], |row| row.get::<_, i64>(0));
-        has_asked && open.expect("the table") == 0
-    });
-    hub.deliver("focus");
-    asking.kill().expect("kill");
-    asking.wait().expect("wait");
+    // It gets there too late all the same, and then comes one that is still valid. `mini` does one
+    // after the other, so it is done with the first when the second has its answer.
+    hub.change_messages(|message| message.is_withdrawn = false);
     mini.tick();
-    assert!(focused(mini).is_empty());
+    let mut asking = begin_to_ask(mac, "S-1", 30_000);
+    wait_until("answered", || {
+        mini.tick();
+        asking.try_wait().expect("wait").is_some()
+    });
+    let said = succeeded(asking.wait_with_output().expect("wait"));
+    assert_eq!(said.trim(), success("mini", "S-1"));
+    let requests = hub.messages().into_iter().filter(|it| it.kind == "focus");
+    let has_arrived: Vec<bool> = requests.map(|request| request.is_done).collect();
+    assert_eq!(has_arrived, [true, true]);
+    assert_eq!(focused(mini), [on(AGENT)]);
 }
 
 /// Nobody can say whether it has moved then, and a second time would come later than wanted.
