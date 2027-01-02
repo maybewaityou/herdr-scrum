@@ -720,6 +720,59 @@ fn a_wrong_value_is_not_as_agreed() {
     }
 }
 
+/// The main machine answers `changed` if the item is as wanted already. Only `move` and `edit` say
+/// in the request how that is, and `now` may have something else that is in the way.
+#[test]
+fn what_is_as_wanted_already_is_not_stale() {
+    let is = |status: &str| json!({ "status": status });
+    let moves = request("move", json!({ "to": "ready" }), is("backlog"));
+    let one = request(
+        "edit",
+        json!({ "fields": { "priority": 1 } }),
+        json!({ "priority": 3 }),
+    );
+    let two = request(
+        "edit",
+        json!({ "fields": { "title": "验证码", "description": null } }),
+        json!({ "title": "登录", "description": "原来的" }),
+    );
+    let blocks = request("block", json!({ "reason": null }), is("ready"));
+    let check_stale = |request: &Value, now: &Value, left_out: Option<Value>| {
+        let mut answer = example(STALE);
+        answer["now"] = now.clone();
+        set(&mut answer, "/left_out", left_out);
+        let asked = [message(CHANGE, ACCEPTS, request)];
+        check_after(&asked, &message(NOT_CHANGED, "another", &answer))
+    };
+
+    for (request, now) in [
+        (&moves, is("ready")),
+        (&one, json!({ "priority": 1 })),
+        (&two, json!({ "title": "验证码", "description": null })),
+        // The other field is as the human has seen it, so it can be written.
+        (&two, json!({ "title": " 验证码\n" })),
+        (&two, json!({ "description": null })),
+    ] {
+        let problem = check_stale(request, &now, None).expect_err("as wanted");
+        assert_eq!(problem, "`now`: all of it is as wanted already", "{now}");
+    }
+
+    for (request, now) in [
+        (&moves, is("in_progress")),
+        (&moves, json!({ "archived": true })),
+        (&moves, json!({ "archived": true, "status": "ready" })),
+        (&one, json!({ "priority": 2 })),
+        (&one, json!({ "archived": true, "priority": 1 })),
+        (&two, json!({ "title": "验证码", "description": "别的" })),
+        // Blocking it once more has another reason.
+        (&blocks, is("blocked")),
+    ] {
+        assert_eq!(check_stale(request, &now, None), Ok(()), "{now}");
+    }
+    let (now, left_out) = (json!({ "title": "验证码" }), json!(["description"]));
+    assert_eq!(check_stale(&two, &now, Some(left_out)), Ok(()));
+}
+
 /// A right text at the wrong time, or from somebody else.
 #[test]
 fn a_message_that_nobody_expects_is_not_as_agreed() {

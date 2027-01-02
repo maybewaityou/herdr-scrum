@@ -327,7 +327,13 @@ fn check_now(payload: &Fields, request: &Value) -> Checked {
     }
 
     let Some(left_out) = payload.get("left_out") else {
-        return ensure(!now.is_empty(), || "`now` is empty".to_string());
+        ensure(!now.is_empty(), || "`now` is empty".to_string())?;
+        // Then the main machine has nothing to write, or only the other fields of an edit, and
+        // answers `changed`. What was left out may be anything.
+        let is_as_wanted = (now.iter()).all(|(name, value)| is_wanted(action, args, name, value));
+        return ensure(!is_as_wanted, || {
+            "`now`: all of it is as wanted already".to_string()
+        });
     };
     let names = left_out.as_array().map(Vec::as_slice).unwrap_or_default();
     ensure(!names.is_empty(), || "`left_out` is empty".to_string())?;
@@ -340,6 +346,17 @@ fn check_now(payload: &Fields, request: &Value) -> Checked {
         ensure(is_right, || format!("`left_out`: {name} is not left out"))?;
     }
     Ok(())
+}
+
+/// Whether a field of an item has the `value` already that the request wants it to have. For the
+/// other actions, the protocol does not count that, or an answer does not show it.
+fn is_wanted(action: &str, args: &Value, name: &str, value: &Value) -> bool {
+    let wanted = match (action, name) {
+        ("move", "status") => args.get("to"),
+        ("edit", _) => args["fields"].get(name),
+        _ => None,
+    };
+    wanted.is_some_and(|wanted| is_same(wanted, value))
 }
 
 /// Blanks around a text do not matter.
