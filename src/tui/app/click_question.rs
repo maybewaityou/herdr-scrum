@@ -180,23 +180,12 @@ impl App {
                     _ => return None,
                 }
             }
-            // A click on the field or on the hint for Enter opens this one, and not the editor.
+            // A click on the field, on the hint for Enter or on those for the notes of a
+            // Retrospective opens this one, and not the editor.
             Some(Modal::TextBox)
                 if code == KeyCode::Char('e') && modifiers.contains(KeyModifiers::CONTROL) =>
             {
                 status_text!("Edit this text?")
-            }
-            Some(Modal::Retro) => {
-                let retro = view.retro.as_ref()?;
-                match code {
-                    _ if retro.existing.is_some() => return None,
-                    KeyCode::Char('e') => status_text!("Edit the notes?"),
-                    // A draft goes through the editor before it is written.
-                    KeyCode::Char('w') if retro.work.unedited_draft => {
-                        status_text!("Edit the draft first?")
-                    }
-                    _ => return None,
-                }
             }
             _ => return None,
         };
@@ -837,16 +826,16 @@ mod tests {
             app.handle_paste("重试");
             app
         };
-        let retro = |unedited_draft| {
+        let notes = || {
             let mut app = with_item(&[Status::Ready]);
             let started = app.store.start_sprint(app.board.id, "sprint-1", 14, None);
             app.open_retro(&started.expect("sprint"));
-            let retro = app.view.retro.as_mut().expect("the retrospective");
-            retro.work.unedited_draft = unedited_draft;
+            app.open_text_box(TextTarget::Retro);
+            app.handle_paste("重试");
             app
         };
         type Place<'a> = (&'a dyn Fn() -> App, Way, &'a str);
-        let places: [Place<'_>; 6] = [
+        let places: [Place<'_>; 5] = [
             (
                 &|| with_item(&[Status::Ready]),
                 Way::Hint("Edit", KeyCode::Char('e')),
@@ -860,14 +849,9 @@ mod tests {
                 "Edit this text?",
             ),
             (
-                &|| retro(false),
-                Way::Hint("Edit", KeyCode::Char('e')),
-                "Edit the notes?",
-            ),
-            (
-                &|| retro(true),
-                Way::Hint("Write", KeyCode::Char('w')),
-                "Edit the draft first?",
+                &notes,
+                Way::Control("Open in editor", 'e'),
+                "Edit this text?",
             ),
         ];
         for (open, way, what) in places {

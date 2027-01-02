@@ -44,7 +44,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
   without a keyboard is enough. `[ Done ]` goes back to the form, `[ Open in editor ]` goes on in your
   editor and `[ Discard ]` asks first if you have changed something. What you write is saved every
   second, in case the board ends. Until now these clicks led to your editor. Enter on the field still
-  does, and you can still type right into it. [The text
+  does, and you can still type right into it. The notes of the Retrospective open there as well, with
+  a click on `e Edit`, or on `w Write` if nobody has edited the draft of the planner yet; the keys
+  still open your editor. [The text
   box](https://github.com/maybewaityou/herdr-scrum/blob/main/docs/board.md#the-text-box) also works
   on the board of another machine and in windows of 34 by 12 cells.
 - An item can be edited on the board itself: the question after a click or tap on `e Edit` now has
@@ -108,6 +110,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
   it, so the board did not come back. The keys open it at once, as before.
 - A second quick click is never the answer to a question that the first one has opened, wherever it
   is.
+- Notes of a Retrospective that no document has yet are still there after the board has ended, also
+  without a warning: `T` brings them back until `w` has written them. So far they were gone once you
+  quit. A narrow window now shows `e Edit` and `w Write` there before `d Draft`.
 
 ### Fixed
 

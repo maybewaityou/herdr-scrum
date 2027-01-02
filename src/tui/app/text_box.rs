@@ -1,6 +1,6 @@
-//! The Text Box: an input of several lines over the form that its text belongs to, in which a
-//! finger and a keyboard can change the text at any place. Where the text goes is a [`TextTarget`],
-//! so that the box knows nothing about the forms.
+//! The Text Box: an input of several lines over the form or the Retrospective that its text belongs
+//! to, in which a finger and a keyboard can change the text at any place. Where the text goes is a
+//! [`TextTarget`], so that the box knows nothing about the forms.
 
 use std::cell::Cell;
 use std::time::{Duration, Instant};
@@ -15,6 +15,7 @@ use super::targets::{FormField, Target};
 use super::view::{BoardView, Modal};
 use super::{App, NewItemForm};
 use crate::service::EditedText;
+use crate::service::retro::RetroNotes;
 use crate::tui::ui::{TextCursor, TextRows};
 
 /// How often a text is saved at most while the human writes it.
@@ -51,6 +52,21 @@ impl TextBox {
             area: Cell::default(),
             is_kept: true,
         }
+    }
+
+    /// The notes of a Retrospective. There are headings in them, so the human does not begin at
+    /// their end, but behind the first entry.
+    fn of_notes(notes: &RetroNotes) -> Self {
+        // Who taps behind an empty bullet only has to type.
+        let text = notes.sections();
+        let text = text.replace("\n-\n", "\n- \n");
+        let text = text.replace("\n- [ ]\n", "\n- [ ] \n");
+        let mut text_box = Self::new(TextTarget::Retro, &text);
+        // Below a heading and a blank line.
+        let lines = text_box.text.split_inclusive('\n').take(3);
+        let end: usize = lines.map(str::len).sum();
+        text_box.cursor = TextCursor::at(end.saturating_sub(1));
+        text_box
     }
 
     pub(super) fn is_changed(&self) -> bool {
@@ -240,6 +256,25 @@ impl BoardView {
         }
     }
 
+    /// The notes of a Retrospective that are in the Text Box and not yet in the overlay.
+    pub(super) fn written_notes(&self) -> Option<&str> {
+        match self.written()? {
+            (TextTarget::Retro, text) => Some(text),
+            _ => None,
+        }
+    }
+
+    pub(super) fn is_writing_notes(&self) -> bool {
+        let text_box = self.text_box.as_ref();
+        text_box.is_some_and(|text_box| text_box.target == TextTarget::Retro)
+    }
+
+    /// Whether the notes have a draft that the human has not edited yet.
+    pub fn has_unedited_draft(&self) -> bool {
+        let retro = self.retro.as_ref();
+        retro.is_some_and(|retro| retro.work.unedited_draft)
+    }
+
     /// The text that a click on `target` opens in the Text Box: a field for a long text, or the
     /// hint for the key that opens it in the editor.
     pub(super) fn text_behind(&self, target: Target) -> Option<TextTarget> {
@@ -255,6 +290,13 @@ impl BoardView {
             (Target::Key(KeyCode::Enter, _), Modal::ReworkForm) => {
                 FormField::Rework(self.rework_form.as_ref()?.field)
             }
+            (Target::Key(KeyCode::Char(key), _), Modal::Retro) => {
+                // Nobody writes a draft into the document before the human has edited it.
+                let edits = key == 'e' || key == 'w' && self.has_unedited_draft();
+                let asks = self.retro.as_ref()?.existing.is_some();
+                let is_open = edits && !asks && self.joined.is_none();
+                return is_open.then_some(TextTarget::Retro);
+            }
             _ => return None,
         };
         match field {
@@ -269,23 +311,27 @@ impl App {
     /// Open the Text Box for this text, over the form that it is in.
     pub(super) fn open_text_box(&mut self, target: TextTarget) {
         let view = &mut self.view;
-        let text = match target {
+        let text_box = match target {
             TextTarget::NewItem(field) => {
                 view.focus(FormField::NewItem(field));
                 let form = view.new_item.as_ref();
-                form.and_then(|form| form.long_text(field))
+                let text = form.and_then(|form| form.long_text(field));
+                text.map(|text| TextBox::new(target, text))
             }
             TextTarget::Rework => {
                 view.focus(FormField::Rework(ReworkField::Reason));
-                view.rework_form.as_ref().map(|form| form.text.as_str())
+                let form = view.rework_form.as_ref();
+                form.map(|form| TextBox::new(target, &form.text))
             }
-            // Its notes have only the editor so far.
-            TextTarget::Retro => None,
+            TextTarget::Retro => {
+                let retro = view.retro.as_ref();
+                retro.map(|retro| TextBox::of_notes(&retro.work.notes))
+            }
         };
-        let Some(text) = text else {
+        if text_box.is_none() {
             return;
-        };
-        view.text_box = Some(TextBox::new(target, text));
+        }
+        view.text_box = text_box;
         view.asks_to_discard = false;
         view.clear_status();
         self.let_go_of_scroll();
@@ -296,16 +342,11 @@ impl App {
         match code {
             // The first one has asked, if there is anything to lose.
             KeyCode::Esc => {
-                self.view.text_box = None;
-                // What was kept while it was written has to go as well.
-                self.has_closed_text_box = true;
+                // What was kept while it was written goes as well.
+                self.take_text_box();
             }
-            KeyCode::Char('s') if is_control => {
-                self.close_text_box();
-            }
-            KeyCode::Char('e') if is_control => {
-                self.long_text_request = self.close_text_box();
-            }
+            KeyCode::Char('s') if is_control => self.finish_text_box(),
+            KeyCode::Char('e') if is_control => self.go_on_in_editor(),
             _ => {
                 if let Some(text_box) = &mut self.view.text_box {
                     text_box.press(code, modifiers);
@@ -314,31 +355,57 @@ impl App {
         }
     }
 
-    /// Put the text into the form. Returns it, for an editor that goes on with it.
-    fn close_text_box(&mut self) -> Option<TextEditRequest> {
-        let text_box = self.view.text_box.take()?;
-        let is_changed = text_box.is_changed();
-        let TextBox { target, text, .. } = text_box;
-        if is_changed {
-            let edited = EditedText {
-                text: text.clone(),
-                failure: None,
-            };
-            self.apply_long_text(target, edited);
-        }
-        self.has_closed_text_box = true;
-        let initial = text;
-        Some(TextEditRequest { target, initial })
+    fn take_text_box(&mut self) -> Option<TextBox> {
+        let text_box = self.view.text_box.take();
+        self.has_texts_to_keep |= text_box.is_some();
+        text_box
     }
 
-    /// Save what the human writes in the Text Box, and what has become of it once that closes. All
-    /// drafts are saved when the board ends, but a crash leaves no time for that.
-    pub fn keep_text_box(&mut self) {
-        let has_closed = std::mem::take(&mut self.has_closed_text_box);
+    /// Put the text into the form.
+    fn finish_text_box(&mut self) {
+        let Some(text_box) = self.take_text_box() else {
+            return;
+        };
+        let target = text_box.target;
+        // A draft can be fine as it is. Now the human has seen it.
+        let was_draft = target == TextTarget::Retro && self.view.has_unedited_draft();
+        if text_box.is_changed() || was_draft {
+            let (text, failure) = (text_box.text, None);
+            self.apply_long_text(target, EditedText { text, failure });
+        }
+    }
+
+    /// Put the text into the form as well, in case the editor fails.
+    fn go_on_in_editor(&mut self) {
+        let Some(text_box) = self.take_text_box() else {
+            return;
+        };
+        let (target, is_changed) = (text_box.target, text_box.is_changed());
+        let initial = text_box.text;
+        if target == TextTarget::Retro {
+            // The human is not done with a draft before the editor closes.
+            if is_changed {
+                self.set_retro_notes(&initial);
+            }
+            self.edit_retro();
+            return;
+        }
+        if is_changed {
+            let (text, failure) = (initial.clone(), None);
+            self.apply_long_text(target, EditedText { text, failure });
+        }
+        self.long_text_request = Some(TextEditRequest { target, initial });
+    }
+
+    /// Save what the human writes in the Text Box, what has become of it once that closes, and the
+    /// notes of a Retrospective. All drafts are saved when the board ends, but a crash leaves no
+    /// time for that.
+    pub fn keep_texts(&mut self) {
+        let is_due = std::mem::take(&mut self.has_texts_to_keep);
         let text_box = self.view.text_box.as_mut();
         let changed = text_box.filter(|text_box| !text_box.is_kept);
         let kept_at = self.text_kept_at;
-        if !has_closed {
+        if !is_due {
             let Some(text_box) = changed else {
                 return;
             };
@@ -604,18 +671,18 @@ mod tests {
 
             key(&mut app, KeyCode::Char(open));
             app.open_text_box(target);
-            app.keep_text_box();
+            app.keep_texts();
             assert_eq!(kept(), None, "nothing is written yet");
             app.handle_paste("重试，\nand");
-            app.keep_text_box();
+            app.keep_texts();
             assert!(kept().is_some());
 
             // At most once a second, but nothing is forgotten.
             key(&mut app, KeyCode::Char('!'));
-            app.keep_text_box();
+            app.keep_texts();
             assert!(!kept().expect("a draft").to_string().contains("and!"));
             app.text_kept_at = Instant::now().checked_sub(KEEP_INTERVAL);
-            app.keep_text_box();
+            app.keep_texts();
             assert!(kept().expect("a draft").to_string().contains("and!"));
             drop(app);
 
@@ -627,13 +694,13 @@ mod tests {
             // Who discards what is new since then gets that back.
             app.handle_paste("?");
             app.text_kept_at = None;
-            app.keep_text_box();
+            app.keep_texts();
             assert!(kept().expect("a draft").to_string().contains("and!?"));
             key(&mut app, KeyCode::Esc);
             assert!(app.view.asks_to_discard && app.view.text_box.is_some());
             key(&mut app, KeyCode::Esc);
             assert!(app.view.text_box.is_none());
-            app.keep_text_box();
+            app.keep_texts();
             assert!(!kept().expect("a draft").to_string().contains("and!?"));
 
             // With the form, all of it goes.

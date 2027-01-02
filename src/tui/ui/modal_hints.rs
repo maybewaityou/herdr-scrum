@@ -452,19 +452,16 @@ fn retro_keys<'a>(view: &BoardView, quit_esc: &'a str, no_esc: &'a str) -> (Vec<
             (quit_esc, "Close", ESC),
         );
     }
-    let mut keys = Vec::new();
+    // A narrow window only has the first ones, and with these two a finger gets from nothing to the
+    // document.
+    let mut keys = vec![("e", "Edit", letter('e')), ("w", "Write", letter('w'))];
     if !retro.is_some_and(|retro| retro.work.drafting) {
         keys.push(("d", "Draft", letter('d')));
     }
-    keys.push(("e", "Edit", letter('e')));
     if retro.is_some_and(|retro| !retro.work.notes.actions.is_empty()) {
         keys.push(("Tab/Space", "Actions", None));
     }
-    keys.extend([
-        ("w", "Write", letter('w')),
-        SCROLL,
-        ("r", "Refresh", letter('r')),
-    ]);
+    keys.extend([SCROLL, ("r", "Refresh", letter('r'))]);
     (keys, (quit_esc, "Close", ESC))
 }
 
@@ -689,7 +686,7 @@ pub(super) mod tests {
             }
             Modal::Retro => {
                 view.retro = Some(retro_view());
-                "d Draft  • e Edit  • w Write  • ↑/↓ Scroll  • r Refresh  • q/Esc Close"
+                "e Edit  • w Write  • d Draft  • ↑/↓ Scroll  • r Refresh  • q/Esc Close"
             }
             Modal::FollowUps => {
                 view.follow_ups = vec![follow_up(1, "S-1", "重试没有上限")];
@@ -1179,7 +1176,7 @@ pub(super) mod tests {
             work.notes.actions = vec![ProposedAction { text, selected }];
         };
         let expected =
-            "e Edit  • Tab/Space Actions  • w Write  • ↑/↓ Scroll  • r Refresh  • q/Esc Close";
+            "e Edit  • w Write  • Tab/Space Actions  • ↑/↓ Scroll  • r Refresh  • q/Esc Close";
         check(Modal::Retro, &change, expected);
 
         check(

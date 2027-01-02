@@ -300,8 +300,9 @@ pub struct App {
     long_text_request: Option<TextEditRequest>,
     /// When what is in the Text Box was last saved.
     text_kept_at: Option<Instant>,
-    /// It has closed since then, so the draft of its form is not as the form is now.
-    has_closed_text_box: bool,
+    /// The saved texts are not as those on the board are now: since then the Text Box has closed,
+    /// or the notes of a Retrospective have become others.
+    has_texts_to_keep: bool,
     pending_select: Option<String>,
     /// Last successful single-item move, for Ctrl-Z.
     last_move: Option<UndoMove>,
@@ -334,6 +335,9 @@ pub struct App {
     /// Sprint id -> work on its Retrospective that is not in the document yet,
     /// while the overlay is closed.
     retro_work: HashMap<i64, RetroWork>,
+    /// What the planner has sent for the Retrospective of this sprint while its notes are in the
+    /// Text Box.
+    late_retro_draft: Option<(i64, Result<RetroDraft, String>)>,
     /// Review/finalize state captured when the detail overlay was opened.
     /// A reload that changes it refreshes the overlay once, so an async
     /// `finalized` / `finalize failed` verdict appears without pressing `r`.
@@ -410,7 +414,7 @@ impl App {
             config_requested: false,
             long_text_request: None,
             text_kept_at: None,
-            has_closed_text_box: false,
+            has_texts_to_keep: false,
             pending_select: None,
             last_move: None,
             starting: HashMap::new(),
@@ -427,6 +431,7 @@ impl App {
             last_undelivered: None,
             last_leftovers: None,
             retro_work: HashMap::new(),
+            late_retro_draft: None,
             detail_stamp: None,
             last_refresh: Instant::now(),
             data_version: None,

@@ -463,7 +463,7 @@ such as `other boards: 2 (o)`. A board that you [share](machines.md#share-a-boar
   the one in your tab, if there is one.
 - Each board keeps its filter, marks, selection and drafts until you quit. An open form keeps
   what you typed after the board ends too: the next time the form opens, it goes on from there,
-  until you submit or discard it.
+  until you submit or discard it. So do the [notes of a Retrospective](sprints.md#retrospective).
 - A start, merge or message that is under way goes on. The status line says so, such as
   `api: starting S-1`, and then `api: a result waits`. You read the result on the board
   that it belongs to, once you are back there. If you quit before it is done, that is the
@@ -668,9 +668,10 @@ The last line shows the keys that work right now, on the board and in every over
 tap on a hint is the same as the key, also if you have [chosen another one](configuration.md#keys)
 for it. So the board can be used without a keyboard, for example on a tablet. `M Machines` is there
 with a [hub](machines.md) or once an item is assigned to a machine. The blanks on both sides of a
-hint belong to it, the `•` between two hints does not. One hint does something else for a click:
-`⏎ Edit text` in a form opens the [text box](#the-text-box) and not your editor. Two kinds of hints
-are only there to read:
+hint belong to it, the `•` between two hints does not. Where a key would open your editor for a text
+of several lines, a click opens the [text box](#the-text-box) instead: `⏎ Edit text` in a form,
+`e Edit` in the Retrospective, and `w Write` there as long as nobody has edited the draft of the
+planner. Two kinds of hints are only there to read:
 
 - those for several keys, such as `hjkl Navigate` or `←/→ Change`;
 - `Quit`, because without a keyboard nothing brings you back to the board. What `Esc` and `q` do
@@ -697,12 +698,10 @@ always did. These clicks ask:
   write a document of the standup, the Sprint Review or the Retrospective, add feedback, have the
   planner draft the notes, send a message to the planner, have it write the plan, and clear the
   chat with it;
-- **wherever your editor opens**: edit an item, `[ Open in editor ]` in the [text
-  box](#the-text-box), or the notes of the Retrospective, also if `w` leads there because the draft
-  of the planner has not been edited. The question names the editor. Without a keyboard, do not go
-  there: you could not save in it or leave it, and the board would not come back. For an item, the
-  question has `[ Edit on the board ]` [instead](#edit-an-item-on-the-board); everywhere else, answer
-  no.
+- **wherever your editor opens**: edit an item, or `[ Open in editor ]` in the [text
+  box](#the-text-box). The question names the editor. Without a keyboard, do not go there: you could
+  not save in it or leave it, and the board would not come back. For an item, the question has
+  `[ Edit on the board ]` [instead](#edit-an-item-on-the-board); in the text box, answer no.
 
 All other keys only show something, open a form, or ask by themselves, such as `d` to accept an item
 or `X` to close the sprint. A double click in the list of the columns asks what the hint there asks.
@@ -813,8 +812,9 @@ A click or tap on the description or the acceptance criteria of an item that you
 the board](#edit-an-item-on-the-board), or on the [reason of a
 rework](review-and-merge.md#rework), opens a box over the form. In it you can write and change
 several lines on the board itself, also without a keyboard of your own, for example on a tablet. The
-hint `⏎ Edit text` below such a field opens it as well. Enter on the field still opens [your
-editor](#your-editor).
+hint `⏎ Edit text` below such a field opens it as well, and the hint `e Edit` in the
+[Retrospective](sprints.md#retrospective) opens it for the notes. The keys `⏎` and `e` still open
+[your editor](#your-editor).
 
 What you type goes in at the cursor, Enter begins a new line, and Backspace deletes the character
 before the cursor. Tap the text to put the cursor there. The wheel or a finger scrolls a long text;
@@ -826,13 +826,13 @@ Each of the buttons has a key too:
 
 | Button | Key | |
 |---|---|---|
-| `[ Done ]` | `Ctrl-S` | puts the text into the form. You submit that as usual |
+| `[ Done ]` | `Ctrl-S` | puts the text into the form, or the notes into the Retrospective. You submit or write that as usual |
 | `[ Open in editor ]` | `Ctrl-E` | goes on with the text in your editor, and from there back to the form; a click [asks first](#hints-in-the-last-line) |
 | `[ Discard ]` | `Esc` | goes back to the form, which has the text from before; if you have changed it, this [asks first](#esc-in-a-form) |
 
 While you write, the text is saved about once a second. If the board ends before you are done, even
 without a warning, [it is there again](#what-goes-on-in-the-background) the next time you open the
-form.
+form or the Retrospective.
 
 ### Edit an item on the board
 

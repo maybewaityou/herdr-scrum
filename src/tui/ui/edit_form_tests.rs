@@ -376,12 +376,12 @@ fn what_the_text_box_has_kept_goes_when_it_is_discarded() {
     tap(&mut app, area, at(&cells, "as it was"), now);
     assert_eq!(app.view.active_modal(), Some(Modal::TextBox));
     type_text(&mut app, "!");
-    app.keep_text_box();
+    app.keep_texts();
     assert_eq!(unsaved(&app), 1);
     press(&mut app, KeyCode::Esc);
     press(&mut app, KeyCode::Esc);
     assert_eq!(app.view.active_modal(), Some(Modal::NewItem));
-    app.keep_text_box();
+    app.keep_texts();
     assert_eq!(unsaved(&app), 0);
 }
 

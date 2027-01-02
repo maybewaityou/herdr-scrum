@@ -64,7 +64,7 @@ What the human wrote about an item or a Retrospective, in their editor or for an
 _Avoid_: Draft, backup, temporary file
 
 **Text Box**:
-Where the human writes and changes a text of several lines on the board itself, over the form that the text belongs to. Done puts the text into the form and submits nothing. In Chinese it is 多行输入框.
+Where the human writes and changes a text of several lines on the board itself, over the form or the Retrospective that the text belongs to. Done puts the text there and submits nothing. In Chinese it is 多行输入框.
 _Avoid_: Editor (that is the human's own program, such as Neovim), text area, popup
 
 **Base Branch**:
