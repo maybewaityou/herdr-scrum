@@ -173,6 +173,17 @@ pub const LEFTOVERS_ENDED: &str = "ended what an agent had left running: {}";
 pub const LEFTOVERS_STUCK: &str = "an agent has left programs running that cannot be ended: {}";
 pub const LEFTOVERS_UNSURE: &str =
     "still running, because it is not certain that an agent of the item has started them: {}";
+/// An aging reminder: how long the item has been In Progress or in Review.
+pub const AGING_IN_PROGRESS: &str = "aging: in progress for {}";
+pub const AGING_IN_REVIEW: &str = "aging: in review for {}";
+pub const AGING: &str = "aging for {}";
+/// An Impediment, and how long it has lasted.
+pub const IMPEDIMENT: &str = "impediment for {}";
+/// An agent that has been Waiting for Approval for so long.
+pub const WAITING_FOR_APPROVAL: &str = "waiting for approval for {}";
+pub const AGENT_WAITING_FOR_APPROVAL: &str = "agent {} waiting for approval for {}";
+pub const REVIEWER_WAITING_FOR_APPROVAL: &str = "reviewer {} waiting for approval for {}";
+pub const FINALIZER_WAITING_FOR_APPROVAL: &str = "finalizer {} waiting for approval for {}";
 
 /// Why `machine` with this `limit` does not take an item of that difficulty, or without any.
 pub fn takes_none(machine: &str, limit: Difficulty, difficulty: Option<Difficulty>) -> Message {
@@ -351,6 +362,16 @@ impl EventKind {
             Self::LeftoversKept => vec![LEFTOVERS_STUCK, LEFTOVERS_UNSURE],
             Self::ReportNotUsed => vec![LATE_REPORT, UNUSABLE_REPORT],
             Self::PromptNotDelivered => Undeliverable::NOTES.to_vec(),
+            Self::Escalated => vec![
+                AGING_IN_PROGRESS,
+                AGING_IN_REVIEW,
+                AGING,
+                IMPEDIMENT,
+                WAITING_FOR_APPROVAL,
+                AGENT_WAITING_FOR_APPROVAL,
+                REVIEWER_WAITING_FOR_APPROVAL,
+                FINALIZER_WAITING_FOR_APPROVAL,
+            ],
             _ => Vec::new(),
         }
     }
@@ -365,12 +386,12 @@ impl EventKind {
                 .into_iter()
                 .enumerate()
                 .map(|(index, value)| {
-                    // The time that a Machine was offline is written as the CLI writes it;
-                    // the TUI shows it in the language and units of the board.
-                    let is_duration = index == 1
-                        && template == TAKEN_FROM_OFFLINE
-                        && parse_lasted(&value).is_some();
-                    match is_duration {
+                    // A time or an error that herdr-scrum wrote is shown in the language and
+                    // units of the board. Anything else stays as it is written.
+                    let is_duration =
+                        self.is_lasted(template, index) && parse_lasted(&value).is_some();
+                    let is_sentence = is_written(template, index) && value.contains(' ');
+                    match is_duration || is_sentence {
                         true => Value::Written(value),
                         false => Value::Text(value),
                     }
@@ -379,6 +400,35 @@ impl EventKind {
             Some(Message::parts(template, values))
         })
     }
+
+    /// Whether the value at `index` of `template` is a time that herdr-scrum wrote.
+    fn is_lasted(self, template: &str, index: usize) -> bool {
+        match self {
+            EventKind::TakenBack => template == TAKEN_FROM_OFFLINE && index == 1,
+            EventKind::Escalated => index + 1 == template.matches("{}").count(),
+            _ => false,
+        }
+    }
+}
+
+/// Whether the value at `index` of `template` is English that herdr-scrum wrote, such as an
+/// error or a refusal, which the board shows in its own language where it knows it.
+fn is_written(template: &str, index: usize) -> bool {
+    matches!(
+        (template, index),
+        (NOT_STARTED, 1)
+            | (NOT_PACKED, 1)
+            | (PROGRESS_NOT_ON_BRANCH, 3)
+            | (UNUSABLE_REPORT, 1)
+            | (AutoReview::CHECKS_FAILED, 0)
+            | (AutoReview::NOT_STARTED, 0)
+            | (AutoReview::NOT_MERGED, 0)
+            | (AutoReview::DOD_UNMET, 0)
+            | ("approved, but it could not be accepted: {}", 0)
+            | ("its worktree could not be prepared: {}", 0)
+            | ("the DoD checks have no result: {}", 0)
+            | ("no automatic Rework left; {}", 0)
+    )
 }
 
 #[cfg(test)]

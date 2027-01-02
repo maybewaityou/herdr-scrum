@@ -742,7 +742,7 @@ line under the header then says `Enter opens details (window too low)`, and Ente
 the same information in the popup.
 
 The Details panel (`i`) shows the last ten events and any event notes (block reasons,
-unblock notes), with times in your local time zone. `J` / `K` (or PageDown / PageUp) and
+unblock notes, escalations), with times in your local time zone. `J` / `K` (or PageDown / PageUp) and
 Home / End scroll it when the content is taller than the panel; they do nothing while it
 is hidden, and it always appears from the top. Press Enter on a card to open a read-only
 popup with the same information as the panel, laid out in sections: every field of the panel
