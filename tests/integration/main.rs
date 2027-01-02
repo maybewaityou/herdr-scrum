@@ -125,3 +125,4 @@ mod workspaces;
 mod test_dispatch;
 #[path = "../../src/test_hub.rs"]
 mod test_hub;
+mod text_box;

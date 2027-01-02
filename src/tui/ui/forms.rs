@@ -1137,7 +1137,7 @@ pub(super) fn draw_sprint_edit_form(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::time::{Duration, Instant};
 
     use crossterm::event::{KeyCode, KeyModifiers, MouseEventKind};
@@ -1793,33 +1793,35 @@ mod tests {
     }
 
     /// Where `needle` starts on a screen, as a cell.
-    fn place(cells: &[Vec<String>], needle: &str) -> Option<(u16, u16)> {
+    pub(in crate::tui::ui) fn place(cells: &[Vec<String>], needle: &str) -> Option<(u16, u16)> {
         cells.iter().enumerate().find_map(|(y, row)| {
-            let x = (0..row.len()).find(|&x| row[x..].concat().starts_with(needle))?;
+            // The second cell of a wide character is empty.
+            let mut begins = (0..row.len()).filter(|&x| !row[x].is_empty());
+            let x = begins.find(|&x| row[x..].concat().starts_with(needle))?;
             Some((x as u16, y as u16))
         })
     }
 
-    fn at(cells: &[Vec<String>], needle: &str) -> (u16, u16) {
+    pub(in crate::tui::ui) fn at(cells: &[Vec<String>], needle: &str) -> (u16, u16) {
         place(cells, needle)
             .unwrap_or_else(|| panic!("no {needle} on screen:\n{}", screen_text(cells)))
     }
 
-    fn screen_text(cells: &[Vec<String>]) -> String {
+    pub(in crate::tui::ui) fn screen_text(cells: &[Vec<String>]) -> String {
         let rows: Vec<String> = cells.iter().map(|row| row.concat()).collect();
         rows.join("\n")
     }
 
-    fn show(app: &App, width: u16, height: u16) -> Vec<Vec<String>> {
+    pub(in crate::tui::ui) fn show(app: &App, width: u16, height: u16) -> Vec<Vec<String>> {
         screen_cells(width, height, |frame| draw(frame, &app.view))
     }
 
-    fn screen(width: u16, height: u16) -> Rect {
+    pub(in crate::tui::ui) fn screen(width: u16, height: u16) -> Rect {
         Rect::new(0, 0, width, height)
     }
 
     /// One tap, a second after the last one.
-    fn tap(app: &mut App, screen: Rect, at: (u16, u16), now: &mut Instant) {
+    pub(in crate::tui::ui) fn tap(app: &mut App, screen: Rect, at: (u16, u16), now: &mut Instant) {
         *now += Duration::from_secs(1);
         click_on(app, screen, at, *now);
     }
@@ -1832,14 +1834,20 @@ mod tests {
         click_on(app, screen, at, *now);
     }
 
-    fn type_text(app: &mut App, text: &str) {
+    pub(in crate::tui::ui) fn type_text(app: &mut App, text: &str) {
         for character in text.chars() {
             app.handle_key(KeyCode::Char(character), KeyModifiers::NONE);
         }
     }
 
     /// Scroll down with the wheel until `needle` is on the screen.
-    fn scroll_to(app: &mut App, width: u16, height: u16, needle: &str, now: &mut Instant) {
+    pub(in crate::tui::ui) fn scroll_to(
+        app: &mut App,
+        width: u16,
+        height: u16,
+        needle: &str,
+        now: &mut Instant,
+    ) {
         for _ in 0..20 {
             let cells = show(app, width, height);
             if place(&cells, needle).is_some() {
@@ -2122,12 +2130,22 @@ mod tests {
             scroll_to(&mut app, width, height, "Description", now);
             let cells = show(&app, width, height);
             tap(&mut app, area, at(&cells, "Description"), now);
-            type_text(&mut app, "a description");
+            type_text(&mut app, "a gp to fill");
+            app.handle_key(KeyCode::Enter, KeyModifiers::NONE);
+            type_text(&mut app, "in two lines");
+            // A letter is missing in the first one.
+            let cells = show(&app, width, height);
+            tap(&mut app, area, at(&cells, "p to fill"), now);
+            type_text(&mut app, "a");
+            let cells = show(&app, width, height);
+            tap(&mut app, area, at(&cells, "[ Done ]"), now);
 
             scroll_to(&mut app, width, height, "Acceptance", now);
             let cells = show(&app, width, height);
             tap(&mut app, area, at(&cells, "Acceptance"), now);
             type_text(&mut app, "accept");
+            let cells = show(&app, width, height);
+            tap(&mut app, area, at(&cells, "[ Done ]"), now);
 
             let form = app.view.new_item.as_ref().expect("the form");
             assert_eq!(form.title, "Touch item", "{width}x{height}");
@@ -2137,7 +2155,8 @@ mod tests {
             assert_eq!(form.points, "5", "{width}x{height}");
             assert_eq!(form.difficulty, Some(Difficulty::Hard), "{width}x{height}");
             assert_eq!(form.labels, "tui", "{width}x{height}");
-            assert_eq!(form.description, "a description", "{width}x{height}");
+            let description = "a gap to fill\nin two lines";
+            assert_eq!(form.description, description, "{width}x{height}");
             assert_eq!(form.acceptance, "accept", "{width}x{height}");
 
             // The button stayed in sight the whole way and submits the form.
@@ -2159,7 +2178,7 @@ mod tests {
             assert_eq!(item.points, Some(5));
             assert_eq!(item.difficulty, Some(Difficulty::Hard));
             assert_eq!(item.labels, ["tui"]);
-            assert_eq!(item.description.as_deref(), Some("a description"));
+            assert_eq!(item.description.as_deref(), Some(description));
             assert_eq!(item.acceptance.as_deref(), Some("accept"));
         }
         TEST_LOCALE.set(None);

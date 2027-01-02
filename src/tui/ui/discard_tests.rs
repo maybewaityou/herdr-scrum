@@ -66,6 +66,11 @@ fn every_input_asks_before_what_was_entered_is_lost() {
         TEST_LOCALE.set(Some(locale));
         let mut with_input = Vec::new();
         for modal in MODALS {
+            // The Text Box has its buttons where the others ask, and one of them is always there.
+            let is_text_box = modal == Modal::TextBox;
+            let question = question.replace('╰', if is_text_box { "╭" } else { "╰" });
+            let question = question.as_str();
+            let closes = if is_text_box { [&once[4..]; 2] } else { closes };
             let mut app = app_with(modal);
             let before = state(&app);
             app.handle_paste("7");
@@ -131,6 +136,7 @@ fn every_input_asks_before_what_was_entered_is_lost() {
             }
         }
         let expected = [
+            Modal::TextBox,
             Modal::Planner,
             Modal::SprintReview,
             Modal::MachineForm,

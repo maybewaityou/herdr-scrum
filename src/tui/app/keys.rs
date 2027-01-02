@@ -218,6 +218,7 @@ impl App {
                 self.key_waiting_form(modal, code);
             }
             Some(Modal::ClickQuestion) => self.key_click_question(code),
+            Some(Modal::TextBox) => self.key_text_box(code, modifiers),
             Some(Modal::PlannerPreview) => self.key_planner_preview(code),
             Some(Modal::Planner) => self.key_planner(code, modifiers),
             Some(Modal::Help) => self.key_help(code),

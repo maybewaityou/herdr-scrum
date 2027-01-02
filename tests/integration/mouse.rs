@@ -16,7 +16,7 @@ fn wheel_down() -> String {
 }
 
 /// A click on the line that shows `text`, where that begins.
-fn click(board: &Screen, text: &str) -> String {
+pub fn click(board: &Screen, text: &str) -> String {
     let shown = board.shown();
     let mut lines = (1..).zip(shown.lines());
     let place = lines.find_map(|(row, line)| Some((row, line.split_once(text)?.0)));
@@ -103,12 +103,15 @@ fn answer(board: &mut Screen, before: usize) {
 
 /// The board leaves the terminal to the editor, as it does for Enter, but it asks first.
 #[test]
-fn two_clicks_on_a_long_text_open_the_editor_and_the_form_goes_on() {
+fn a_click_in_the_text_box_opens_the_editor_and_the_form_goes_on() {
     let mut board = quiet_board();
     board.send("nlogin");
     board.wait_to_see("login_");
-    let (before, once) = (questions(&board), click(&board, "Description"));
-    board.send(&once.repeat(2));
+    let (before, field) = (questions(&board), click(&board, "Description"));
+    board.send(&field);
+    board.wait_to_see("[ Open in editor ]");
+    let in_editor = click(&board, "[ Open in editor ]");
+    board.send(&in_editor);
     board.wait_to_see("This opens");
     assert!(!board.edited.exists(), "nothing is open yet");
     // A click right after the one that has asked is no answer.

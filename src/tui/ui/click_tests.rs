@@ -401,13 +401,13 @@ fn a_click_after_the_wheel_is_for_the_action_that_has_come_under_the_pointer() {
 enum Twice {
     /// The same as Enter there.
     Enter,
-    /// The same, after a question: Enter opens the editor.
-    Asks,
+    /// Nothing more than one does, which opens the Text Box. Enter opens the editor.
+    Opens,
     /// No more than one: text is typed right into it.
     Nothing,
 }
 
-use Twice::{Asks, Enter, Nothing};
+use Twice::{Enter, Nothing, Opens};
 
 /// Every form with its fields as they are on the screen, in the order of Tab.
 const FORMS: [(Modal, &[(&str, Twice)]); 7] = [
@@ -421,8 +421,8 @@ const FORMS: [(Modal, &[(&str, Twice)]); 7] = [
             ("Points", Nothing),
             ("Difficulty", Enter),
             ("Labels", Nothing),
-            ("Description", Asks),
-            ("Acceptance", Asks),
+            ("Description", Opens),
+            ("Acceptance", Opens),
             ("[ Create item ]", Enter),
         ],
     ),
@@ -442,7 +442,7 @@ const FORMS: [(Modal, &[(&str, Twice)]); 7] = [
     ),
     (
         Modal::ReworkForm,
-        &[("type the reason", Asks), ("[ Return for rework ]", Enter)],
+        &[("type the reason", Opens), ("[ Return for rework ]", Enter)],
     ),
     (
         Modal::SprintForm,
@@ -522,6 +522,24 @@ fn a_click_on_a_field_goes_there_and_a_second_one_does_what_enter_does() {
                 }
                 (0..index).for_each(|_| keys.press(KeyCode::Tab));
 
+                if *twice == Opens {
+                    assert!(mouse.click(at), "{case}");
+                    let opened = mouse.outcome();
+                    assert_eq!(
+                        mouse.app.view.active_modal(),
+                        Some(Modal::TextBox),
+                        "{case}"
+                    );
+                    assert!(!mouse.click_again(at), "{case}");
+                    assert_eq!(mouse.outcome(), opened, "{case}");
+                    // It is over the field that was clicked.
+                    mouse.press(KeyCode::Esc);
+                    assert_eq!(mouse.outcome(), keys.outcome(), "{case}");
+                    keys.press(KeyCode::Enter);
+                    assert!(for_the_editor(&keys.app).is_some(), "{case}");
+                    continue;
+                }
+
                 let is_there = index == if back { fields.len() - 1 } else { 0 };
                 assert_eq!(mouse.click(at), !is_there, "{case}");
                 let focused = mouse.outcome();
@@ -532,12 +550,8 @@ fn a_click_on_a_field_goes_there_and_a_second_one_does_what_enter_does() {
                 if does_something {
                     keys.press(KeyCode::Enter);
                 }
-                assert_eq!(for_the_editor(&keys.app).is_some(), *twice == Asks);
-                let asks = mouse.app.view.click_question.is_some();
-                assert_eq!(asks, *twice == Asks, "{case}");
-                if asks {
-                    mouse.press(KeyCode::Char('y'));
-                }
+                assert_eq!(for_the_editor(&keys.app), None, "{case}");
+                assert_eq!(mouse.app.view.click_question, None, "{case}");
                 let result = mouse.outcome();
                 assert_eq!(result, keys.outcome(), "{case}");
                 assert_eq!(result != focused, does_something, "{case}");
@@ -624,6 +638,11 @@ fn reacting(desk: &Desk) -> Vec<Rect> {
         let overlay = desk.overlay();
         let buttons = ["[ Cancel ]", "[ Push ]"].map(|label| button(&overlay, label));
         return buttons.map(|it| it.outer(Margin::new(2, 1))).to_vec();
+    }
+    if modal == Modal::TextBox {
+        let overlay = desk.overlay();
+        let buttons = answers(&overlay).into_iter();
+        return buttons.chain([inside_frame(&overlay)]).collect();
     }
     let is_form = FORMS.iter().any(|(form, _)| *form == modal);
     if !is_form && selection_lists().iter().all(|list| list.modal != modal) {
@@ -798,16 +817,13 @@ fn no_click_opens_the_editor_without_a_question() {
     let expected = [
         "Board: e",
         "EditConflict: e",
-        "NewItem at NewItem(Acceptance): Enter",
-        "NewItem at NewItem(Description): Enter",
-        "NewItem: NewItem(Acceptance)",
-        "NewItem: NewItem(Description)",
+        "NewItem at NewItem(Acceptance): e",
+        "NewItem at NewItem(Description): e",
         "Retro with a draft: e",
         "Retro with a draft: w",
         "Retro: e",
-        "ReworkForm at Rework(Reason): Enter",
-        "ReworkForm: Enter",
-        "ReworkForm: Rework(Reason)",
+        "ReworkForm at Rework(Reason): e",
+        "TextBox: e",
     ];
     assert_eq!(asked, expected);
 }

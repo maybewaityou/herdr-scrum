@@ -24,6 +24,7 @@ use super::machines::MachinePicker;
 use super::motion::Motion;
 use super::take_back::TakeBackDialog;
 use super::targets::{FormView, Targets};
+use super::text_box::TextBox;
 use super::{PendingOperation, PushDialog, SpawnKind};
 use crate::domain::dispatch::Dispatch;
 use crate::domain::{
@@ -775,6 +776,8 @@ pub struct BoardView {
     pub mouse: bool,
     /// What a click asks before it does what its key does at once.
     pub click_question: Option<ClickQuestion>,
+    /// A long text that is being written, over the form that it belongs to.
+    pub text_box: Option<TextBox>,
     pub pending_done: Option<String>,
     /// Why the checks of that item cannot run, or nothing can merge it. The status line, which
     /// says it once the human has accepted, has no room for the command that helps.
@@ -883,6 +886,7 @@ pub struct BoardView {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Modal {
     ClickQuestion,
+    TextBox,
     PlannerPreview,
     Planner,
     Help,
@@ -986,6 +990,8 @@ impl BoardView {
         let open = [
             // About what is in the overlay below it.
             (self.click_question.is_some(), Modal::ClickQuestion),
+            // Over the form that its text belongs to.
+            (self.text_box.is_some(), Modal::TextBox),
             (
                 self.planner_open && self.planner_preview.is_some(),
                 Modal::PlannerPreview,
@@ -1068,6 +1074,7 @@ impl BoardView {
         match self.active_modal() {
             // It is kept until there is an answer.
             Some(modal) if self.form_waits(modal).is_some() => false,
+            Some(Modal::TextBox) => self.text_box.as_ref().is_some_and(TextBox::is_changed),
             Some(Modal::Planner) => !self.planner.input.is_empty(),
             Some(Modal::SprintReview) => {
                 let review = self.sprint_review.as_ref();

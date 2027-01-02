@@ -41,6 +41,8 @@ mod push_text;
 mod refusal;
 mod reports;
 mod status_text;
+mod text_box;
+mod text_rows;
 mod theme;
 mod wrap;
 mod written;
@@ -88,6 +90,7 @@ pub use self::push::commit_count;
 pub use self::refusal::{explain_elsewhere, explain_in, restore_first};
 pub(crate) use self::status_text::status_text;
 pub use self::status_text::{StatusText, placeholders};
+pub use self::text_rows::{TextCursor, TextRows};
 pub use self::theme::set_theme;
 pub use self::wrap::hanging_text;
 
@@ -131,6 +134,7 @@ use self::machines::{draw_away, draw_machines, draw_take_back};
 use self::planner::{draw_planner, draw_planner_preview};
 use self::push::draw_push;
 use self::reports::{draw_retro, draw_sprint_review, draw_standup};
+use self::text_box::draw_text_box;
 use self::theme::{accent, on_accent, selection_bg, text, yellow};
 
 pub fn draw(frame: &mut Frame, view: &BoardView) {
@@ -207,6 +211,11 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal, area: Rect) -> 
         Modal::ClickQuestion => {
             if let Some(question) = &view.click_question {
                 draw_click_question(frame, view, question, area);
+            }
+        }
+        Modal::TextBox => {
+            if let Some(text_box) = &view.text_box {
+                draw_text_box(frame, view, text_box, asks, area);
             }
         }
         Modal::Planner => return draw_planner(frame, view, asks, area),

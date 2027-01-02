@@ -214,6 +214,8 @@ impl App {
         if !failed {
             if is_open {
                 self.view.rework_form = None;
+                // After a late answer, the human may be writing the same reason there again.
+                self.view.text_box = None;
             }
             self.discard_draft(&drafts::rework_key(key));
             return false;

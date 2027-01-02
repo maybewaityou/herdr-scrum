@@ -29,6 +29,7 @@ use Content::{List, Nothing, Text};
 
 pub(super) fn content(view: &BoardView, modal: Modal) -> Content {
     match modal {
+        Modal::TextBox => Text(view.text_box.as_ref().unwrap().top()),
         Modal::PlannerPreview => Text(view.planner_preview.as_ref().unwrap().scroll.get()),
         Modal::Planner => Text(view.planner.scroll_back.get()),
         Modal::Help => Text(view.help_scroll.get()),
