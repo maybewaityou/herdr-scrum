@@ -186,6 +186,9 @@ fn the_event_hook_leaves_the_wait_for_the_command_to_its_end() {
     wait_until("the board follows after the command", || {
         state(&board) == in_review_for_the_human()
     });
+    wait_until("the human is told", || {
+        board.notifications().contains(STOPPED)
+    });
     let told = board.notifications();
     assert_eq!(told.lines().count(), 1, "{told}");
     assert!(told.contains(STOPPED), "{told}");
