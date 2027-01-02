@@ -6,13 +6,6 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-### Fixed
-
-- On the board of another machine, an item that you edit twice in a row no longer says that others
-  have changed it too. The main machine can answer before the next copy is there; the second edit, in
-  the editor or in the form, now begins with what you have just saved instead of the old copy. What
-  somebody else changes in between still shows both texts. What you wrote is also no longer lost if
-  it is the same as in the old copy and could not be sent.
 ### Added
 
 - `⋯ More` in the last line of the board, where a narrow window has no room for every hint: a click or
@@ -23,6 +16,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
   Retrospective, the follow-ups, the standup and the details of an item have it as well if they would
   leave something out, and then another hint can move into the list, such as `w Write` in the
   Retrospective in 40 columns.
+
+### Fixed
+
+- On the board of another machine, an item that you edit twice in a row no longer says that others
+  have changed it too. The main machine can answer before the next copy is there; the second edit, in
+  the editor or in the form, now begins with what you have just saved instead of the old copy. What
+  somebody else changes in between still shows both texts. What you wrote is also no longer lost if
+  it is the same as in the old copy and could not be sent.
 
 ## [0.6.0] - 2027-01-02
 
