@@ -2200,6 +2200,7 @@ fn visible_event_note(event: &ItemEvent) -> Option<&str> {
             | "leftovers_kept"
             | "report_not_used"
             | "prompt_not_delivered"
+            | "escalated"
             | "edited"
     ) {
         return None;

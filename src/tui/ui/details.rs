@@ -21,6 +21,7 @@ use super::marks::{GOAL, agent_mark, difficulty_label};
 use super::refusal::joined;
 use super::theme::{accent, gray, muted_text, priority_color, yellow};
 use super::wrap::{blanks, hanging, wrapped};
+use super::written::translate_written;
 use super::{
     centered_rect_fixed, clear_popup, keep_in_range, max_scroll, padded, pending_label,
     points_label,
@@ -755,7 +756,7 @@ fn stopped_finalize_text(finalize: &ItemFinalize) -> String {
 fn dispatch_text(view: &BoardView, item: &Item) -> Option<String> {
     let dispatch = view.starting_elsewhere(item)?;
     let since = view.now.duration_since(dispatch.dispatched_at);
-    let lasted = lasted_label(Lasted::of(since));
+    let lasted = lasted_label(Lasted::since_contact(since));
     {
         let shown = view.display_name_with_name(&dispatch.machine);
         Some(fill("starting on {} · {}", &[&shown, &lasted]))
@@ -1025,7 +1026,7 @@ fn push_event(lines: &mut Vec<Line<'static>>, view: &BoardView, event: &ItemEven
 fn note_text(view: &BoardView, event: &ItemEvent, note: &str) -> String {
     let message = event.event_kind().and_then(|kind| kind.read_note(note));
     let Some(mut message) = message else {
-        return note.to_string();
+        return written_note(view, event, note);
     };
     if event.is(EventKind::AutoReviewStopped) {
         // Its value can be such a note as well: why the item could not be accepted.
@@ -1048,6 +1049,38 @@ fn note_text(view: &BoardView, event: &ItemEvent, note: &str) -> String {
     }
     with_waiting_keys(&mut message, &view.keymap);
     translate(&message)
+}
+
+/// A note that no template reads: an error or a refusal that herdr-scrum wrote, which the board
+/// says in its own language where it knows it. What a human or an agent wrote stays as it is.
+fn written_note(view: &BoardView, event: &ItemEvent, note: &str) -> String {
+    let is_ours = event.event_kind().is_some_and(|kind| {
+        matches!(
+            kind,
+            EventKind::PreparationFailed
+                | EventKind::StartFailed
+                | EventKind::QueuedStartFailed
+                | EventKind::DispatchFailed
+                | EventKind::ChangeFailed
+                | EventKind::Escalated
+                | EventKind::FinalizeFailed
+                | EventKind::FinalizeStopped
+                | EventKind::AutoDoneFailed
+                | EventKind::AutoReviewStopped
+                | EventKind::ReportNotUsed
+                | EventKind::PromptNotDelivered
+                | EventKind::DodCheckInterrupted
+                | EventKind::DorBypassed
+                | EventKind::DodBypassed
+        )
+    });
+    if !is_ours {
+        return note.to_string();
+    }
+    translate_written(note, &|name| {
+        let shown = view.display_name(name);
+        (shown != name).then(|| shown.to_string())
+    })
 }
 
 /// The names of the fields that an edit has changed, which the history has in English.
@@ -1092,8 +1125,8 @@ mod tests {
     use jiff::{Timestamp, tz::TimeZone};
 
     use super::{
-        auto_review_text, check_text, draw_details, draw_item_detail, event_line, format_timestamp,
-        note_text, panel_label, review_text,
+        auto_review_text, check_text, dispatch_text, draw_details, draw_item_detail, event_line,
+        format_timestamp, note_text, panel_label, review_text,
     };
     use crate::domain::dispatch::{Dispatch, SavedProgress};
     use crate::domain::machine_choice::Lack;
@@ -1132,6 +1165,100 @@ mod tests {
             .iter()
             .map(|cell| cell.symbol())
             .collect()
+    }
+
+    /// An escalation in the history is said in the language and units of the board, also for old
+    /// events; the text in the database stays English.
+    #[test]
+    fn the_history_says_an_escalation_in_chinese() {
+        let event = |note: &str| ItemEvent {
+            id: 1,
+            item_id: 1,
+            at: String::new(),
+            kind: EventKind::Escalated.to_string(),
+            from_status: None,
+            to_status: None,
+            note: Some(note.to_string()),
+            edit: None,
+            extra_changes: None,
+            from_machine: None,
+            rework: None,
+        };
+        let view = sample_view();
+        for (english, chinese) in [
+            ("aging: in progress for 2d 2h", "在“进行中”已停留 2天"),
+            ("aging: in review for 5h 30m", "在“评审”已停留 5小时"),
+            ("aging for 12m", "已停留 12分钟"),
+            ("impediment for 5h", "阻塞已持续 5小时"),
+            ("waiting for approval for 31m", "等待你确认已持续 31分钟"),
+            (
+                "agent scrum-demo-s-1 waiting for approval for 11m",
+                "Agent scrum-demo-s-1 等待你确认已持续 11分钟",
+            ),
+            (
+                "reviewer claude waiting for approval for 2h",
+                "审核者 claude 等待你确认已持续 2小时",
+            ),
+            (
+                "finalizer codex waiting for approval for 45m",
+                "收尾 Agent codex 等待你确认已持续 45分钟",
+            ),
+        ] {
+            let event = event(english);
+            // The history shows the note of an escalation, in both languages.
+            assert_eq!(view.history_note(&event), Some(english));
+            assert_eq!(note_text(&view, &event, english), english);
+            assert_eq!(in_chinese(|| note_text(&view, &event, english)), chinese);
+        }
+    }
+
+    /// A refusal in the history is said in the language of the board, also when an old event has
+    /// no template; what a human wrote stays as it is.
+    #[test]
+    fn a_note_without_a_template_is_said_in_the_language_of_the_board() {
+        let make = |kind: EventKind, note: &str| ItemEvent {
+            id: 1,
+            item_id: 1,
+            at: String::new(),
+            kind: kind.to_string(),
+            from_status: None,
+            to_status: None,
+            note: Some(note.to_string()),
+            edit: None,
+            extra_changes: None,
+            from_machine: None,
+            rework: None,
+        };
+        let view = sample_view();
+        let refused = "board demo has no repo_root; open it from a repository";
+        let event = make(EventKind::QueuedStartFailed, refused);
+        assert_eq!(note_text(&view, &event, refused), refused);
+        assert_eq!(
+            in_chinese(|| note_text(&view, &event, refused)),
+            "看板 demo 没有仓库根目录（repo_root）；请在仓库里打开它"
+        );
+        let note = "waiting for approval for 5h";
+        let event = make(EventKind::Blocked, note);
+        assert_eq!(in_chinese(|| note_text(&view, &event, note)), note);
+    }
+
+    /// Under a minute, the start of the agent at another Machine is counted in seconds, not `0m`.
+    #[test]
+    fn a_dispatch_that_has_just_begun_is_counted_in_seconds() {
+        let mut view = sample_view();
+        view.selected_col = 1; // Ready column, where the sample item lives
+        let item = view.items[0].clone();
+        let dispatch = Dispatch {
+            dispatched_at: view.now - jiff::SignedDuration::from_secs(12),
+            ..dispatch_to("mini")
+        };
+        view.dispatches.insert(item.id, dispatch);
+        assert_eq!(
+            dispatch_text(&view, &item).as_deref(),
+            Some("starting on mini · 12s")
+        );
+        let chinese = in_chinese(|| dispatch_text(&view, &item));
+        assert_eq!(chinese.as_deref(), Some("正在 mini 上启动 · 已 12秒"));
     }
 
     #[test]

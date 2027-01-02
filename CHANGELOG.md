@@ -93,6 +93,20 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- On the board, how long a machine has been offline or away is counted in seconds during the first
+  minute instead of `0m` or `0分钟`: in the question that takes an item back from a machine that
+  is offline, in the hints that an item cannot be started on a machine that is away, and while an
+  item is starting on another machine. The English board keeps its wording.
+- On a board in Chinese, a machine whose name is that of a status or a difficulty, such as `ready`,
+  `review`, `done` or `hard`, keeps its name in the messages that another machine sends about a
+  change, and is no longer shown as `就绪` or `困难`. The sentences and notices that herdr-scrum
+  writes, such as refusals, errors and the notices of Automatic Review, are shown in Chinese there
+  as well, and notes in the history that have no template are translated where the board knows
+  them; what Git, an agent or a human wrote stays as it is.
+- In the history of a board in Chinese, an `escalated` event says how long the item has stayed,
+  blocked or waited for approval in the units of the board, such as `在“进行中”已停留 2天` or
+  `阻塞已持续 5小时`, also for events that were already recorded. The details panel now shows the
+  notes of `escalated` events; the database, the CLI and `--json` keep the English text.
 - In the history of a board in Chinese, an item that was taken back from a machine that had been
   offline said how long in English, as in `它已离线 21m`. It now says `21分钟` like the header, for
   events that were already in the history too; the CLI and `--json` still write `21m`. The reasons

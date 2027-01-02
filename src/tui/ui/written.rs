@@ -51,19 +51,182 @@ fn sentence(text: &str, machine: Aliases<'_>) -> Option<String> {
     });
     let (_, english, chinese, values) = fitting.max_by_key(|(letters, ..)| *letters)?;
 
+    let places = machine_places(english);
     let mut parts = chinese.split("{}");
     let mut output = parts.next().unwrap_or_default().to_string();
-    for (value, part) in values.into_iter().zip(parts) {
+    for (index, (value, part)) in values.into_iter().zip(parts).enumerate() {
         // A setting has the real name and the value that stands in the file.
         let is_of_config = output.ends_with("machines.") || output.ends_with("= \"");
         match *english {
             _ if is_of_config => output.push_str(value),
             CHANGED_FIELDS => output.push_str(&field_names(value)),
+            _ if places.contains(&index) => output.push_str(&machine_name(value, machine)),
             _ => output.push_str(&shown(value, machine)),
         }
         output.push_str(part);
     }
     Some(output)
+}
+
+/// The placeholders of a sentence that are the names of Machines, by the template that it was
+/// made with. In the others, the same word can be a status, a role or a difficulty: a Machine
+/// can be called `ready` or `hard`.
+fn machine_places(english: &str) -> &'static [usize] {
+    match english {
+        // Refusals and store errors, as another Machine sends them.
+        "board {} can only be changed on its main machine {}" => &[1],
+        "board {} can only be changed on its main machine {}; here, only the agent of {} changes that item, from its pane or its worktree" => {
+            &[1]
+        }
+        "{} is assigned to the machine {}, so it cannot be started here" => &[1],
+        "{} is assigned to the machine {}, so it cannot be started here, and its board is not shared with other machines" => {
+            &[1]
+        }
+        "{} gets no new items: `[machines.{}] assign = false` in config.toml" => &[0],
+        "{} has been away for {} and gets no new items" => &[0],
+        "{} cannot be started on {}, which has been away for {}" => &[1],
+        "{} cannot be started on {}, which gets no new items: `[machines.{}] assign = false` in config.toml" => {
+            &[1]
+        }
+        "{} is {}, and {} only takes items up to {}: `[machines.{}] max_difficulty = \"{}\"` in config.toml; change the difficulty of the item or this setting, or choose another machine" => {
+            &[2]
+        }
+        "{} cannot be started on {}, which has been offline for {}" => &[1],
+        "{} cannot be started on {}: nobody has used its connection code yet" => &[1],
+        "{} cannot be started on {}, which has not joined the board {}" => &[1],
+        "{} has been dispatched to {}" => &[1],
+        "{} has been dispatched to {}, where its agent has not started yet" => &[1],
+        "{} is not worked on at {} any more: its dispatch is over" => &[1],
+        "the code of {} is still on {}; its commits come here with the Completion Report" => &[1],
+        "{} takes no hard items: `[machines.{}] max_difficulty = \"{}\"` in config.toml" => &[0],
+        "{} takes no medium items: `[machines.{}] max_difficulty = \"{}\"` in config.toml" => &[0],
+        "{} takes no medium items, which this one is by default: `[machines.{}] max_difficulty = \"{}\"` in config.toml" => {
+            &[0]
+        }
+        "{} is being worked on at {}, so its checks run there" => &[1],
+        "no machine named {} is registered with the hub; there are: {}" => &[0, 1],
+        "{} has been away for {} and gets no new items; press Ctrl-O on it to say that it is back" => {
+            &[0]
+        }
+        "{} cannot be started on {}, which has been away for {}; press {} to choose another machine, or Ctrl-O there to say that it is back" => {
+            &[1]
+        }
+        "{} cannot be started on {}, which gets no new items: `[machines.{}] assign = false` in config.toml; press {} to choose another machine" => {
+            &[1]
+        }
+        "{} has been dispatched to {}; take it back first (select it and press {})" => &[1],
+        "{} is assigned to the machine {}, so it cannot be started here; press {} to cancel the assignment" => {
+            &[1]
+        }
+        "{} is assigned to the machine {}, but its board is not shared; run `herdr-scrum boards share` first, or press {} to cancel the assignment" => {
+            &[1]
+        }
+        // Warnings and notices that a move, a start or a review leaves.
+        "{} is Blocked: its agent on {} is Waiting for Approval" => &[1],
+        "{} is in Review again: its agent on {} has exited" => &[1],
+        "In Progress has {} item(s) on {}; the WIP limit there is {}" => &[1],
+        "{} has {} item(s) In Progress or on their way; the WIP limit there is {}" => &[0],
+        "{} is offline; it gets the reason once it is back" => &[0],
+        "{} is {} now, and {} only takes items up to {}: `[machines.{}] max_difficulty = \"{}\"` in config.toml; it cannot be started there unless you change its difficulty or this setting, or assign it to another machine" => {
+            &[2]
+        }
+        "{}: its turn to be started; dispatched to {}" => &[1],
+        // Notes in the history of an item.
+        "{} on {}" => &[1],
+        "on {}: {}" => &[0],
+        "{} did not pick it up within two minutes" => &[0],
+        "it could not be sent to {} in time" => &[0],
+        "{} still lacks commits after it got them once more" => &[0],
+        "the commits that {} lacks could not be packed: {}" => &[0],
+        "{} does not understand it; update `herdr-scrum` there" => &[0],
+        "assigned to {}" => &[0],
+        "reassigned from {} to {}" => &[0, 1],
+        "no longer assigned to {}" => &[0],
+        "the start queue chose {}" => &[0],
+        "started on {}" => &[0],
+        "to {} from {} at {}" => &[0],
+        "to {} from {} at {}, with the earlier work up to {}" => &[0],
+        "to {} from {} at {}, with the earlier work up to {} and its uncommitted changes" => &[0],
+        "to {} once more, with the commits that it lacked" => &[0],
+        "taken back from {}" => &[0],
+        "taken back from {}, which is away; it goes on elsewhere" => &[0],
+        "taken back from {}, which has been offline for {}; it goes on elsewhere" => &[0],
+        "the work from {} is on the branch {}, at {}" => &[0],
+        "the work from {} is on the branch {}, at {}; what was not committed is kept at {}" => &[0],
+        "the work from {} is kept at {}; the branch {} stays as it is, because it has commits that are not part of that work" => {
+            &[0]
+        }
+        "the work from {} is kept at {}; the branch {} stays as it is: {}" => &[0],
+        "from {} to {}, with the work as of {}" => &[0, 1],
+        "from {} to {}, with what was committed by {}; what was not committed was too large to send and is only on {}" => {
+            &[0, 1, 2, 3]
+        }
+        "from {} to {}; nothing of what was done on {} is saved, so that is begun anew" => {
+            &[0, 1, 2]
+        }
+        "from {} to {}; no agent had started on {}" => &[0, 1, 2],
+        "{} has reported {} for an earlier dispatch; it is kept at {}: {}" => &[0],
+        "the report from {} cannot be used: {}" => &[0],
+        "for {}" => &[0],
+        "{} has left the board" => &[0],
+        "the hub does not know {} any more" => &[0],
+        "the board is not shared with {} any more" => &[0],
+        "waits until {} is online" => &[0],
+        "waits until {} is back" => &[0],
+        "waits until {} has room" => &[0],
+        "waits until {} has room, {} ahead" => &[0],
+        "for {}, waits for {}" => &[0],
+        // Where an item will be started or is on its way.
+        "dispatched to {}" => &[0],
+        "dispatched to {}: {}" => &[0],
+        "starts now on {}" => &[0],
+        "starts now on {}, on branch {} from {} at {}" => &[0],
+        "queued to start on {} · waits for {}" => &[0],
+        "queued to start on {} · waits until it is online" => &[0],
+        "queued to start on {} · next once it has room" => &[0],
+        "queued to start on {} · waits for room there, {} ahead" => &[0],
+        "queued to start on {} · waits until it is back" => &[0],
+        "queued to start · waits for the last work from {}" => &[0],
+        "queued to start · goes to {} next" => &[0],
+        "already queued for {} · waits for {}" => &[0],
+        "already queued for {} · waits until it is online" => &[0],
+        "already queued for {} · next once it has room" => &[0],
+        "already queued for {} · waits for room there, {} ahead" => &[0],
+        "already queued for {} · waits until it is back" => &[0],
+        "already queued · waits for the last work from {}" => &[0],
+        "already queued · goes to {} next" => &[0],
+        "goes to {} next" => &[0],
+        "waits for the last work from {}" => &[0],
+        "next on {}" => &[0],
+        "its agent works on {}" => &[0],
+        "starting on {}" => &[0],
+        "starting on {} · {}" => &[0],
+        "not on its way to {} any more" => &[0],
+        _ => &[],
+    }
+}
+
+/// The name of a Machine in a sentence: its alias if it has one, or its own name, never a status
+/// or a difficulty. Several names with a comma between them, such as those the hub knows, are
+/// shown so each.
+fn machine_name(value: &str, machine: Aliases<'_>) -> String {
+    if let Some(shown) = machine(value) {
+        return shown;
+    }
+    if !value.contains(", ") {
+        return value.to_string();
+    }
+    let parts: Vec<&str> = value.split(", ").collect();
+    let known: Vec<Option<String>> = parts.iter().map(|part| machine(part)).collect();
+    if known.iter().all(Option::is_none) {
+        return value.to_string();
+    }
+    let shown: Vec<String> = parts
+        .iter()
+        .zip(known)
+        .map(|(part, known)| known.unwrap_or_else(|| (*part).to_string()))
+        .collect();
+    shown.join(", ")
 }
 
 /// What stands for each `{}` of `template`, if `text` can be made with it.
@@ -412,6 +575,169 @@ mod tests {
         let alias = |name: &str| (name == "title").then(|| "书房".to_string());
         let shown = in_chinese(|| translate_written(&dispatched("title"), &alias));
         assert_eq!(shown, "S-2 已派发给机器 书房");
+    }
+
+    /// A Machine can carry the name of a status, a role or a difficulty. Its name stays as it is,
+    /// while the same word in another placeholder is still translated.
+    #[test]
+    fn a_machine_with_the_name_of_a_status_or_a_difficulty_keeps_it() {
+        let dispatched = |machine: &str| {
+            let (key, machine) = (key(), machine.to_string());
+            StoreError::Dispatched { key, machine }.to_string()
+        };
+        for name in [
+            "ready",
+            "review",
+            "done",
+            "hard",
+            "easy",
+            "medium",
+            "backlog",
+            "blocked",
+            "cancelled",
+            "in_progress",
+        ] {
+            let chinese = format!("S-2 已派发给机器 {name}");
+            assert_eq!(shown_here(&dispatched(name)), chinese, "{name}");
+        }
+        // The hub knows other Machines too, and each of their names stays.
+        let unknown = StoreError::MachineNotRegistered {
+            name: "ready".to_string(),
+            registered: vec!["hard".to_string(), "mini".to_string()],
+        };
+        assert_eq!(
+            shown_here(&unknown.to_string()),
+            "同步服务上没有登记名为 ready 的机器；已登记的有：hard, 小机"
+        );
+        let offline = Refusal::MachineOffline {
+            keys: vec![key()],
+            machine: "ready".to_string(),
+            lasted: SignedDuration::from_mins(2),
+        };
+        assert_eq!(
+            shown_here(&offline.to_string()),
+            "S-2 不能在 ready 上启动：这台机器已离线 2分钟"
+        );
+        let away = Refusal::MachineAway {
+            machine: "done".to_string(),
+            lasted: SignedDuration::from_hours(3),
+        };
+        assert_eq!(
+            shown_here(&away.to_string()),
+            "done 已离开 3小时，不会得到新的工作项"
+        );
+        let too_hard = Refusal::TooHard {
+            item: key(),
+            difficulty: Some(Difficulty::Hard),
+            machine: "hard".to_string(),
+            limit: Difficulty::Hard,
+        };
+        assert_eq!(
+            shown_here(&too_hard.to_string()),
+            "S-2 的难度是困难，超过了 hard 的难度上限（困难）：配置里写了 \
+             `[machines.hard] max_difficulty = \"hard\"`；可以改工作项的难度或这项设置，也可以换一台机器"
+        );
+        let warning = too_hard_by_now("S-2", Some(Difficulty::Hard), "hard", Difficulty::Easy);
+        assert_eq!(
+            shown_here(&warning.to_string()),
+            "S-2 的难度现在是困难，超过了 hard 的难度上限（简单）：配置里写了 \
+             `[machines.hard] max_difficulty = \"easy\"`；它不能在那里启动，除非改它的难度或\
+             这项设置，或者换一台机器"
+        );
+        let wip =
+            crate::service::warnings::wip_limit(Status::InProgress, Some("review"), 2, 1, false);
+        assert_eq!(
+            shown_here(&wip.to_string()),
+            "“进行中”有 2 个工作项在 review 上；那里的 WIP 上限是 1"
+        );
+        let blocked = crate::service::warnings::handed_back_blocked("S-2", Some("hard"));
+        assert_eq!(
+            shown_here(&blocked.to_string()),
+            "S-2 已阻塞：它在 hard 上的 Agent 正在等待你确认"
+        );
+        let main = Refusal::OnMainMachine {
+            board: "demo".to_string(),
+            machine: "ready".to_string(),
+        };
+        assert_eq!(
+            shown_here(&main.to_string()),
+            "看板 demo 只能在它的主机 ready 上修改"
+        );
+        let waiting = StoreError::WaitsToBeStarted {
+            key: key(),
+            standing: Message::new("waits until {} is online", ["ready".to_string()]),
+        };
+        assert_eq!(
+            shown_here(&waiting.to_string()),
+            "S-2 已经在启动队列里（等 ready 上线）"
+        );
+        let outside = Refusal::StartOutsideReady {
+            key: key(),
+            status: Status::InProgress,
+        };
+        assert_eq!(
+            shown_here(&outside.to_string()),
+            "S-2 处于“进行中”状态；请先把它移到“就绪”，再启动"
+        );
+        let excluded = Refusal::MachineExcluded {
+            machine: "ready".to_string(),
+        };
+        assert_eq!(
+            shown_here(&excluded.to_string()),
+            "不给 ready 分配新的工作项：配置里写了 `[machines.ready] assign = false`"
+        );
+
+        // Its alias shows in every place where its name is a Machine, and not in a setting.
+        let alias = |name: &str| (name == "hard").then(|| "书房".to_string());
+        let shown = in_chinese(|| translate_written(&too_hard.to_string(), &alias));
+        assert!(shown.contains("超过了 书房 的难度上限"), "{shown}");
+        assert!(
+            shown.contains("`[machines.hard] max_difficulty = \"hard\"`"),
+            "{shown}"
+        );
+        let unknown = StoreError::MachineNotRegistered {
+            name: "ready".to_string(),
+            registered: vec!["hard".to_string(), "mini".to_string()],
+        };
+        let shown = in_chinese(|| translate_written(&unknown.to_string(), &alias));
+        assert!(shown.contains("已登记的有：书房, mini"), "{shown}");
+        let alias_known = |name: &str| match name {
+            "hard" => Some("书房".to_string()),
+            "mini" => Some("小机".to_string()),
+            _ => None,
+        };
+        let shown = in_chinese(|| translate_written(&unknown.to_string(), &alias_known));
+        assert!(shown.contains("已登记的有：书房, 小机"), "{shown}");
+    }
+
+    /// What Automatic Review says to the other Machine is said in Chinese as well.
+    #[test]
+    fn a_notice_from_another_machine_is_said_in_chinese() {
+        let notice = crate::service::auto_review::Notice::Dispatched {
+            key: key(),
+            machine: "ready".to_string(),
+        };
+        assert_eq!(
+            shown_here(&notice.to_string()),
+            "S-2：轮到启动；已派发给 ready"
+        );
+        let notice = crate::service::auto_review::Notice::Checking {
+            key: key(),
+            tab: "w1:t2".to_string(),
+        };
+        assert_eq!(
+            shown_here(&notice.to_string()),
+            "S-2：正在标签页 w1:t2 中运行完成定义校验"
+        );
+        let notice = crate::service::auto_review::Notice::Waiting {
+            key: key(),
+            what: "starts it",
+            reason: "its agent runs in another Herdr session".to_string(),
+        };
+        assert_eq!(
+            shown_here(&notice.to_string()),
+            "S-2：下次同步时会启动它（它的 Agent 在另一个 Herdr 会话里运行）"
+        );
     }
 
     /// A duration that herdr-scrum wrote in the words of the CLI.

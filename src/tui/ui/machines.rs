@@ -405,7 +405,7 @@ pub(super) fn draw_take_back(
                 question,
                 Style::default().fg(yellow()).add_modifier(Modifier::BOLD),
             ));
-            let lasted = |time| lasted_label(Lasted::of(time));
+            let lasted = |time| lasted_label(Lasted::since_contact(time));
             let local = |at| clock(at, Timestamp::now());
             for point in there.consequences(lasted, local) {
                 lines.push(Line::from(""));
@@ -921,6 +921,27 @@ mod tests {
         }
         let over = question(None, Locale::En);
         assert_eq!(over, "S-1 is not at another machine any more.");
+    }
+
+    /// Under a minute, the question counts in seconds, as the header does, instead of `0m`.
+    #[test]
+    fn a_machine_offline_for_a_moment_is_not_said_to_be_offline_for_no_time() {
+        let there = |seconds| {
+            let item = sample_view().items.remove(0);
+            let offline = Presence::Offline(SignedDuration::from_secs(seconds));
+            Some(TakeBack::sample(item, offline, false))
+        };
+        let english = question(there(12), Locale::En);
+        assert!(
+            english.contains("mini has been offline for 12s."),
+            "{english}"
+        );
+        assert!(!english.contains("offline for 0m"), "{english}");
+        let chinese = question(there(12), Locale::Zh);
+        assert!(chinese.contains("mini 已离线 12秒"), "{chinese}");
+        assert!(!chinese.contains("0分钟"), "{chinese}");
+        let just_now = question(there(0), Locale::Zh);
+        assert!(just_now.contains("mini 已离线 0秒"), "{just_now}");
     }
 
     #[test]

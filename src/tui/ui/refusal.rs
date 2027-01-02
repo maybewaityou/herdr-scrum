@@ -531,7 +531,7 @@ fn refused(view: &BoardView, refusal: &Refusal, cause: &str, keymap: &Keymap) ->
             "{} has been away for {} and gets no new items; press Ctrl-O on it to say that it is \
              back",
             view.display_name(machine),
-            lasted_label(Lasted::of(*lasted))
+            lasted_label(Lasted::since_contact(*lasted))
         ),
         Refusal::StartAway {
             key,
@@ -542,7 +542,7 @@ fn refused(view: &BoardView, refusal: &Refusal, cause: &str, keymap: &Keymap) ->
              machine, or Ctrl-O there to say that it is back",
             key,
             view.display_name(machine),
-            lasted_label(Lasted::of(*lasted)),
+            lasted_label(Lasted::since_contact(*lasted)),
             keymap.label(KeyAction::Assign)
         ),
         Refusal::StartExcluded { key, machine } => status_text!(
@@ -1526,6 +1526,36 @@ mod tests {
                 "S-1 cannot be started on mini, which has been away for 3h; press M to choose \
                  another machine, or Ctrl-O there to say that it is back",
                 "S-1 不能在 mini 上启动：这台机器已离开 3小时；按 M 可以换一台机器，在那里按 Ctrl-O \
+                 表示它回来了",
+            ),
+        ];
+        check(cases.map(|(refusal, english, chinese)| (refusal.into(), english, chinese)));
+    }
+
+    /// Under a minute, the time away is counted in seconds instead of `0m`.
+    #[test]
+    fn a_machine_away_for_a_moment_is_not_said_to_have_been_away_for_no_time() {
+        let lasted = SignedDuration::from_secs(20);
+        let machine = || "mini".to_string();
+        let cases = [
+            (
+                Refusal::MachineAway {
+                    machine: machine(),
+                    lasted,
+                },
+                "mini has been away for 20s and gets no new items; press Ctrl-O on it to say that it \
+                 is back",
+                "mini 已离开 20秒，不给它分配新的工作项；在它上面按 Ctrl-O 表示它回来了",
+            ),
+            (
+                Refusal::StartAway {
+                    key: "S-1".to_string(),
+                    machine: machine(),
+                    lasted,
+                },
+                "S-1 cannot be started on mini, which has been away for 20s; press M to choose \
+                 another machine, or Ctrl-O there to say that it is back",
+                "S-1 不能在 mini 上启动：这台机器已离开 20秒；按 M 可以换一台机器，在那里按 Ctrl-O \
                  表示它回来了",
             ),
         ];
