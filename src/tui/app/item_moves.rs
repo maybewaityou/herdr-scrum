@@ -1,8 +1,8 @@
 //! Moving items: status moves, ranking, marks, batch moves, archiving and undo.
 
-use super::App;
 use super::forms::{BatchMovePicker, MovePicker, PendingArchive};
 use super::view::{Place, ReadyPlace};
+use super::{App, KeyAction};
 use crate::domain::{ChangeAction, Item, Place as RankPlace, Status, allowed_transitions};
 use crate::herdr::Herdr;
 use crate::service::auto_review;
@@ -14,7 +14,7 @@ use crate::service::{
     archive_items, move_many, move_one,
 };
 use crate::store::{ReorderTarget, StoreError};
-use crate::tui::ui::{self, StatusText, status_text};
+use crate::tui::ui::{self, StatusText, restore_first, status_text};
 
 /// Last single-item move, used by Ctrl-Z.
 #[derive(Debug, Clone)]
@@ -167,10 +167,8 @@ impl App {
             return;
         }
         if let Some(archived) = items.iter().find(|item| item.archived_at.is_some()) {
-            self.view.error(status_text!(
-                "{} is archived; restore it first (Space · A)",
-                archived.key
-            ));
+            self.view
+                .error(restore_first(&archived.key, &self.view.keymap));
             return;
         }
 
@@ -262,8 +260,10 @@ impl App {
         let mut keys: Vec<String> = self.view.marked.iter().cloned().collect();
         keys.sort();
         if keys.is_empty() {
-            self.view
-                .error(status_text!("mark items with Space before archiving"));
+            self.view.error(status_text!(
+                "mark items with {} before archiving",
+                self.view.keymap.label(KeyAction::Mark)
+            ));
             return;
         }
 
@@ -509,10 +509,9 @@ impl App {
             ..MoveOptions::default()
         };
         match self.store.get_item(self.board.id, &undo.key) {
-            Ok(Some(item)) if item.archived_at.is_some() => self.view.error(status_text!(
-                "{} is archived; restore it first (Space · A)",
-                item.key
-            )),
+            Ok(Some(item)) if item.archived_at.is_some() => {
+                self.view.error(restore_first(&item.key, &self.view.keymap))
+            }
             Ok(Some(item)) if item.status == undo.to => {
                 match self
                     .move_with_side_effects(&undo.key, undo.from, options)

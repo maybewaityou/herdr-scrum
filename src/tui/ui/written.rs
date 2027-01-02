@@ -13,6 +13,10 @@ type Aliases<'a> = &'a dyn Fn(&str) -> Option<String>;
 /// A template with fewer letters would fit to all kinds of texts.
 const LETTERS: usize = 8;
 
+/// The only sentence with a list of fields. In the others, the same word is something else: a
+/// Machine can be called `title`.
+const CHANGED_FIELDS: &str = "changed on the board in the meantime: {}";
+
 /// `text` in the language of the TUI.
 pub(super) fn translate_written(text: &str, machine: Aliases<'_>) -> String {
     let known = match locale() {
@@ -29,21 +33,24 @@ fn sentence(text: &str, machine: Aliases<'_>) -> Option<String> {
         let letters = template.chars().filter(|it| it.is_alphabetic());
         letters.count()
     };
-    let fitting = TRANSLATIONS.iter().filter_map(|(english, chinese)| {
+    // A single word is no sentence, but it can be the name of a Machine, such as `description`.
+    let sentences = TRANSLATIONS.iter().filter(|(it, _)| it.contains(' '));
+    let fitting = sentences.filter_map(|(english, chinese)| {
         let letters = letters(english);
         let values = (letters >= LETTERS).then(|| values_in(text, english))??;
-        Some((letters, chinese, values))
+        Some((letters, english, chinese, values))
     });
-    let (_, chinese, values) = fitting.max_by_key(|(letters, ..)| *letters)?;
+    let (_, english, chinese, values) = fitting.max_by_key(|(letters, ..)| *letters)?;
 
     let mut parts = chinese.split("{}");
     let mut output = parts.next().unwrap_or_default().to_string();
     for (value, part) in values.into_iter().zip(parts) {
         // A setting has the real name and the value that stands in the file.
         let is_of_config = output.ends_with("machines.") || output.ends_with("= \"");
-        match is_of_config {
-            true => output.push_str(value),
-            false => output.push_str(&shown(value, machine)),
+        match *english {
+            _ if is_of_config => output.push_str(value),
+            CHANGED_FIELDS => output.push_str(&field_names(value)),
+            _ => output.push_str(&shown(value, machine)),
         }
         output.push_str(part);
     }
@@ -77,14 +84,9 @@ fn shown(value: &str, machine: Aliases<'_>) -> String {
     let status = status.map(|status| (status.as_str(), status.label()));
     let roles = AgentRole::ALL.map(|role| (role.label(), role.label()));
     let difficulties = Difficulty::ALL.map(|it| (it.as_str(), it.as_str()));
-    let fields = EditedField::ALL.into_iter();
-    let fields = fields.map(|field| (field.as_str(), edited_field_label(field)));
-    let mut names = status.chain(roles).chain(difficulties).chain(fields);
+    let mut names = status.chain(roles).chain(difficulties);
     if let Some((_, label)) = names.find(|(name, label)| [name, label].contains(&&value)) {
         return tr(label).to_string();
-    }
-    if let Some(fields) = field_names(value) {
-        return fields;
     }
     if let Some(text) = machine(value).or_else(|| sentence(value, machine)) {
         return text;
@@ -102,18 +104,14 @@ fn shown(value: &str, machine: Aliases<'_>) -> String {
     list.unwrap_or_else(|| value.to_string())
 }
 
-/// The names of the fields that an edit changed, if `value` names one or several of them.
-fn field_names(value: &str) -> Option<String> {
-    let names: Vec<&str> = value.split(", ").collect();
-    let known: Vec<Option<&str>> = names
-        .iter()
-        .map(|name| EditedField::parse(name).map(edited_field_label))
-        .collect();
-    known.iter().any(Option::is_some).then(|| {
-        let parts = names.into_iter().zip(known);
-        let parts = parts.map(|(name, label)| label.unwrap_or(name));
-        parts.collect::<Vec<_>>().join(tr(", "))
-    })
+/// The names of fields in the language of the TUI, for `names` with a comma between them.
+fn field_names(names: &str) -> String {
+    let names = names.split(", ");
+    let names = names.map(|name| match EditedField::parse(name) {
+        Some(field) => edited_field_label(field),
+        None => name,
+    });
+    names.collect::<Vec<_>>().join(tr(", "))
 }
 
 #[cfg(test)]
@@ -362,14 +360,37 @@ mod tests {
     /// name them.
     #[test]
     fn changed_fields_are_named_in_chinese() {
-        assert_eq!(
-            shown_here("changed on the board in the meantime: title"),
-            "看板上这期间改过：标题"
-        );
-        assert_eq!(
-            shown_here("changed on the board in the meantime: points, acceptance"),
-            "看板上这期间改过：点数、验收标准"
-        );
+        for (fields, chinese) in [
+            ("title", "看板上这期间改过：标题"),
+            ("points, acceptance", "看板上这期间改过：点数、验收标准"),
+        ] {
+            let error = StoreError::ChangedMeanwhile(fields.to_string());
+            assert_eq!(shown_here(&error.to_string()), chinese);
+        }
+    }
+
+    /// Every field of one word is a possible name.
+    #[test]
+    fn a_machine_with_the_name_of_a_field_keeps_it() {
+        let dispatched = |machine: &str| {
+            let (key, machine) = (key(), machine.to_string());
+            StoreError::Dispatched { key, machine }.to_string()
+        };
+        for field in EditedField::ALL.map(EditedField::as_str) {
+            let chinese = format!("S-2 已派发给机器 {field}");
+            assert_eq!(shown_here(&dispatched(field)), chinese);
+        }
+        let unknown = StoreError::MachineNotRegistered {
+            name: "labels".to_string(),
+            registered: vec!["mac".to_string(), "title".to_string()],
+        };
+        let chinese = "同步服务上没有登记名为 labels 的机器；已登记的有：mac, title";
+        assert_eq!(shown_here(&unknown.to_string()), chinese);
+
+        // Its alias is shown as that of any other.
+        let alias = |name: &str| (name == "title").then(|| "书房".to_string());
+        let shown = in_chinese(|| translate_written(&dispatched("title"), &alias));
+        assert_eq!(shown, "S-2 已派发给机器 书房");
     }
 
     #[test]

@@ -75,6 +75,7 @@ mod warnings_tests;
 mod wheel_tests;
 
 pub use self::board::{BoardPart, part_at, sprint_view_label};
+pub use self::forms::SEND_REWORK;
 #[cfg(test)]
 pub use self::i18n::in_chinese;
 pub use self::i18n::{
@@ -84,7 +85,7 @@ pub use self::i18n::{
 pub use self::joined::joined_label;
 pub use self::marks::difficulty_label;
 pub use self::push::commit_count;
-pub use self::refusal::{explain_elsewhere, explain_in};
+pub use self::refusal::{explain_elsewhere, explain_in, restore_first};
 pub(crate) use self::status_text::status_text;
 pub use self::status_text::{StatusText, placeholders};
 pub use self::theme::set_theme;
