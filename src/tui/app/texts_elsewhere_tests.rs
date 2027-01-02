@@ -1479,6 +1479,27 @@ fn a_copy_counts_as_soon_as_it_has_the_edit() {
     desk.assert_saved("mine again");
 }
 
+/// The copy has the same as before then, which the title alone does not tell either.
+#[test]
+fn a_conflict_is_over_once_others_have_taken_theirs_back() {
+    let mut desk = Desk::new();
+    let before = desk.title_in_copy().to_string();
+    desk.change_there("S-4", |edit| edit.title = Some("theirs".to_string()));
+    desk.change_title(EditedIn::Editor, "mine");
+    assert_eq!(desk.app.view.active_modal(), Some(Modal::EditConflict));
+    desk.change_there("S-4", |edit| edit.title = Some(before.clone()));
+    desk.get_copy();
+    assert_eq!(desk.app.view.active_modal(), None);
+    assert_eq!(desk.title_to_edit(), before);
+
+    // What the human wrote is still there.
+    desk.on("S-4", "e");
+    desk.in_editor("S-4", AS_IT_IS);
+    desk.get_answers();
+    desk.app.reload();
+    desk.assert_saved("mine");
+}
+
 #[test]
 fn an_answer_after_the_copy_does_not_hide_what_the_next_copy_says() {
     let mut desk = Desk::new();
@@ -1489,6 +1510,38 @@ fn an_answer_after_the_copy_does_not_hide_what_the_next_copy_says() {
     desk.change_there("S-4", |edit| edit.title = Some("theirs".to_string()));
     desk.get_copy();
     assert_eq!(desk.title_to_edit(), "theirs");
+}
+
+/// That copy is from before the edit, and nobody else has given the item to another Machine.
+#[test]
+fn a_copy_with_only_a_new_order_leaves_an_edit_of_the_machine_alone() {
+    let mut desk = Desk::new();
+    desk.change_there("S-2", |edit| edit.machine = Some(Some("mac".to_string())));
+    desk.get_copy();
+    desk.on("S-2", "[");
+    desk.get_answers();
+    desk.both.make_copy_with(&desk.config);
+
+    desk.edit("S-2", &line("machine:", "machine: mini"));
+    desk.both.mini.check_in().expect("check in");
+    desk.app.reload();
+    let on_screen = |key: &str| {
+        let item = desk.app.view.items.iter().find(|item| item.key == key);
+        item.expect("here").clone()
+    };
+    assert!(on_screen("S-2").rank < on_screen("S-1").rank);
+    assert_eq!(on_screen("S-2").machine.as_deref(), Some("mac"));
+
+    desk.get_answers();
+    desk.app.reload();
+    assert_eq!(desk.there("S-2").machine.as_deref(), Some("mini"));
+    let (to_edit, _) = desk.app.item_there("S-2").expect("the item");
+    assert_eq!(to_edit.machine.as_deref(), Some("mini"));
+    desk.edit("S-2", &line("machine:", "machine:"));
+    desk.get_answers();
+    assert_eq!(desk.app.view.active_modal(), None);
+    assert_eq!(desk.said(), info("S-2 updated"));
+    assert_eq!(desk.there("S-2").machine, None);
 }
 
 /// Of what is in the copy, nothing says that the Main Machine has it.

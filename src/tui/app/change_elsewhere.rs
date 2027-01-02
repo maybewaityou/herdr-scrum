@@ -5,9 +5,9 @@
 //! with other items. The item itself moves with the next copy.
 //!
 //! What the human writes for that is not lost if nothing comes of it: [`super::forms_elsewhere`]
-//! has the forms, and [`super::edit_elsewhere`] what comes from the editor. What was saved of that
-//! and is not in the copy yet is in [`super::saved_elsewhere`], and what is selected when the item
-//! has moved in [`super::select_elsewhere`].
+//! has the forms, and [`super::edit_elsewhere`] what comes from the editor. What the answers to that
+//! say and the copy does not have yet is in [`super::saved_elsewhere`], and what is selected when the
+//! item has moved in [`super::select_elsewhere`].
 
 use std::collections::HashMap;
 
@@ -15,7 +15,7 @@ use super::forms::{NoteAction, NoteForm};
 use super::saved_elsewhere::SentEdits;
 use super::select_elsewhere::ToSelect;
 use super::{App, KeyAction, PendingOperation, SentTo, SpawnKind, WorkerUpdate, drafts};
-use crate::domain::{ChangeAction, EditedField, ItemEdit, SeenReport};
+use crate::domain::{ChangeAction, EditedField, SeenReport};
 use crate::service::change_elsewhere::{
     Asking, Done, MeanwhileThere, NotDone, ask, find_out_if_created, wait_again,
     wait_for_late_answer,
@@ -40,14 +40,10 @@ pub(super) struct AskedChanges {
     unknown: HashMap<String, StatusText>,
     /// The texts of the edits that were sent, by the ids of the requests.
     pub(super) edits: HashMap<String, String>,
-    /// The edits that the copy does not have yet, by the key of their item.
+    /// What has come of them and the copy does not have yet, by the key of their item.
     pub(super) sent_edits: HashMap<String, SentEdits>,
     /// The item that was edited last, for as long as the human does nothing but wait for it.
     pub(super) watched: Option<String>,
-    /// What others have changed on the Main Machine while the human has edited an item here, by
-    /// its key, and what the human knew before. The copy does not have it yet, or had not when the
-    /// answer came.
-    pub(super) meanwhile: HashMap<String, (ItemEdit, MeanwhileThere)>,
     /// The items that were created from here.
     pub(super) created: Vec<String>,
     /// The item that was created or moved last, until a copy has that.
@@ -243,7 +239,7 @@ impl App {
         let is_unknown = is_unknown(&result);
         if !is_unknown {
             self.settle_selection(asking, &result);
-            self.settle_sent_edit(asking, result.is_ok());
+            self.settle_sent_edit(asking, &result);
         }
         if result.is_ok() {
             self.view.marked.remove(key);
@@ -261,11 +257,11 @@ impl App {
             let id = asking.id().to_string();
             self.asked_changes.unknown.insert(id, text.clone());
         }
-        if let ChangeAction::Edit { seen, .. } = asking.action() {
+        if matches!(asking.action(), ChangeAction::Edit { .. }) {
             // What was there before is still to be decided about, but it is not why this has failed:
             // the human would not get to see that the item is archived now, for example.
             let is_conflict = there.is_some();
-            self.settle_edit(asking, seen, there, &why, failed);
+            self.settle_edit(asking, &why, failed);
             if is_conflict && self.opens_conflict(key) {
                 return;
             }
@@ -340,7 +336,7 @@ impl App {
             return;
         }
         self.settle_selection(asking, &result);
-        self.settle_sent_edit(asking, result.is_ok());
+        self.settle_sent_edit(asking, &result);
         let Some(before) = self.asked_changes.unknown.remove(asking.id()) else {
             return;
         };
@@ -348,8 +344,8 @@ impl App {
         let archived = is_archived(&result);
         let (why, failed) = self.read_answer(result);
         let text = self.about_answer(asking, &why, there.as_ref(), failed, archived);
-        if let ChangeAction::Edit { seen, .. } = asking.action() {
-            self.settle_edit(asking, seen, there, &why, failed);
+        if matches!(asking.action(), ChangeAction::Edit { .. }) {
+            self.settle_edit(asking, &why, failed);
         }
         if let ChangeAction::Rework { .. } = asking.action() {
             let was_open = self.reworks_in_form(key_of(asking));
@@ -473,7 +469,7 @@ fn names_of_fields(there: &MeanwhileThere) -> String {
 }
 
 /// What somebody else has changed in the same fields, if nothing was saved because of that.
-fn conflict_of(result: &anyhow::Result<Done>) -> Option<MeanwhileThere> {
+pub(super) fn conflict_of(result: &anyhow::Result<Done>) -> Option<MeanwhileThere> {
     let why = result.as_ref().err()?.downcast_ref::<NotDone>()?;
     why.is_conflict()
 }

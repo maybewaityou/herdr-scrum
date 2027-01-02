@@ -1089,10 +1089,15 @@ pub(crate) mod tests {
 
         /// The same with these settings on the Main Machine.
         pub fn check_in_with(&mut self, config: &Config) {
+            self.mini.check_in().expect("check in");
+            self.make_copy_with(config);
+            self.mini.check_in().expect("check in");
+        }
+
+        /// The Main Machine makes a copy, and `mini` does not have it yet.
+        pub fn make_copy_with(&mut self, config: &Config) {
             let_a_minute_pass(&self.mac);
-            self.mini.check_in().expect("check in");
             hub::check_in(&mut self.mac.store, config).expect("check in");
-            self.mini.check_in().expect("check in");
         }
 
         /// Both only exchange messages, which makes no new copy.
