@@ -112,11 +112,24 @@ fn what_is_done_with_the_plan_gets_from_the_key_to_the_main_machine() {
     board.wait_to_see("0/4 items");
     press(&mut board, "S-1", "P", "S-1 planned into s1");
     assert!(sprint().is_i64());
+    assert_eq!(requests(hub), 2);
+}
 
-    press(&mut board, "S-1", " A", "archived 1 item(s)");
+/// The same key archives and restores. An archived item is in a column that the human opens.
+#[test]
+fn what_is_archived_and_restored_gets_from_the_key_to_the_main_machine() {
+    let (machines, _live) = Machines::joined();
+    let Machines { hub, mac, .. } = &machines;
+    let mut board = open_for_changes(&machines);
+
     let archived = || item(mac, "S-1")["item"]["archived_at"].clone();
+    press(&mut board, "S-1", " A", "archived 1 item(s)");
     assert!(archived().is_string());
-    assert_eq!(requests(hub), 3);
+    board.send("cH");
+    board.wait_to_see("Archived (1)");
+    press(&mut board, "S-1", " A", "restored 1 item(s)");
+    assert!(archived().is_null());
+    assert_eq!(requests(hub), 2);
 }
 
 #[test]
@@ -124,17 +137,46 @@ fn the_order_of_the_work_gets_from_the_key_to_the_main_machine() {
     let (machines, _live) = Machines::joined();
     let Machines { hub, mac, .. } = &machines;
     let mut board = open_for_changes(&machines);
+    // Items that nobody has moved yet share a rank, and go by their age.
+    let place = |key: &str| {
+        let item = item(mac, key)["item"].clone();
+        (item["rank"].as_i64(), item["id"].as_i64())
+    };
+    let is_first = |key: &str, other: &str| place(key) < place(other);
+    assert!(is_first("S-1", "S-2"));
 
-    press(&mut board, "S-2", "a \x1b", "S-2 now depends on S-1");
-    let blockers = item(mac, "S-2")["dependencies"]["blocked_by"].clone();
-    assert!(blockers.to_string().contains("S-1"), "{blockers}");
-
+    // Both have to be on the screen: a key goes by the neighbour that the human sees.
     board.send("c/on mac\r");
-    board.wait_to_see("▸ S-2");
+    board.wait_to_see("▸ S-1");
+    board.send("]");
+    board.wait_to_see("S-1 moved");
+    assert!(is_first("S-2", "S-1"));
+    board.wait_until("the next copy", |shown| {
+        shown.find("second on") < shown.find("first on")
+    });
+    // The selection stays on the item.
     board.send("[");
-    board.wait_to_see("S-2 moved");
-    let rank = |key| item(mac, key)["item"]["rank"].as_i64();
-    assert!(rank("S-2") < rank("S-1"));
+    wait_until("it is back in its place", || is_first("S-1", "S-2"));
+    board.wait_until("the copy after that", |shown| {
+        shown.find("first on") < shown.find("second on")
+    });
+    assert_eq!(requests(hub), 2);
+}
+
+/// The list stays open between the two keys, and its title counts what the last copy has.
+#[test]
+fn what_an_item_waits_for_gets_from_the_key_to_the_main_machine() {
+    let (machines, _live) = Machines::joined();
+    let Machines { hub, mac, .. } = &machines;
+    let mut board = open_for_changes(&machines);
+    let blockers = || item(mac, "S-2")["dependencies"]["blocked_by"].to_string();
+
+    press(&mut board, "S-2", "a ", "S-2 now depends on S-1");
+    assert!(blockers().contains("S-1"), "{}", blockers());
+    board.wait_to_see("Dependencies of S-2 · 1 ");
+    board.send(" ");
+    board.wait_to_see("S-2 no longer depends on S-1");
+    assert_eq!(blockers(), "[]");
     assert_eq!(requests(hub), 2);
 }
 
