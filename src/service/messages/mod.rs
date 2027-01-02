@@ -14,6 +14,8 @@
 
 mod agents;
 #[cfg(test)]
+mod agreed_change_tests;
+#[cfg(test)]
 mod asked_change_tests;
 mod away;
 pub(super) mod base;

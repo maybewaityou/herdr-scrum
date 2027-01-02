@@ -552,7 +552,6 @@ impl Change {
             return self.create(store);
         };
         let key = item.key.as_str();
-        let mut next = None;
         let mut notes = Vec::new();
         match &self.action {
             ChangeAction::Accept(_) => {
@@ -583,8 +582,8 @@ impl Change {
                     &mut |_| {},
                     Some(&mut begun),
                 )?;
-                // It is on its way to another Machine, or waits for one.
-                next = Some(NextStep::Returning);
+                // An agent here gets the reason after the answer. If this comes first, the item is
+                // on its way to another Machine or waits for one, and has left Review.
                 notes = outcome.warnings.iter().map(Message::to_string).collect();
             }
             ChangeAction::Move { to, .. } => {
@@ -635,7 +634,12 @@ impl Change {
         }
         let key = key.to_string();
         let notes = notes.iter().map(|note| one_line(note)).collect();
-        Ok(Done { key, next, notes })
+        Ok(Done {
+            key,
+            // Whatever goes on after the answer has said so when it began.
+            next: None,
+            notes,
+        })
     }
 
     /// What is not said is as in `item new`.

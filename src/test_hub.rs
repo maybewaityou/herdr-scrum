@@ -17,6 +17,9 @@ use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 
+#[path = "test_hub/changes.rs"]
+pub mod changes;
+
 const PROTOCOL: &str = "1";
 const ONLINE_FOR: SignedDuration = SignedDuration::from_secs(150);
 /// A Machine that has a board open asks for its copy at least once in this time.
@@ -76,6 +79,8 @@ struct State {
     sent: u64,
     /// The kinds of those that nobody gets yet.
     held_back: Vec<String>,
+    /// The kinds of those that may say anything.
+    unchecked: Vec<String>,
     /// If it is not the one of the protocol.
     chunk_size: Option<usize>,
     /// How many of the next uploads arrive damaged.
@@ -629,6 +634,12 @@ impl TestHub {
         let mut state = self.state();
         state.held_back.retain(|held| held != kind);
         state.send(&json!({ "type": "message" }), |_| true);
+    }
+
+    /// Take messages about changes of this kind whatever they say, as a real Hub does: for what only
+    /// a later version would send, or one with a mistake.
+    pub fn leave_unchecked(&self, kind: &str) {
+        self.state().unchecked.push(kind.to_string());
     }
 
     /// Have the file with this SHA-256 be something else, or gone.
@@ -1598,6 +1609,18 @@ impl State {
             let about = json!({ "problem": problem });
             return Err(Refusal(400, "NOT_AS_IN_THE_PROTOCOL", about));
         }
+        if changes::is_about_change(&message.kind)
+            && !self.unchecked.contains(&message.kind)
+            && let Err(problem) = self.check_change(&message, board.main == message.from)
+        {
+            // Nobody else would say it: the machine only shows that the Hub has refused it.
+            #[allow(clippy::disallowed_macros, reason = "only for a test that has failed")]
+            {
+                std::eprintln!("{} is not as in the protocol: {problem}", message.kind);
+            }
+            let about = json!({ "problem": problem });
+            return Err(Refusal(400, "NOT_AS_IN_THE_PROTOCOL", about));
+        }
         self.put_message(message);
         Ok(Value::Null)
     }
@@ -1646,6 +1669,13 @@ impl State {
                 "focused" => is_text("machine") && payload.get("code").is_none(),
                 _ => is_told_why && (is_text("machine") || payload["machine"].is_null()),
             }
+    }
+
+    fn check_change(&self, message: &Message, is_main: bool) -> Result<(), String> {
+        let sender = self.machines.iter().find(|it| it.id == message.from);
+        let name = sender.map_or("", |sender| &sender.name);
+        let sender = changes::Sender { name, is_main };
+        changes::check(message, &sender, &self.messages, self.now())
     }
 
     /// Whether an `agent` message says what the protocol lets it say. The machine that
