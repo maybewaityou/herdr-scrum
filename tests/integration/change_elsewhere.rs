@@ -226,9 +226,12 @@ fn a_board_that_is_closed_leaves_nothing_behind_that_comes_too_late() {
     });
     hub.deliver("change");
     assert_eq!(status(mac, "S-3"), "in_progress");
+    // `mini` records it only after the hub has withdrawn it.
     let open = "SELECT count(*) FROM asked_change WHERE state IN ('open', 'late')";
-    let open = database(mini).query_row(open, [], |row| row.get::<_, i64>(0));
-    assert_eq!(open.expect("the table"), 0);
+    wait_until("nothing is left open", || {
+        let open = database(mini).query_row(open, [], |row| row.get::<_, i64>(0));
+        open.expect("the table") == 0
+    });
 }
 
 /// What the human has in front of them in the editor is this, whatever it was before.

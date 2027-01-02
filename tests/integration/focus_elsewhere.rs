@@ -219,14 +219,15 @@ fn a_request_that_comes_too_late_does_not_move_the_focus_any_more() {
     hub.hold_back("focus");
     let mut asking = begin_to_ask(mac, "S-1", 1500);
     wait_until("too late", || {
-        let states = "SELECT count(*) FROM asked_focus WHERE state = 'open'";
-        let open = database(mac).query_row(states, [], |row| row.get::<_, i64>(0));
+        // The hub first: a request is in the database before it gets there.
         let has_asked = hub
             .messages()
             .iter()
             .filter(|it| it.kind == "focus")
             .count()
             == 2;
+        let states = "SELECT count(*) FROM asked_focus WHERE state = 'open'";
+        let open = database(mac).query_row(states, [], |row| row.get::<_, i64>(0));
         has_asked && open.expect("the table") == 0
     });
     hub.deliver("focus");
