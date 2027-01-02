@@ -256,10 +256,13 @@ impl App {
                 return;
             }
         }
-        if matches!(asking.action(), ChangeAction::Rework { .. })
-            && self.finish_rework_elsewhere(key, &why, failed)
-        {
-            return;
+        if matches!(asking.action(), ChangeAction::Rework { .. }) {
+            // An archived item says to restore it first, as the status line does when the form is
+            // closed.
+            let said = if archived { &text } else { &why };
+            if self.finish_rework_elsewhere(key, said, failed) {
+                return;
+            }
         }
         match &mut self.view.dependency_picker {
             // The list is still open in which the human has chosen this.
@@ -334,7 +337,8 @@ impl App {
         }
         if let ChangeAction::Rework { .. } = asking.action() {
             let was_open = self.reworks_in_form(key_of(asking));
-            if self.finish_rework_elsewhere(key_of(asking), &why, failed) {
+            let said = if archived { &text } else { &why };
+            if self.finish_rework_elsewhere(key_of(asking), said, failed) {
                 return;
             }
             if was_open {

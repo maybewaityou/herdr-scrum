@@ -683,7 +683,9 @@ it:
 - Which machines and difficulties are possible is up to the settings of the main machine. Its
   refusals and warnings show here.
 - The form for a Rework begins with what the Reviewer or a failed merge had to say, as on the main
-  machine. The agent there gets the reason, or a new one starts with it.
+  machine. The agent there gets the reason, or a new one starts with it. If the item was archived
+  meanwhile, the form says to restore it first; the reason stays and is sent once the item is
+  restored.
 - At most 256 KB can be sent at once, and an edit has the old text with it as well. If yours is too
   long, the board says how much has to go before it sends anything.
 
