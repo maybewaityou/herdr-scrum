@@ -94,10 +94,10 @@ hub: https://hub.example.com
   live connection: on for 3h
   messages: all sent
   machines:
-    air   macos-aarch64  0.5.0  online
+    air   macos-aarch64  0.6.0  online
           no live connection for 3h, so it is up to a minute late; run `herdr-scrum watch install` on air
-    mac   macos-aarch64  0.5.0  this computer
-    mini  macos-aarch64  0.5.0  offline 12m
+    mac   macos-aarch64  0.6.0  this computer
+    mini  macos-aarch64  0.6.0  offline 12m
     vps   -              -      not connected yet
 ```
 

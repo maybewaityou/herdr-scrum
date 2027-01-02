@@ -1189,7 +1189,7 @@ in one SQLite transaction.
 | `config list [NAME] [--json]` | [Every setting](#config-list) with what it can be, its default and its value now; `NAME` is a section or a setting, such as `machines` or `review.auto` (read-only) |
 | `config template` | Print what a new `config.toml` starts with, with its comments (read-only; does not read the configuration) |
 | `doctor` | Print Herdr/plugin diagnostics, with the versions of Herdr and Git (read-only); the first line is that of `--version` |
-| `--version` | Version and commit of this build, such as `herdr-scrum 0.5.0 (6f2e672)`; only the number without Git information, `(debug)` for a debug build |
+| `--version` | Version and commit of this build, such as `herdr-scrum 0.6.0 (6f2e672)`; only the number without Git information, `(debug)` for a debug build |
 | `board [--overlay]` | **Interactive TUI**; agents must not run it. `--overlay` shows it in its one Herdr pane, which it moves to the pane with the focus |
 | `startup` | Herdr startup hook; agents must not run it |
 | `agent-event` | Herdr event hook for agent status changes; agents must not run it |

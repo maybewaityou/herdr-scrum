@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Print the notes of a GitHub release: the section of its version in CHANGELOG.md.
 #
-#   ./scripts/release-notes.sh v0.5.0
+#   ./scripts/release-notes.sh v0.6.0
 #
 # GitHub takes no more than 125,000 characters, counted after the links are rewritten. Of a longer
 # section, only the summary is printed, which is what it has before its first `###` heading, with a
