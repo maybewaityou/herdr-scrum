@@ -25,6 +25,9 @@ use crate::tui::app::{
     StartForm, StartMode, Target,
 };
 
+/// The button that sends a Rework. What the form says about an archived item names it as well.
+pub const SEND_REWORK: &str = "[ Return for rework ]";
+
 /// Why the form of `modal` was not submitted, in lines that fit `width`, in the colour
 /// of errors. While another Machine has not answered, that it waits for it.
 pub(super) fn problem_lines(view: &BoardView, modal: Modal, width: u16) -> Vec<Line<'static>> {
@@ -886,7 +889,7 @@ pub(super) fn draw_rework_form(
     };
     let button = Button {
         target: Target::Field(FormField::Rework(ReworkField::Send)),
-        label: tr("[ Return for rework ]"),
+        label: tr(SEND_REWORK),
         style: button_style,
     };
     let overflow = if need > 0 {

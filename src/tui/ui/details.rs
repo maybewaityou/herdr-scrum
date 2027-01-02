@@ -360,7 +360,10 @@ fn item_info(view: &BoardView, item: &Item, events: &[ItemEvent]) -> Vec<Info> {
     if item.archived_at.is_some() {
         infos.push(Info::meta(
             "archived",
-            tr("yes · Space + A restores").to_string(),
+            fill(
+                "yes · {} + {} restores",
+                &[KeyAction::Mark, KeyAction::Archive].map(|it| view.keymap.label(it)),
+            ),
             Emphasis::Muted,
         ));
     }
@@ -698,8 +701,8 @@ fn unsaved_text(view: &BoardView, item: &Item) -> Option<String> {
     let key = view.keymap.label(KeyAction::Edit);
     let way = match item.archived_at {
         Some(_) => fill(
-            "restore it first (Space · A), then {} goes on from your text in {}",
-            &[&key, &kept.path],
+            "restore it first ({}), then {} goes on from your text in {}",
+            &[&view.keymap.restore_keys(), &key, &kept.path],
         ),
         None => fill("{} goes on from your text in {}", &[&key, &kept.path]),
     };

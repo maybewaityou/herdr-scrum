@@ -1,6 +1,7 @@
 //! What the human writes for the board of another Machine: a new item, an edit in the editor and
 //! the reason of a Rework. Whatever comes of it, the text is there until that Machine has it.
 
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyModifiers};
@@ -13,7 +14,7 @@ use super::change_elsewhere_tests::{Desk, error, info};
 use super::joined_tests::open_here;
 use super::test_support::*;
 use super::view::Modal;
-use super::{App, NewItemField, Target};
+use super::{App, Keymap, NewItemField, Target};
 use crate::config::Config;
 use crate::domain::{
     ChangeAction, ChangeProblem, Difficulty, Item, ItemEdit, ItemKind, LARGEST_PAYLOAD,
@@ -657,19 +658,22 @@ fn a_rework_of_an_archived_item_says_to_restore_it_first() {
         .archive_item(board, "S-6")
         .expect("archive");
     desk.get_answers();
-    let said = "nothing was changed: S-6 is archived now · restore it first (Space · A), then w \
-                goes on with what you wrote";
+    let said = "nothing was changed: S-6 is archived now · keep this form open, restore the item \
+                on the main machine mac, then send it again with [ Return for rework ]";
     assert_eq!(desk.in_form(Modal::ReworkForm), said);
     assert_eq!(desk.said(), error(said));
     assert_eq!(desk.reason(), Some("no tests"));
 
-    // The item is restored, and the form sends the reason that is still in it.
+    // The form is still open when the copy has the archived item, and when that is restored.
+    desk.get_copy();
+    assert_eq!(desk.in_form(Modal::ReworkForm), said);
     desk.both
         .mac
         .store
         .unarchive_item(board, "S-6")
         .expect("restore");
-    desk.get_copy();
+    // It goes out at once, also if no copy says yet that the item is restored.
+    assert_eq!(desk.reason(), Some("no tests"));
     desk.press(KeyCode::Enter);
     assert_eq!(desk.sent(), ["return S-6: sent to mac…"]);
     let asked = desk
@@ -681,6 +685,7 @@ fn a_rework_of_an_archived_item_says_to_restore_it_first() {
         .expect("the request");
     assert_eq!(asked.contents()["args"]["reason"], "no tests");
     desk.get_answers();
+    assert_eq!(desk.app.view.active_modal(), None);
 }
 
 /// The same in Chinese.
@@ -696,10 +701,38 @@ fn a_rework_of_an_archived_item_says_in_chinese_to_restore_it_first() {
         .archive_item(board, "S-6")
         .expect("archive");
     in_chinese(|| desk.get_answers());
-    let said = "没有修改：S-6 现在已归档 · 请先恢复它（Space · A），然后再按 w 从你写的内容继续";
+    let said = "没有修改：S-6 现在已归档 · 请让表单开着，先在主机 mac 上恢复它，再用 \
+                [ 退回返工 ] 重新发送";
     assert_eq!(desk.in_form(Modal::ReworkForm), said);
     assert_eq!(desk.said(), error(said));
     assert_eq!(desk.reason(), Some("没有测试"));
+}
+
+/// Whoever has closed the form while it waited has the keys of the board again.
+#[test]
+fn a_closed_rework_of_an_archived_item_names_the_keys_of_the_board() {
+    let mut desk = Desk::new();
+    let board = desk.both.demo.id;
+    let mut close_and_archive = |keys: Keymap| {
+        desk.app.view.keymap = keys;
+        desk.open_rework("no tests");
+        desk.press(KeyCode::Enter);
+        desk.press(KeyCode::Esc);
+        let store = &mut desk.both.mac.store;
+        store.archive_item(board, "S-6").expect("archive");
+        desk.get_answers();
+        let said = desk.said();
+        let store = &mut desk.both.mac.store;
+        store.unarchive_item(board, "S-6").expect("restore");
+        desk.get_copy();
+        said
+    };
+    let (said, is_error) = close_and_archive(Keymap::default());
+    let way_on = "restore it first (Space · A), then w goes on with what you wrote";
+    assert!(is_error && said.ends_with(way_on), "{said}");
+    let (said, is_error) = in_chinese(|| close_and_archive(other_keys()));
+    let way_on = "请先恢复它（x · Z），然后再按 w 从你写的内容继续";
+    assert!(is_error && said.ends_with(way_on), "{said}");
 }
 
 /// The form starts with what speaks against the work, as on the Main Machine.
@@ -874,6 +907,119 @@ fn an_edit_of_an_archived_item_says_to_restore_it_first() {
         .expect("archive");
     in_chinese(|| desk.get_answers());
     let said = "没有修改：S-5 现在已归档 · 请先恢复它（Space · A），然后再按 e 从你写的内容继续";
+    assert_eq!(desk.said(), error(said));
+}
+
+/// The item is archived while the human decides about both texts. Whoever sends their own hears of
+/// that, and does not get the same question once more.
+#[test]
+fn a_conflict_about_an_archived_item_says_to_restore_it_first() {
+    let mut desk = Desk::new();
+    let board = desk.both.demo.id;
+    desk.change_there("S-4", |edit| edit.title = Some("theirs".to_string()));
+    desk.edit("S-4", &line("title: ", "title: mine"));
+    desk.get_answers();
+    assert_eq!(desk.app.view.active_modal(), Some(Modal::EditConflict));
+    let store = &mut desk.both.mac.store;
+    store.archive_item(board, "S-4").expect("archive");
+    desk.type_in("y");
+    desk.get_answers();
+    assert_eq!(desk.app.view.active_modal(), None);
+    let said = "nothing was changed: S-4 is archived now · restore it first (Space · A), then e \
+                goes on with what you wrote";
+    assert_eq!(desk.said(), error(said));
+    desk.app.reload();
+    assert!(desk.kept("S-4").is_some());
+
+    // As it says: restore the item, and go on with the text.
+    desk.get_copy();
+    desk.on("S-4", " A");
+    desk.get_answers();
+    desk.get_copy();
+    desk.on("S-4", "e");
+    assert_eq!(desk.app.view.active_modal(), Some(Modal::EditConflict));
+    assert!(shown(&desk.app).contains("mine"));
+    desk.type_in("y");
+    desk.get_answers();
+    assert_eq!(desk.there("S-4").title, "mine");
+}
+
+/// The same for every other reason, such as a Main Machine that takes no changes any more.
+#[test]
+fn a_conflict_does_not_hide_why_the_text_was_not_saved() {
+    let mut desk = Desk::new();
+    desk.change_there("S-4", |edit| edit.title = Some("theirs".to_string()));
+    desk.edit("S-4", &line("title: ", "title: mine"));
+    desk.get_answers();
+    assert_eq!(desk.app.view.active_modal(), Some(Modal::EditConflict));
+    desk.config = Config::default();
+    desk.type_in("y");
+    desk.get_answers();
+    assert_eq!(desk.app.view.active_modal(), None);
+    let (said, is_error) = desk.said();
+    let why = "S-4 was not changed: the settings of mac do not let this computer do that";
+    assert!(is_error && said.starts_with(why), "{said}");
+    desk.app.reload();
+    assert!(desk.kept("S-4").is_some());
+}
+
+/// `mark` and `archive` on other keys than usual.
+fn other_keys() -> Keymap {
+    let keys = [("mark", "x"), ("archive", "Z")];
+    let keys = keys.map(|(name, key)| (name.to_string(), key.to_string()));
+    Keymap::from_config(&HashMap::from(keys))
+}
+
+/// The status line and the details name the keys that restore the item as they are bound now.
+#[test]
+fn an_archived_item_is_restored_with_the_keys_of_the_human() {
+    let mut desk = Desk::new();
+    desk.app.view.keymap = other_keys();
+    let board = desk.both.demo.id;
+    desk.edit("S-4", &line("title: ", "title: mine"));
+    let store = &mut desk.both.mac.store;
+    store.archive_item(board, "S-4").expect("archive");
+    desk.get_answers();
+    let said = "nothing was changed: S-4 is archived now · restore it first (x · Z), then e goes \
+                on with what you wrote";
+    assert_eq!(desk.said(), error(said));
+    desk.get_copy();
+    desk.app.select_item("S-4");
+    desk.app.view.show_details = true;
+    let without_blanks = |desk: &Desk| shown(&desk.app).replace([' ', '\n', '│'], "");
+    let details = without_blanks(&desk);
+    for part in [
+        "restoreitfirst(x·Z),thenegoesonfromyourtextin",
+        "yes·x+Zrestores",
+    ] {
+        assert!(details.contains(part), "{part}: {details}");
+    }
+    let details = in_chinese(|| without_blanks(&desk));
+    for part in ["请先恢复它（x·Z），然后再按e从你写的内容继续", "按x+Z恢复"]
+    {
+        assert!(details.contains(part), "{part}: {details}");
+    }
+    desk.on("S-4", "e");
+    let said = "S-4 is archived; restore it first (x · Z)";
+    assert_eq!(desk.said(), error(said));
+    in_chinese(|| desk.on("S-4", "e"));
+    assert_eq!(desk.said(), error("S-4 已归档；请先恢复它（x · Z）"));
+
+    // They do what the texts say.
+    desk.on("S-4", "xZ");
+    assert_eq!(desk.sent(), ["restore S-4: sent to mac…"]);
+    desk.get_answers();
+    desk.get_copy();
+    desk.on("S-4", "e");
+    desk.in_editor("S-4", AS_IT_IS);
+    in_chinese(|| desk.get_answers());
+    assert_eq!(desk.there("S-4").title, "mine");
+
+    desk.edit("S-5", &line("title: ", "title: 我的"));
+    let store = &mut desk.both.mac.store;
+    store.archive_item(board, "S-5").expect("archive");
+    in_chinese(|| desk.get_answers());
+    let said = "没有修改：S-5 现在已归档 · 请先恢复它（x · Z），然后再按 e 从你写的内容继续";
     assert_eq!(desk.said(), error(said));
 }
 

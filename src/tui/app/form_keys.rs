@@ -15,7 +15,7 @@ use crate::domain::{ChangeAction, Status};
 use crate::herdr::Herdr;
 use crate::service::moves::guard_blockers;
 use crate::service::{MoveOptions, refresh_workspace_summary, release_items};
-use crate::tui::ui::{self, status_text};
+use crate::tui::ui::{self, restore_first, status_text};
 
 impl App {
     pub(super) fn key_pending_done(&mut self, code: KeyCode) {
@@ -209,10 +209,7 @@ impl App {
                 if let Some(item) = &current
                     && item.archived_at.is_some()
                 {
-                    self.view.error(status_text!(
-                        "{} is archived; restore it first (Space · A)",
-                        item.key
-                    ));
+                    self.view.error(restore_first(&item.key, &self.view.keymap));
                     return;
                 }
                 let from = current.as_ref().map_or(picker.from, |item| item.status);

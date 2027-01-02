@@ -257,16 +257,17 @@ impl App {
             self.asked_changes.unknown.insert(id, text.clone());
         }
         if let ChangeAction::Edit { seen, .. } = asking.action() {
+            // What was there before is still to be decided about, but it is not why this has failed:
+            // the human would not get to see that the item is archived now, for example.
+            let is_conflict = there.is_some();
             self.settle_edit(asking, seen, there, &why, failed);
-            if self.opens_conflict(key) {
+            if is_conflict && self.opens_conflict(key) {
                 return;
             }
         }
         if matches!(asking.action(), ChangeAction::Rework { .. }) {
-            // An archived item says to restore it first, as the status line does when the form is
-            // closed.
-            let said = if archived { &text } else { &why };
-            if self.finish_rework_elsewhere(key, said, failed) {
+            let said = self.said_in_rework_form(&why, archived);
+            if self.finish_rework_elsewhere(key, &said, failed) {
                 return;
             }
         }
@@ -305,12 +306,14 @@ impl App {
                 key.map(|key| status_text!("{} shows both", key)),
             ),
             None => {
+                let restore = self.view.keymap.restore_keys();
                 let way_on = match (archived, key) {
                     (true, Some(key)) => Some(status_text!(
-                        "restore it first (Space · A), then {} goes on with what you wrote",
+                        "restore it first ({}), then {} goes on with what you wrote",
+                        restore,
                         key
                     )),
-                    (true, None) => Some(status_text!("restore it first (Space · A)")),
+                    (true, None) => Some(status_text!("restore it first ({})", restore)),
                     (false, key) => {
                         key.map(|key| status_text!("{} goes on with what you wrote", key))
                     }
@@ -344,8 +347,8 @@ impl App {
         }
         if let ChangeAction::Rework { .. } = asking.action() {
             let was_open = self.reworks_in_form(key_of(asking));
-            let said = if archived { &text } else { &why };
-            if self.finish_rework_elsewhere(key_of(asking), said, failed) {
+            let said = self.said_in_rework_form(&why, archived);
+            if self.finish_rework_elsewhere(key_of(asking), &said, failed) {
                 return;
             }
             if was_open {

@@ -12,7 +12,7 @@ use super::forms::NoteAction;
 use super::keymap::KeyAction;
 use super::retro::ExistingDocument;
 use super::view::{ChatRole, Modal, SprintView, scroll_by};
-use crate::tui::ui::status_text;
+use crate::tui::ui::{restore_first, status_text};
 
 impl App {
     pub(super) fn has_modal(&self) -> bool {
@@ -571,7 +571,7 @@ impl App {
         false
     }
 
-    /// Archived cards are frozen: restore them (Space + A) before editing.
+    /// Archived cards are frozen: restore them before editing.
     fn guard_archived_selection(&mut self) -> bool {
         let Some(item) = self.view.selected_item() else {
             return false;
@@ -579,10 +579,7 @@ impl App {
         if item.archived_at.is_none() {
             return false;
         }
-        self.view.error(status_text!(
-            "{} is archived; restore it first (Space · A)",
-            item.key
-        ));
+        self.view.error(restore_first(&item.key, &self.view.keymap));
         true
     }
 
