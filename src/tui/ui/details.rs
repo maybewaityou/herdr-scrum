@@ -3017,6 +3017,39 @@ mod tests {
     }
 
     #[test]
+    fn the_history_says_in_chinese_how_long_a_machine_was_offline_before_take_back() {
+        let event = |note: &str| ItemEvent {
+            id: 1,
+            item_id: 1,
+            at: String::new(),
+            kind: EventKind::TakenBack.to_string(),
+            from_status: None,
+            to_status: None,
+            note: Some(note.to_string()),
+            edit: None,
+            extra_changes: None,
+            from_machine: None,
+            rework: None,
+        };
+        let view = sample_view();
+        for (english, chinese) in [
+            (
+                "taken back from mini, which has been offline for 21m; it goes on elsewhere",
+                "从 mini 收回：它已离线 21分钟，转给其他机器接着做",
+            ),
+            // An event from before has the same English wording, with the units of the header.
+            (
+                "taken back from mini, which has been offline for 5h 30m; it goes on elsewhere",
+                "从 mini 收回：它已离线 5小时，转给其他机器接着做",
+            ),
+        ] {
+            let event = event(english);
+            assert_eq!(note_text(&view, &event, english), english);
+            assert_eq!(in_chinese(|| note_text(&view, &event, english)), chinese);
+        }
+    }
+
+    #[test]
     fn a_check_that_did_not_run_is_unverified_in_the_details() {
         let mut view = sample_view();
         let item = view.items[0].clone();

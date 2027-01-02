@@ -4,8 +4,10 @@
 //! know which language the other one shows. The board says the same there in its own language, so
 //! this looks for the sentence in the table of translations. What is not in there stays as it is.
 
-use super::i18n::{Locale, TRANSLATIONS, edited_field_label, locale, tr};
+use super::i18n::{Locale, TRANSLATIONS, edited_field_label, lasted_label, locale, tr};
+use crate::domain::facilitator::parse_lasted;
 use crate::domain::{AgentRole, Difficulty, EditedField, Status};
+use crate::tui::app::Lasted;
 
 /// The shown name of a Machine, if it has another one than its own.
 type Aliases<'a> = &'a dyn Fn(&str) -> Option<String>;
@@ -21,9 +23,16 @@ const CHANGED_FIELDS: &str = "changed on the board in the meantime: {}";
 pub(super) fn translate_written(text: &str, machine: Aliases<'_>) -> String {
     let known = match locale() {
         Locale::En => None,
-        Locale::Zh => sentence(text, machine),
+        Locale::Zh => lasted(text).or_else(|| sentence(text, machine)),
     };
     known.unwrap_or_else(|| text.to_string())
+}
+
+/// A duration as herdr-scrum writes it in English, such as `21m` or `4h 30m`, in the
+/// language and units of the board.
+fn lasted(text: &str) -> Option<String> {
+    let lasted = parse_lasted(text)?;
+    Some(lasted_label(Lasted::since_contact(lasted)))
 }
 
 /// The Chinese of an English sentence of herdr-scrum. The template that leaves the least open is
@@ -89,6 +98,9 @@ fn shown(value: &str, machine: Aliases<'_>) -> String {
         return tr(label).to_string();
     }
     if let Some(text) = machine(value).or_else(|| sentence(value, machine)) {
+        return text;
+    }
+    if let Some(text) = lasted(value) {
         return text;
     }
     let lists = ["; ", ", "].into_iter().filter_map(|separator| {
@@ -288,7 +300,16 @@ mod tests {
                     lasted: SignedDuration::from_hours(3),
                 }
                 .to_string(),
-                "小机 已离开 3h，不会得到新的工作项",
+                "小机 已离开 3小时，不会得到新的工作项",
+            ),
+            (
+                Refusal::MachineOffline {
+                    keys: vec![key()],
+                    machine: "mini".to_string(),
+                    lasted: SignedDuration::from_mins(2),
+                }
+                .to_string(),
+                "S-2 不能在 小机 上启动：这台机器已离线 2分钟",
             ),
             (DomainError::EmptyTitle.to_string(), "标题不能为空"),
             (
@@ -391,6 +412,26 @@ mod tests {
         let alias = |name: &str| (name == "title").then(|| "书房".to_string());
         let shown = in_chinese(|| translate_written(&dispatched("title"), &alias));
         assert_eq!(shown, "S-2 已派发给机器 书房");
+    }
+
+    /// A duration that herdr-scrum wrote in the words of the CLI.
+    #[test]
+    fn a_duration_is_said_in_the_units_of_the_board() {
+        for (english, chinese) in [
+            ("0s", "0秒"),
+            ("12s", "12秒"),
+            ("21m", "21分钟"),
+            ("4h", "4小时"),
+            ("4h 30m", "4小时"),
+            ("2d", "2天"),
+            ("2d 3h", "2天"),
+            // What is not such a duration stays as it is.
+            ("3", "3"),
+            ("1h 0m", "1h 0m"),
+            ("mini", "mini"),
+        ] {
+            assert_eq!(shown_here(english), chinese, "{english}");
+        }
     }
 
     #[test]

@@ -618,6 +618,19 @@ impl TestHub {
         self.state().put_message(message);
     }
 
+    /// Check a message about changes that a test has written itself, as the Hub checks one that a
+    /// machine sends. A kind that [`Self::leave_unchecked`] has is taken whatever it says.
+    pub fn check_change(&self, message: &Message) -> Result<(), String> {
+        let state = self.state();
+        if !changes::is_about_change(&message.kind) || state.unchecked.contains(&message.kind) {
+            return Ok(());
+        }
+        let is_main = (state.boards.iter())
+            .find(|board| board.id == message.board)
+            .is_some_and(|board| board.main == message.from);
+        state.check_change(message, is_main)
+    }
+
     /// Do something to the messages that a Hub must not do.
     pub fn change_messages(&self, change: impl FnMut(&mut Message)) {
         self.state().messages.iter_mut().for_each(change);

@@ -93,6 +93,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- In the history of a board in Chinese, an item that was taken back from a machine that had been
+  offline said how long in English, as in `它已离线 21m`. It now says `21分钟` like the header, for
+  events that were already in the history too; the CLI and `--json` still write `21m`. The reasons
+  that another machine sends when a machine is away or offline also translate their duration, such
+  as `3小时` instead of `3h`.
+- In the machine list (`M`), the time without contact to the hub is written in seconds during the
+  first minute, as in the header, instead of `0m` or `0分钟`.
 - In the first minute after the hub or a machine was gone, the board said `hub out of reach for 0m`
   or `offline 0m`. Now it counts the seconds, such as `offline 12s`.
 - When a key could not reach a machine, the status line of a board in Chinese did not translate for
