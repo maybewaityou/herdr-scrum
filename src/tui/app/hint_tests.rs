@@ -12,12 +12,16 @@ use super::keymap::Keymap;
 use super::targets::Target;
 use super::test_support::*;
 use super::view::{Modal, SprintView};
-use crate::domain::Status;
-use crate::store::{NewReport, connect_to_sample_hub};
+use crate::domain::{Completion, Status};
+use crate::store::{CycleTime, NewReport, connect_to_sample_hub};
 use crate::tui::ui::in_chinese;
 
 /// Wide enough for all hints there are.
 const WIDE: Rect = Rect::new(0, 0, 300, 12);
+
+/// The moment that every board of these tests was made at, so that two boards opened on either
+/// side of a minute show the same times.
+const FIXED_AT: &str = "2026-12-10T00:00:00Z";
 
 /// What the board must not do for a click: nobody gets back to it without a keyboard.
 const NEVER: &[&str] = &["Quit", "退出"];
@@ -188,9 +192,75 @@ fn close_all(mut app: App) -> App {
     app
 }
 
+/// Show the times of `FIXED_AT` on this board, in what it shows and in the history that its
+/// details take from the store.
+fn at_a_fixed_moment(mut app: App) -> App {
+    let at: jiff::Timestamp = FIXED_AT.parse().expect("a time");
+    for item in &mut app.view.items {
+        item.created_at = FIXED_AT.to_string();
+        item.updated_at = FIXED_AT.to_string();
+        if item.completed_at.is_some() {
+            item.completed_at = Some(FIXED_AT.to_string());
+        }
+        if item.archived_at.is_some() {
+            item.archived_at = Some(FIXED_AT.to_string());
+        }
+    }
+    for since in app.view.status_since.values_mut() {
+        *since = at;
+    }
+    for cycle in app.view.cycle_times.values_mut() {
+        *cycle = CycleTime {
+            started_at: at,
+            finished_at: at,
+        };
+    }
+    for completion in app.view.completions.values_mut() {
+        if let Completion::Reported { at: reported, .. } = completion {
+            *reported = FIXED_AT.to_string();
+        }
+    }
+    let fix_sprint = |sprint: &mut crate::domain::Sprint| {
+        sprint.starts_on = "2026-12-10".to_string();
+        sprint.ends_on = "2026-12-24".to_string();
+        sprint.created_at = FIXED_AT.to_string();
+        if sprint.closed_at.is_some() {
+            sprint.closed_at = Some(FIXED_AT.to_string());
+        }
+        if sprint.review_held_at.is_some() {
+            sprint.review_held_at = Some(FIXED_AT.to_string());
+        }
+        if sprint.retro_held_at.is_some() {
+            sprint.retro_held_at = Some(FIXED_AT.to_string());
+        }
+    };
+    if let Some(sprint) = &mut app.view.sprint {
+        fix_sprint(sprint);
+    }
+    for sprint in &mut app.view.sprints {
+        fix_sprint(sprint);
+    }
+    let ids: BTreeSet<i64> = app
+        .view
+        .items
+        .iter()
+        .map(|item| item.id)
+        .chain(app.view.events.keys().copied())
+        .collect();
+    for id in ids {
+        let mut events = app.store.events_for_item(id).expect("events");
+        for event in &mut events {
+            event.at = FIXED_AT.to_string();
+        }
+        app.view.events.insert(id, events);
+    }
+    app
+}
+
 /// Click on every hint of the board that `open` opens, and compare that with the key. Returns what
 /// the hints are about.
 fn every_hint(open: impl Fn() -> App) -> BTreeSet<String> {
+    let open = || at_a_fixed_moment(open());
     let first = open();
     let hints = hints_on(&first, WIDE);
     for (locale_is_chinese, width) in [(false, 300), (false, 80), (false, 40), (true, 300)]
