@@ -246,12 +246,21 @@ fn check_answer(message: &Message, payload: &Fields, earlier: &[Message]) -> Che
     if is_stale && payload.contains_key("left_out") {
         fields.push(("left_out", Value::is_array));
     }
+    if is_stale && request.get("key").is_some() {
+        fields.extend(last_entry(payload));
+    }
     check_fields("the answer", payload, &fields)?;
     check_key(payload, &request)?;
     match is_stale {
         true => check_now(payload, &request),
         false => Ok(()),
     }
+}
+
+/// The last entry in the history of the item. An older main machine does not say it.
+fn last_entry(payload: &Fields) -> Option<Field> {
+    let is_number: Field = ("last_entry", |it| is_number(it, 1, u64::MAX));
+    payload.contains_key("last_entry").then_some(is_number)
 }
 
 /// The answer is about the same item. `null` stands for none in both.
@@ -263,7 +272,7 @@ fn check_key(payload: &Fields, request: &Value) -> Checked {
 }
 
 fn check_changed(payload: &Fields, request: &Value) -> Checked {
-    let fields: &[Field] = &[
+    let mut fields: Vec<Field> = vec![
         ("format", Value::is_number),
         ("key", is_filled),
         ("message", is_filled),
@@ -275,7 +284,8 @@ fn check_changed(payload: &Fields, request: &Value) -> Checked {
             it.as_array().is_some_and(|notes| notes.iter().all(is_line))
         }),
     ];
-    check_fields("the answer", payload, fields)?;
+    fields.extend(last_entry(payload));
+    check_fields("the answer", payload, &fields)?;
     let action = &request["action"];
     // Only the answer says which number a new item has.
     if action != "create" {

@@ -338,7 +338,7 @@ impl App {
             self.view.error(status_text!("no item selected"));
             return;
         };
-        if self.is_joined() && self.open_conflict(&key) {
+        if self.is_joined() && (self.waits_for_copy(&key) || self.open_conflict(&key)) {
             return;
         }
         self.edit_requested = Some(key);

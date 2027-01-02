@@ -165,4 +165,107 @@ impl Store {
     pub fn asked_change(&self, id: &str) -> Result<Option<AskedChange>, StoreError> {
         asked(&self.conn, id)
     }
+
+    /// The last entries that the answers about the item `key` name, if a copy that was made at this
+    /// time can be from before them. `None` stands for an answer from an older version, which names
+    /// none. Nothing is done for a request once it has expired, so a later copy has all of it, also
+    /// if the Main Machine has gone back to a backup and its entries begin with lower numbers.
+    pub fn answers_since(
+        &self,
+        joined: &JoinedBoard,
+        key: &str,
+        made_at: Timestamp,
+    ) -> Result<Vec<Option<i64>>, StoreError> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT * FROM asked_change
+             WHERE hub_board_id = ?1 AND key = ?2 AND state = 'answered'",
+        )?;
+        let asked = stmt.query_map([&joined.hub_id, key], map_asked)?;
+        let asked = asked.collect::<rusqlite::Result<Vec<_>>>()?.into_iter();
+        let asked = asked.filter(|asked| made_at < asked.expires_at + ANSWER_MAY_TAKE);
+        let last_entry = |asked: AskedChange| match asked.state {
+            AskedState::Over(ChangeEnd::Answered(answer)) => answer.last_entry(),
+            _ => None,
+        };
+        Ok(asked.filter_map(last_entry).collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use jiff::SignedDuration;
+
+    use super::*;
+    use crate::domain::{ChangeAnswer, ChangeProblem, Changed, ItemEdit, NotChanged, Status};
+    use crate::store::sqlite::test_support::*;
+
+    /// The Main Machine of this board says this about a request for the item `key`.
+    fn answered(store: &mut Store, joined: &JoinedBoard, key: &str, answer: ChangeAnswer) {
+        let edit = ChangeAction::Edit {
+            edit: Box::new(ItemEdit::default()),
+            seen: Box::new(ItemEdit::default()),
+        };
+        let asked = store.in_one_transaction(|handling| {
+            let until = handling.hub_time()? + SignedDuration::from_secs(30);
+            let id = handling.ask_for_change(joined, Some(key), &edit, until)?;
+            let id = id.expect("nothing else is open");
+            let end = ChangeEnd::Answered(answer);
+            handling.change_is_answered(&id, &joined.main_machine_id, &end)
+        });
+        assert!(asked.expect("ask"));
+    }
+
+    fn changed(last_entry: Option<i64>) -> ChangeAnswer {
+        ChangeAnswer::Changed(Changed {
+            key: "S-1".to_string(),
+            status: Status::Backlog,
+            last_entry,
+            next: None,
+            notes: Vec::new(),
+        })
+    }
+
+    fn not_changed(code: ChangeProblem, last_entry: Option<i64>) -> ChangeAnswer {
+        ChangeAnswer::NotChanged(NotChanged {
+            last_entry,
+            ..NotChanged::new(code, "no")
+        })
+    }
+
+    #[test]
+    fn the_answers_about_an_item_count_until_a_copy_is_from_after_them() {
+        let mut store = store();
+        connect_as(&mut store, "mini");
+        let on = |hub_id: &str| JoinedBoard {
+            board_id: 1,
+            hub_id: hub_id.to_string(),
+            slug: "shop".to_string(),
+            main_machine_id: "m_mac".to_string(),
+            main_machine: "mac".to_string(),
+        };
+        let (shop, other) = (on("b_1"), on("b_2"));
+        for (joined, key, answer) in [
+            (&shop, "S-1", changed(Some(7))),
+            (&shop, "S-1", not_changed(ChangeProblem::Stale, Some(9))),
+            // From a Main Machine with an older version.
+            (&shop, "S-1", changed(None)),
+            // That says nothing about the item.
+            (&shop, "S-1", not_changed(ChangeProblem::Refused, None)),
+            (&shop, "S-2", changed(Some(8))),
+            (&other, "S-1", changed(Some(5))),
+        ] {
+            answered(&mut store, joined, key, answer);
+        }
+        let now = store.hub_time().expect("the time");
+        let since = |joined, key, seconds| {
+            let made_at = now + SignedDuration::from_secs(seconds);
+            store.answers_since(joined, key, made_at).expect("read")
+        };
+        assert_eq!(since(&shop, "S-1", 0), [Some(7), Some(9), None]);
+        assert_eq!(since(&shop, "S-2", 30), [Some(8)]);
+        assert_eq!(since(&other, "S-1", 30), [Some(5)]);
+        assert_eq!(since(&shop, "S-3", 0), []);
+        // The requests have long expired by then.
+        assert_eq!(since(&shop, "S-1", 60), []);
+    }
 }

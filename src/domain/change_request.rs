@@ -64,17 +64,20 @@ impl ChangeRequest {
     /// What to tell the Machine that asks.
     pub fn answer(&self, answer: &ChangeAnswer) -> (&'static str, Value) {
         match answer {
-            ChangeAnswer::Changed(changed) => (
-                CHANGED,
-                json!({
+            ChangeAnswer::Changed(changed) => {
+                let mut payload = json!({
                     "format": MESSAGE_FORMAT,
                     "key": changed.key,
                     "message": self.id,
                     "status": changed.status,
                     "next": changed.next,
                     "notes": changed.notes,
-                }),
-            ),
+                });
+                if let Some(last_entry) = changed.last_entry {
+                    payload["last_entry"] = json!(last_entry);
+                }
+                (CHANGED, payload)
+            }
             ChangeAnswer::NotChanged(why) => (NOT_CHANGED, self.not_changed(why)),
         }
     }
@@ -88,6 +91,9 @@ impl ChangeRequest {
         });
         if let Some(key) = &self.payload.key {
             payload["key"] = json!(key);
+        }
+        if let Some(last_entry) = why.last_entry {
+            payload["last_entry"] = json!(last_entry);
         }
         let Some(now) = &why.now else {
             return payload;
@@ -639,6 +645,15 @@ impl ChangeAnswer {
             _ => Self::NotChanged(NotChanged::deserialize(payload).ok()?),
         })
     }
+
+    /// The last entry that it names for what it says about the item. `None` if it says nothing about
+    /// that, and `Some(None)` if it is from an older version.
+    pub fn last_entry(&self) -> Option<Option<i64>> {
+        match self {
+            Self::Changed(changed) => Some(changed.last_entry),
+            Self::NotChanged(why) => (why.code == ChangeProblem::Stale).then_some(why.last_entry),
+        }
+    }
 }
 
 /// It was done, or has begun.
@@ -647,6 +662,15 @@ pub struct Changed {
     pub key: String,
     /// That of the item now.
     pub status: Status,
+    /// The number of the last entry in the history of the item, which is the same in every copy of
+    /// the board. So it says whether a copy has what the answer is about. The Main Machine reads it
+    /// when it writes the answer; an older version does not say it.
+    #[serde(
+        default,
+        deserialize_with = "if_known",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub last_entry: Option<i64>,
     #[serde(default, deserialize_with = "if_known")]
     pub next: Option<NextStep>,
     /// For the human, one sentence each.
@@ -686,6 +710,13 @@ pub struct NotChanged {
     /// copy has them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub left_out: Vec<String>,
+    /// As [`Changed::last_entry`], for an item that is otherwise than the human has seen it.
+    #[serde(
+        default,
+        deserialize_with = "if_known",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub last_entry: Option<i64>,
 }
 
 impl NotChanged {
@@ -695,6 +726,7 @@ impl NotChanged {
             reason: reason.into(),
             now: None,
             left_out: Vec::new(),
+            last_entry: None,
         }
     }
 
@@ -988,7 +1020,7 @@ mod tests {
         let changed = |next: Value| {
             let answer = json!({
                 "format": 1, "key": "S-12", "message": "1", "status": "review", "next": next,
-                "notes": ["one remark"]
+                "last_entry": 4182, "notes": ["one remark"]
             });
             ChangeAnswer::read(CHANGED, &answer)
         };
@@ -1001,6 +1033,7 @@ mod tests {
             let answer = ChangeAnswer::Changed(Changed {
                 key: "S-12".to_string(),
                 status: Status::Review,
+                last_entry: Some(4182),
                 next: expected,
                 notes: vec!["one remark".to_string()],
             });
@@ -1022,6 +1055,7 @@ mod tests {
                 reason,
                 now,
                 left_out: Vec::new(),
+                last_entry: None,
             };
             assert_eq!(
                 not_changed(answer),
@@ -1034,6 +1068,19 @@ mod tests {
             panic!("an answer");
         };
         assert_eq!(answer.left_out, ["title"]);
+
+        // An older version says none, and this one does not understand every one.
+        for (last_entry, expected) in [
+            (json!(4183), Some(4183)),
+            (json!("the last"), None),
+            (json!(null), None),
+        ] {
+            let stale = json!({ "code": "stale", "reason": "-", "last_entry": last_entry });
+            let Some(ChangeAnswer::NotChanged(answer)) = not_changed(stale) else {
+                panic!("an answer");
+            };
+            assert_eq!(answer.last_entry, expected);
+        }
     }
 
     /// Less would be done or checked than the human expects.
@@ -1162,12 +1209,13 @@ mod tests {
         let changed = ChangeAnswer::Changed(Changed {
             key: "S-12".to_string(),
             status: Status::Review,
+            last_entry: Some(4182),
             next: Some(NextStep::Checking),
             notes: Vec::new(),
         });
         let expected = json!({
             "format": 1, "key": "S-12", "message": "6f1f7c1e-0000-4000-8000-000000000008",
-            "status": "review", "next": "checking", "notes": []
+            "status": "review", "last_entry": 4182, "next": "checking", "notes": []
         });
         assert_eq!(request.answer(&changed), (CHANGED, expected));
 
@@ -1185,10 +1233,14 @@ mod tests {
             ..seen_review()
         };
         let why = format!("S-12 was reported again at {reported_at}");
-        let stale = NotChanged::stale(why.clone(), seen_review().stale(&now));
+        let stale = NotChanged {
+            last_entry: Some(4183),
+            ..NotChanged::stale(why.clone(), seen_review().stale(&now))
+        };
         let expected = json!({
             "format": 1, "key": "S-12", "message": "6f1f7c1e-0000-4000-8000-000000000008",
-            "code": "stale", "reason": why, "now": { "reported_at": reported_at }
+            "code": "stale", "reason": why, "now": { "reported_at": reported_at },
+            "last_entry": 4183
         });
         let stale = ChangeAnswer::NotChanged(stale);
         assert_eq!(request.answer(&stale), (NOT_CHANGED, expected));
@@ -1204,8 +1256,11 @@ mod tests {
                 ("description".to_string(), text(description)),
                 ("acceptance".to_string(), text(acceptance)),
             ]);
-            let stale = ChangeAnswer::NotChanged(NotChanged::stale("changed", now));
-            let (_, payload) = request.answer(&stale);
+            let stale = NotChanged {
+                last_entry: Some(i64::MAX),
+                ..NotChanged::stale("changed", now)
+            };
+            let (_, payload) = request.answer(&ChangeAnswer::NotChanged(stale));
             assert!(payload.to_string().len() <= LARGEST_PAYLOAD);
             assert_eq!(payload["now"]["title"], "a");
             payload["left_out"].clone()

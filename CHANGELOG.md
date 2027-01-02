@@ -31,7 +31,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   the editor or in the form, now begins with what you have just saved instead of the old copy. What
   somebody else changes in between still shows both texts. If they change it back, the next copy ends
   that; so far it stayed until the field had yet another value. What you wrote is also no longer lost
-  if it is the same as in the old copy and could not be sent.
+  if it is the same as in the old copy and could not be sent. If you open the board again before the
+  copy with your last edit is there, `e` says so instead of beginning with the old text. The answers
+  of the main machine now say from which copy on they are in it; with an older main machine, you may
+  be asked once more which of two texts you want.
 
 ## [0.6.0] - 2027-01-02
 

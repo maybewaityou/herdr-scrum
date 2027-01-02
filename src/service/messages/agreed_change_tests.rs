@@ -67,6 +67,7 @@ const CHANGED_ONE: &str = r#"{
   "key": "S-12",
   "message": "6f1f7c1e-0000-4000-8000-000000000008",
   "status": "review",
+  "last_entry": 4182,
   "next": "checking",
   "notes": []
 }"#;
@@ -76,6 +77,7 @@ const WITH_NOTE: &str = r#"{
   "key": "S-31",
   "message": "6f1f7c1e-0000-4000-8000-000000000009",
   "status": "in_progress",
+  "last_entry": 4190,
   "next": null,
   "notes": ["In Progress has 4 items, and its limit is 3"]
 }"#;
@@ -94,7 +96,8 @@ const STALE: &str = r#"{
   "message": "6f1f7c1e-0000-4000-8000-000000000008",
   "code": "stale",
   "reason": "S-12 was reported again at 2026-12-28T23:09:41Z",
-  "now": { "reported_at": "2026-12-28T23:09:41Z" }
+  "now": { "reported_at": "2026-12-28T23:09:41Z" },
+  "last_entry": 4183
 }"#;
 
 const LEFT_OUT: &str = r#"{
@@ -104,7 +107,8 @@ const LEFT_OUT: &str = r#"{
   "code": "stale",
   "reason": "changed on the board in the meantime: title, description",
   "now": { "title": "登录支持短信和邮件验证码" },
-  "left_out": ["description"]
+  "left_out": ["description"],
+  "last_entry": 4207
 }"#;
 
 /// Half a minute before the requests expire.
@@ -342,7 +346,22 @@ fn what_the_protocol_describes_is_as_agreed() {
         let mut answer = example(STALE);
         set(&mut answer, "/key", key.map(Value::from));
         (answer["message"], answer["now"]) = (json!(about), now);
+        if key.is_none() {
+            let problem = checked(NOT_CHANGED, &answer).expect_err("no item");
+            assert!(problem.contains("no `last_entry`"), "{problem}");
+            set(&mut answer, "/last_entry", None);
+        }
         assert_eq!(checked(NOT_CHANGED, &answer), Ok(()), "{answer}");
+    }
+    // An older version does not number them.
+    for (kind, text) in [
+        (CHANGED, CHANGED_ONE),
+        (NOT_CHANGED, STALE),
+        (NOT_CHANGED, LEFT_OUT),
+    ] {
+        let mut answer = example(text);
+        set(&mut answer, "/last_entry", None);
+        assert_eq!(checked(kind, &answer), Ok(()), "{answer}");
     }
     // Only the answer says which number the new item has.
     let mut created = example(CHANGED_ONE);
@@ -359,8 +378,9 @@ fn a_field_that_is_missing_or_that_nobody_knows_is_not_as_agreed() {
                 continue;
             };
             for field in fields.keys() {
-                // Nobody but the main machine knows that something was too long.
-                if field == "left_out" {
+                // Nobody but the main machine knows that something was too long, and an older version
+                // of it does not number its answers.
+                if field == "left_out" || field == "last_entry" {
                     continue;
                 }
                 let mut without = payload.clone();
@@ -561,6 +581,35 @@ fn a_wrong_value_is_not_as_agreed() {
             json!("returning"),
             "does not come after",
         ),
+        (
+            CHANGED,
+            CHANGED_ONE,
+            "/last_entry",
+            json!("4182"),
+            "`last_entry`",
+        ),
+        (
+            CHANGED,
+            CHANGED_ONE,
+            "/last_entry",
+            Value::Null,
+            "`last_entry`",
+        ),
+        (NOT_CHANGED, STALE, "/last_entry", json!(0), "`last_entry`"),
+        (
+            NOT_CHANGED,
+            LEFT_OUT,
+            "/last_entry",
+            json!(1.5),
+            "`last_entry`",
+        ),
+        (
+            NOT_CHANGED,
+            REFUSED,
+            "/last_entry",
+            json!(4182),
+            "no `last_entry`",
+        ),
         (CHANGED, CHANGED_ONE, "/notes", Value::Null, "`notes`"),
         (
             CHANGED,
@@ -595,7 +644,13 @@ fn a_wrong_value_is_not_as_agreed() {
         (NOT_CHANGED, REFUSED, "/reason", json!(""), "`reason`"),
         (NOT_CHANGED, REFUSED, "/key", json!("S-13"), "`key` is not"),
         (NOT_CHANGED, REFUSED, "/now", json!({}), "no `now`"),
-        (NOT_CHANGED, STALE, "/code", json!("refused"), "no `now`"),
+        (
+            NOT_CHANGED,
+            STALE,
+            "/code",
+            json!("refused"),
+            "no `last_entry`",
+        ),
         (NOT_CHANGED, STALE, "/now", json!({}), "`now` is empty"),
         (
             NOT_CHANGED,
@@ -714,6 +769,7 @@ fn a_wrong_value_is_not_as_agreed() {
     for (about, key) in [(ARCHIVES, Some("S-12")), (CREATES, None)] {
         let mut answer = example(STALE);
         set(&mut answer, "/key", key.map(Value::from));
+        set(&mut answer, "/last_entry", key.map(|_| json!(4183)));
         (answer["message"], answer["now"]) = (json!(about), json!({ "archived": true }));
         let problem = checked(NOT_CHANGED, &answer).expect_err(about);
         assert!(problem.contains("`archived`"), "{problem}");
@@ -929,6 +985,8 @@ fn a_stale_answer_fits_to_its_request() {
         for now in objects(&fields, false) {
             let mut answer = example(STALE);
             set(&mut answer, "/key", request.get("key").cloned());
+            let last = request.get("key").map(|_| json!(4183));
+            set(&mut answer, "/last_entry", last);
             answer["now"] = now.clone();
             let is_taken = check_after(&asked, &message(NOT_CHANGED, "another", &answer)).is_ok();
             if is_taken != possible.contains(&now) {

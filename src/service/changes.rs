@@ -303,6 +303,7 @@ fn what_is_left(
         return Ok(Err(ChangeAnswer::Changed(Changed {
             key: item.key,
             status: item.status,
+            last_entry: None,
             next: None,
             notes: Vec::new(),
         })));
@@ -441,6 +442,8 @@ impl Answers {
             self.give(&ChangeAnswer::Changed(Changed {
                 key: item.key,
                 status: item.status,
+                // Whoever writes the answer reads it.
+                last_entry: None,
                 next: done.next,
                 notes: done.notes,
             }));

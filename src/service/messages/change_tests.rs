@@ -119,9 +119,24 @@ impl Pair {
     }
 
     fn ask(&mut self, key: &str, action: &str, args: Value, seen: Value) -> (String, Value) {
+        let before = self.last_entry(key);
         let id = self.send(self.payload(key, action, args, seen));
         self.step();
-        self.answer(&id).expect("an answer")
+        let (kind, answer) = self.answer(&id).expect("an answer");
+        // The item is a new one if the request has no key.
+        let about = answer["key"].as_str().unwrap_or_default();
+        let is_numbered = kind == "changed" || (answer["code"] == "stale" && !key.is_empty());
+        let known = before..=self.last_entry(about);
+        let last = answer.get("last_entry").map(Value::as_i64);
+        let is_right = last.map(|last| last.is_some_and(|last| known.contains(&last)));
+        assert_eq!(is_right, is_numbered.then_some(true), "{known:?}: {answer}");
+        (kind, answer)
+    }
+
+    /// That of the history of an item here. Without one, 0.
+    fn last_entry(&self, key: &str) -> i64 {
+        let last = self.mac.store.last_entry(self.demo.id, key);
+        last.expect("read").unwrap_or_default()
     }
 
     /// The same when `mac` refuses. Returns the code and the reason.
@@ -492,6 +507,8 @@ fn every_action_has_the_same_result_as_on_this_computer_and_says_who_has_asked()
         );
         let by_mini = (entry.to_string(), "mini".to_string());
         assert_eq!(pair.asked_for(key)[asked_before..], [by_mini], "{action}");
+        // A copy with that entry has the change.
+        assert_eq!(answer["last_entry"], pair.last_entry(key), "{action}");
     }
 }
 
@@ -517,10 +534,13 @@ fn an_edit_changes_only_its_fields_and_a_new_item_is_as_if_made_here() {
         pair.asked_for("S-4"),
         [("edited".to_string(), "mini".to_string())]
     );
+    assert_eq!(answer["last_entry"], pair.last_entry("S-4"));
 
+    // This one has two entries.
     let args = json!({ "fields": { "machine": "mini" } });
-    let (kind, _) = pair.ask("S-1", "edit", args, json!({ "machine": null }));
+    let (kind, answer) = pair.ask("S-1", "edit", args, json!({ "machine": null }));
     assert_eq!(kind, "changed");
+    assert_eq!(answer["last_entry"], pair.last_entry("S-1"));
     let by_mini = ("machine_changed".to_string(), "mini".to_string());
     assert!(pair.asked_for("S-1").contains(&by_mini));
 
@@ -533,6 +553,7 @@ fn an_edit_changes_only_its_fields_and_a_new_item_is_as_if_made_here() {
         "{answer}"
     );
     assert_eq!(answer["status"], "backlog");
+    assert_eq!(answer["last_entry"], pair.last_entry("S-9"));
     let store = &pair.mac.store;
     let new = store
         .get_item(pair.demo.id, "S-9")
@@ -982,6 +1003,9 @@ fn what_the_human_has_not_seen_is_not_changed() {
             "{answer}"
         );
         assert_eq!(pair.state(), before, "{action}");
+        if !key.is_empty() {
+            assert_eq!(answer["last_entry"], pair.last_entry(key), "{action}");
+        }
         (
             answer["reason"].as_str().unwrap_or_default().to_string(),
             answer["now"].clone(),
@@ -1160,6 +1184,7 @@ fn what_is_as_wanted_already_is_not_written_again() {
             (&answer["key"], &answer["notes"]),
             (&json!(key), &json!([]))
         );
+        assert_eq!(answer["last_entry"], pair.last_entry(key), "{action}");
         assert_eq!(pair.state(), before, "{action}");
     }
 

@@ -90,6 +90,13 @@ If an upgrade is interrupted, its last step runs again the next time. So a step 
 work on a database that already has some of its changes: use `add_columns`, `widen_check`
 and `IF NOT EXISTS`.
 
+A step must not add entries to the history of items (`item_event`), as the one to v15 did. A
+computer upgrades the copies that it gets from a main machine with an older version, and the
+numbers of these entries have to stay the same as there: an answer of the main machine names
+the last entry of the item, and the other computer compares that with its copy. With an entry
+of its own, an old copy would seem to have a change that is not in it, and the next edit would
+begin with the old text.
+
 If `main` has a version with the same number when you merge it, keep that one, and give
 yours the next number: in the name of its file, its line and its tests.
 
