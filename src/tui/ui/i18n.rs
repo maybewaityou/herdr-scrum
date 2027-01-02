@@ -996,8 +996,8 @@ translations! {
             "以后再说：按 I 打开冲刺评审，按 T 打开回顾"
         }
         "retrospective closed" => "已关闭回顾",
-        "retrospective closed · T brings the notes back until you quit" => {
-            "已关闭回顾 · 退出看板前按 T 可恢复未写入的笔记"
+        "retrospective closed · T brings the notes back" => {
+            "已关闭回顾 · 按 T 可恢复未写入的笔记"
         }
         "retrospective refreshed" => "已刷新回顾",
         "Edit the notes. Mark an action with [x] to put it into the Product Backlog." => {
@@ -1891,8 +1891,7 @@ translations! {
         "Save how {} looks?" => "保存 {} 的别名和颜色？",
         "Edit {}?" => "编辑 {}？",
         "Edit this text?" => "编辑这段文字？",
-        "Edit the notes?" => "编辑笔记？",
-        "Edit the draft first?" => "先编辑草稿？",
+        "Edit the draft first" => "先编辑草稿",
         "{} This opens {}. Without a keyboard you cannot save there or come back to the board." => {
             "{}会打开 {}。没有键盘就不能在里面保存，也回不到看板。"
         }

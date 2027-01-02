@@ -341,8 +341,12 @@ impl RetroNotes {
     /// The notes as Markdown to edit. `hint` goes into a comment on top, which
     /// [`RetroNotes::parse`] leaves out again.
     pub fn to_markdown(&self, hint: &str) -> String {
-        let mut out = format!("<!--\n{hint}\n-->\n\n");
-        out.push_str(&self.reflection(Wording::ENGLISH));
+        format!("<!--\n{hint}\n-->\n\n{}", self.sections())
+    }
+
+    /// The same without a comment.
+    pub fn sections(&self) -> String {
+        let mut out = self.reflection(Wording::ENGLISH);
         out.push_str(&format!("\n## {ACTION_ITEMS}\n\n"));
         for action in &self.actions {
             let mark = if action.selected { "x" } else { " " };

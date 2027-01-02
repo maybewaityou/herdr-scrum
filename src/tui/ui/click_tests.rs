@@ -819,9 +819,6 @@ fn no_click_opens_the_editor_without_a_question() {
         "EditConflict: e",
         "NewItem at NewItem(Acceptance): e",
         "NewItem at NewItem(Description): e",
-        "Retro with a draft: e",
-        "Retro with a draft: w",
-        "Retro: e",
         "ReworkForm at Rework(Reason): e",
         "TextBox: e",
     ];

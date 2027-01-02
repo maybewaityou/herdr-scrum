@@ -424,8 +424,17 @@ that format.
 `T` in the TUI does the same: `d` drafts in the background, `e` opens the notes in
 your editor, `Tab` and `Space` select actions, and `w` writes. A draft has to go
 through the editor before `w` writes it. If the document exists already, you
-choose whether to overwrite or keep it. Notes you have not written yet come back
-with `T` until you quit the board.
+choose whether to overwrite or keep it.
+
+You can write the notes without a keyboard too: a click or tap on `e Edit` opens them in
+the [text box](board.md#the-text-box), where `[x]` marks an action as in the editor. Tap
+behind the `-` of a section and type. For a draft that nobody has edited yet, a click on
+`w Write` opens the text box first. `[ Done ]` is enough there, also if you leave the draft
+as it is. A draft that arrives while you write is added once the box closes.
+
+Notes you have not written yet come back with `T`, also after the board has ended, even
+without a warning. They stay until `w` has written them. If you delete all of them, `T`
+shows those of the document again the next time.
 
 Retrospective action items are tracked work, not checkboxes in a document.
 `retro add-action [--sprint NAME] "..."` creates an `improvement` item in the

@@ -218,6 +218,13 @@ pub struct RetroWork {
     pub drafting: bool,
 }
 
+impl RetroWork {
+    /// Whether there are notes that no document has. Who has deleted all of them has none.
+    pub(super) fn is_unwritten(&self) -> bool {
+        self.changed && self.notes != RetroNotes::default()
+    }
+}
+
 /// Retrospective overlay: the sprint's data and the human's notes.
 #[derive(Debug, Clone)]
 pub struct RetroView {
