@@ -495,8 +495,9 @@ that only ends it on this computer, and the hub keeps the copy until you revoke 
 
 What one machine has to tell another about a shared board goes through the hub as a message.
 This happens by itself, and no command waits for it. Only [going to an agent on another
-machine](#go-to-an-agent-on-another-machine) is different: it waits for the answer, and what has
-none after 30 seconds is given up and does not arrive later.
+machine](#go-to-an-agent-on-another-machine) and [changing a board from
+there](#which-machines-may-change-a-board) are different: you wait for the answer, and what is not
+picked up within 30 seconds is given up and has no effect later.
 
 - **None gets lost.** A message stays in the database until the hub has it, and the hub keeps
   it for up to 30 days until the other machine has it. If one of them is off, messages wait
@@ -550,9 +551,10 @@ read-only · main machine mac offline 5m · as of 14:02
   machine still waits for are not started any more.
 
 **What you can do there.** Look at everything: the details, history, filter, swimlanes, reports
-and charts. Each key and command that would change something is refused and says on which
-machine to do it. Commands that only read, such as `item list`, `item show`, `standup` and
-`report`, get the newest copy and read that. `f` and `item focus` go to
+and charts. Each command that would change something is refused and says on which machine to do
+it. So is each key, unless the main machine [lets this computer change the
+board](#which-machines-may-change-a-board). Commands that only read, such as `item list`, `item
+show`, `standup` and `report`, get the newest copy and read that. `f` and `item focus` go to
 the agent of an item that this computer received, and [ask the other
 machine](#go-to-an-agent-on-another-machine) for that of any other item. The Herdr ids recorded in
 a copy belong to the main machine, and are never used here. The Start Queue on a copy shows the
@@ -628,16 +630,40 @@ its [`config.toml`](configuration.md):
 may_change = true
 ```
 
-**So far, only the main machine can do its part.** No version of the board asks for changes yet, so
-a shared board stays read-only on the other machines, and the setting has no effect that you can
-see.
+With the next copy, the header on that machine says `editable` instead of `read-only`:
 
-**What such a machine may ask for.** To accept an item or return it for Rework, to move, block,
-unblock, archive or restore it, to put it into the active sprint or take it out, to change its
-place, its fields or what it depends on, and to create one. The main machine does this as if you
-had done it there: it makes the same checks, refuses for the same reasons, and merges, notifies and
-goes on with the Start Queue afterwards. If you return an item whose agent is gone, a new one starts
-by the settings of the main machine.
+```text
+editable · main machine mac · 3s ago
+```
+
+**What you can do there.** These keys work as on the main machine and ask the same questions, and
+so do clicks on their hints: accept `d`, move `m`, block `b`, unblock `u`, into the sprint or out of
+it `P`, up and down `[` `]`, archive and restore `A`, and dependencies `a`. Every other key that
+changes something says that it can only be done on the main machine. The main machine can also be
+asked to return an item for Rework, and to create or edit one, but the board has no keys for these
+yet.
+
+The main machine does what it is asked for as if you had done it there: it makes the same checks,
+refuses for the same reasons, and merges, notifies and goes on with the Start Queue afterwards.
+
+**Until there is an answer**, the card says `sent to mac…`, and the status line also says what for.
+The item stays where it is, and you can go on with others, but not change that one again. The answer
+is what you would read on the main machine. The item moves with the next copy, mostly within
+seconds.
+
+- If the main machine is offline or the hub is out of reach, the board says so at once and sends
+  nothing.
+- If the main machine does not react within 30 seconds, nothing was changed.
+- `no answer from mac` means that nobody knows whether it was done. Look at the next copy before you
+  try again. If the answer comes later after all, you still see it.
+- If the item is not any more as you saw it, the board says how it is now and does not try again.
+- If the main machine has a version that knows nothing of this, the board stays `read-only`, and the
+  keys say that an update there would help.
+- You can change one item at a time. For several marked ones, go to the main machine.
+- `Ctrl-Z` takes nothing back there, so a click on `Move` always asks first. Move the item back
+  instead.
+- If you close the board while it waits, the main machine can still do it, but not once the 30
+  seconds are over.
 
 **What it cannot ask for.** To start an agent, write to it or begin a review, to push, to start or
 close a sprint, to change boards, machines or settings, or to do anything with `--force`. That is up
@@ -661,9 +687,8 @@ after the merge, and what somebody writes into a description is what an agent wo
   allowed.
 
 **At once or not at all.** A request has an effect for 30 seconds and is carried out once at most.
-It is refused if the item is not any more as it was shown when somebody decided, for example because
-the agent has reported again. Nothing is kept until the main machine is back. With only the
-background timer, it looks once a minute, so most requests come too late.
+Nothing is kept until the main machine is back. With only the background timer, it looks once a
+minute, so most requests come too late.
 
 **The history says where it came from**, in `item show` and on the board, with the
 [alias](#machine-aliases) of the machine if it has one. `item show --json` has the real name as

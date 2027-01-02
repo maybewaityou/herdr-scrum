@@ -66,7 +66,8 @@ and then the names of the board and the sprint.
 machines](machines.md#share-a-board), and `shared, copy failed` that they do not get to see
 its latest state. `read-only · main machine mac · 3s ago` means that the board [belongs to
 another machine](machines.md#open-a-board-on-another-machine), here `mac`, and how old is what
-you see.
+you see. It is `editable` instead if `mac` [lets this computer change
+it](machines.md#which-machines-may-change-a-board).
 
 `3 items not pushed (>)` in the lower border, at the right, says how much is merged and not on the
 remote yet. `>`, or one click there, asks whether to

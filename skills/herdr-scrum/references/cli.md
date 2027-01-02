@@ -2051,7 +2051,8 @@ the user to decide. It waits up to 75 seconds for the first copy, and succeeds w
 none comes. `--json` prints the fields of `joined_boards`; that of `boards leave` has `board` and
 `was_joined`.
 
-A joined board is read-only. Commands that read it, and `boards`, get the newest copy first, also
+A joined board is read-only for every command, also where its main machine lets the user change it
+with the keys of the board. Commands that read it, and `boards`, get the newest copy first, also
 with `--json`. Each waits until the main machine has confirmed that copy, about 2 seconds and never
 more than 3, so read several items with one `item list --sprint current` rather than with many commands. On stderr
 they print a `note:` with one of these:
