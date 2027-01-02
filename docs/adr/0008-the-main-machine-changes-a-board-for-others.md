@@ -38,6 +38,7 @@ The price is that an allowed machine is as good as the Main Machine for whoever 
 - A Main Machine with only the **Background Timer** looks once a minute, so most requests come too late there. Nothing happens then.
 - The name from the Connection Code is kept apart from the one that the Hub reports. A machine that was connected before this takes the name that it has.
 - What the human writes, a new item, an edit or the reason of a Rework, stays on their machine until the Main Machine has said that it has it. If somebody else has changed the same field meanwhile, both texts are shown, and nothing is put together from the two by itself.
+- The answer to an edit can come before the copy with that edit. Until then, the next edit of the item begins with what was saved, so nobody has to decide about their own change. The card still shows what the copy has.
 - A new item that got no answer could exist or not, and the copy from before says neither. So its form sends nothing until there is a copy from after the time in which the request had an effect.
 - Nothing shows as done before there is an answer, and the item moves with the next Board Copy. A board that showed the change at once would have to take it back whenever the Main Machine refuses.
 - The Main Machine gives its reasons in English, because it does not know which language the other one shows. That one looks for the sentence in its own translations, and shows it in English if it does not find it.

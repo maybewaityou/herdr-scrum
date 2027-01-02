@@ -534,6 +534,7 @@ fn an_edit_without_an_answer_is_over_once_a_copy_has_it() {
     desk.get_answers();
     assert_eq!(desk.there("S-4").title, "mine");
     // As if it had not come.
+    desk.app.asked_changes.sent_edits.clear();
     let texts = desk.app.texts();
     let here = desk.app.view.items.iter().find(|item| item.key == "S-4");
     let here = here.expect("the item").clone();
@@ -1367,6 +1368,149 @@ fn an_edit_that_cannot_be_sent_stays_in_the_form() {
     desk.press(KeyCode::Enter);
     desk.get_answers();
     assert_eq!(desk.there("S-4").title, "mine");
+}
+
+/// The two ways to edit an item.
+#[derive(Debug, Clone, Copy)]
+enum EditedIn {
+    Editor,
+    Form,
+}
+
+impl Desk {
+    /// Give S-4 this title, from `e` until `mac` has answered. No copy comes meanwhile.
+    fn change_title(&mut self, way: EditedIn, title: &str) {
+        match way {
+            EditedIn::Editor => self.edit("S-4", &line("title: ", &format!("title: {title}"))),
+            EditedIn::Form => {
+                self.open_edit_form("S-4");
+                self.save_title(title);
+                self.app.reload();
+            }
+        }
+        assert_eq!(self.sent(), ["edit S-4: sent to mac…"], "{title}");
+        self.get_answers();
+        self.app.reload();
+    }
+
+    /// The title with which the human begins to edit S-4.
+    fn title_to_edit(&self) -> String {
+        self.app.item_there("S-4").expect("the item").0.title
+    }
+
+    fn title_in_copy(&self) -> &str {
+        let mut items = self.app.view.items.iter();
+        &items.find(|item| item.key == "S-4").expect("here").title
+    }
+
+    fn assert_saved(&self, title: &str) {
+        assert_eq!(self.app.view.active_modal(), None, "{title}");
+        assert_eq!(self.said(), info("S-4 updated"), "{title}");
+        assert_eq!(self.there("S-4").title, title);
+        assert_eq!(self.kept("S-4"), None, "{title}");
+    }
+}
+
+/// The answer comes before the copy that has the edit. What was saved from here is not what others
+/// have changed.
+fn edit_again_before_the_next_copy(way: EditedIn) {
+    let mut desk = Desk::new();
+    let before = desk.title_in_copy().to_string();
+    for title in ["one", "two", &before] {
+        desk.change_title(way, title);
+        desk.assert_saved(title);
+        assert_eq!(desk.title_in_copy(), before, "no copy has come");
+    }
+}
+
+#[test]
+fn what_was_just_saved_can_be_edited_again_in_the_editor() {
+    edit_again_before_the_next_copy(EditedIn::Editor);
+}
+
+#[test]
+fn what_was_just_saved_can_be_edited_again_in_the_form() {
+    edit_again_before_the_next_copy(EditedIn::Form);
+}
+
+/// What others have changed after that is still for the human to decide about.
+fn others_change_what_was_just_saved(way: EditedIn) {
+    let mut desk = Desk::new();
+    desk.change_title(way, "one");
+    desk.change_there("S-4", |edit| edit.title = Some("theirs".to_string()));
+    desk.change_title(way, "two");
+    assert_eq!(desk.app.view.active_modal(), Some(Modal::EditConflict));
+    let text = shown(&desk.app);
+    assert!(text.contains("theirs") && text.contains("two"), "{text}");
+    assert_eq!(desk.there("S-4").title, "theirs");
+    // The human has seen that, so it is as good as in the copy.
+    assert_eq!(desk.title_to_edit(), "theirs");
+
+    desk.type_in("y");
+    desk.get_answers();
+    desk.app.reload();
+    desk.assert_saved("two");
+    desk.change_title(way, "three");
+    desk.assert_saved("three");
+    assert_eq!(desk.requests(), 4);
+}
+
+#[test]
+fn what_others_change_after_an_edit_in_the_editor_still_shows_both_texts() {
+    others_change_what_was_just_saved(EditedIn::Editor);
+}
+
+#[test]
+fn what_others_change_after_an_edit_in_the_form_still_shows_both_texts() {
+    others_change_what_was_just_saved(EditedIn::Form);
+}
+
+/// Also if that is the same as before the edit, which the title alone does not tell.
+#[test]
+fn a_copy_counts_as_soon_as_it_has_the_edit() {
+    let mut desk = Desk::new();
+    let before = desk.title_in_copy().to_string();
+    desk.change_title(EditedIn::Editor, "mine");
+    assert_eq!(desk.title_to_edit(), "mine");
+    desk.change_there("S-4", |edit| edit.title = Some(before.clone()));
+    desk.get_copy();
+    assert_eq!(desk.title_to_edit(), before);
+    desk.change_title(EditedIn::Editor, "mine again");
+    desk.assert_saved("mine again");
+}
+
+#[test]
+fn an_answer_after_the_copy_does_not_hide_what_the_next_copy_says() {
+    let mut desk = Desk::new();
+    desk.edit("S-4", &line("title: ", "title: mine"));
+    desk.get_copy();
+    assert_eq!(desk.title_in_copy(), "mine");
+    desk.get_answers();
+    desk.change_there("S-4", |edit| edit.title = Some("theirs".to_string()));
+    desk.get_copy();
+    assert_eq!(desk.title_to_edit(), "theirs");
+}
+
+/// Of what is in the copy, nothing says that the Main Machine has it.
+#[test]
+fn a_text_that_is_as_in_the_old_copy_is_kept_until_it_is_saved() {
+    let mut desk = Desk::new();
+    let before = desk.title_in_copy().to_string();
+    desk.change_title(EditedIn::Editor, "mine");
+    desk.both
+        .hub
+        .last_seen("mac", SignedDuration::from_hours(3));
+    desk.both.mini.check_in().expect("check in");
+    desk.edit("S-4", &line("title: ", &format!("title: {before}")));
+    let offline = "S-4 was not changed: mac has been offline for 3h";
+    assert_eq!(desk.kept("S-4").as_deref(), Some(offline));
+
+    desk.both.hub.last_seen("mac", SignedDuration::from_secs(1));
+    desk.both.mini.check_in().expect("check in");
+    desk.edit("S-4", AS_IT_IS);
+    desk.get_answers();
+    desk.app.reload();
+    desk.assert_saved(&before);
 }
 
 /// The form is the same one, but the answer is about another item.

@@ -5,6 +5,7 @@
 //! the same there, the human first sees both, and says which one it is to be.
 
 use std::cell::Cell;
+use std::mem;
 
 use crossterm::event::KeyCode;
 
@@ -30,6 +31,7 @@ impl App {
     /// than the copy. Also the fields of which only the next copy says it.
     pub(super) fn item_there(&self, key: &str) -> Option<(Item, Vec<EditedField>)> {
         let item = self.store.get_item(self.board.id, key).ok().flatten()?;
+        let item = self.with_saved(item);
         let Some((seen, there)) = self.asked_changes.meanwhile.get(key) else {
             return Some((item, Vec::new()));
         };
@@ -165,6 +167,7 @@ impl App {
         let asked = self.send(Some(key), ChangeAction::Edit { edit, seen });
         match asked {
             Ok(asking) => {
+                self.remember_edit(key, &asking);
                 let id = asking.id().to_string();
                 self.asked_changes.edits.insert(id, text);
                 self.asked_changes.watched = Some(key.to_string());
@@ -217,10 +220,12 @@ impl App {
     /// Find what the human wrote about the items of this Joined Board and is not saved. What a copy
     /// has by now is, whether there was an answer or not.
     pub(super) fn read_unsaved_elsewhere(&mut self) {
-        let items = &self.view.items;
-        self.asked_changes.meanwhile.retain(|key, (seen, there)| {
-            let item = items.iter().find(|item| item.key == *key);
-            let newer = item.map(|item| changed_since(item, seen));
+        self.follow_sent_edits();
+        let mut meanwhile = mem::take(&mut self.asked_changes.meanwhile);
+        meanwhile.retain(|key, (seen, there)| {
+            let item = self.view.items.iter().find(|item| item.key == *key);
+            let item = item.map(|item| self.with_saved(item.clone()));
+            let newer = item.map(|item| changed_since(&item, seen));
             // Once the copy has all of it, it also has what comes after that.
             newer.is_none_or(|newer| {
                 let knows = |field: &EditedField| newer.text_of(*field).is_some();
@@ -228,6 +233,7 @@ impl App {
                     || !there.unknown.iter().all(knows)
             })
         });
+        self.asked_changes.meanwhile = meanwhile;
         let texts = self.texts();
         let mut unsaved = unsaved_items(&texts.root, &texts.board, &self.view.items);
         for item in &self.view.items {
@@ -237,7 +243,7 @@ impl App {
                 unsaved.remove(&item.id);
                 continue;
             }
-            let kept = kept_edit(&texts, item, &[]);
+            let kept = kept_edit(&texts, &self.with_saved(item.clone()), &[]);
             if let Some(kept) = kept.filter(KeptEdit::is_saved) {
                 forget(&texts, &item.key, &kept.wish.text);
                 unsaved.remove(&item.id);
