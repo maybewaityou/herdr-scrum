@@ -215,6 +215,31 @@ pub fn format_age(age: SignedDuration) -> String {
     }
 }
 
+/// The duration that [`format_lasted`] or [`format_age`] wrote, such as `12s`, `12m`, `4h`,
+/// `4h 30m`, `2d` or `2d 3h`. `None` for anything else.
+pub fn parse_lasted(text: &str) -> Option<SignedDuration> {
+    let mut seconds: i64 = 0;
+    for part in text.split(' ') {
+        let mut chars = part.chars();
+        let unit = chars.next_back()?;
+        let number = chars.as_str();
+        if number.is_empty() || !number.chars().all(|it| it.is_ascii_digit()) {
+            return None;
+        }
+        let unit = match unit {
+            's' => 1,
+            'm' => 60,
+            'h' => 60 * 60,
+            'd' => 24 * 60 * 60,
+            _ => return None,
+        };
+        let count: i64 = number.parse().ok()?;
+        seconds = seconds.checked_add(count.checked_mul(unit)?)?;
+    }
+    let lasted = SignedDuration::from_secs(seconds);
+    (format_lasted(lasted) == text || format_age(lasted) == text).then_some(lasted)
+}
+
 // ---------------------------------------------------------------------------
 // Machines that are Offline
 // ---------------------------------------------------------------------------
@@ -925,6 +950,33 @@ mod tests {
         assert_eq!(format_lasted(SignedDuration::from_mins(270)), "4h 30m");
         assert_eq!(format_lasted(51 * HOUR), "2d 3h");
         assert_eq!(format_lasted(48 * HOUR), "2d");
+    }
+
+    #[test]
+    fn reads_back_how_long_something_lasted() {
+        for (text, minutes) in [
+            ("0m", 0),
+            ("12m", 12),
+            ("4h", 240),
+            ("4h 30m", 270),
+            ("2d", 2880),
+            ("2d 3h", 3060),
+        ] {
+            assert_eq!(
+                parse_lasted(text),
+                Some(SignedDuration::from_mins(minutes)),
+                "{text}"
+            );
+        }
+        for seconds in [0, 12, 59] {
+            let lasted = SignedDuration::from_secs(seconds);
+            assert_eq!(parse_lasted(&format!("{seconds}s")), Some(lasted));
+        }
+        for text in [
+            "", "3", "1h 0m", "1m 60s", "-5m", "4h30m", "mini", "主机", "1分钟",
+        ] {
+            assert_eq!(parse_lasted(text), None, "{text}");
+        }
     }
 
     fn at(hour: i8, minute: i8) -> DateTime {
