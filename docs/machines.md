@@ -647,8 +647,10 @@ refuses for the same reasons, and merges, notifies and goes on with the Start Qu
 
 **Until there is an answer**, the card says `sent to mac…`, and the status line also says what for.
 The item stays where it is, and you can go on with others, but not change that one again. The answer
-is what you would read on the main machine. The item moves with the next copy, mostly within
-seconds, and stays selected, unless you have gone to another one meanwhile.
+is what you would read on the main machine, and is usually there within a second if both computers
+have the [live connection](facilitator-and-notifications.md#live-connection). The item moves with
+the next copy, mostly within seconds, and stays selected, unless you have gone to another one
+meanwhile.
 
 - If the main machine is offline or the hub is out of reach, the board says so at once and sends
   nothing.
@@ -1321,7 +1323,7 @@ mini shows the agent of S-12 now; select that machine in the sidebar of Herdr
 - **The name** is that of the machine in `hub status`. In the sidebar it has the name that you have
   given it in Herdr, which may be another one.
 - **Only the focus moves.** The agent gets no input, and neither the item nor its history changes.
-- **It takes a few seconds**, and the board goes on meanwhile. The machine that is asked
+- **It usually takes a second or two**, and the board goes on meanwhile. The machine that is asked
   needs a [live connection](facilitator-and-notifications.md#live-connection) for that. Without
   one, it looks for messages only once a minute, which is too late most of the time.
 - **It never happens later.** The other machine has 30 seconds. After that the request has no

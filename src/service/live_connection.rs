@@ -36,8 +36,13 @@ const JUST_DONE: SignedDuration = SignedDuration::from_secs(75);
 struct Pace {
     /// From one step to the next if nothing asks for one earlier.
     minute: Duration,
-    /// Even if many events come, the Hub is not asked more often than this.
+    /// The least time from one step to the next, so that events that come together lead to one
+    /// step. An answer that is written during a step is sent with the next one, so it waits for
+    /// this long.
     least: Duration,
+    /// As long as events keep coming, there is one step in this time. Only the first
+    /// [`AT_ONCE`] after a quiet time follow each other sooner, see [`Allowance`].
+    average: Duration,
     /// How often to look whether the connection has changed or this build was replaced.
     look: Duration,
     /// How often to look whether somebody has called [`wake`].
@@ -48,11 +53,38 @@ struct Pace {
 impl Pace {
     const REAL: Self = Self {
         minute: Duration::from_secs(60),
-        least: Duration::from_secs(1),
+        least: Duration::from_millis(200),
+        // Together with the steps that come at once, that is never more than 60 in a minute. The
+        // Hub answers 600 calls in a minute, and a step makes up to eight.
+        average: Duration::from_millis(1100),
         look: Duration::from_secs(5),
-        wake: Duration::from_secs(1),
+        // It only looks whether a file is there.
+        wake: Duration::from_millis(200),
         stream: StreamPace::REAL,
     };
+}
+
+/// So many steps can follow each other at [`Pace::least`] after a quiet time. To ask another
+/// Machine for something and to hear its answer takes each of the two about three.
+const AT_ONCE: u32 = 5;
+
+/// How soon a step may follow the one before. Each step costs [`Pace::average`] of time, and up
+/// to [`AT_ONCE`] of them can be owed.
+#[derive(Debug)]
+struct Allowance {
+    /// When nothing is owed any more.
+    settled: Instant,
+}
+
+impl Allowance {
+    /// Count a step that has ended `now`. Returns when the next one may be at the earliest.
+    fn after_step(&mut self, now: Instant, pace: &Pace) -> Instant {
+        self.settled = self.settled.max(now) + pace.average;
+        let owed = self.settled - now;
+        now + pace
+            .least
+            .max(owed.saturating_sub(pace.average * (AT_ONCE - 1)))
+    }
 }
 
 /// Why the process ends.
@@ -204,10 +236,10 @@ pub(super) fn forget(store: &Store) {
     }
 }
 
-/// Have the Live Connection do the step within a second or two, because this computer has
-/// something new for the others. The database has to have it already. If the event stream
-/// waits longer after a refusal that will not get better, it tries the stream again at once
-/// as well, since the Hub has just answered.
+/// Have the Live Connection do the step at once, or within about a second if it has just done
+/// several, because this computer has something new for the others. The database has to have it
+/// already. If the event stream waits longer after a refusal that will not get better, it tries
+/// the stream again at once as well, since the Hub has just answered.
 ///
 /// This does not wait for the step, and cannot fail. If the process does not run, nothing
 /// happens: it begins with a step when it starts, and until then the Background Timer does
@@ -289,6 +321,7 @@ pub(super) fn run_in_a_hurry(
     let pace = Pace {
         minute: Duration::from_secs(3600),
         least: Duration::from_millis(50),
+        average: Duration::from_millis(50),
         wake: Duration::from_millis(50),
         ..Pace::REAL
     };
@@ -298,13 +331,14 @@ pub(super) fn run_in_a_hurry(
 /// The pace of the real process. Integration tests make the minute long with
 /// `HERDR_SCRUM_TEST_MINUTE_MS`, so that only the Hub's events bring a step about: a change that
 /// waited for the next minute does not show in time then, however long the computer takes for the
-/// work itself. They also make the least time between two steps and the look for a wake shorter
-/// with [`LIVE_MS`], so that a step that follows another comes at once. Only a debug build reads
-/// these settings.
+/// work itself. They also make the time between two steps and the look for a wake shorter with
+/// [`LIVE_MS`], so that a step that follows another comes at once, however many there are. Only a
+/// debug build reads these settings.
 fn pace() -> Pace {
     Pace {
         minute: crate::domain::test_setting("HERDR_SCRUM_TEST_MINUTE_MS", Pace::REAL.minute),
         least: crate::domain::test_setting(LIVE_MS, Pace::REAL.least),
+        average: crate::domain::test_setting(LIVE_MS, Pace::REAL.average),
         wake: crate::domain::test_setting(LIVE_MS, Pace::REAL.wake),
         ..Pace::REAL
     }
@@ -368,6 +402,7 @@ struct Keeper<Say> {
     /// When the next step is due, and when it may be at the earliest.
     due: Instant,
     free: Instant,
+    allowance: Allowance,
 }
 
 const STREAM: &str = "not connected to the hub";
@@ -396,6 +431,9 @@ impl<Say: FnMut(&str)> Keeper<Say> {
             stream_refused: false,
             due: Instant::now(),
             free: Instant::now(),
+            allowance: Allowance {
+                settled: Instant::now(),
+            },
         }
     }
 
@@ -508,13 +546,13 @@ impl<Say: FnMut(&str)> Keeper<Say> {
     /// Plan the next step after this one, which is `Ok` with how soon that has to be.
     fn finish_step(&mut self, done: anyhow::Result<Option<Duration>>) {
         let now = Instant::now();
-        let Pace { minute, least, .. } = self.pace;
-        self.free = now + least;
+        let minute = self.pace.minute;
+        self.free = self.allowance.after_step(now, &self.pace);
         self.due = now + minute;
         match done {
             Ok(soon) => {
                 if let Some(soon) = soon {
-                    self.due = now + soon.clamp(least, minute);
+                    self.due = (now + soon.min(minute)).max(self.free);
                 }
                 self.record.stepped_at = Some(self::now());
                 self.log.is_over(STEP);
@@ -584,6 +622,7 @@ mod tests {
     const PACE: Pace = Pace {
         minute: Duration::from_secs(3600),
         least: Duration::from_millis(5),
+        average: Duration::from_millis(5),
         look: Duration::from_millis(20),
         wake: Duration::from_millis(5),
         stream: StreamPace {
@@ -825,6 +864,58 @@ mod tests {
             assert!(more <= 1, "{more} steps");
             mac.stop();
         });
+    }
+
+    /// What is asked for and answered needs a few steps in a row, and none of them waits for
+    /// the average. After that, one that is due does.
+    #[test]
+    fn a_few_steps_follow_each_other_at_once_after_a_quiet_time() {
+        let mac = Computer::new();
+        let store = mac.store();
+        thread::scope(|scope| {
+            // Whoever waits for the average waits for an hour here.
+            let average = Duration::from_secs(3600);
+            let running = mac.run_with(scope, Pace { average, ..PACE }, |_| Ok(None));
+            running.wait_for_a_step();
+            for _ in 1..AT_ONCE {
+                wake(&store);
+                running.wait_for_a_step();
+            }
+            wake(&store);
+            // Only to see its absence; a busy machine makes steps later, never more.
+            let more = running.steps.recv_timeout(Duration::from_millis(200));
+            assert!(more.is_err(), "one more than can be owed");
+            mac.stop();
+        });
+    }
+
+    /// The Hub counts the calls of a Machine in a minute, whatever happened before.
+    #[test]
+    fn no_minute_has_more_than_sixty_steps_however_many_events_come() {
+        let pace = Pace::REAL;
+        let begun = Instant::now();
+        let mut allowance = Allowance { settled: begun };
+        let mut times = Vec::new();
+        let mut now = begun;
+        // Each step follows as soon as it may and takes no time at all, except after a rest.
+        for rest in [0, 2, 5, 60, 300] {
+            now += Duration::from_secs(rest);
+            for _ in 0..200 {
+                times.push(now);
+                now = allowance.after_step(now, &pace);
+            }
+        }
+        for (index, from) in times.iter().enumerate() {
+            let until = *from + pace.minute;
+            let steps = times[index..].iter().take_while(|at| **at <= until);
+            assert!(steps.count() <= 60, "from step {index}");
+        }
+        for first in [0, 600, 800] {
+            let few = &times[first..][..AT_ONCE as usize];
+            assert!(few.windows(2).all(|pair| pair[1] - pair[0] == pace.least));
+        }
+        // It does not fall behind either.
+        assert_eq!(times[199] - times[198], pace.average);
     }
 
     /// Calls [`wake`] in the process that the test below starts, and does nothing otherwise.
