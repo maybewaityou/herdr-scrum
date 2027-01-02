@@ -1512,6 +1512,38 @@ fn an_answer_after_the_copy_does_not_hide_what_the_next_copy_says() {
     assert_eq!(desk.title_to_edit(), "theirs");
 }
 
+/// That copy is from before the edit, and nobody else has given the item to another Machine.
+#[test]
+fn a_copy_with_only_a_new_order_leaves_an_edit_of_the_machine_alone() {
+    let mut desk = Desk::new();
+    desk.change_there("S-2", |edit| edit.machine = Some(Some("mac".to_string())));
+    desk.get_copy();
+    desk.on("S-2", "[");
+    desk.get_answers();
+    desk.both.make_copy_with(&desk.config);
+
+    desk.edit("S-2", &line("machine:", "machine: mini"));
+    desk.both.mini.check_in().expect("check in");
+    desk.app.reload();
+    let on_screen = |key: &str| {
+        let item = desk.app.view.items.iter().find(|item| item.key == key);
+        item.expect("here").clone()
+    };
+    assert!(on_screen("S-2").rank < on_screen("S-1").rank);
+    assert_eq!(on_screen("S-2").machine.as_deref(), Some("mac"));
+
+    desk.get_answers();
+    desk.app.reload();
+    assert_eq!(desk.there("S-2").machine.as_deref(), Some("mini"));
+    let (to_edit, _) = desk.app.item_there("S-2").expect("the item");
+    assert_eq!(to_edit.machine.as_deref(), Some("mini"));
+    desk.edit("S-2", &line("machine:", "machine:"));
+    desk.get_answers();
+    assert_eq!(desk.app.view.active_modal(), None);
+    assert_eq!(desk.said(), info("S-2 updated"));
+    assert_eq!(desk.there("S-2").machine, None);
+}
+
 /// Of what is in the copy, nothing says that the Main Machine has it.
 #[test]
 fn a_text_that_is_as_in_the_old_copy_is_kept_until_it_is_saved() {

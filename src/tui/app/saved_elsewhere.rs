@@ -5,10 +5,10 @@
 //! begins with what the answers say, not with what the copy still has: otherwise their own edit
 //! would look like one that somebody else has made meanwhile.
 //!
-//! The history in the copy says how much of that it can have: whatever is new in a field has an
-//! entry that names the field. Once the copy can have an answer, only the copy counts. If that is
-//! too early, the human sees their own edit as one of somebody else. Too late would be worse: they
-//! would go on with something that the Main Machine does not have any more.
+//! The history in the copy says how much of that it can have: no field changes without an entry
+//! about it. Once the copy can have an answer, only the copy counts. If that is too early, the human
+//! sees their own edit as one of somebody else. Too late would be worse: they would go on with
+//! something that the Main Machine does not have any more.
 
 use std::collections::BTreeSet;
 
@@ -21,7 +21,9 @@ use crate::service::change_elsewhere::{Asking, Done, MeanwhileThere};
 /// it.
 #[derive(Clone)]
 pub(super) struct SentEdits {
-    /// The last entry of its history in that copy.
+    /// The item as in that copy.
+    copy: ItemEdit,
+    /// The last entry of its history there.
     last: i64,
     /// What the Main Machine has had by its answers, the oldest first: an edit that it has saved, or
     /// what others have changed. Each one sets a field to something else than the one before.
@@ -33,8 +35,9 @@ pub(super) struct SentEdits {
 }
 
 impl SentEdits {
-    fn new(history: &[ItemEvent]) -> Self {
+    fn new(item: &Item, history: &[ItemEvent]) -> Self {
         Self {
+            copy: ItemEdit::of(item).trimmed(),
             last: last_entry(history),
             answers: Vec::new(),
             unknown: BTreeSet::new(),
@@ -77,6 +80,11 @@ impl SentEdits {
         for field in EditedField::ALL {
             let is_new = |event: &&ItemEvent| event.id > self.last && can_change(event, field);
             let new = history.iter().filter(is_new).count();
+            // One entry alone has changed nothing if the value is still the same. So it is with most
+            // starts.
+            if new == 1 && now.text_of(field) == self.copy.text_of(field) {
+                continue;
+            }
             let answers = self.answers.iter_mut();
             let mut known = 0;
             for answer in answers.filter(|answer| answer.text_of(field).is_some()) {
@@ -93,6 +101,7 @@ impl SentEdits {
                 }
             }
         }
+        self.copy = now;
         self.last = last_entry(history);
         self.answers.retain(|answer| !answer.fields().is_empty());
         self.sent.take_if(|(_, sent)| sent.fields().is_empty());
@@ -104,15 +113,16 @@ impl SentEdits {
 }
 
 /// Whether the `field` can have got another value with this entry. An edit names what it has
-/// changed. Many other things change the Machine, and an edit that does has an entry for that
-/// besides its own.
+/// changed, and has one more entry if that is the Machine. An item that is taken back leaves its
+/// Machine, and one for which the Start Queue has chosen the Main Machine gets that with its start.
 fn can_change(event: &ItemEvent, field: EditedField) -> bool {
-    let is_edit = event.is(EventKind::Edited);
+    use EventKind::{Edited, MachineChanged, Started, TakenBack};
     if field == EditedField::Machine {
-        return !is_edit;
+        let mut kinds = [MachineChanged, TakenBack, Started].into_iter();
+        return kinds.any(|kind| event.is(kind));
     }
     let note = event.note.as_deref().unwrap_or_default();
-    is_edit && note.contains(field.as_str())
+    event.is(Edited) && note.contains(field.as_str())
 }
 
 fn last_entry(history: &[ItemEvent]) -> i64 {
@@ -137,13 +147,14 @@ impl App {
         let ChangeAction::Edit { edit, .. } = asking.action() else {
             return;
         };
-        let item = self.store.get_item(self.board.id, key).ok().flatten();
-        let history = item.and_then(|item| self.store.events_for_item(item.id).ok());
-        let Some(history) = history else {
+        let Ok(Some(item)) = self.store.get_item(self.board.id, key) else {
+            return;
+        };
+        let Ok(history) = self.store.events_for_item(item.id) else {
             return;
         };
         let sent = self.asked_changes.sent_edits.entry(key.to_string());
-        let sent = sent.or_insert_with(|| SentEdits::new(&history));
+        let sent = sent.or_insert_with(|| SentEdits::new(&item, &history));
         sent.sent = Some((asking.id().to_string(), edit.as_ref().clone()));
     }
 
@@ -190,8 +201,8 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::Board;
-    use crate::store::Store;
+    use crate::domain::{Board, MachineRule, MachineRules, Status};
+    use crate::store::{NewAgentLink, NewQueuedStart, StartAt, Store, dispatched_to_mini};
     use crate::tui::app::test_support::sample_new_item;
 
     /// The item S-1 on the Main Machine, and what was sent about it from `mini`.
@@ -209,19 +220,19 @@ mod tests {
             let board = store.get_or_create_board("demo", "Demo", None);
             let board = board.expect("board");
             let item = store.create_item(board.id, &sample_new_item("before"), None);
-            item.expect("an item");
-            let mut there = Self {
-                store,
-                board,
-                sent: SentEdits::new(&[]),
-            };
-            there.sent = SentEdits::new(&there.copy().1);
-            there
+            let item = item.expect("an item");
+            let history = store.events_for_item(item.id).expect("history");
+            let sent = SentEdits::new(&item, &history);
+            Self { store, board, sent }
         }
 
         /// The copy that is made now.
         fn copy(&self) -> Copy {
-            let item = self.store.get_item(self.board.id, "S-1");
+            self.copy_of("S-1")
+        }
+
+        fn copy_of(&self, key: &str) -> Copy {
+            let item = self.store.get_item(self.board.id, key);
             let item = item.expect("read").expect("the item");
             let history = self.store.events_for_item(item.id).expect("history");
             (item, history)
@@ -257,11 +268,53 @@ mod tests {
             self.sent.follow(item, history);
             self.sent.onto(item.clone()).title
         }
+
+        /// The Machine with which they begin once `copy` has more entries of these `kinds`, and the
+        /// item at this `machine`.
+        fn machine_with(
+            &mut self,
+            (item, history): &mut Copy,
+            kinds: &[EventKind],
+            machine: Option<&str>,
+        ) -> Option<String> {
+            for kind in kinds {
+                add_entry(history, *kind, "changed: machine");
+            }
+            item.machine = machine.map(str::to_string);
+            self.sent.follow(item, history);
+            self.sent.onto(item.clone()).machine
+        }
+
+        /// What is done on the Main Machine gives the item `key` this Machine, and a copy says so.
+        fn assert_counts(&mut self, key: &str, to: Option<&str>, done: impl FnOnce(&mut Store)) {
+            let (before, history) = self.copy_of(key);
+            done(&mut self.store);
+            let (item, entries) = self.copy_of(key);
+            assert_ne!(item.machine, before.machine);
+            assert_eq!(item.machine.as_deref(), to);
+            let last = last_entry(&history);
+            let mut new = entries.iter().filter(|event| event.id > last);
+            let counts = new.any(|event| can_change(event, EditedField::Machine));
+            assert!(counts, "{entries:?}");
+        }
+
+        /// Whoever has `copy` on the screen asks for another Machine, which gets saved.
+        fn mini_assigns(&mut self, copy: &Copy, to: &str) {
+            self.sent.sent = Some((to.to_string(), machine(to)));
+            self.mini_hears(copy, to, is_now(machine(to)));
+        }
     }
 
     fn title(title: &str) -> ItemEdit {
         ItemEdit {
             title: Some(title.to_string()),
+            ..ItemEdit::default()
+        }
+    }
+
+    fn machine(name: &str) -> ItemEdit {
+        ItemEdit {
+            machine: Some(Some(name.to_string())),
             ..ItemEdit::default()
         }
     }
@@ -425,32 +478,99 @@ mod tests {
     /// An edit of the Machine has two entries, and an item that is taken back has one of another kind.
     #[test]
     fn the_machine_changes_with_entries_of_its_own() {
-        let machine = |name: &str| ItemEdit {
-            machine: Some(Some(name.to_string())),
-            ..ItemEdit::default()
-        };
+        use EventKind::{Edited, MachineChanged, TakenBack};
         let mut there = There::new();
-        let (mut item, mut history) = there.copy();
+        let mut copy = there.copy();
         for name in ["studio", "air"] {
-            there.sent.sent = Some((name.to_string(), machine(name)));
-            let saved = Some(is_now(machine(name)));
-            there.sent.settle(name, saved, item.clone());
+            there.mini_assigns(&copy, name);
         }
-        let mut comes = |item: &Item, kinds: &[EventKind]| {
-            for kind in kinds {
-                add_entry(&mut history, *kind, "changed: machine");
-            }
-            there.sent.follow(item, &history);
-            there.sent.onto(item.clone()).machine
+        let to_edit = there.machine_with(&mut copy, &[Edited, MachineChanged], Some("studio"));
+        assert_eq!(to_edit.as_deref(), Some("air"));
+        let kinds = [Edited, MachineChanged, TakenBack];
+        assert_eq!(there.machine_with(&mut copy, &kinds, None), None);
+    }
+
+    /// Such as with a start, or one that was called off. The answer comes after the copy.
+    #[test]
+    fn a_copy_in_which_the_machine_never_changed_does_not_have_the_edit() {
+        use EventKind::{MachineChanged, Moved, Ranked, Started, TakenBack};
+        let after = |kinds: &[EventKind]| {
+            let mut there = There::new();
+            let mut copy = there.copy();
+            there.sent.sent = Some(("air".to_string(), machine("air")));
+            assert_eq!(there.machine_with(&mut copy, kinds, None), None);
+            there.mini_hears(&copy, "air", is_now(machine("air")));
+            there.sent.onto(copy.0).machine
         };
-        let edited = [EventKind::Edited, EventKind::MachineChanged];
-        item.machine = Some("studio".to_string());
-        assert_eq!(comes(&item, &edited).as_deref(), Some("air"));
-        item.machine = None;
-        assert_eq!(
-            comes(&item, &[edited[0], edited[1], EventKind::Moved]),
-            None
-        );
+        let others: [&[EventKind]; 4] = [
+            &[Ranked, Moved, Ranked],
+            &[Started],
+            &[TakenBack],
+            &[MachineChanged],
+        ];
+        for kinds in others {
+            assert_eq!(after(kinds).as_deref(), Some("air"), "{kinds:?}");
+        }
+        // It can have been at `air` in between.
+        assert_eq!(after(&[MachineChanged, MachineChanged]), None);
+    }
+
+    /// As the Main Machine writes them down. The start at the end has no other entry: the copy from
+    /// before says already that the Start Queue has chosen this Machine.
+    #[test]
+    fn every_change_of_the_machine_has_an_entry_that_counts() {
+        let mut there = There::new();
+        let other = dispatched_to_mini(&mut there.store, &there.board).key;
+        let board = there.board.id;
+        there.assert_counts("S-1", Some("mini"), |store| {
+            let saved = store.update_item(board, "S-1", &machine("mini"), None);
+            saved.expect("edit");
+        });
+        there.assert_counts("S-1", None, |store| {
+            let assigned = store.assign_items(board, &["S-1".to_string()], None);
+            assigned.expect("assign");
+            store.move_item(board, "S-1", Status::Ready).expect("move");
+        });
+        there.assert_counts("S-1", Some("mac"), |store| {
+            let moved = store.move_item(board, "S-1", Status::InProgress);
+            moved.expect("move");
+        });
+        let keys = [other.clone()];
+        there.assert_counts(&other, None, |store| {
+            store.take_back(board, &keys).expect("take back");
+        });
+
+        let here = MachineRule {
+            name: "mac".to_string(),
+            rank: 1,
+            limit: None,
+            max_difficulty: None,
+        };
+        let rules = MachineRules {
+            machines: vec![here],
+            ..MachineRules::default()
+        };
+        let claude = NewQueuedStart {
+            agent: "claude",
+            agent_args: None,
+            limit: None,
+        };
+        let agent = NewAgentLink {
+            workspace_id: "w1",
+            tab_id: None,
+            pane_id: "w1:p1",
+            agent_name: "dev",
+            kind: "claude",
+            agent_session: None,
+        };
+        let queued = there
+            .store
+            .queue_starts_at(board, &keys, StartAt::Chosen, &rules, claude);
+        let turn = queued.expect("queue")[0].1.id;
+        there.assert_counts(&other, Some("mac"), |store| {
+            let started = store.start_queued_item(board, &other, agent, turn);
+            started.expect("start");
+        });
     }
 
     fn add_entry(history: &mut Vec<ItemEvent>, kind: EventKind, note: &str) {
@@ -461,7 +581,8 @@ mod tests {
         history.push(entry);
     }
 
-    /// Whatever both save, whichever answers get lost, and whichever copies come at which time.
+    /// Whatever both save, whichever answers get lost, and whichever copies come at which time. Nor
+    /// does an edit from here look like one of somebody else if there was none.
     #[test]
     fn no_answer_hides_what_a_later_copy_has() {
         let there = There::new();
@@ -471,6 +592,7 @@ mod tests {
             sent: there.sent.clone(),
             answers: Vec::new(),
             on_its_way: None,
+            in_doubt: Vec::new(),
         };
         try_all(&mut main, &desk, 3);
     }
@@ -484,6 +606,8 @@ mod tests {
         /// What the Main Machine had by each answer that has come, and when.
         answers: Vec<(usize, ItemEdit)>,
         on_its_way: Option<(usize, MeanwhileThere)>,
+        /// The fields that others have changed, and those of an answer that got lost.
+        in_doubt: Vec<&'static str>,
     }
 
     impl Desk {
@@ -491,21 +615,25 @@ mod tests {
             ItemEdit::of(&self.sent.onto(main[self.shown].0.clone()))
         }
 
-        /// Something else than in the copy has to be from an answer that is newer than that.
+        /// Something else than in the copy has to be from an answer that is newer than that. What
+        /// was only changed from here is as the Main Machine has it, once that has answered.
         fn check(&self, main: &[Copy]) {
-            let differs = self
-                .edited(main)
-                .without(&ItemEdit::of(&main[self.shown].0));
-            for field in [EditedField::Title, EditedField::Points] {
-                let Some(value) = differs.text_of(field) else {
+            let [copy, newest] = [&main[self.shown], main.last().expect("the newest")]
+                .map(|(item, _)| ItemEdit::of(item));
+            let edited = self.edited(main);
+            for field in [EditedField::Title, EditedField::Machine] {
+                let value = edited.text_of(field);
+                if self.on_its_way.is_none() && !self.in_doubt.contains(&field.as_str()) {
+                    assert_eq!(value, newest.text_of(field), "{} of {main:?}", self.shown);
+                }
+                if value == copy.text_of(field) {
                     continue;
-                };
+                }
                 let mut answers = self.answers.iter().rev();
                 let last = answers.find(|(_, now)| now.text_of(field).is_some());
-                let is_newer = last.is_some_and(|(at, now)| {
-                    *at > self.shown && now.text_of(field).as_ref() == Some(&value)
-                });
-                assert!(is_newer, "{value} with {} of {main:?}", self.shown);
+                let is_newer =
+                    last.is_some_and(|(at, now)| *at > self.shown && now.text_of(field) == value);
+                assert!(is_newer, "{value:?} with {} of {main:?}", self.shown);
             }
         }
     }
@@ -515,10 +643,11 @@ mod tests {
     fn try_all(main: &mut Vec<Copy>, desk: &Desk, steps: usize) {
         desk.check(main);
         if let Some((at, there)) = &desk.on_its_way {
-            let mut lost = desk.clone();
-            lost.on_its_way = None;
+            let mut heard = desk.clone();
+            heard.on_its_way = None;
+            let mut lost = heard.clone();
+            lost.in_doubt.extend(there.now.fields());
             try_all(main, &lost, steps);
-            let mut heard = lost;
             let shown = main[heard.shown].0.clone();
             heard.sent.settle("", Some(there.clone()), shown);
             heard.answers.push((*at, there.now.clone()));
@@ -533,9 +662,15 @@ mod tests {
         if steps == 0 {
             return;
         }
+        let (item, mut history) = main.last().expect("the newest").clone();
+        add_entry(&mut history, EventKind::Ranked, "");
+        main.push((item, history));
+        try_all(main, desk, steps - 1);
+        main.pop();
+
         let both = ItemEdit {
-            points: Some(Some(3)),
-            ..title("one")
+            title: Some("one".to_string()),
+            ..machine("mini")
         };
         for edit in [title("before"), title("one"), title("two"), both] {
             let (item, history) = main.last().expect("the newest").clone();
@@ -546,10 +681,15 @@ mod tests {
                 let note = format!("changed: {}", changed.fields().join(", "));
                 add_entry(&mut saved, EventKind::Edited, &note);
             }
+            if changed.machine.is_some() {
+                add_entry(&mut saved, EventKind::MachineChanged, "");
+            }
             let saved = (changed.clone().onto(item), saved);
 
+            let mut others = desk.clone();
+            others.in_doubt.extend(changed.fields());
             main.push(saved.clone());
-            try_all(main, desk, steps - 1);
+            try_all(main, &others, steps - 1);
             main.pop();
 
             if desk.on_its_way.is_some() {
