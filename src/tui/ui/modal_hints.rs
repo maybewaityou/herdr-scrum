@@ -86,6 +86,7 @@ pub(super) fn modal_hints(view: &BoardView, modal: Modal, scrolls: bool) -> (Vec
     let no_q: Key<'_> = (no_esc.as_str(), "No", ESC);
     let (keys, close): (Vec<Key<'_>>, Key<'_>) = match modal {
         _ if view.form_waits(modal).is_some() => (vec![SCROLL], CLOSE),
+        Modal::More => (vec![CHOOSE, ("⏎", "Select", ENTER)], close_q),
         Modal::EditConflict => {
             let kept = view.conflict.as_ref().map(|dialog| &dialog.kept);
             let again = kept.is_some_and(KeptEdit::is_complete);
@@ -530,7 +531,8 @@ pub(super) mod tests {
     use crate::tui::ui::{StatusText, draw, status_text};
 
     /// All of them, in the order of the enum.
-    pub(in crate::tui::ui) const MODALS: [Modal; 44] = [
+    pub(in crate::tui::ui) const MODALS: [Modal; 45] = [
+        Modal::More,
         Modal::ClickQuestion,
         Modal::TextBox,
         Modal::PlannerPreview,
@@ -587,6 +589,10 @@ pub(super) mod tests {
             ..burndown_sprint()
         };
         match modal {
+            Modal::More => {
+                view.more = Some(view.new_more());
+                "↑/↓ Choose  • ⏎ Select  • q/Esc Close"
+            }
             Modal::ClickQuestion => {
                 view.click_question = Some(ClickQuestion {
                     text: status_text!("Archive {}?", "S-1"),
@@ -1000,7 +1006,7 @@ pub(super) mod tests {
             let mut view = board();
             let keys = footer(&view);
             assert!(keys.starts_with("s Start  • "), "{keys}");
-            assert!(keys.ends_with("? Help  • q Quit"), "{keys}");
+            assert!(keys.ends_with("⋯ More  • ? Help"), "{keys}");
 
             let expected = open(&mut view, modal);
             assert_eq!(view.active_modal(), Some(modal));
@@ -1025,8 +1031,8 @@ pub(super) mod tests {
                     let place = format!("{modal:?} {width}x{height}");
                     let (above, footer) = screen(&view, width, height);
                     assert!(footer.ends_with(&close), "{place}: {footer}");
-                    // The help lists the keys of everything.
-                    if modal == Modal::Help {
+                    // These two list the keys.
+                    if matches!(modal, Modal::Help | Modal::More) {
                         continue;
                     }
                     for key in ["Esc", "Enter", "⏎", "Ctrl", "Shift-", "↑", "[y]", "[n]"] {
@@ -1191,9 +1197,8 @@ pub(super) mod tests {
             let work = &mut view.retro.as_mut().unwrap().work;
             (work.drafting, work.changed) = (false, true);
         };
-        // The last two have no room in 80 columns.
-        let expected =
-            "e Edit  • w Write  • d Draft  • Tab/Space Actions  • x Discard  • q/Esc Close";
+        // The last three have no room in 80 columns. Two of them can be clicked, so there is a way.
+        let expected = "e Edit  • w Write  • d Draft  • Tab/Space Actions  • ⋯ More  • q/Esc Close";
         check(Modal::Retro, &unwritten, expected);
         let asks = |view: &mut BoardView| {
             unwritten(view);
@@ -1482,7 +1487,8 @@ pub(super) mod tests {
             | Modal::Push
             | Modal::EventPrompt => Declines,
             Modal::Deleted => Quits,
-            Modal::Help
+            Modal::More
+            | Modal::Help
             | Modal::Burndown
             | Modal::Cfd
             | Modal::Flow
@@ -1552,6 +1558,7 @@ pub(super) mod tests {
     fn assert_closed(app: &App, modal: Modal) {
         assert_ne!(app.view.active_modal(), Some(modal), "{modal:?}");
         match modal {
+            Modal::More => assert!(app.view.more.is_none()),
             Modal::Help => assert!(!app.view.help_open),
             Modal::Burndown => assert!(app.view.burndown.is_none()),
             Modal::Cfd => assert!(app.view.cfd.is_none()),

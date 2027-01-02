@@ -5,8 +5,9 @@
 //! What the header says about the work that is not pushed opens the question with one click, and
 //! there a click on the chosen button is enough as well. One on a text of several lines in a form or
 //! in the planner opens the [Text Box](super::text_box), where each click puts the cursor somewhere.
-//! A hint in the footer is its key with one click too; [`click_question`](super::click_question)
-//! says which of them ask first, and which double clicks do.
+//! A hint in the footer is its key with one click too, and so is a line in the list of
+//! [`more`](super::more); [`click_question`](super::click_question) says which of them ask first, and
+//! which double clicks do.
 //!
 //! Only these and a double click that opens an overlay or acts in one are a key. All else leaves the
 //! result of the last action on the screen, and the wheel also leaves the question whether to
@@ -102,8 +103,8 @@ impl Click {
             Some(_) => there.column() == column || matches!(there, Target::Key(..)),
             None => there == self.target,
         });
-        let is_same_key =
-            matches!(self.target, Target::Key(..)) && self.targets.at(x, y) == Some(self.target);
+        let is_hint = matches!(self.target, Target::Key(..) | Target::More);
+        let is_same_key = is_hint && self.targets.at(x, y) == Some(self.target);
         self.is_soon(after) && (is_near && is_same || is_same_key)
     }
 
@@ -126,7 +127,7 @@ impl Click {
 struct Selected(Option<Modal>, Option<Selection>);
 
 #[derive(Debug, PartialEq)]
-enum Selection {
+pub(super) enum Selection {
     /// The column, and the item in it if it has any.
     Card(usize, Option<i64>),
     Row(usize),
@@ -226,6 +227,17 @@ impl App {
             self.remember_once(x, y, came, target, targets);
             return true;
         }
+        if target == Target::More {
+            self.open_more();
+            self.remember_once(x, y, came, target, targets);
+            return true;
+        }
+        if let (Target::Entry(row), Some(Modal::More)) = (target, self.view.active_modal()) {
+            // Each line is a hint, and for those one tap is enough.
+            self.click_more(row);
+            self.remember_once(x, y, came, target, targets);
+            return true;
+        }
         if let Some(text) = self.view.text_behind(target) {
             // In the editor, which the key opens, nobody can write without a keyboard.
             self.open_text_box(text);
@@ -316,7 +328,7 @@ impl App {
                 return self.view.select_target(first.target);
             }
             // No click there is remembered.
-            (Target::Input | Target::Text, _) => return false,
+            (Target::Input | Target::Text | Target::More, _) => return false,
             (Target::Entry(_) | Target::Field(_) | Target::Push, _) => KeyCode::Enter,
         };
         self.double_click_key(key);
@@ -487,6 +499,7 @@ impl BoardView {
     /// overlay has no list, or nothing in it.
     fn list_in(&self, overlay: Modal) -> Option<(usize, usize)> {
         Some(match overlay {
+            Modal::More => self.lines_of_more()?,
             Modal::MovePicker => {
                 let picker = self.move_picker.as_ref()?;
                 (picker.selected, picker.options.len())
@@ -535,6 +548,7 @@ impl BoardView {
             return None;
         }
         match overlay {
+            Modal::More => self.select_line_of_more(row)?,
             Modal::MovePicker => self.move_picker.as_mut()?.selected = row,
             Modal::BatchMove => self.batch_move.as_mut()?.selected = row,
             Modal::Dropdown => self.dropdown.as_mut()?.selected = row,
@@ -590,7 +604,7 @@ impl BoardView {
                 }
             }
             // They do something and select nothing.
-            Target::Input | Target::Text | Target::Push | Target::Key(..) => {}
+            Target::Input | Target::Text | Target::More | Target::Push | Target::Key(..) => {}
         }
         if let Some(column) = target.column()
             && self.expanded_column().is_some()
@@ -636,7 +650,7 @@ impl BoardView {
         Selected(modal, selection)
     }
 
-    fn selected_in(&self, overlay: Modal) -> Option<Selection> {
+    pub(super) fn selected_in(&self, overlay: Modal) -> Option<Selection> {
         let field = match overlay {
             Modal::StartForm => FormField::Start(self.start_form.as_ref()?.field),
             Modal::LinkForm => FormField::Link(self.link_form.as_ref()?.field),

@@ -563,6 +563,7 @@ translations! {
         "Clear filter, columns" => "先清除过滤，再恢复全部列",
         "Clear marks, filter, columns" => "先清除标记，再清除过滤，再恢复全部列",
         "End input" => "结束输入",
+        "More" => "更多",
         // Footer while an overlay is open
         "Scroll" => "滚动",
         "Choose" => "选择",
@@ -1878,6 +1879,15 @@ translations! {
         "returning {} for rework…" => "正在把 {} 退回返工…",
         "{} is Ready again and first in the start queue: {} is away, so another machine goes on \
          with it" => "{} 已回到“就绪”，排在启动队列最前面：{} 已离开，由另一台机器接着做",
+        // The list behind `⋯ More`
+        "closed the list: {} is no longer selected" => "已关闭列表：选中的已经不是 {}",
+        "closed the list: something else is selected by now" => {
+            "已关闭列表：现在选中的已经是别的内容"
+        }
+        "closed the list: other items are marked by now" => "已关闭列表：标记的工作项已经变了",
+        "closed the list: something else is open by now" => {
+            "已关闭列表：现在打开的已经是别的内容"
+        }
         // What a click asks first
         "Please confirm" => "请确认",
         "Remove" => "移除",

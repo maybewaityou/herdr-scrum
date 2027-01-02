@@ -115,9 +115,13 @@ impl Desk {
     }
 }
 
-/// Every list, with the text of each entry.
+/// Every list in which a click selects, with the text of each entry.
 fn lists(screen: Rect, start: impl Fn(usize) -> usize) -> Vec<(Desk, Vec<String>)> {
-    let desks = selection_lists().into_iter().map(|mut list| {
+    // There one click is enough, which `more_tests` has.
+    let lists = selection_lists()
+        .into_iter()
+        .filter(|list| list.modal != Modal::More);
+    let desks = lists.map(|mut list| {
         list.select(start(list.texts.len()));
         (Desk::new(list.modal, list.view, screen), list.texts)
     });
@@ -870,6 +874,8 @@ fn no_click_opens_the_editor_without_a_question() {
         "Board: e",
         "EditConflict: e",
         "ItemDetail: e",
+        // The line `e Edit`.
+        "More: Entry(2)",
         "NewItem at NewItem(Acceptance): e",
         "NewItem at NewItem(Description): e",
         "ReworkForm at Rework(Reason): e",

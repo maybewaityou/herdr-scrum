@@ -35,6 +35,7 @@ mod machine_form;
 mod machines;
 mod marks;
 mod modal_hints;
+mod more;
 mod planner;
 mod push;
 mod push_text;
@@ -80,6 +81,7 @@ mod wheel_tests;
 
 pub use self::board::{BoardPart, part_at, sprint_view_label};
 pub use self::forms::SEND_REWORK;
+pub use self::help::keys_behind_more;
 #[cfg(test)]
 pub use self::i18n::in_chinese;
 pub use self::i18n::{
@@ -133,6 +135,7 @@ use self::guide::draw_guide;
 use self::help::{draw_footer, draw_help, draw_modal_footer};
 use self::machine_form::draw_machine_form;
 use self::machines::{draw_away, draw_machines, draw_take_back};
+use self::more::draw_more;
 use self::planner::{draw_planner, draw_planner_preview};
 use self::push::draw_push;
 use self::reports::{draw_retro, draw_sprint_review, draw_standup};
@@ -210,6 +213,7 @@ fn cells_at(frame: &mut Frame, areas: &[Rect]) -> Vec<buffer::Cell> {
 fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal, area: Rect) -> bool {
     let asks = view.asks_to_discard && view.active_modal() == Some(modal);
     match modal {
+        Modal::More => draw_more(frame, view, area),
         Modal::ClickQuestion => {
             if let Some(question) = &view.click_question {
                 draw_click_question(frame, view, question, area);

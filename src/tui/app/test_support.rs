@@ -341,6 +341,9 @@ impl ShownHint {
             "/" => vec!["/"],
             keys => keys.split('/').collect(),
         };
+        if self.keys == "⋯" {
+            return vec![Target::More];
+        }
         let keys = keys.into_iter().filter(|key| !matches!(*key, "←" | "→"));
         let keys = keys.map(|key| {
             let mut modifiers = KeyModifiers::NONE;

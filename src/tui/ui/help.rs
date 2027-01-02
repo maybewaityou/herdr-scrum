@@ -244,27 +244,113 @@ fn hint_line(hints: &[Hint]) -> Line<'static> {
     Line::from(spans)
 }
 
+/// What the last line can show.
+struct Footer {
+    /// The most useful ones come first: a narrow window loses them from the end.
+    hints: Vec<Hint>,
+    /// These two are there as well if there is any room for them.
+    machines: Option<Hint>,
+    help: Option<Hint>,
+    /// The one that leads out of what is open.
+    close: Hint,
+}
+
+impl Footer {
+    fn of_board(view: &BoardView) -> Self {
+        if view.filter_mode {
+            // All other keys are typed into the filter.
+            let clear = Hint {
+                keys: "Ctrl-U".to_string(),
+                description: "Clear filter",
+                target: Some(Target::Key(KeyCode::Char('u'), KeyModifiers::CONTROL)),
+            };
+            let end = Hint {
+                keys: "⏎/Esc".to_string(),
+                description: "End input",
+                target: press(KeyCode::Enter),
+            };
+            let clear = (!view.filter.is_empty()).then_some(clear);
+            return Self::of_overlay((clear.into_iter().collect(), end));
+        }
+        Self {
+            hints: hints(view),
+            machines: machines_hint(view),
+            help: hint(view, KeyAction::Help, "Help"),
+            close: leave_hint(view),
+        }
+    }
+
+    fn of_overlay((hints, close): (Vec<Hint>, Hint)) -> Self {
+        Self {
+            hints,
+            machines: None,
+            help: None,
+            close,
+        }
+    }
+
+    /// As many of the hints as fit into `width`, which depends on the language. If one of those
+    /// that `is_missed` is not among them, there is a way to all of them.
+    fn fitted(&self, width: u16, is_missed: impl Fn(&Hint) -> bool) -> Vec<Hint> {
+        // How many of the hints there is room for in front of the `last` ones, and all of these.
+        let line = |last: &[&Option<Hint>]| {
+            let last: Vec<Hint> = last.iter().copied().flatten().cloned().collect();
+            (0..=self.hints.len()).rev().find_map(|count| {
+                let all = [&self.hints[..count], &last].concat();
+                let fits = hint_line(&all).width() <= usize::from(width);
+                fits.then_some((count, all))
+            })
+        };
+        let (machines, help) = (&self.machines, &self.help);
+        let close = Some(self.close.clone());
+        let plain = line(&[machines, help, &close]).unwrap_or_else(|| {
+            let last = [machines, help, &close];
+            (0, last.into_iter().flatten().cloned().collect())
+        });
+        if !self.hints[plain.0..].iter().any(is_missed) {
+            return plain.1;
+        }
+
+        let more = Some(Hint {
+            keys: "⋯".to_string(),
+            description: "More",
+            target: Some(Target::More),
+        });
+        // `Quit` is only there to read, so it gives way.
+        let close = close.filter(|hint| hint.target.is_some());
+        // What is left out of these is in the list, too.
+        let choices = [(machines, help), (machines, &None), (&None, help)];
+        let mut choices = choices.into_iter().chain([(&None, &None)]);
+        let shown = choices.find_map(|(machines, help)| line(&[machines, &more, help, &close]));
+        shown.unwrap_or(plain).1
+    }
+}
+
 /// The hints of the board that fit into `width`.
 fn footer_hints(view: &BoardView, width: u16) -> Vec<Hint> {
-    if view.filter_mode {
-        // All other keys are typed into the filter.
-        let clear = Hint {
-            keys: "Ctrl-U".to_string(),
-            description: "Clear filter",
-            target: Some(Target::Key(KeyCode::Char('u'), KeyModifiers::CONTROL)),
-        };
-        let clear = (!view.filter.is_empty()).then_some(clear);
-        let end = Hint {
-            keys: "⏎/Esc".to_string(),
-            description: "End input",
-            target: press(KeyCode::Enter),
-        };
-        return fitted(clear.into_iter().collect(), &[end], width);
-    }
-    let machines = machines_hint(view);
-    let help = hint(view, KeyAction::Help, "Help");
-    let last = machines.into_iter().chain(help).chain([leave_hint(view)]);
-    fitted(hints(view), &last.collect::<Vec<_>>(), width)
+    Footer::of_board(view).fitted(width, |hint| hint.target.is_some())
+}
+
+/// The lines of the list behind `⋯`: all that a click on a hint can do in a wide window. The one
+/// that leads out is not among them, because it always has its place in the last line.
+pub(super) fn hints_behind_more(view: &BoardView) -> Vec<Hint> {
+    let footer = match view.below_more() {
+        Some(modal) => Footer::of_overlay(modal_hints(view, modal, false)),
+        None => Footer::of_board(view),
+    };
+    let all = footer.hints.into_iter().chain(footer.machines);
+    let all = all.chain(footer.help);
+    all.filter(|hint| hint.target.is_some()).collect()
+}
+
+/// The keys of these lines.
+pub fn keys_behind_more(view: &BoardView) -> Vec<(KeyCode, KeyModifiers)> {
+    let hints = hints_behind_more(view).into_iter();
+    let keys = hints.filter_map(|hint| match hint.target? {
+        Target::Key(code, modifiers) => Some((code, modifiers)),
+        _ => None,
+    });
+    keys.collect()
 }
 
 /// The hint for the list of the Machines, where there are any.
@@ -277,17 +363,6 @@ fn machines_hint(view: &BoardView) -> Option<Hint> {
     let is_possible = !view.read_only() && view.offers(KeyAction::Assign);
     let is_useful = has_machines && has_items && is_possible && !view.filter_mode;
     is_useful.then(|| hint(view, KeyAction::Assign, "Machines"))?
-}
-
-/// As many of the `hints` as fit into `width`, which depends on the language. The
-/// `last` ones are always there.
-fn fitted(mut hints: Vec<Hint>, last: &[Hint], width: u16) -> Vec<Hint> {
-    loop {
-        let all = [hints.as_slice(), last].concat();
-        if hint_line(&all).width() <= usize::from(width) || hints.pop().is_none() {
-            return all;
-        }
-    }
 }
 
 /// Show the `hints` in `area`, and note where a click hits each of them.
@@ -331,10 +406,16 @@ pub(super) fn draw_modal_footer(
     scrolls: bool,
     area: Rect,
 ) {
-    let (hints, close) = modal_hints(view, modal, scrolls);
+    let footer = Footer::of_overlay(modal_hints(view, modal, scrolls));
+    let hints = footer.fitted(area.width, |hint| match hint.target {
+        // A double click on an entry and a click on a field do the same as these.
+        None | Some(Target::Key(KeyCode::Enter | KeyCode::Tab | KeyCode::BackTab, _)) => false,
+        // So does the button for it, if the overlay has one.
+        Some(target) => !view.targets.borrow().has(target),
+    });
     // In a very low window the columns reach down to here.
     clear_popup(frame, area);
-    draw_hints(frame, view, &fitted(hints, &[close], area.width), area);
+    draw_hints(frame, view, &hints, area);
 }
 
 /// Keys and what they do. The keys are a template: each `{}` stands for the key of one of
@@ -1087,7 +1168,7 @@ mod tests {
         view.marked.insert("S-2".to_string());
         assert_eq!(
             footer(&view, 80),
-            "s Start  • m Move  • A Archive  • D Changes  • ? Help  • q Clear marks"
+            "s Start  • m Move  • A Archive  • D Changes  • ⋯ More  • ? Help  • q Clear marks"
         );
 
         // Not all of them can start now.
@@ -1269,28 +1350,83 @@ mod tests {
         for (locale, last, review) in [
             (
                 Locale::En,
-                "? Help  • q Quit",
-                "D Changes  • w Rework  • v Agent review  • d Accept  • ? Help  • q Quit",
+                "⋯ More  • ? Help",
+                "D Changes  • w Rework  • v Agent review  • d Accept  • ⋯ More  • ? Help",
             ),
             (
                 Locale::Zh,
-                "? 帮助  • q 退出",
-                "D 改动  • w 返工  • v 审核  • d 接受  • f 跳转  • p 消息  • ? 帮助  • q 退出",
+                "⋯ 更多  • ? 帮助",
+                "D 改动  • w 返工  • v 审核  • d 接受  • f 跳转  • p 消息  • ⋯ 更多  • ? 帮助",
             ),
         ] {
             TEST_LOCALE.set(Some(locale));
             for status in Status::BOARD {
                 let view = view_of(status);
-                for width in 16..=200 {
+                for width in 16..=100 {
                     let line = footer_line(&view, width);
                     assert!(line.width() <= usize::from(width), "{width}: {line}");
                     assert!(line.to_string().ends_with(last), "{width}: {line}");
                 }
-                assert_eq!(footer(&view, 1), last);
             }
             // The usual width of a terminal.
             assert_eq!(footer(&view_of(Status::Review), 80), review);
         }
+    }
+
+    /// Only the window in which something is missing has a way to it.
+    #[test]
+    fn a_footer_with_room_for_everything_is_as_it_was_without_a_list() {
+        for (locale, more, quit) in [
+            (Locale::En, "⋯ More", "q Quit"),
+            (Locale::Zh, "⋯ 更多", "q 退出"),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            for status in Status::BOARD {
+                let mut marked = view_of(status);
+                marked.marked.insert("S-1".to_string());
+                for (view, leaves) in [(view_of(status), true), (marked, false)] {
+                    let mut all = hints(&view);
+                    all.extend(hint(&view, KeyAction::Help, "Help"));
+                    all.push(leave_hint(&view));
+                    let (all, width) = (hint_line(&all).to_string(), hint_line(&all).width());
+                    let width = u16::try_from(width).expect("a width");
+                    assert_eq!(all.ends_with(quit), leaves, "{all}");
+                    for width in [width, width + 1, 300] {
+                        assert_eq!(footer(&view, width), all, "{width}");
+                    }
+                    let line = footer(&view, width - 1);
+                    assert!(line.contains(more), "{line}");
+                    assert!(!line.contains(quit), "{line}");
+                }
+            }
+        }
+    }
+
+    /// The way to what a narrow window has no room for, the one back and the hint for the Machines
+    /// matter more than the help, and all that is left out is in the list.
+    #[test]
+    fn a_narrow_footer_with_marks_and_machines_keeps_the_way_to_everything() {
+        let mut view = view_of(Status::Ready);
+        view.machines = ["air".to_string()].into();
+        assert_eq!(footer(&view, 34), "M Machines  • ⋯ More  • ? Help");
+        view.marked.insert("S-1".to_string());
+        assert_eq!(footer(&view, 34), "⋯ More  • ? Help  • q Clear marks");
+        assert_eq!(footer(&view, 40), "M Machines  • ⋯ More  • q Clear marks");
+        let listed = hints_behind_more(&view);
+        let listed: Vec<&str> = listed.iter().map(|hint| hint.description).collect();
+        assert_eq!(listed[listed.len() - 2..], ["Machines", "Help"]);
+
+        // The longest hint that leads back is there as well, also if only Esc does that.
+        let sprint = Sprint {
+            state: SprintState::Closed,
+            ..burndown_sprint()
+        };
+        let mut view = view_of(Status::Review);
+        view.sprints.push(sprint.clone());
+        view.sprint_view = SprintView::Sprint(sprint.id);
+        assert_eq!(footer(&view, 34), "⋯ More  • q Back to current work");
+        view.keymap = bound(&[("quit", "\t")]);
+        assert_eq!(footer(&view, 34), "⋯ More  • Esc Back to current work");
     }
 
     #[test]
