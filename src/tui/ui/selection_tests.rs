@@ -9,7 +9,7 @@ use ratatui::style::{Color, Modifier};
 
 use super::modal_hints::tests::{MODALS, opened};
 use super::test_support::*;
-use super::theme::{accent, cyan, gray, in_every_theme, muted_text, on_accent, yellow};
+use super::theme::{accent, cyan, gray, hint_key, in_every_theme, muted_text, on_accent, yellow};
 use super::{draw_modal, tr};
 use crate::domain::{FollowUp, Item, Sprint, Status};
 use crate::service::retro::ProposedAction;
@@ -48,6 +48,7 @@ impl SelectionList {
 
 pub(super) fn select_entry(view: &mut BoardView, modal: Modal, index: usize) {
     match modal {
+        Modal::More => view.select_line_of_more(index).unwrap(),
         Modal::MovePicker => view.move_picker.as_mut().unwrap().selected = index,
         Modal::BatchMove => view.batch_move.as_mut().unwrap().selected = index,
         Modal::Boards => view.board_list.as_mut().unwrap().selected = view.boards[index].id(),
@@ -110,7 +111,26 @@ pub(super) fn selection_lists() -> Vec<SelectionList> {
         Status::Cancelled,
     ];
     let labels = || statuses.map(|status| tr(status.label()).to_string());
+    let hints = [
+        "Start",
+        "Move",
+        "Edit",
+        "Dependencies",
+        "Full details",
+        "Details",
+        "New",
+        "Filter",
+        "Reload",
+        "Expand",
+        "Help",
+    ];
     vec![
+        list(
+            Modal::More,
+            hints.map(str::to_string).to_vec(),
+            &[hint_key],
+            &|_| {},
+        ),
         list(Modal::MovePicker, labels().to_vec(), &[], &|view| {
             view.move_picker.as_mut().unwrap().options = statuses.to_vec();
         }),

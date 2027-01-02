@@ -92,6 +92,8 @@ pub enum Target {
     Input,
     /// The text in the Text Box, where a click puts the cursor.
     Text,
+    /// `⋯ More` in the last line, which opens the list of all that can be done now.
+    More,
     /// What the header says about the work that is not pushed.
     Push,
     /// A row of the scroll bar in the dialog about a push, and the last row there.
@@ -111,6 +113,7 @@ impl Target {
             | Self::Field(_)
             | Self::Input
             | Self::Text
+            | Self::More
             | Self::Push
             | Self::Scroll(..)
             | Self::Key(..) => None,
@@ -130,6 +133,20 @@ impl Targets {
 
     pub fn add(&mut self, area: Rect, target: Target) {
         self.0.push((area, target));
+    }
+
+    /// Whether anything on the screen does this.
+    pub fn has(&self, target: Target) -> bool {
+        self.0.iter().any(|(_, it)| *it == target)
+    }
+
+    /// The first and the last entry on the screen of the list in the overlay on top.
+    pub fn entries(&self) -> Option<(usize, usize)> {
+        let rows = self.0.iter().filter_map(|(_, target)| match target {
+            Target::Entry(row) => Some(*row),
+            _ => None,
+        });
+        Some((rows.clone().min()?, rows.max()?))
     }
 
     /// What is in this cell. A card is in its column too, so the first one added counts.

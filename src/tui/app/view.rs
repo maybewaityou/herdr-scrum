@@ -21,6 +21,7 @@ use super::forms::{
 use super::keymap::{KeyAction, Keymap};
 use super::machine_form::MachineForm;
 use super::machines::MachinePicker;
+use super::more::More;
 use super::motion::Motion;
 use super::take_back::TakeBackDialog;
 use super::targets::{FormView, Targets};
@@ -801,6 +802,8 @@ pub struct BoardView {
     pub motion: RefCell<Motion>,
     /// The terminal reports the mouse, so the help explains it.
     pub mouse: bool,
+    /// What can be done now, opened with a click on `⋯` in the last line.
+    pub more: Option<More>,
     /// What a click asks before it does what its key does at once.
     pub click_question: Option<ClickQuestion>,
     /// A long text that is being written, over the form that it belongs to.
@@ -912,6 +915,8 @@ pub struct BoardView {
 /// An overlay that takes over the keyboard while open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Modal {
+    /// See [`More`].
+    More,
     ClickQuestion,
     TextBox,
     PlannerPreview,
@@ -1015,7 +1020,8 @@ impl BoardView {
     /// it bottom-up), so what is on top is always what the keys go to.
     pub fn open_modals(&self) -> Vec<Modal> {
         let open = [
-            // About what is in the overlay below it.
+            // Both are about what is in the overlay below them.
+            (self.more.is_some(), Modal::More),
             (self.click_question.is_some(), Modal::ClickQuestion),
             // Over the form that its text belongs to.
             (self.text_box.is_some(), Modal::TextBox),

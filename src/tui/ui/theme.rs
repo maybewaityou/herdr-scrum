@@ -1426,7 +1426,7 @@ mod tests {
         board.selected_col = 1;
         assert_eq!(color_of(&board, "events:      (none)"), muted_text());
 
-        let footer = color_of(&board, "Quit");
+        let footer = color_of(&board, "Help");
         assert_eq!(footer, hint_text());
         let new_item = BoardView {
             new_item: Some(NewItemForm::default()),

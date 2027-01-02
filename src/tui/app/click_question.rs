@@ -44,6 +44,14 @@ pub struct ClickQuestion {
 impl App {
     /// A click on something that stands for a key.
     pub(super) fn click_key(&mut self, code: KeyCode, modifiers: KeyModifiers) {
+        if code == KeyCode::Enter
+            && self.view.active_modal() == Some(Modal::More)
+            && let Some((row, _)) = self.view.lines_of_more()
+        {
+            // It is for the selected line, and that one may ask first.
+            self.click_more(row);
+            return;
+        }
         // What was on the screen may be gone; then the key does nothing either.
         if let Some(question) = self.question_before(code, modifiers)
             && !self.notice_deleted_boards()

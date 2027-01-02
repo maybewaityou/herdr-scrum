@@ -112,7 +112,8 @@ mod tests {
     use crate::tui::app::{App, Modal, TextTarget};
     use crate::tui::ui::draw;
     use crate::tui::ui::forms::tests::{
-        at, double_tap, place, screen, screen_text, scroll_to, show, tap, type_text,
+        at, double_tap, has_hint, place, screen, screen_text, scroll_to, show, tap, tap_hint,
+        type_text,
     };
     use crate::tui::ui::i18n::{Locale, TEST_LOCALE};
     use crate::tui::ui::test_support::terminal_cells;
@@ -238,9 +239,7 @@ mod tests {
                     tap(&mut app, area, at(&cells, done), now);
                     assert_eq!(app.view.active_modal(), Some(modal), "{case}");
 
-                    let cells = show(&app, width, height);
-                    let (x, _) = at(&cells[usize::from(height) - 1..], sends);
-                    tap(&mut app, area, (x, height - 1), now);
+                    tap_hint(&mut app, area, sends, now);
                     let cells = show(&app, width, height);
                     let yes = at(&cells, &format!("[ {sends} ]"));
                     if key == 'p' {
@@ -283,10 +282,10 @@ mod tests {
     #[test]
     fn a_button_below_messages_and_notes_opens_the_text_box() {
         let inputs = [
-            ('p', TextTarget::Prompt, ["⏎ Send", "⏎ 发送"]),
-            ('b', TextTarget::Note, ["⏎ Block", "⏎ 阻塞"]),
-            ('u', TextTarget::Note, ["⏎ Unblock", "⏎ 解除阻塞"]),
-            ('G', TextTarget::Planner, ["⏎ Send", "⏎ 发送"]),
+            ('p', TextTarget::Prompt, ["Send", "发送"]),
+            ('b', TextTarget::Note, ["Block", "阻塞"]),
+            ('u', TextTarget::Note, ["Unblock", "解除阻塞"]),
+            ('G', TextTarget::Planner, ["Send", "发送"]),
         ];
         let words = [
             (
@@ -328,9 +327,9 @@ mod tests {
                     let leave = if key == 'G' { close } else { cancel };
                     // What was entered has to be discarded first.
                     let leave = if text.is_empty() { leave } else { discard };
-                    for hint in [sends[index], leave] {
-                        assert!(place(footer, hint).is_some(), "no {hint}: {case}");
-                    }
+                    assert!(place(footer, leave).is_some(), "no {leave}: {case}");
+                    let send = sends[index];
+                    assert!(has_hint(&mut app, area, send), "no {send}: {case}");
                     // While the planner thinks, nobody has to wait to go on with the next message.
                     app.view.planner.busy = true;
                     assert_eq!(place(&show(&app, width, height), edit), Some(there));
@@ -397,13 +396,7 @@ mod tests {
                 sprint.expect("sprint");
                 let (area, now) = (screen(width, height), &mut Instant::now());
                 press(&mut app, KeyCode::Char('T'));
-                let hint = |app: &App, what: &str| {
-                    let cells = show(app, width, height);
-                    let (x, _) = at(&cells[usize::from(height) - 1..], what);
-                    (x, height - 1)
-                };
-                let there = hint(&app, edit);
-                tap(&mut app, area, there, now);
+                tap_hint(&mut app, area, edit, now);
                 assert_eq!(app.view.active_modal(), Some(Modal::TextBox), "{case}");
 
                 // The first entry is waiting, and a tap behind the bullet of another one is enough.
@@ -430,8 +423,7 @@ mod tests {
                 tap(&mut app, area, at(&cells, done), now);
                 assert_eq!(app.view.active_modal(), Some(Modal::Retro), "{case}");
 
-                let there = hint(&app, write);
-                tap(&mut app, area, there, now);
+                tap_hint(&mut app, area, write, now);
                 let cells = show(&app, width, height);
                 tap(&mut app, area, at(&cells, yes), now);
                 let document = std::fs::read_to_string(repo.path().join("docs/retro/s1.md"));
@@ -483,18 +475,16 @@ mod tests {
                     let retro = app.view.retro.as_ref().expect("the retrospective");
                     retro.work.notes.went_well.clone()
                 };
-                let assert_hints = |app: &App| {
-                    let cells = show(app, width, height);
+                let assert_hints = |app: &mut App| {
                     for hint in hints {
-                        let line = &cells[usize::from(height) - 1..];
-                        let shown = screen_text(&cells);
-                        assert!(place(line, hint).is_some(), "{case}, {hint}:\n{shown}");
+                        let shown = screen_text(&show(app, width, height));
+                        assert!(has_hint(app, area, hint), "{case}, {hint}:\n{shown}");
                     }
                 };
                 // These are from the document.
                 assert_eq!(went_well(&app), "- by hand", "{case}");
                 assert_eq!(place(&show(&app, width, height), discard), None, "{case}");
-                assert_hints(&app);
+                assert_hints(&mut app);
 
                 let retro = app.view.retro.as_mut().expect("the retrospective");
                 retro.work.notes.went_well = "- mine".to_string();
@@ -503,7 +493,7 @@ mod tests {
                 for drafting in [true, false] {
                     let retro = app.view.retro.as_mut().expect("the retrospective");
                     retro.work.drafting = drafting;
-                    assert_hints(&app);
+                    assert_hints(&mut app);
                     for answer in [no, discard] {
                         if drafting && answer == discard {
                             continue;
@@ -523,7 +513,7 @@ mod tests {
                     }
                 }
                 assert_eq!(place(&show(&app, width, height), discard), None, "{case}");
-                assert_hints(&app);
+                assert_hints(&mut app);
             }
         }
         TEST_LOCALE.set(None);

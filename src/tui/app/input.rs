@@ -159,6 +159,7 @@ impl App {
             // Named one by one, so that a new overlay has to decide.
             Some(
                 Modal::PlannerPreview
+                | Modal::More
                 | Modal::ClickQuestion
                 | Modal::TextBox
                 | Modal::Help
