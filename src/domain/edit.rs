@@ -193,6 +193,26 @@ impl ItemEdit {
         self.where_other(other, false)
     }
 
+    /// Do not set `field`.
+    pub fn leave_out(&mut self, field: EditedField) {
+        match field {
+            EditedField::Title => self.title = None,
+            EditedField::Kind => self.kind = None,
+            EditedField::Priority => self.priority = None,
+            EditedField::Points => self.points = None,
+            EditedField::Difficulty => self.difficulty = None,
+            EditedField::Labels => self.labels = None,
+            EditedField::ExternalRef => self.external_ref = None,
+            EditedField::DueOn => self.due_on = None,
+            EditedField::EstimateMinutes => self.estimate_minutes = None,
+            EditedField::SpentMinutes => self.spent_minutes = None,
+            EditedField::Machine => self.machine = None,
+            EditedField::BaseBranch => self.base_branch = None,
+            EditedField::Description => self.description = None,
+            EditedField::Acceptance => self.acceptance = None,
+        }
+    }
+
     fn where_other(self, other: &Self, sets: bool) -> Self {
         let kept = |is_set: bool| is_set == sets;
         Self {
