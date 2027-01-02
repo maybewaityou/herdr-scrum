@@ -100,6 +100,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - An edit that comes too late because the item was archived now says to restore it first, and that
   `e` goes on with what you wrote afterwards; the details of the unsaved text say the same. After
   restoring the item, `e` still opens the text that was kept.
+- The header of a joined board in a narrow window says `read-only` or `editable` before it gives up
+  the days left, in a shorter form if it must, such as `read-only · offline 5m` or
+  `editable · not updated`. The warning does not disappear when the main machine is offline or the
+  copy is stale, and the board looks as before at 80 columns and wider.
 - `hub status` said `no base branch to send: there is no branch origin/main here` when
   `[worktree] base_branch` named a remote-tracking branch or a tag, without saying what to set.
   It now gives the same message as dispatching: set `[worktree] base_branch` to the local branch
