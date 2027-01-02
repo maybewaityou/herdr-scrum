@@ -22,7 +22,7 @@ use super::file_lock::FileLock;
 use super::finalize::shell_quote;
 use super::sprint_events::file_stem;
 use crate::config;
-use crate::domain::{Board, Item, Sprint};
+use crate::domain::{Board, Item, JoinedBoard, Sprint};
 use crate::process::{self, Running};
 use crate::store::{ItemFilter, SprintFilter, Store};
 use crate::terminal;
@@ -45,6 +45,29 @@ impl Unsaved {
     /// The path as a shell abbreviates it. A status line has little room.
     pub fn shown_path(&self) -> String {
         below_home(&self.path)
+    }
+}
+
+/// Where the texts of a board are that are not saved, and the drafts of its forms.
+#[derive(Debug, Clone)]
+pub struct Texts {
+    pub root: PathBuf,
+    pub board: Board,
+}
+
+impl Texts {
+    /// Those about a Joined Board, until its Main Machine has saved them: next to those of the
+    /// boards of this computer, `store`. One of these can have the same slug and the same keys, so
+    /// they go by what the Hub calls the board. `shown` is the board in its copy.
+    pub fn of_joined(store: &Store, joined: &JoinedBoard, shown: &Board) -> Self {
+        let root = store.path().map(|path| path.with_file_name("unsaved"));
+        Self {
+            root: root.unwrap_or_else(config::unsaved_dir),
+            board: Board {
+                slug: format!("joined-{}", joined.hub_id),
+                ..shown.clone()
+            },
+        }
     }
 }
 
@@ -144,11 +167,52 @@ pub fn unsaved_items(root: &Path, board: &Board, items: &[Item]) -> HashMap<i64,
     kept.collect()
 }
 
+/// What an edit left that is not saved, as it was written. Nothing is opened or locked for this.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Left {
+    /// What the human started from.
+    pub before: String,
+    pub text: String,
+}
+
+/// What is left of the thing called `name`. `None` if there is nothing, or nothing that can be
+/// read.
+pub(super) fn left_of(root: &Path, board: &Board, name: &str) -> Option<Left> {
+    let (dir, file) = place(root, board, name);
+    let text = without_notices(fs::read_to_string(file).ok()?);
+    let before = About::read(&dir).before;
+    Some(Left { before, text })
+}
+
 /// What the notes of a Retrospective are called: the name of their text on the board, and
 /// what the human reads.
 pub fn retro_text(sprint: &Sprint) -> (String, String) {
     let name = format!("retro-{}", sprint.id);
     (name, format!("the retrospective of {}", sprint.name))
+}
+
+/// Say why the text called `name` is still not saved, if it is `text`. Somebody else may have gone
+/// on with it, or have it open: then that is theirs to say.
+pub(super) fn note_problem(root: &Path, board: &Board, name: &str, text: &str, problem: &str) {
+    let Some(mut left) = hold_if(root, board, name, text) else {
+        return;
+    };
+    left.about.problem = Some(problem.to_string());
+    let _ = left.write_about();
+}
+
+/// Delete the text called `name`, if it is `text`, and nobody has it open.
+pub(super) fn delete_text(root: &Path, board: &Board, name: &str, text: &str) {
+    if let Some(left) = hold_if(root, board, name, text) {
+        left.saved();
+    }
+}
+
+fn hold_if(root: &Path, board: &Board, name: &str, text: &str) -> Option<UnsavedText> {
+    let left = left_of(root, board, name)?;
+    // It counts as written whatever the item is like.
+    let held = UnsavedText::open(root, board, name, name, "").ok()?;
+    (left.text == text && held.kept() == Some(text)).then_some(held)
 }
 
 /// The text of something on a board that is about to be deleted. Nobody can edit it until
@@ -353,6 +417,17 @@ impl UnsavedText {
         Ok(edited?)
     }
 
+    /// The text is complete, but whoever saves it has not said yet that they have. Until then it
+    /// stays where it is. Returns it as it is there.
+    pub(super) fn leave(mut self) -> anyhow::Result<String> {
+        let text = self.read()?;
+        // Without the notice from before, which is not true any more.
+        replace(&self.file, &text)?;
+        self.about.problem = None;
+        self.write_about()?;
+        Ok(text)
+    }
+
     /// The text is where it belongs.
     pub fn saved(self) {
         // If this fails, the next edit finds out that nothing in the file is new.
@@ -399,12 +474,7 @@ impl UnsavedText {
             let path = self.file.display();
             std::io::Error::new(error.kind(), format!("cannot read {path}: {error}"))
         })?;
-        if !content.contains(NOTICE) {
-            return Ok(content);
-        }
-        let lines = content.split_inclusive('\n');
-        let text: String = lines.filter(|line| !line.starts_with(NOTICE)).collect();
-        Ok(text.trim_start_matches(['\r', '\n']).to_string())
+        Ok(without_notices(content))
     }
 
     fn write_about(&self) -> anyhow::Result<()> {
@@ -413,6 +483,15 @@ impl UnsavedText {
             &serde_json::to_string(&self.about)?,
         )
     }
+}
+
+fn without_notices(content: String) -> String {
+    if !content.contains(NOTICE) {
+        return content;
+    }
+    let lines = content.split_inclusive('\n');
+    let text: String = lines.filter(|line| !line.starts_with(NOTICE)).collect();
+    text.trim_start_matches(['\r', '\n']).to_string()
 }
 
 /// Write a file as a whole or not at all: it may hold the only copy of a text.
@@ -705,6 +784,65 @@ mod tests {
         fs::remove_file(seen).unwrap();
         edit.saved();
         assert_eq!(left_in(root.path()), 0);
+    }
+
+    /// Whoever saves it has not answered yet, or has said no.
+    #[test]
+    fn a_text_that_is_on_its_way_stays_until_it_is_saved_as_it_was_sent() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let (root, board) = (temp.path(), board());
+        let left = || left_of(root, &board, "S-1");
+        assert_eq!(left(), None);
+        let mut text = open(root, "before").expect("open");
+        text.edit("printf mine >", "before", None).expect("edit");
+        assert_eq!(text.leave().expect("leave"), "mine");
+        let expected = Left {
+            before: "before".to_string(),
+            text: "mine".to_string(),
+        };
+        assert_eq!(left().as_ref(), Some(&expected));
+
+        // What is said about another text is not about this one.
+        let problem = || open(root, "now").expect("open").about.problem.clone();
+        note_problem(root, &board, "S-1", "yours", "too late");
+        assert_eq!(problem(), None);
+        note_problem(root, &board, "S-1", "mine", "offline");
+        assert_eq!(problem().as_deref(), Some("offline"));
+        assert_eq!(left().as_ref(), Some(&expected));
+        // The next attempt is another one.
+        let again = open(root, "now").expect("open");
+        assert_eq!(again.leave().expect("leave"), "mine");
+        assert_eq!(problem(), None);
+
+        delete_text(root, &board, "S-1", "yours");
+        let is_open = open(root, "now").expect("open");
+        delete_text(root, &board, "S-1", "mine");
+        note_problem(root, &board, "S-1", "mine", "offline");
+        drop(is_open);
+        assert_eq!(problem(), None);
+        assert_eq!(left().as_ref(), Some(&expected));
+        delete_text(root, &board, "S-1", "mine");
+        assert_eq!(left(), None);
+    }
+
+    /// A board of this computer can have the same slug, and items with the same keys.
+    #[test]
+    fn the_texts_of_a_joined_board_are_not_those_of_a_board_here() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let store = Store::open(&temp.path().join("scrum.db")).expect("open");
+        let joined = JoinedBoard {
+            board_id: 1,
+            hub_id: "brd_1".to_string(),
+            slug: "demo".to_string(),
+            main_machine_id: "mch_1".to_string(),
+            main_machine: "mac".to_string(),
+        };
+        let shown = board();
+        let texts = Texts::of_joined(&store, &joined, &shown);
+        assert_eq!(texts.root, temp.path().join("unsaved"));
+        assert_eq!(texts.board.id, shown.id);
+        let (there, _) = place(&texts.root, &texts.board, "S-1");
+        assert_ne!(there, place(&texts.root, &shown, "S-1").0);
     }
 
     #[test]

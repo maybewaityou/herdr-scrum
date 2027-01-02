@@ -123,6 +123,7 @@ impl App {
         let view = &self.view;
         let is_enter = code == KeyCode::Enter;
         let what = match view.active_modal() {
+            Some(modal) if view.form_waits(modal).is_some() => return None,
             None => {
                 let KeyCode::Char(character) = code else {
                     return None;
@@ -136,10 +137,17 @@ impl App {
                         // The key says that one in the archive has to be restored first.
                         let item = view.selected_item();
                         let item = item.filter(|item| item.archived_at.is_none())?;
+                        if self.has_conflict(&item.key) {
+                            // It only shows that.
+                            return None;
+                        }
                         status_text!("Edit {}?", item.key)
                     }
                     _ => return None,
                 }
+            }
+            Some(Modal::EditConflict) if code == KeyCode::Char('e') => {
+                status_text!("Edit {}?", view.conflict.as_ref()?.item_key)
             }
             Some(Modal::NewItem) if is_enter => {
                 let field = view.new_item.as_ref()?.field;
@@ -253,6 +261,12 @@ impl App {
         let view = &self.view;
         let is_enter = code == KeyCode::Enter;
         match modal {
+            _ if view.form_waits(modal).is_some() => None,
+            Modal::EditConflict if code == KeyCode::Char('x') => {
+                let key = &view.conflict.as_ref()?.item_key;
+                let text = status_text!("Discard what you wrote about {}?", key);
+                Some((text, "Discard mine"))
+            }
             Modal::MovePicker if is_enter => self.question_before_moving(),
             Modal::BatchMove if is_enter => {
                 let picker = view.batch_move.as_ref()?;

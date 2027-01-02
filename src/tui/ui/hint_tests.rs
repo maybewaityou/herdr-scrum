@@ -80,6 +80,7 @@ fn questions() -> Vec<(String, Modal, BoardView)> {
         Modal::PendingArchive,
         Modal::PendingUnplan,
         Modal::PendingUnlink,
+        Modal::EditConflict,
         Modal::Away,
         Modal::TakeBack,
         Modal::PendingCloseSprint,

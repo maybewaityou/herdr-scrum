@@ -5,6 +5,7 @@ use std::cell::Cell;
 use serde::{Deserialize, Serialize};
 
 use super::App;
+use super::forms_elsewhere::AskedNewItem;
 use super::input::Input;
 use super::targets::FormField;
 use super::view::{BoardView, Modal, scroll_by};
@@ -1030,6 +1031,10 @@ pub struct NewItemForm {
     pub description: String,
     pub acceptance: String,
     pub field: NewItemField,
+    /// Set from when it was sent to the Main Machine of a Joined Board until that is known to have
+    /// created it or not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked: Option<AskedNewItem>,
 }
 
 impl Default for NewItemForm {
@@ -1045,6 +1050,7 @@ impl Default for NewItemForm {
             description: String::new(),
             acceptance: String::new(),
             field: NewItemField::Title,
+            asked: None,
         }
     }
 }

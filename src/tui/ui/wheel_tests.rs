@@ -40,6 +40,7 @@ pub(super) fn content(view: &BoardView, modal: Modal) -> Content {
         Modal::PromptPreview => Text(view.prompt_preview.as_ref().unwrap().scroll.get()),
         Modal::Flow => Text(view.flow.as_ref().unwrap().scroll.get()),
         Modal::Away => Text(view.away.as_ref().unwrap().scroll.get()),
+        Modal::EditConflict => Text(view.conflict.as_ref().unwrap().scroll.get()),
         Modal::ReworkForm => Text(view.rework_form.as_ref().unwrap().scroll.get()),
         Modal::Push => Text(view.push_dialog.as_ref().unwrap().scroll.get()),
         Modal::FollowUps => List(

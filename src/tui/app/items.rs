@@ -113,11 +113,16 @@ impl App {
             Some(FormDraft::NewItem(form)) => form,
             _ => NewItemForm::default(),
         };
+        let was_sent = form.asked.is_some();
         self.view.new_item = Some(form);
         self.view.clear_form_problem(Modal::NewItem);
         self.view.dropdown = None;
         self.long_text_request = None;
-        self.view.info(status_text!("new item: type a title"));
+        if was_sent {
+            self.follow_new_item();
+        } else {
+            self.view.info(status_text!("new item: type a title"));
+        }
     }
 
     pub(super) fn open_rename_form(&mut self) {
@@ -251,6 +256,10 @@ impl App {
             machine: None,
         };
 
+        if self.is_joined() {
+            self.create_elsewhere(new, sprint_id.is_some());
+            return;
+        }
         match self.store.create_item(self.board.id, &new, sprint_id) {
             Ok(item) => {
                 self.view.new_item = None;
@@ -333,6 +342,9 @@ impl App {
             self.view.error(status_text!("no item selected"));
             return;
         };
+        if self.is_joined() && self.open_conflict(&key) {
+            return;
+        }
         self.edit_requested = Some(key);
     }
 

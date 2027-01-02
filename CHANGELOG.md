@@ -56,8 +56,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
   card says `sent to mac…` until there is an answer, and moves with the next copy. If the main
   machine is offline, nothing is sent; if the item has changed meanwhile, the board says how it is
   now. It takes one item at a time, and `Ctrl-Z` takes nothing back there. Both machines need this
-  version: with an older main machine the board stays read-only and says so. Returning, creating and
-  editing items still needs the main machine.
+  version: with an older main machine the board stays read-only and says so.
+- New items `n`, edits `e` and returning for Rework `w` work there as well. What you write, in a form
+  or in the editor of that machine, is kept until the main machine has it, whether that is offline,
+  says no or does not answer. If somebody else has changed the same field since you began, the board
+  shows both texts, and you send yours, go on with it or discard it. A new item that got no answer is
+  not sent again before a copy shows whether it was created.
 - `item edit KEY --base-branch BRANCH` records the Base Branch of an item, and
   `--clear-base-branch` forgets it so the setting applies again. The item's branch and the work on
   it stay; the next start or dispatch continues from the new Base Branch.

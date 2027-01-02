@@ -178,6 +178,7 @@ impl App {
             return;
         }
         self.view.clear_status();
+        self.asked_changes.watched = None;
         self.run_key_action(action);
         self.let_go_of_scroll();
     }
@@ -210,8 +211,12 @@ impl App {
             self.view.scroll_form_problem(modal, lines);
             return;
         }
+        self.asked_changes.watched = None;
         // The topmost open overlay owns every key; see `BoardView::open_modals`.
         match self.view.active_modal() {
+            Some(modal) if self.view.form_waits(modal).is_some() => {
+                self.key_waiting_form(modal, code);
+            }
             Some(Modal::ClickQuestion) => self.key_click_question(code),
             Some(Modal::PlannerPreview) => self.key_planner_preview(code),
             Some(Modal::Planner) => self.key_planner(code, modifiers),
@@ -231,6 +236,7 @@ impl App {
             Some(Modal::PendingUnplan) => self.key_pending_unplan(code),
             Some(Modal::PromptPreview) => self.key_prompt_preview(code),
             Some(Modal::PendingUnlink) => self.key_pending_unlink(code),
+            Some(Modal::EditConflict) => self.key_conflict(code),
             Some(Modal::BatchMove) => self.key_batch_move(code),
             Some(Modal::MovePicker) => self.key_move_picker(code),
             Some(Modal::Dependencies) => self.key_dependencies(code, modifiers),

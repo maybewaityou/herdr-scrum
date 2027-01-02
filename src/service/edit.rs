@@ -43,26 +43,8 @@ fn edit_item(
         .ok_or_else(|| anyhow!("item not found: {key}"))?;
     let current = render_template(&item);
     let mut edit = UnsavedText::open(unsaved, board, key, key, &current)?;
-    let start = edit.kept().unwrap_or(&current).to_string();
-    let changed = changed_fields(edit.before(), &current);
-    let remark = (!changed.is_empty()).then(|| {
-        format!(
-            "{key} has changed on the board since you started: {}. Saving replaces that if you have \
-             changed the same field, and keeps it otherwise.",
-            changed.join(", ")
-        )
-    });
-
-    let saved = edit
-        .edit(editor, &start, remark.as_deref())
-        .and_then(|text| {
-            if text.trim().is_empty() {
-                bail!("the file is empty, so {key} stays as it is");
-            }
-            let given = parse_template(&text)?;
-            let before = parse_whole(edit.before()).unwrap_or_else(|_| ItemEdit::of(&item));
-            update_item_since(store, config, &item, &given.without(&before), caller_pane)
-        });
+    let saved = edit_text(&mut edit, &item, editor)
+        .and_then(|changed| update_item_since(store, config, &item, &changed, caller_pane));
     match saved {
         Ok(edited) => {
             edit.saved();
@@ -72,8 +54,41 @@ fn edit_item(
     }
 }
 
+/// Open the editor with the text of `item`, or with what an earlier edit left of it. Returns what
+/// the human has changed since they began.
+pub(super) fn edit_text(
+    edit: &mut UnsavedText,
+    item: &Item,
+    editor: &str,
+) -> anyhow::Result<ItemEdit> {
+    let key = &item.key;
+    let current = render_template(item);
+    let start = edit.kept().unwrap_or(&current).to_string();
+    let changed = changed_fields(edit.before(), &current);
+    let remark = (!changed.is_empty()).then(|| {
+        format!(
+            "{key} has changed on the board since you started: {}. Saving replaces that if you have \
+             changed the same field, and keeps it otherwise.",
+            changed.join(", ")
+        )
+    });
+    let text = edit.edit(editor, &start, remark.as_deref())?;
+    if text.trim().is_empty() {
+        bail!("the file is empty, so {key} stays as it is");
+    }
+    changed_by_human(&text, edit.before(), item)
+}
+
+/// What the human has changed in `text`, which they began `before` with. The `item` is there for
+/// one that cannot be read any more.
+pub(super) fn changed_by_human(text: &str, before: &str, item: &Item) -> anyhow::Result<ItemEdit> {
+    let given = parse_template(text)?;
+    let before = parse_whole(before).unwrap_or_else(|_| ItemEdit::of(item));
+    Ok(given.without(&before))
+}
+
 /// The fields that differ between two templates.
-fn changed_fields(before: &str, now: &str) -> Vec<&'static str> {
+pub(super) fn changed_fields(before: &str, now: &str) -> Vec<&'static str> {
     match (parse_whole(before), parse_whole(now)) {
         (Ok(before), Ok(now)) => now.without(&before).fields(),
         _ => Vec::new(),

@@ -11,7 +11,7 @@ use ratatui::widgets::{
 use super::i18n::{fill, tr};
 use super::machines::color_with;
 use super::marks::MACHINE;
-use super::theme::{cyan, gray, green, muted_text, priority_color, red};
+use super::theme::{cyan, gray, green, muted_text, priority_color, red, yellow};
 use super::wrap::wrapped;
 use super::{
     active_style, active_text, centered_rect_fixed, clear_popup, discard_question, draw_popup_list,
@@ -26,12 +26,14 @@ use crate::tui::app::{
 };
 
 /// Why the form of `modal` was not submitted, in lines that fit `width`, in the colour
-/// of errors.
+/// of errors. While another Machine has not answered, that it waits for it.
 pub(super) fn problem_lines(view: &BoardView, modal: Modal, width: u16) -> Vec<Line<'static>> {
-    let Some(text) = view.form_problem_text(modal) else {
-        return Vec::new();
+    let (text, color) = match (view.form_waits(modal), view.form_problem_text(modal)) {
+        (Some(waits), _) => (waits.clone(), yellow()),
+        (None, Some(text)) => (text, red()),
+        (None, None) => return Vec::new(),
     };
-    let style = Style::default().fg(red());
+    let style = Style::default().fg(color);
     let lines = text
         .lines()
         .map(|line| Line::styled(line.to_string(), style));
@@ -155,7 +157,8 @@ pub(super) fn draw_new_item_modal(
     ]
     .map(FormField::NewItem);
     let focused = (form.field != NewItemField::Create).then_some(FormField::NewItem(form.field));
-    let create_style = if form.field == NewItemField::Create {
+    let waits = view.form_waits(Modal::NewItem).is_some();
+    let create_style = if form.field == NewItemField::Create && !waits {
         active_style()
     } else {
         Style::default().fg(gray())
@@ -861,6 +864,10 @@ pub(super) fn draw_rework_form(
             "To: a new agent on another machine, because {} is away",
             &[view.display_name(machine)],
         ),
+        Recipient::AsFoundOn(machine) => fill(
+            "To: its agent, or a new one if {} finds none",
+            &[view.display_name(machine)],
+        ),
     };
     frame.render_widget(Paragraph::new(recipient), chunks[0]);
 
@@ -872,7 +879,7 @@ pub(super) fn draw_rework_form(
     let field = Target::Field(FormField::Rework(ReworkField::Reason));
     view.targets.borrow_mut().add(place, field);
 
-    let button_style = if writing {
+    let button_style = if writing || view.form_waits(Modal::ReworkForm).is_some() {
         Style::default().fg(gray())
     } else {
         active_style()

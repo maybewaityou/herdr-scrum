@@ -5,7 +5,7 @@
 //! this looks for the sentence in the table of translations. What is not in there stays as it is.
 
 use super::i18n::{Locale, TRANSLATIONS, locale, tr};
-use crate::domain::{AgentRole, Status};
+use crate::domain::{AgentRole, Difficulty, Status};
 
 /// The shown name of a Machine, if it has another one than its own.
 type Aliases<'a> = &'a dyn Fn(&str) -> Option<String>;
@@ -39,9 +39,9 @@ fn sentence(text: &str, machine: Aliases<'_>) -> Option<String> {
     let mut parts = chinese.split("{}");
     let mut output = parts.next().unwrap_or_default().to_string();
     for (value, part) in values.into_iter().zip(parts) {
-        // The key of a setting has the real name.
-        let is_config_key = output.ends_with("machines.");
-        match is_config_key {
+        // A setting has the real name and the value that stands in the file.
+        let is_of_config = output.ends_with("machines.") || output.ends_with("= \"");
+        match is_of_config {
             true => output.push_str(value),
             false => output.push_str(&shown(value, machine)),
         }
@@ -76,7 +76,8 @@ fn shown(value: &str, machine: Aliases<'_>) -> String {
     let status = Status::ALL.into_iter();
     let status = status.map(|status| (status.as_str(), status.label()));
     let roles = AgentRole::ALL.map(|role| (role.label(), role.label()));
-    let mut names = status.chain(roles);
+    let difficulties = Difficulty::ALL.map(|it| (it.as_str(), it.as_str()));
+    let mut names = status.chain(roles).chain(difficulties);
     if let Some((_, label)) = names.find(|(name, label)| [name, label].contains(&&value)) {
         return tr(label).to_string();
     }
@@ -98,9 +99,12 @@ fn shown(value: &str, machine: Aliases<'_>) -> String {
 
 #[cfg(test)]
 mod tests {
+    use jiff::SignedDuration;
+
     use super::*;
-    use crate::domain::{Message, ensure_transition};
+    use crate::domain::{DomainError, Message, ensure_transition};
     use crate::service::Refusal;
+    use crate::service::warnings::too_hard_by_now;
     use crate::store::StoreError;
     use crate::tui::ui::in_chinese;
 
@@ -254,11 +258,63 @@ mod tests {
                 "S-2 已派发给机器 小机，那里的 Agent 还没有启动",
             ),
             (
+                StoreError::MachineNotRegistered {
+                    name: "studio".to_string(),
+                    registered: vec!["mac".to_string(), "pi".to_string()],
+                }
+                .to_string(),
+                "同步服务上没有登记名为 studio 的机器；已登记的有：mac, pi",
+            ),
+            (
+                Refusal::MachineAway {
+                    machine: "mini".to_string(),
+                    lasted: SignedDuration::from_hours(3),
+                }
+                .to_string(),
+                "小机 已离开 3h，不会得到新的工作项",
+            ),
+            (DomainError::EmptyTitle.to_string(), "标题不能为空"),
+            (
+                DomainError::InvalidPriority.to_string(),
+                "优先级必须在 1 到 5 之间",
+            ),
+            (
+                DomainError::InvalidPoints.to_string(),
+                "点数必须在 0 到 100 之间",
+            ),
+            (
+                DomainError::InvalidMachineName.to_string(),
+                "机器名只能用小写字母、数字和连字符，长度 1 到 32",
+            ),
+            (
                 "S-2 does not meet the Definition of Done: tests (`make test` exit 1)".to_string(),
                 "S-2 不满足完成定义：tests (`make test` exit 1)",
             ),
         ] {
             assert_eq!(shown_here(&error), chinese, "{error}");
+        }
+    }
+
+    /// As a refusal, and as what there is to say once the edit is saved.
+    #[test]
+    fn a_machine_that_only_takes_easier_items_is_said_in_chinese() {
+        let hard = Some(Difficulty::Hard);
+        let refused = Refusal::TooHard {
+            item: key(),
+            difficulty: hard,
+            machine: "mini".to_string(),
+            limit: Difficulty::Easy,
+        };
+        let warning = too_hard_by_now("S-2", hard, "mini", Difficulty::Easy);
+        for (text, begins) in [
+            (refused.to_string(), "S-2 的难度是困难，"),
+            (warning.to_string(), "S-2 的难度现在是困难，"),
+        ] {
+            let chinese = shown_here(&text);
+            assert!(chinese.starts_with(begins), "{chinese}");
+            let limit = "超过了 小机 的难度上限（简单）：配置里写了 \
+                         `[machines.mini] max_difficulty = \"easy\"`";
+            assert!(chinese.contains(limit), "{chinese}");
         }
     }
 

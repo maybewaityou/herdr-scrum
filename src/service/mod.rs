@@ -29,6 +29,7 @@ mod dispatch;
 pub mod dod;
 mod earlier_work;
 pub mod edit;
+pub mod edit_elsewhere;
 mod extra_changes;
 pub mod facilitator;
 mod file_lock;
@@ -180,7 +181,10 @@ pub use repo_board::{
     repo_root, unsaved_repo_board,
 };
 pub use review_stages::{review_progress, review_stages};
-pub use rework::{Recipient, ReworkOutcome, rework_item, rework_recipient, suggested_reason};
+pub use rework::{
+    Recipient, ReworkOutcome, rework_item, rework_recipient, rework_recipient_there,
+    suggested_reason,
+};
 pub use running_build::RunningBuild;
 #[cfg(test)]
 pub use running_build::test_support::install as install_plugin;
@@ -209,8 +213,9 @@ pub use sync::{
 };
 pub use tips::Tips;
 pub use unsaved::{
-    EditedText, KeptText, Unsaved, UnsavedText, edit_text_interactive, editor_command, editor_name,
-    load_form_draft, remove_form_draft, retro_text, run_editor, save_form_draft, unsaved_items,
+    EditedText, KeptText, Texts, Unsaved, UnsavedText, edit_text_interactive, editor_command,
+    editor_name, load_form_draft, remove_form_draft, retro_text, run_editor, save_form_draft,
+    unsaved_items,
 };
 pub use wip_limits::{ExceededLimit, exceeded_by_work, exceeded_limits};
 pub use worktree::uncommitted_review_warning;

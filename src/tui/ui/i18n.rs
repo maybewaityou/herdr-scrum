@@ -371,7 +371,7 @@ pub(super) fn event_label(event: &ItemEvent) -> &str {
 }
 
 /// A field of an item in the note of an edit. The English is that of the CLI.
-pub(super) fn edited_field_label(field: EditedField) -> &'static str {
+pub fn edited_field_label(field: EditedField) -> &'static str {
     if locale() == Locale::En {
         return field.as_str();
     }
@@ -780,29 +780,64 @@ translations! {
         "{} moved" => "已移动 {}",
         "created {}" => "已创建 {}",
         "{} was not changed again: {} has not answered yet" => "{} 没有再次修改：{} 还没有回答",
-        "{} was not changed: this computer has no connection to {}" => {
-            "{} 没有修改：这台电脑和 {} 没有连接"
+        "{} was not changed: {} has something else by now in {}" => {
+            "{} 没有修改：主机 {} 上这些内容已经不同：{}"
         }
-        "{} was not changed: {} has been offline for {}" => "{} 没有修改：{} 已离线 {}",
-        "{} was not changed: the hub cannot be reached" => "{} 没有修改：连不上同步服务",
-        "{} was not changed: {} has no live connection and did not notice in time" => {
-            "{} 没有修改：{} 没有实时连接，没能及时看到"
+        "{} shows both" => "按 {} 对照两边的内容",
+        "{} goes on with what you wrote" => "按 {} 从你写的内容继续",
+        "closed; what you wrote is kept until {} has answered" => {
+            "已关闭；在 {} 回答之前，你写的内容会一直留着"
         }
-        "{} was not changed: {} did not react in time" => "{} 没有修改：{} 没有及时处理",
+        "{} is as it was, so nothing was sent" => "{} 没有改动，所以没有发送",
+        "{}: what you wrote is kept; {} goes on with it" => "{}：你写的内容已保留，按 {} 继续",
+        "{}: what you wrote is discarded" => "{}：已放弃你写的内容",
+        "the next copy from {} shows what it has now; decide then" => {
+            "{} 的下一份副本会带来它现在的内容，到时再决定"
+        }
+        "Discard what you wrote about {}?" => "放弃你为 {} 写的内容？",
+        "{}: changed by others too" => "{}：别人也改了",
+        "Nothing was saved. Since you began, this has changed on {} as well:" => {
+            "没有保存。你开始编辑之后，主机 {} 上也改了这些内容："
+        }
+        "On {} now:" => "主机 {} 上现在是：",
+        "Yours:" => "你写的是：",
+        "(nothing)" => "（空）",
+        "too long for the answer; the next copy shows it" => "内容太长，回答里放不下；下一份副本会带来",
+        "  … {} lines are the same" => "  … {} 行相同",
+        "Only you have changed: {}" => "只有你改了：{}",
+        "Send mine" => "发送我的内容",
+        "Go on editing" => "继续编辑",
+        "Discard mine" => "放弃我的内容",
+        "{}: this computer has no connection to {}" => {
+            "{}：这台电脑和 {} 没有连接"
+        }
+        "{}: {} has been offline for {}" => "{}：{} 已离线 {}",
+        "{}: the hub cannot be reached" => "{}：连不上同步服务",
+        "{}: {} has no live connection and did not notice in time" => {
+            "{}：{} 没有实时连接，没能及时看到"
+        }
+        "{}: {} did not react in time" => "{}：{} 没有及时处理",
+        "no answer from {}: whether the new item was created shows in the next copy, and it is not sent again before that" => {
+            "{} 没有回答：不知道有没有建成，下一份副本会显示；在那之前不会再次发送"
+        }
         "no answer from {}: whether {} was changed shows in the next copy" => {
             "{} 没有回答：不知道 {} 有没有改成，请看下一份副本"
         }
-        "{} was not changed: the hub does not ask {}: {}" => "{} 没有修改：同步服务没有转给 {}：{}",
-        "{} was not changed: herdr-scrum on {} is too old; update it there" => {
-            "{} 没有修改：{} 上的 herdr-scrum 太旧，请在那里更新"
+        "{}: the hub does not ask {}: {}" => "{}：同步服务没有转给 {}：{}",
+        "{}: herdr-scrum on {} is too old; update it there" => {
+            "{}：{} 上的 herdr-scrum 太旧，请在那里更新"
         }
-        "{} was not changed: herdr-scrum on {} is too old for that; update it there" => {
-            "{} 没有修改：{} 上的 herdr-scrum 太旧，做不了这件事；请在那里更新"
+        "{}: herdr-scrum on {} is too old for that; update it there" => {
+            "{}：{} 上的 herdr-scrum 太旧，做不了这件事；请在那里更新"
         }
-        "{} was not changed: the settings of {} do not let this computer do that; set may_change = true there" => {
-            "{} 没有修改：{} 的设置不允许这台电脑修改；请在那里设置 may_change = true"
+        "{}: the settings of {} do not let this computer do that; set may_change = true there" => {
+            "{}：{} 的设置不允许这台电脑修改；请在那里设置 may_change = true"
         }
-        "{} was not changed: {}" => "{} 没有修改：{}",
+        "{} was not changed" => "{} 没有修改",
+        "the new item was not created" => "没有新建工作项",
+        "{}: it is not on the board of {}; send it again if you still want it" => {
+            "{}：{} 的看板上没有它；如果还需要，请再次发送"
+        }
         "nothing was changed: {} is archived now" => "没有修改：{} 现在已归档",
         "nothing was changed: {} is {} now" => "没有修改：{} 现在处于“{}”状态",
         "nothing was changed: the active sprint is {} now" => "没有修改：现在进行中的冲刺是 {}",
@@ -850,11 +885,18 @@ translations! {
         }
         "{} is not blocked by {}" => "{} 没有依赖 {}",
         "changed on the board in the meantime: {}" => "看板上这期间改过：{}",
+        "title must not be empty" => "标题不能为空",
+        "priority must be between 1 and 5" => "优先级必须在 1 到 5 之间",
+        "points must be between 0 and 100" => "点数必须在 0 到 100 之间",
+        "the name of a machine must be 1 to 32 lowercase letters, digits or hyphens" => {
+            "机器名只能用小写字母、数字和连字符，长度 1 到 32"
+        }
+        "{} has been away for {} and gets no new items" => "{} 已离开 {}，不会得到新的工作项",
         "{} is not the active sprint any more" => "{} 已经不是进行中的冲刺",
         "this board is not on {} any more" => "这块看板已经不在 {} 上",
         "{} cannot read its settings at the moment" => "{} 现在读不了它的设置",
-        "this is too long to be sent to another machine: {} KB, and at most {} KB are possible; shorten it" => {
-            "内容太长，不能发给另一台机器：{} KB，最多 {} KB；请缩短"
+        "this is too long to be sent to another machine: {} KB, and at most {} KB are possible; shorten it by {} KB" => {
+            "内容太长，不能发给另一台机器：{} KB，最多 {} KB；请缩短 {} KB"
         }
         "it has left the board, or that is not shared any more" => {
             "它已经离开这块看板，或者看板不再共享"
@@ -1695,6 +1737,9 @@ translations! {
             "发给：另一台机器上新启动的 Agent，因为 {} 已离开"
         }
         "To: a new agent, with all earlier reasons" => "发给：新启动的 Agent，附历次退回原因",
+        "To: its agent, or a new one if {} finds none" => {
+            "发给：它的 Agent；主机 {} 找不到时启动新的"
+        }
         "To: a new agent, with all earlier reasons ({} is another agent)" => {
             "发给：新启动的 Agent，附历次退回原因（{} 是另一个 Agent）"
         }

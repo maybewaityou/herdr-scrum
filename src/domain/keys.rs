@@ -128,11 +128,14 @@ impl KeyAction {
 
 impl KeyAction {
     /// Whether this computer can have the Main Machine do this on a Joined Board, if the settings
-    /// of that one allow it. What is missing needs long texts, or is up to the agents there.
+    /// of that one allow it. What is missing is up to the agents there, or is not about an item.
     pub fn can_be_asked_for(self) -> bool {
         matches!(
             self,
-            Self::Done
+            Self::NewItem
+                | Self::Edit
+                | Self::Rework
+                | Self::Done
                 | Self::Move
                 | Self::Block
                 | Self::Unblock

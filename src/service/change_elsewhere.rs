@@ -7,7 +7,8 @@
 //! Only a human in front of the board may send one, so no command does (ADR 0008).
 //!
 //! A human waits for the answer, see [`super::awaited`]. Nothing is ever sent a second time: the
-//! human looks at the board first and decides again.
+//! human looks at the board first and decides again. Whether a new item was created shows nothing
+//! on the board here before there is another copy, so [`find_out_if_created`] waits for that.
 
 use std::thread;
 use std::time::{Duration, Instant};
@@ -17,20 +18,24 @@ use jiff::{SignedDuration, Timestamp};
 use serde_json::Value as Json;
 
 use super::awaited::{self, Look, WithoutHub, can_be_answered, is_slow, valid_for};
-use super::joined_boards::MayChange;
+use super::joined_boards::{MayChange, get_newest, get_until, open_copy};
 use super::live_connection::{self, LiveState};
 use crate::config::Config;
 use crate::domain::facilitator::format_lasted;
 use crate::domain::{
-    AskedChange, AskedState, ChangeAction, ChangeAnswer, ChangeEnd, ChangeProblem, Changed,
-    JoinedBoard, Message, NextStep, NotChanged, Presence, Status, Value,
+    ANSWER_MAY_TAKE, AskedChange, AskedState, ChangeAction, ChangeAnswer, ChangeEnd, ChangeProblem,
+    Changed, EditedField, EventKind, ItemEdit, JoinedBoard, Message, NextStep, NotChanged,
+    Presence, Status, Value,
 };
-use crate::store::{Store, StoreError};
+use crate::store::{ItemFilter, SprintFilter, Store, StoreError};
 
 /// How long an answer that comes late is still of use. After that, the next copy has said more.
 const LATE_FOR: Duration = Duration::from_secs(5 * 60);
 
 const LOOK_LATE_EVERY: Duration = Duration::from_secs(1);
+
+/// The same for a new item once that time is over. The Main Machine may be away for days.
+const LOOK_FOR_NEW_EVERY: Duration = Duration::from_secs(30);
 
 /// What the human wants the Main Machine to do.
 #[derive(Debug, Clone, PartialEq)]
@@ -89,6 +94,8 @@ enum Why {
     /// The herdr-scrum of the Main Machine knows no such requests.
     TooOld,
     Answered(NotChanged),
+    /// There was no answer, and the next copy does not have the new item.
+    NotInCopy,
 }
 
 /// The name of a status, which the TUI translates.
@@ -155,6 +162,34 @@ impl Asking {
         &self.id
     }
 
+    /// The item that it is about; `None` for a new one.
+    pub fn key(&self) -> Option<&str> {
+        self.wanted.key.as_deref()
+    }
+
+    pub fn action(&self) -> &ChangeAction {
+        &self.wanted.action
+    }
+
+    /// The request with this id again, for a new item with this title: whoever has sent it is gone.
+    pub fn for_new_item(joined: &JoinedBoard, id: &str, title: &str) -> Self {
+        let new = ItemEdit {
+            title: Some(title.to_string()),
+            ..ItemEdit::default()
+        };
+        Self {
+            id: id.to_string(),
+            wanted: Wanted {
+                key: None,
+                action: ChangeAction::Create {
+                    sprint: None,
+                    new: Box::new(new),
+                },
+                machine: joined.main_machine.clone(),
+            },
+        }
+    }
+
     fn ends(&self, end: ChangeEnd, hub_is_slow: bool) -> anyhow::Result<Done> {
         let why = match end {
             ChangeEnd::Answered(ChangeAnswer::Changed(changed)) => {
@@ -176,6 +211,11 @@ impl Asking {
 }
 
 impl Done {
+    /// That of the item, also if it is new.
+    pub fn key(&self) -> &str {
+        &self.changed.key
+    }
+
     /// What the board says on the Main Machine after the same, and what else there is to say, one
     /// sentence each.
     pub fn messages(&self) -> Vec<Message> {
@@ -224,68 +264,83 @@ impl NotDone {
     /// Kept short: the TUI has one line for it.
     pub fn message(&self) -> Message {
         let (item, machine) = (self.wanted.item(), Value::from(self.wanted.machine.clone()));
+        let unchanged = self.unchanged();
         match &self.why {
             Why::CannotAsk => Message::parts(
-                "{} was not changed: this computer has no connection to {}",
-                vec![item, machine],
+                "{}: this computer has no connection to {}",
+                vec![unchanged, machine],
             ),
             Why::AlreadyAsked => Message::parts(
                 "{} was not changed again: {} has not answered yet",
                 vec![item, machine],
             ),
             Why::Offline(lasted) => Message::parts(
-                "{} was not changed: {} has been offline for {}",
-                vec![item, machine, format_lasted(*lasted).into()],
+                "{}: {} has been offline for {}",
+                vec![unchanged, machine, format_lasted(*lasted).into()],
             ),
-            Why::HubAway => {
-                Message::parts("{} was not changed: the hub cannot be reached", vec![item])
+            Why::HubAway => Message::parts("{}: the hub cannot be reached", vec![unchanged]),
+            Why::TooLong(why) => {
+                Message::parts("{}: {}", vec![unchanged, Value::Written(why.clone())])
             }
-            Why::TooLong(why) => Message::parts(
-                "{} was not changed: {}",
-                vec![item, Value::Written(why.clone())],
-            ),
             Why::NotPickedUp { is_late: true } => Message::parts(
-                "{} was not changed: {} has no live connection and did not notice in time",
-                vec![item, machine],
+                "{}: {} has no live connection and did not notice in time",
+                vec![unchanged, machine],
             ),
-            Why::NotPickedUp { is_late: false } => Message::parts(
-                "{} was not changed: {} did not react in time",
-                vec![item, machine],
+            Why::NotPickedUp { is_late: false } => {
+                Message::parts("{}: {} did not react in time", vec![unchanged, machine])
+            }
+            Why::NoAnswer if self.wanted.key.is_none() => Message::parts(
+                "no answer from {}: whether the new item was created shows in the next copy, and it \
+                 is not sent again before that",
+                vec![machine],
             ),
             Why::NoAnswer => Message::parts(
                 "no answer from {}: whether {} was changed shows in the next copy",
                 vec![machine, item],
             ),
             Why::Refused(why) => Message::parts(
-                "{} was not changed: the hub does not ask {}: {}",
-                vec![item, machine, Value::Written(why.clone())],
+                "{}: the hub does not ask {}: {}",
+                vec![unchanged, machine, Value::Written(why.clone())],
             ),
             Why::TooOld => Message::parts(
-                "{} was not changed: herdr-scrum on {} is too old; update it there",
-                vec![item, machine],
+                "{}: herdr-scrum on {} is too old; update it there",
+                vec![unchanged, machine],
             ),
             Why::Answered(why) => self.answered(why, item, machine),
+            Why::NotInCopy => Message::parts(
+                "{}: it is not on the board of {}; send it again if you still want it",
+                vec![unchanged, machine],
+            ),
+        }
+    }
+
+    /// That nothing came of it.
+    fn unchanged(&self) -> Value {
+        match &self.wanted.key {
+            Some(key) => Message::new("{} was not changed", [key.clone()]).into(),
+            None => Message::parts("the new item was not created", Vec::new()).into(),
         }
     }
 
     fn answered(&self, why: &NotChanged, item: Value, machine: Value) -> Message {
+        let unchanged = self.unchanged();
         let reason = Value::Written(why.reason.clone());
         match why.code {
             ChangeProblem::Stale => is_stale(why, item),
             ChangeProblem::NotAllowed => Message::parts(
-                "{} was not changed: the settings of {} do not let this computer do that; set \
+                "{}: the settings of {} do not let this computer do that; set \
                  may_change = true there",
-                vec![item, machine],
+                vec![unchanged, machine],
             ),
             ChangeProblem::NotSupported => Message::parts(
-                "{} was not changed: herdr-scrum on {} is too old for that; update it there",
-                vec![item, machine],
+                "{}: herdr-scrum on {} is too old for that; update it there",
+                vec![unchanged, machine],
             ),
             // The same as on the Main Machine.
             ChangeProblem::Refused | ChangeProblem::NoItem | ChangeProblem::NoBoard => {
                 Message::parts("{}", vec![reason])
             }
-            ChangeProblem::Failed => Message::parts("{} was not changed: {}", vec![item, reason]),
+            ChangeProblem::Failed => Message::parts("{}: {}", vec![unchanged, reason]),
         }
     }
 
@@ -303,6 +358,32 @@ impl NotDone {
     pub fn is_unknown(&self) -> bool {
         self.why == Why::NoAnswer
     }
+
+    /// Why the Main Machine has not saved an edit, if somebody else has changed the same there.
+    pub fn is_conflict(&self) -> Option<MeanwhileThere> {
+        let Why::Answered(why) = &self.why else {
+            return None;
+        };
+        let is_edit = matches!(self.wanted.action, ChangeAction::Edit { .. });
+        if why.code != ChangeProblem::Stale || !is_edit {
+            return None;
+        }
+        let now = why.now.clone().unwrap_or_default();
+        // It has nothing else than fields of an item, unless that was archived.
+        let now: ItemEdit = serde_json::from_value(Json::Object(now)).ok()?;
+        let unknown = why.left_out.iter().filter_map(|it| EditedField::parse(it));
+        let unknown: Vec<EditedField> = unknown.collect();
+        let has_changed = !unknown.is_empty() || !now.fields().is_empty();
+        has_changed.then_some(MeanwhileThere { now, unknown })
+    }
+}
+
+/// What the Main Machine has in the fields in which it is otherwise than the human has seen it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MeanwhileThere {
+    pub now: ItemEdit,
+    /// Those that were too long for its answer.
+    pub unknown: Vec<EditedField>,
 }
 
 /// How the item is otherwise than the human has seen it.
@@ -411,6 +492,15 @@ pub fn wait(store: &mut Store, config: &Config, asking: &Asking) -> anyhow::Resu
     awaited::wait(store, config, &asking.id, WithoutHub::GiveUp, look)?
 }
 
+/// [`wait`] for a request from before this program was started. Nobody knows how one has ended that
+/// is not recorded any more.
+pub fn wait_again(store: &mut Store, config: &Config, asking: &Asking) -> anyhow::Result<Done> {
+    match store.asked_change(&asking.id)? {
+        Some(_) => wait(store, config, asking),
+        None => Err(asking.wanted.fails(Why::NoAnswer).into()),
+    }
+}
+
 /// How the request has ended. `None` if there can still be an answer in time.
 fn end_of(
     store: &Store,
@@ -440,6 +530,96 @@ pub fn wait_for_late_answer(store: &Store, asking: &Asking) -> Option<anyhow::Re
         thread::sleep(LOOK_LATE_EVERY);
     }
     None
+}
+
+/// What has become of a new item, if nobody knows that after [`wait`]: the Main Machine says so after
+/// all, or the next copy has it or not. Until then it must not be sent again, or there could be two.
+/// So this goes on for as long as it takes. `None` if this computer has left the board.
+///
+/// `known` are the items that are another one in any case: those with an id up to this one, and
+/// those with these keys.
+pub fn find_out_if_created(
+    store: &mut Store,
+    asking: &Asking,
+    joined: &JoinedBoard,
+    known: (i64, &[String]),
+) -> Option<anyhow::Result<Done>> {
+    let begun = Instant::now();
+    loop {
+        let asked = store.asked_change(&asking.id).ok().flatten();
+        let until = asked.as_ref().map(|asked| asked.expires_at);
+        if let Some(AskedState::Over(end)) = asked.map(|asked| asked.state) {
+            return Some(asking.ends(end, false));
+        }
+        let has_left = store.joined_board(joined.board_id);
+        if has_left.is_ok_and(|now| now.is_none_or(|now| now.hub_id != joined.hub_id)) {
+            return None;
+        }
+        // Nothing comes of the request after that, so a copy from then on has the item or not. One
+        // that is not recorded any more was over before this.
+        let doubt = match until {
+            Some(until) => get_until(store, joined, until + ANSWER_MAY_TAKE),
+            None => get_newest(store, std::slice::from_ref(joined))
+                .pop()
+                .flatten(),
+        };
+        match created_in_copy(store, asking, joined, known) {
+            Ok(Some(done)) => return Some(Ok(done)),
+            // An older copy says nothing about what is missing in it.
+            Ok(None) if doubt.is_none() => {
+                return Some(Err(asking.wanted.fails(Why::NotInCopy).into()));
+            }
+            Ok(None) | Err(_) => {}
+        }
+        thread::sleep(if begun.elapsed() < LATE_FOR {
+            LOOK_LATE_EVERY
+        } else {
+            LOOK_FOR_NEW_EVERY
+        });
+    }
+}
+
+/// The new item of `asking` in the copy that is here, if it has that.
+fn created_in_copy(
+    store: &Store,
+    asking: &Asking,
+    joined: &JoinedBoard,
+    (last, others): (i64, &[String]),
+) -> anyhow::Result<Option<Done>> {
+    let copy = open_copy(store, joined)?.context("there is no copy")?;
+    let me = store.code_name()?;
+    let title = match &asking.wanted.action {
+        ChangeAction::Create { new, .. } => new.title.as_deref().unwrap_or_default().trim(),
+        _ => return Ok(None),
+    };
+    let everything = ItemFilter {
+        status: None,
+        sprint: SprintFilter::All,
+        include_archived: true,
+    };
+    for item in copy.store.list_items(copy.board.id, everything)? {
+        let is_known = item.id <= last || others.contains(&item.key);
+        if is_known {
+            continue;
+        }
+        let events = copy.store.events_for_item(item.id)?;
+        let has = |kind: EventKind| events.iter().find(|event| event.kind == kind.as_str());
+        let from = has(EventKind::Created).and_then(|event| event.from_machine.as_ref());
+        let is_from_here = from.is_some() && from == me.as_ref();
+        // Somebody may have given it another title by now.
+        if is_from_here && (item.title == title || has(EventKind::Edited).is_some()) {
+            return Ok(Some(Done {
+                wanted: asking.wanted.clone(),
+                changed: Changed {
+                    key: item.key,
+                    status: item.status,
+                    next: None,
+                    notes: Vec::new(),
+                },
+            }));
+        }
+    }
+    Ok(None)
 }
 
 #[cfg(test)]
@@ -540,15 +720,24 @@ pub mod samples {
     }
 
     fn not_done(why: Why) -> NotDone {
-        let wanted = asking(ChangeAction::Block {
+        let block = ChangeAction::Block {
             reason: None,
             seen: Status::InProgress,
-        });
-        wanted.wanted.fails(why)
+        };
+        asking(block).wanted.fails(why)
     }
 
     pub fn no_answer() -> NotDone {
         not_done(Why::NoAnswer)
+    }
+
+    /// Nobody knows whether the new item was created, and then that it was not.
+    pub fn new_item() -> [NotDone; 2] {
+        let create = || ChangeAction::Create {
+            sprint: None,
+            new: Box::default(),
+        };
+        [Why::NoAnswer, Why::NotInCopy].map(|why| asking(create()).wanted.fails(why))
     }
 
     /// What the Main Machine has answered with this code. `now` is how the item is there.
@@ -557,6 +746,7 @@ pub mod samples {
             code,
             reason: reason.to_string(),
             now: now.as_object().cloned(),
+            left_out: Vec::new(),
         };
         not_done(Why::Answered(why))
     }

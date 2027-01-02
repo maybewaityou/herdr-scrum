@@ -8,8 +8,10 @@ use jiff::{SignedDuration, Timestamp};
 use ratatui::layout::Size;
 
 use super::away::AwayDialog;
+use super::change_elsewhere::NEW_ITEM;
 use super::click_question::ClickQuestion;
 use super::column_window::ColumnWindow;
+use super::edit_elsewhere::ConflictDialog;
 use super::follow_ups::FollowUpsView;
 use super::forms::{
     BatchMovePicker, CloseSprintPreview, DependencyPicker, Dropdown, FormProblem, LinkForm,
@@ -805,6 +807,8 @@ pub struct BoardView {
     pub start_form: Option<StartForm>,
     pub link_form: Option<LinkForm>,
     pub prompt_preview: Option<PromptPreview>,
+    /// What the human and somebody else have changed in the same item of a Joined Board.
+    pub conflict: Option<ConflictDialog>,
     /// Read-only details of the selected item, opened with Enter or a double click on its
     /// card in the expanded column.
     pub item_detail: Option<ItemDetailView>,
@@ -886,6 +890,7 @@ pub enum Modal {
     PendingUnplan,
     PromptPreview,
     PendingUnlink,
+    EditConflict,
     BatchMove,
     MovePicker,
     Dependencies,
@@ -991,6 +996,7 @@ impl BoardView {
             (self.pending_unplan.is_some(), Modal::PendingUnplan),
             (self.prompt_preview.is_some(), Modal::PromptPreview),
             (self.pending_unlink.is_some(), Modal::PendingUnlink),
+            (self.conflict.is_some(), Modal::EditConflict),
             (self.batch_move.is_some(), Modal::BatchMove),
             (self.move_picker.is_some(), Modal::MovePicker),
             (self.dependency_picker.is_some(), Modal::Dependencies),
@@ -1033,10 +1039,24 @@ impl BoardView {
         self.open_modals().into_iter().next()
     }
 
+    /// What to say about the form of `modal` while the Main Machine of a Joined Board has not
+    /// answered what was sent from it. Until then, nobody can change what is in there.
+    pub fn form_waits(&self, modal: Modal) -> Option<&StatusText> {
+        let key = match modal {
+            Modal::NewItem => NEW_ITEM,
+            Modal::ReworkForm => &self.rework_form.as_ref()?.item_key,
+            _ => return None,
+        };
+        let sent = self.pending.get(key)?.sent.as_ref()?;
+        Some(&sent.what)
+    }
+
     /// Whether closing the input on top would lose something that the human has
     /// entered there: it differs from what the form was opened with.
     pub fn has_unsaved_input(&self) -> bool {
         match self.active_modal() {
+            // It is kept until there is an answer.
+            Some(modal) if self.form_waits(modal).is_some() => false,
             Some(Modal::Planner) => !self.planner.input.is_empty(),
             Some(Modal::SprintReview) => {
                 let review = self.sprint_review.as_ref();

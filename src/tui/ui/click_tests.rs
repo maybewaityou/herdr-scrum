@@ -797,6 +797,7 @@ fn no_click_opens_the_editor_without_a_question() {
     let asked: Vec<&str> = asked.iter().map(String::as_str).collect();
     let expected = [
         "Board: e",
+        "EditConflict: e",
         "NewItem at NewItem(Acceptance): Enter",
         "NewItem at NewItem(Description): Enter",
         "NewItem: NewItem(Acceptance)",

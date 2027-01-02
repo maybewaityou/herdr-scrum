@@ -275,11 +275,9 @@ impl App {
                 Ok(WorkerUpdate::FocusedElsewhere { key, result }) => {
                     self.finish_focus_elsewhere(&key, result);
                 }
-                Ok(WorkerUpdate::ChangedElsewhere {
-                    key,
-                    asking,
-                    result,
-                }) => self.finish_change(&key, &asking, result),
+                Ok(WorkerUpdate::ChangedElsewhere { asking, result }) => {
+                    self.finish_change(&asking, result);
+                }
                 Ok(WorkerUpdate::AnsweredLate { asking, result }) => {
                     self.finish_late_change(&asking, result);
                 }

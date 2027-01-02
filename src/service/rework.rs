@@ -52,6 +52,9 @@ pub enum Recipient {
     /// Another one than the Machine with this name, where the item is: the human has sent that
     /// away. The Start Queue chooses it.
     InsteadOf(String),
+    /// The agent of the item or a new one, as this Main Machine finds out: only the copy of its
+    /// board is here.
+    AsFoundOn(String),
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -84,6 +87,46 @@ pub(super) fn guard_rework(
     guard_blockers(store, board, &item.key, Status::InProgress, force)
 }
 
+/// Who would do the Rework of an `item` in the copy of a board, as far as that says it. `main` is
+/// the Main Machine, which decides, also whether the item can be returned at all.
+pub fn rework_recipient_there(
+    copy: &Store,
+    board: &Board,
+    config: &Config,
+    item: &Item,
+    main: String,
+) -> anyhow::Result<Recipient> {
+    guard_rework(copy, board, item, false)?;
+    if let Some(recipient) = elsewhere(copy, board, config, item)? {
+        return Ok(recipient);
+    }
+    let has_agent = item.pane_id.is_some() || item.agent_name.is_some();
+    Ok(if has_agent {
+        Recipient::AsFoundOn(main)
+    } else {
+        Recipient::New
+    })
+}
+
+/// Who would do it if the item is with another Machine than the one of this board.
+fn elsewhere(
+    store: &Store,
+    board: &Board,
+    config: &Config,
+    item: &Item,
+) -> anyhow::Result<Option<Recipient>> {
+    let Some(dispatch) = store.open_dispatch(item.id)? else {
+        return Ok(None);
+    };
+    let machine = dispatch.machine;
+    let is_elsewhere = away::is_done_elsewhere(store, board, config, item, &machine)?;
+    Ok(Some(if is_elsewhere {
+        Recipient::InsteadOf(machine)
+    } else {
+        Recipient::Elsewhere(machine)
+    }))
+}
+
 /// Who would do the Rework of `item`; the error says why it cannot be returned.
 ///
 /// An agent that is Waiting for Approval cannot take a message, and a second
@@ -97,14 +140,8 @@ pub fn rework_recipient(
 ) -> anyhow::Result<Recipient> {
     guard_rework(store, board, item, force)?;
     // Its agent is not here, even if one here has the same name.
-    if let Some(dispatch) = store.open_dispatch(item.id)? {
-        let machine = dispatch.machine;
-        let is_elsewhere = away::is_done_elsewhere(store, board, config, item, &machine)?;
-        return Ok(if is_elsewhere {
-            Recipient::InsteadOf(machine)
-        } else {
-            Recipient::Elsewhere(machine)
-        });
+    if let Some(recipient) = elsewhere(store, board, config, item)? {
+        return Ok(recipient);
     }
     let new = |store: &Store, recipient| guard_assignment(store, item).map(|()| recipient);
     if item.pane_id.is_none() && item.agent_name.is_none() {
@@ -230,7 +267,8 @@ pub(super) fn rework_item_telling(
             }
             tell_linked_agent(store, board, config, before, agent, rework, options)
         }
-        Recipient::New | Recipient::Replaced(_) => {
+        // The last one is only for who has no more than a copy of the board.
+        Recipient::New | Recipient::Replaced(_) | Recipient::AsFoundOn(_) => {
             let replaced = match &recipient {
                 Recipient::Replaced(other) => Some(other.clone()),
                 _ => None,
@@ -732,7 +770,7 @@ mod tests {
     use crate::service::bundle::tests::{branches, shell};
     use crate::service::finish_steps::Finish;
     use crate::service::finish_steps::tests::assert_said_once;
-    use crate::store::{EntryVerdicts, NewFinalize, NewReview};
+    use crate::store::{EntryVerdicts, NewFinalize, NewReview, dispatched_to_mini};
 
     struct Demo {
         store: Store,
@@ -827,6 +865,34 @@ mod tests {
         fn suggestion(&self, language: AgentLanguage) -> Option<String> {
             suggested_reason(&self.store, &self.item, &language).expect("suggestion")
         }
+    }
+
+    /// Whether an agent is still there, only the Main Machine knows.
+    #[test]
+    fn a_copy_of_a_board_says_as_much_as_it_knows_about_who_does_the_rework() {
+        let mut demo = Demo::in_review();
+        let recipient = |demo: &Demo, key: &str| {
+            let Demo { store, board, .. } = demo;
+            let item = store.get_item(board.id, key).expect("read");
+            let item = item.expect("there");
+            let config = Config::default();
+            rework_recipient_there(store, board, &config, &item, "mac".to_string())
+        };
+        assert_eq!(recipient(&demo, "S-1").expect("in Review"), Recipient::New);
+        let (board, pane) = (demo.board.id, Some("w1:p2"));
+        let linked = demo.store.link_item(board, "S-1", None, pane, None, None);
+        linked.expect("link");
+        let on_mac = Recipient::AsFoundOn("mac".to_string());
+        assert_eq!(recipient(&demo, "S-1").expect("in Review"), on_mac);
+
+        let key = dispatched_to_mini(&mut demo.store, &demo.board).key;
+        let refused = recipient(&demo, &key).expect_err("not in Review");
+        let refused = refused.to_string();
+        assert!(refused.contains("only an item in Review"), "{refused}");
+        let moved = demo.store.move_item(board, &key, Status::Review);
+        moved.expect("move");
+        let on_mini = Recipient::Elsewhere("mini".to_string());
+        assert_eq!(recipient(&demo, &key).expect("in Review"), on_mini);
     }
 
     /// The end of the work in this `mode`, without any checks.

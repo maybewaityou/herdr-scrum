@@ -47,6 +47,10 @@ impl Joined {
         (&mut self.local, &self.joined)
     }
 
+    pub(super) fn board(&self) -> &JoinedBoard {
+        &self.joined
+    }
+
     /// What this computer has of the board that is on the screen as a Board Copy.
     pub(super) fn copy_here(&mut self) -> CopyHere<'_> {
         CopyHere {

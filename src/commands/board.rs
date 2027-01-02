@@ -29,7 +29,8 @@ use crate::output;
 use crate::process;
 use crate::service::{
     BoardPane, RepoBoard, change_board_in_pane, edit_config_interactive, edit_item_interactive,
-    edit_text_interactive, give_up_board_in_pane, leave_board_pane, show_board_pane,
+    edit_text_interactive, editor_command, give_up_board_in_pane, leave_board_pane,
+    show_board_pane,
 };
 use crate::store::Store;
 use crate::terminal;
@@ -284,12 +285,19 @@ fn do_what_was_asked_for(
         follow_board(app);
     }
     if let Some(item_key) = app.take_edit_request() {
-        let result = with_the_terminal(terminal, app, input, mouse, |app| {
-            edit_item_interactive(&mut app.store, &app.board, &app.config, &item_key, None)
-        })?;
-        match result {
-            Ok(edited) => app.edited(&edited),
-            Err(error) => app.edit_failed(&error),
+        if app.is_joined() {
+            let wish = with_the_terminal(terminal, app, input, mouse, |app| {
+                app.edit_elsewhere(&item_key, &editor_command())
+            })?;
+            app.edited_elsewhere(&item_key, wish);
+        } else {
+            let result = with_the_terminal(terminal, app, input, mouse, |app| {
+                edit_item_interactive(&mut app.store, &app.board, &app.config, &item_key, None)
+            })?;
+            match result {
+                Ok(edited) => app.edited(&edited),
+                Err(error) => app.edit_failed(&error),
+            }
         }
         app.reload_requested = true;
     }
