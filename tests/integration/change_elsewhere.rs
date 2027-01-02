@@ -368,7 +368,8 @@ fn every_field_gets_from_the_editor_to_the_main_machine() {
 
     // The rules for a field are those of the main machine, and so are its words.
     editor.writes("title: better\nmachine: studio\n");
-    board.wait_until("the next copy", |shown| !shown.contains("sent to mac"));
+    // The answer is enough: the next copy may come later.
+    board.wait_until("the answer", |shown| !shown.contains("sent to mac"));
     press_edit(&mut board, "S-1", "e goes on with what you wrote");
     assert!(item(mac, "S-1")["item"]["machine"].is_null());
     assert_eq!(requests(hub), 3);

@@ -5,12 +5,14 @@
 //! with other items. The item itself moves with the next copy.
 //!
 //! What the human writes for that is not lost if nothing comes of it: [`super::forms_elsewhere`]
-//! has the forms, and [`super::edit_elsewhere`] what comes from the editor. What is selected when
-//! the item has moved is in [`super::select_elsewhere`].
+//! has the forms, and [`super::edit_elsewhere`] what comes from the editor. What was saved of that
+//! and is not in the copy yet is in [`super::saved_elsewhere`], and what is selected when the item
+//! has moved in [`super::select_elsewhere`].
 
 use std::collections::HashMap;
 
 use super::forms::{NoteAction, NoteForm};
+use super::saved_elsewhere::SentEdits;
 use super::select_elsewhere::ToSelect;
 use super::{App, KeyAction, PendingOperation, SentTo, SpawnKind, WorkerUpdate, drafts};
 use crate::domain::{ChangeAction, EditedField, ItemEdit, SeenReport};
@@ -38,6 +40,8 @@ pub(super) struct AskedChanges {
     unknown: HashMap<String, StatusText>,
     /// The texts of the edits that were sent, by the ids of the requests.
     pub(super) edits: HashMap<String, String>,
+    /// The edits that the copy does not have yet, by the key of their item.
+    pub(super) sent_edits: HashMap<String, SentEdits>,
     /// The item that was edited last, for as long as the human does nothing but wait for it.
     pub(super) watched: Option<String>,
     /// What others have changed on the Main Machine while the human has edited an item here, by
@@ -239,6 +243,7 @@ impl App {
         let is_unknown = is_unknown(&result);
         if !is_unknown {
             self.settle_selection(asking, &result);
+            self.settle_sent_edit(asking, result.is_ok());
         }
         if result.is_ok() {
             self.view.marked.remove(key);
@@ -335,6 +340,7 @@ impl App {
             return;
         }
         self.settle_selection(asking, &result);
+        self.settle_sent_edit(asking, result.is_ok());
         let Some(before) = self.asked_changes.unknown.remove(asking.id()) else {
             return;
         };
