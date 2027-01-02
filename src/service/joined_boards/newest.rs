@@ -465,6 +465,29 @@ fn seek(limit: Duration, store: &mut Store, boards: &mut [Sought<'_>]) -> Result
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many more questions `ask_once` lets through before it says the Hub timed out. A test
+    /// can then look at what `seek` keeps from the round before without waiting for the clock.
+    static TIMEOUT_AFTER: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+/// `TimedOut` once a test has asked for it on this thread after so many questions.
+#[cfg(test)]
+fn test_timeout() -> Option<HubError> {
+    TIMEOUT_AFTER.with(|left| match left.get() {
+        None => None,
+        Some(0) => {
+            left.set(None);
+            Some(HubError::TimedOut)
+        }
+        Some(rounds) => {
+            left.set(Some(rounds - 1));
+            None
+        }
+    })
+}
+
 /// Get the copies that are still wanted once, and then the Machines as the Hub lists them. `None`
 /// if there is a verdict on each board already.
 fn ask_once(
@@ -475,6 +498,10 @@ fn ask_once(
     link: &HubLink,
     deadline: Instant,
 ) -> Result<Option<Vec<Machine>>, CopyDoubt> {
+    #[cfg(test)]
+    if let Some(error) = test_timeout() {
+        return Err(CopyDoubt::Hub(error));
+    }
     for board in boards.iter_mut().filter(|it| it.verdict.is_none()) {
         // The Live Connection may be getting the same one.
         let left = deadline.saturating_duration_since(Instant::now());
@@ -633,6 +660,23 @@ mod tests {
         hub.times("boards.getCopy").len()
     }
 
+    /// Make `ask_once` let this many more rounds through before it says the Hub timed out, until
+    /// dropped.
+    struct TimeoutAfter;
+
+    impl TimeoutAfter {
+        fn after(rounds: usize) -> Self {
+            TIMEOUT_AFTER.with(|left| left.set(Some(rounds)));
+            Self
+        }
+    }
+
+    impl Drop for TimeoutAfter {
+        fn drop(&mut self) {
+            TIMEOUT_AFTER.with(|left| left.set(None));
+        }
+    }
+
     /// Nothing keeps the main machine connected, so three seconds without a new copy say nothing.
     #[test]
     fn a_main_machine_that_has_not_heard_of_the_question_is_not_taken_for_one_without_news() {
@@ -728,6 +772,26 @@ mod tests {
             matches!(sought.verdict, Some(Err(CopyDoubt::MainIsSilent { .. }))),
             "{:?}",
             sought.verdict
+        );
+    }
+
+    /// The second round gets no answer from the Hub. The Machines and the time of the round
+    /// before still decide, so a silent main machine is not taken for a Hub that timed out.
+    #[test]
+    fn a_round_that_times_out_still_decides_by_the_round_before() {
+        let (mut both, _next) = with_the_next_copy();
+        // `mac` has been quiet for longer than a Main Machine with a Live Connection may be
+        // silent, and has none. The first round finds that out.
+        both.hub.last_seen("mac", SignedDuration::from_secs(20));
+        let _timeout = TimeoutAfter::after(1);
+        let joined = std::slice::from_ref(&both.joined);
+        let doubt = get_newest_within(LONG, &mut both.mini.store, joined).remove(0);
+        assert!(
+            matches!(
+                &doubt,
+                Some(CopyDoubt::MainIsSilent { machine, .. }) if machine == "mac"
+            ),
+            "{doubt:?}"
         );
     }
 
