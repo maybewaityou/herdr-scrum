@@ -560,6 +560,50 @@ fn a_click_on_a_field_goes_there_and_a_second_one_does_what_enter_does() {
     }
 }
 
+/// The overlays that have no other field than one text, and what is in them for a click.
+fn input(desk: &Desk) -> Option<Rect> {
+    match desk.modal {
+        // From border to border, with the label.
+        Modal::PromptForm | Modal::NoteForm => {
+            let inside = inside_frame(&desk.overlay());
+            Some(inside.outer(Margin::new(1, 0)))
+        }
+        // In a frame of its own, above the lower side of the one around all of it and the footer.
+        Modal::Planner => {
+            let Rect { width, height, .. } = desk.screen;
+            Some(Rect::new(1, height - 5, width - 2, 3))
+        }
+        _ => None,
+    }
+}
+
+#[test]
+fn a_click_anywhere_in_an_input_opens_the_text_box_and_a_second_one_does_nothing() {
+    for modal in [Modal::Planner, Modal::PromptForm, Modal::NoteForm] {
+        let places = input(&Desk::new(modal, opened(modal), SCREEN));
+        let places = places.expect("an input");
+        assert!(places.area() > 150, "{modal:?}: {places}");
+        for row in places.rows() {
+            for x in [row.left(), row.left() + row.width / 2, row.right() - 1] {
+                let case = format!("{modal:?}, {x}, {}", row.y);
+                let mut desk = Desk::new(modal, opened(modal), SCREEN);
+                desk.app.view.status = Default::default();
+                desk.app.handle_paste("重试");
+                let before = desk.outcome();
+                let at = Position::new(x, row.y);
+                assert!(desk.click(at), "{case}");
+                let opened = desk.outcome();
+                let text_box = desk.app.view.text_box.as_ref();
+                assert_eq!(text_box.expect(&case).text(), "重试", "{case}");
+                assert!(!desk.click_again(at), "{case}");
+                assert_eq!(desk.outcome(), opened, "{case}");
+                desk.press(KeyCode::Esc);
+                assert_eq!(desk.outcome(), before, "{case}");
+            }
+        }
+    }
+}
+
 /// The rows without a field, and what is next to a button.
 #[test]
 fn a_click_beside_the_fields_leaves_the_form_as_it_is() {
@@ -643,6 +687,9 @@ fn reacting(desk: &Desk) -> Vec<Rect> {
         let overlay = desk.overlay();
         let buttons = answers(&overlay).into_iter();
         return buttons.chain([inside_frame(&overlay)]).collect();
+    }
+    if let Some(input) = input(desk) {
+        return vec![input];
     }
     let is_form = FORMS.iter().any(|(form, _)| *form == modal);
     if !is_form && selection_lists().iter().all(|list| list.modal != modal) {

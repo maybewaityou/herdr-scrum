@@ -617,6 +617,7 @@ a double click on a card, while one on the title, frame or blank part restores a
 | An action in the Retrospective that is not a work item yet | selects the action | marks it for the Product Backlog or takes the mark away, like `Space` |
 | `[ Discard notes ]` on the lower side of the Retrospective | [asks whether to discard them](sprints.md#retrospective) | the same |
 | A field of a form | goes to it; one for several lines also opens the [text box](#the-text-box) | opens its options, or changes a switch; nothing more where you type right into the field |
+| The message to an agent or to the planner, or the reason or note when you block or unblock an item | opens the [text box](#the-text-box) | nothing more |
 | The text in the text box | puts the cursor there; below the text, at its end | the same |
 | `[ Done ]`, `[ Open in editor ]` or `[ Discard ]` below it | [does that](#the-text-box) | the same |
 | A button of a form | goes to it | submits the form, or cancels it |
@@ -818,6 +819,12 @@ hint `⏎ Edit text` below such a field opens it as well, and the hint `e Edit` 
 [Retrospective](sprints.md#retrospective) opens it for the notes. The keys `⏎` and `e` still open
 [your editor](#your-editor).
 
+A click or tap on the text opens it too where there is no other field: for a [message to an
+agent](working-with-agents.md#send-a-message-to-an-agent), for the reason when you block an item and
+the note when you unblock it, and for what you write to the [sprint
+planner](sprints.md#sprint-planner). The keys do there what they always did: what you type goes to the
+end of the text, and `⏎` sends it, or blocks or unblocks the item.
+
 What you type goes in at the cursor, Enter begins a new line, and Backspace deletes the character
 before the cursor. Tap the text to put the cursor there. The wheel or a finger scrolls a long text;
 the cursor comes along, so that it is always on the screen. On a keyboard there are also the arrow
@@ -828,13 +835,13 @@ Each of the buttons has a key too:
 
 | Button | Key | |
 |---|---|---|
-| `[ Done ]` | `Ctrl-S` | puts the text into the form, or the notes into the Retrospective. You submit or write that as usual |
+| `[ Done ]` | `Ctrl-S` | puts the text into the form or the planner, or the notes into the Retrospective. You submit, send or write that as usual |
 | `[ Open in editor ]` | `Ctrl-E` | goes on with the text in your editor, and from there back to the form; a click [asks first](#hints-in-the-last-line) |
 | `[ Discard ]` | `Esc` | goes back to the form, which has the text from before; if you have changed it, this [asks first](#esc-in-a-form) |
 
 While you write, the text is saved about once a second. If the board ends before you are done, even
 without a warning, [it is there again](#what-goes-on-in-the-background) the next time you open the
-form or the Retrospective.
+form, the planner or the Retrospective.
 
 ### Edit an item on the board
 

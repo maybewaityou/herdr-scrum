@@ -87,6 +87,9 @@ pub enum Target {
     /// An entry in the list of an overlay, by its row there.
     Entry(usize),
     Field(FormField),
+    /// The text of an overlay that has no other field. Keys are typed right into it, and a click
+    /// opens the Text Box.
+    Input,
     /// The text in the Text Box, where a click puts the cursor.
     Text,
     /// What the header says about the work that is not pushed.
@@ -106,6 +109,7 @@ impl Target {
             Self::Arrow(_)
             | Self::Entry(_)
             | Self::Field(_)
+            | Self::Input
             | Self::Text
             | Self::Push
             | Self::Scroll(..)

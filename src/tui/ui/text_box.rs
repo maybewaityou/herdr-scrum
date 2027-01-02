@@ -6,6 +6,7 @@ use ratatui::text::Line;
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 
 use super::answers::Answers;
+use super::forms::{note_title, prompt_title};
 use super::i18n::tr;
 use super::{centered_rect_fixed, clear_popup, discard_question, fit_line};
 use crate::tui::app::{BoardView, Modal, NewItemField, Target, TextBox, TextTarget};
@@ -72,6 +73,12 @@ fn title(view: &BoardView, target: TextTarget) -> String {
             let sprint = retro.map_or("", |retro| retro.retro.sprint.name.as_str());
             format!("{} · {sprint}", tr("Retrospective"))
         }
+        TextTarget::Prompt => view
+            .prompt_form
+            .as_ref()
+            .map_or_else(String::new, prompt_title),
+        TextTarget::Note => view.note_form.as_ref().map_or_else(String::new, note_title),
+        TextTarget::Planner => tr("Message").to_string(),
     }
 }
 
@@ -84,7 +91,7 @@ mod tests {
     use ratatui::backend::TestBackend;
 
     use crate::tui::app::test_support::{app_in_review, test_app, turn_wheel};
-    use crate::tui::app::{App, Modal};
+    use crate::tui::app::{App, Modal, TextTarget};
     use crate::tui::ui::draw;
     use crate::tui::ui::forms::tests::{
         at, double_tap, place, screen, screen_text, scroll_to, show, tap, type_text,
@@ -148,23 +155,132 @@ mod tests {
                 let cells = show(&app, width, height);
                 tap(&mut app, area, at(&cells, empty), now);
                 assert_eq!(app.view.active_modal(), Some(Modal::TextBox));
-                type_text(&mut app, "没有有测试");
-                press(&mut app, KeyCode::Enter);
-                type_text(&mut app, "看日志。");
-
-                // One character too many in the first row.
-                let cells = show(&app, width, height);
-                tap(&mut app, area, at(&cells, "测"), now);
-                press(&mut app, KeyCode::Backspace);
-                let cells = show(&app, width, height);
-                tap(&mut app, area, at(&cells, "。"), now);
-                press(&mut app, KeyCode::Enter);
-                type_text(&mut app, "!");
+                write_and_correct(&mut app, width, height, now);
                 let cells = show(&app, width, height);
                 tap(&mut app, area, at(&cells, done), now);
                 let case = format!("{width}x{height}");
-                assert_eq!(reason(&app), "没有测试\n看日志\n!。", "{case}");
+                assert_eq!(reason(&app), CORRECTED, "{case}");
                 assert_eq!(app.view.active_modal(), Some(Modal::ReworkForm));
+            }
+        }
+        TEST_LOCALE.set(None);
+    }
+
+    /// Two lines with a character too many in the first one and one too few in the second, put right
+    /// with taps, letters, Enter and Backspace.
+    fn write_and_correct(app: &mut App, width: u16, height: u16, now: &mut Instant) {
+        let area = screen(width, height);
+        type_text(app, "没有有测试");
+        press(app, KeyCode::Enter);
+        type_text(app, "看日志※");
+        let cells = show(app, width, height);
+        tap(app, area, at(&cells, "测"), now);
+        press(app, KeyCode::Backspace);
+        let cells = show(app, width, height);
+        tap(app, area, at(&cells, "※"), now);
+        press(app, KeyCode::Enter);
+        type_text(app, "!");
+    }
+
+    const CORRECTED: &str = "没有测试\n看日志\n!※";
+
+    /// The overlays that have nothing but this one text: a message to an agent, the reason of
+    /// Blocked, the note that goes with the end of that, and a message to the planner.
+    #[test]
+    fn messages_and_notes_can_be_changed_in_the_middle_and_sent_with_taps_alone() {
+        // It answers with what it has got.
+        let planner = r#"
+            [sprint_planner]
+            command = "sh"
+            args = ["-c", "printf '%s' \"$1\"", "_"]
+            skills = "off"
+        "#;
+        let inputs = [
+            ('p', Modal::PromptForm, ["Send", "发送"]),
+            ('b', Modal::NoteForm, ["Block", "阻塞"]),
+            ('u', Modal::NoteForm, ["Unblock", "解除阻塞"]),
+            ('G', Modal::Planner, ["Send", "发送"]),
+        ];
+        for (index, (locale, [done, ..], _)) in TEXTS.into_iter().enumerate() {
+            TEST_LOCALE.set(Some(locale));
+            for (width, height) in [(34, 12), (40, 12), (120, 40)] {
+                let (area, now) = (screen(width, height), &mut Instant::now());
+                let mut app = app_in_review("s411-taps");
+                app.config = toml::from_str(planner).expect("config");
+                app.view.items[0].agent_name = Some("dev".to_string());
+                for (key, modal, sends) in inputs {
+                    let (sends, case) = (sends[index], format!("{key} in {width}x{height}"));
+                    press(&mut app, KeyCode::Char(key));
+                    let cells = show(&app, width, height);
+                    // Behind the text, where the next character goes.
+                    tap(&mut app, area, at(&cells, "_"), now);
+                    assert_eq!(app.view.active_modal(), Some(Modal::TextBox), "{case}");
+                    write_and_correct(&mut app, width, height, now);
+                    let cells = show(&app, width, height);
+                    tap(&mut app, area, at(&cells, done), now);
+                    assert_eq!(app.view.active_modal(), Some(modal), "{case}");
+
+                    let cells = show(&app, width, height);
+                    let (x, _) = at(&cells[usize::from(height) - 1..], sends);
+                    tap(&mut app, area, (x, height - 1), now);
+                    let cells = show(&app, width, height);
+                    let yes = at(&cells, &format!("[ {sends} ]"));
+                    if key == 'p' {
+                        // It would go to the board of whoever runs this. A test in a real terminal
+                        // has the rest.
+                        let form = app.view.prompt_form.take().expect("the form");
+                        assert_eq!(form.text, CORRECTED, "{case}");
+                        app.view.click_question = None;
+                        continue;
+                    }
+                    tap(&mut app, area, yes, now);
+                    if key == 'G' {
+                        let begun = Instant::now();
+                        while app.view.planner.busy {
+                            assert!(begun.elapsed() < Duration::from_secs(20), "no answer");
+                            std::thread::sleep(Duration::from_millis(1));
+                            app.poll_planner_results();
+                        }
+                        let messages = app.view.planner.messages.iter().rev().take(2);
+                        let messages: Vec<&str> = messages.map(|it| it.text.as_str()).collect();
+                        assert_eq!(messages, [CORRECTED; 2], "{case}");
+                        continue;
+                    }
+                    assert_eq!(app.view.active_modal(), None, "{case}");
+                    let events = app.store.events_for_item(app.view.items[0].id);
+                    let kind = if key == 'b' { "blocked" } else { "unblocked" };
+                    let events = events.expect("events").into_iter();
+                    let noted = events.filter(|it| it.kind == kind).map(|it| it.note);
+                    let noted: Vec<_> = noted.collect();
+                    assert_eq!(noted, [Some(CORRECTED.to_string())], "{case}");
+                    app.reload();
+                }
+            }
+        }
+        TEST_LOCALE.set(None);
+    }
+
+    #[test]
+    fn the_title_says_what_is_being_written() {
+        let titles = [
+            ('p', [" Prompt S-1 ", " 消息 S-1 "], TextTarget::Prompt),
+            ('b', [" Block S-1 ", " 阻塞 S-1 "], TextTarget::Note),
+            ('G', [" Message ", " 消息 "], TextTarget::Planner),
+        ];
+        for (index, locale) in [Locale::En, Locale::Zh].into_iter().enumerate() {
+            TEST_LOCALE.set(Some(locale));
+            for (key, title, target) in titles {
+                let mut app = app_in_review("s411-titles");
+                app.view.items[0].agent_name = Some("dev".to_string());
+                press(&mut app, KeyCode::Char(key));
+                let (area, now) = (screen(34, 12), &mut Instant::now());
+                let cells = show(&app, 34, 12);
+                tap(&mut app, area, at(&cells, "_"), now);
+                let text_box = app.view.text_box.as_ref().expect("the text box");
+                assert_eq!(text_box.target, target);
+                let cells = show(&app, 34, 12);
+                let found = place(&cells[..1], title[index]);
+                assert!(found.is_some(), "{}", screen_text(&cells));
             }
         }
         TEST_LOCALE.set(None);
@@ -429,6 +545,19 @@ mod tests {
         let cells = show(&app, width, height);
         tap(&mut app, area, at(&cells, "[ Open in editor ]"), now);
         assert_eq!(app.view.active_modal(), Some(Modal::ClickQuestion));
+        assert_eq!(cursor(&app, width, height), None);
+
+        // The planner has a cursor of its own, which is not there for what is over it.
+        let mut app = test_app();
+        press(&mut app, KeyCode::Char('G'));
+        let cells = show(&app, width, height);
+        let input = at(&cells, "_");
+        assert_eq!(cursor(&app, width, height), Some(input));
+        tap(&mut app, area, input, now);
+        let in_box = cursor(&app, width, height);
+        assert!(in_box.is_some_and(|at| at != input), "{in_box:?}");
+        let cells = show(&app, width, height);
+        tap(&mut app, area, at(&cells, "[ Open in editor ]"), now);
         assert_eq!(cursor(&app, width, height), None);
         TEST_LOCALE.set(None);
     }

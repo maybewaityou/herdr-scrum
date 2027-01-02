@@ -2169,6 +2169,9 @@ translations! {
         "your text is in the form, Enter goes on from it: {}" => {
             "你写的内容在表单中，按 Enter 从那里继续：{}"
         }
+        "your text is still here, a click on it goes on: {}" => {
+            "你写的内容还在，点击它可以继续写：{}"
+        }
         "text edit: {}" => "编辑长文本：{}",
         "focus: {}" => "跳转：{}",
         "{}: diff opened in a pane" => "已在窗格中打开 {} 的改动",

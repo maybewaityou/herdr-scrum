@@ -1,5 +1,6 @@
-//! What the human writes for the board of another Machine: a new item, an edit in the editor and
-//! the reason of a Rework. Whatever comes of it, the text is there until that Machine has it.
+//! What the human writes for the board of another Machine: a new item, an edit in the editor, the
+//! reason of a Rework and the notes of Blocked. Whatever comes of it, the text is there until that
+//! Machine has it.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -648,19 +649,28 @@ const ACCEPTANCE: Target = Target::Field(FormField::NewItem(NewItemField::Accept
 const CREATE: Target = Target::Field(FormField::NewItem(NewItemField::Create));
 const REASON: Target = Target::Field(FormField::Rework(ReworkField::Reason));
 const SEND: Target = Target::Field(FormField::Rework(ReworkField::Send));
+/// The hint that blocks or unblocks the item, and the answer to what a click on it asks.
+const ENTER: Target = Target::Key(KeyCode::Enter, KeyModifiers::NONE);
+const YES: Target = Target::Key(KeyCode::Char('y'), KeyModifiers::NONE);
 /// The button of the Text Box that goes back to the form.
 const DONE: Target = Target::Key(KeyCode::Char('s'), KeyModifiers::CONTROL);
 
 impl Desk {
-    /// Tap `target`, so many columns to the right of where it begins.
-    fn tap(&mut self, target: Target, column: u16, now: &mut Instant) {
+    /// Where `target` begins on the screen.
+    fn place_of(&self, target: Target) -> (u16, u16) {
         shown(&self.app);
         let targets = self.app.view.targets.borrow().clone();
         let mut cells = SCREEN.rows().flat_map(|row| row.columns());
         let found = cells.find(|cell| targets.at(cell.x, cell.y) == Some(target));
         let found = found.unwrap_or_else(|| panic!("no {target:?}"));
+        (found.x, found.y)
+    }
+
+    /// Tap `target`, so many columns to the right of where it begins.
+    fn tap(&mut self, target: Target, column: u16, now: &mut Instant) {
+        let (x, y) = self.place_of(target);
         *now += Duration::from_secs(1);
-        click_on(&mut self.app, SCREEN, (found.x + column, found.y), *now);
+        click_on(&mut self.app, SCREEN, (x + column, y), *now);
     }
 
     /// The button of a form, which takes two taps.
@@ -744,6 +754,72 @@ fn a_reason_written_in_the_text_box_is_sent_to_the_main_machine() {
     let asked = messages.rev().find(|message| message.kind == "change");
     let asked = asked.expect("the request").contents();
     assert_eq!(asked["args"]["reason"], "没有测试\nno log");
+}
+
+#[test]
+fn a_note_written_in_the_text_box_is_sent_to_the_main_machine() {
+    let mut desk = Desk::new();
+    let now = &mut Instant::now();
+    for (key, open, sent, kind) in [
+        ("S-4", "b", "block S-4: sent to mac…", "blocked"),
+        ("S-5", "u", "unblock S-5: sent to mac…", "unblocked"),
+    ] {
+        desk.on(key, open);
+        desk.write(Target::Input, "等密钥\nno key", now);
+        desk.tap(DONE, 0, now);
+        assert_eq!(desk.app.view.active_modal(), Some(Modal::NoteForm));
+        let place = desk.place_of(Target::Input);
+        desk.tap(ENTER, 0, now);
+        assert!(desk.app.view.pending.is_empty(), "it asks first");
+        desk.tap(YES, 0, now);
+        assert_eq!(desk.sent(), [sent]);
+
+        // The form has closed. Until there is an answer, it does not come back, and nothing opens
+        // where it was.
+        *now += Duration::from_secs(1);
+        shown(&desk.app);
+        click_on(&mut desk.app, SCREEN, place, *now);
+        assert_eq!(desk.app.view.active_modal(), None);
+        desk.on(key, open);
+        assert_eq!(desk.app.view.active_modal(), None);
+        let again = format!("{key} was not changed again: mac has not answered yet");
+        assert_eq!(desk.said(), error(&again));
+        assert_eq!(desk.sent(), [sent]);
+
+        desk.get_answers();
+        let item = desk.there(key);
+        let events = desk.both.mac.store.events_for_item(item.id);
+        let mut events = events.expect("events").into_iter();
+        let noted = events.rfind(|event| event.kind == kind);
+        let noted = noted.expect("an event").note;
+        assert_eq!(noted.as_deref(), Some("等密钥\nno key"), "{key}");
+        desk.get_copy();
+    }
+}
+
+/// The form says why, and a tap on the text goes on with it.
+#[test]
+fn a_note_that_was_not_sent_can_be_changed_in_the_text_box() {
+    let mut desk = Desk::new();
+    let now = &mut Instant::now();
+    let away = SignedDuration::from_hours(3);
+    desk.both.hub.last_seen("mac", away);
+    desk.both.mini.check_in().expect("check in");
+    desk.on("S-4", "b");
+    desk.write(Target::Input, "等密钥\nno key", now);
+    desk.tap(DONE, 0, now);
+    desk.tap(ENTER, 0, now);
+    desk.tap(YES, 0, now);
+    let offline = "S-4 was not changed: mac has been offline for 3h";
+    assert_eq!(desk.in_form(Modal::NoteForm), offline);
+    desk.assert_nothing_is_sent();
+
+    desk.tap(Target::Input, 0, now);
+    desk.press(KeyCode::Char('!'));
+    desk.tap(DONE, 0, now);
+    let form = desk.app.view.note_form.as_ref().expect("the form");
+    assert_eq!(form.text, "等密钥\nno key!");
+    assert_eq!(desk.in_form(Modal::NoteForm), "");
 }
 
 /// As long as nobody knows how the request has ended, the human can write the reason again. Once

@@ -1,5 +1,5 @@
-//! The Text Box: an input of several lines over the form or the Retrospective that its text belongs
-//! to, in which a finger and a keyboard can change the text at any place. Where the text goes is a
+//! The Text Box: an input of several lines over the form or other overlay that its text belongs to,
+//! in which a finger and a keyboard can change the text at any place. Where the text goes is a
 //! [`TextTarget`], so that the box knows nothing about the forms.
 
 use std::cell::Cell;
@@ -248,19 +248,19 @@ impl BoardView {
         Some(form)
     }
 
-    /// The reason of a Rework that is in the Text Box and not yet in the form.
-    pub(super) fn written_reason(&self) -> Option<&str> {
-        match self.written()? {
-            (TextTarget::Rework, text) => Some(text),
-            _ => None,
-        }
+    /// What is in the Text Box for `target`, and not yet in the overlay below it.
+    pub(super) fn written_in(&self, target: TextTarget) -> Option<&str> {
+        let (of, text) = self.written()?;
+        (of == target).then_some(text)
     }
 
-    /// The notes of a Retrospective that are in the Text Box and not yet in the overlay.
-    pub(super) fn written_notes(&self) -> Option<&str> {
-        match self.written()? {
-            (TextTarget::Retro, text) => Some(text),
-            _ => None,
+    /// The text of an overlay that has no other field.
+    pub(super) fn only_text(&mut self, target: TextTarget) -> Option<&mut String> {
+        match target {
+            TextTarget::Prompt => Some(&mut self.prompt_form.as_mut()?.text),
+            TextTarget::Note => Some(&mut self.note_form.as_mut()?.text),
+            TextTarget::Planner => Some(&mut self.planner.input),
+            TextTarget::NewItem(_) | TextTarget::Rework | TextTarget::Retro => None,
         }
     }
 
@@ -275,8 +275,8 @@ impl BoardView {
         retro.is_some_and(|retro| retro.work.unedited_draft)
     }
 
-    /// The text that a click on `target` opens in the Text Box: a field for a long text, or the
-    /// hint for the key that opens it in the editor.
+    /// The text that a click on `target` opens in the Text Box: a field or an input for a long
+    /// text, or the hint for the key that opens it in the editor.
     pub(super) fn text_behind(&self, target: Target) -> Option<TextTarget> {
         let modal = self.active_modal()?;
         if self.form_waits(modal).is_some() {
@@ -284,6 +284,9 @@ impl BoardView {
         }
         let field = match (target, modal) {
             (Target::Field(field), _) => field,
+            (Target::Input, Modal::PromptForm) => return Some(TextTarget::Prompt),
+            (Target::Input, Modal::NoteForm) => return Some(TextTarget::Note),
+            (Target::Input, Modal::Planner) => return Some(TextTarget::Planner),
             (Target::Key(KeyCode::Enter, _), Modal::NewItem) => {
                 FormField::NewItem(self.new_item.as_ref()?.field)
             }
@@ -308,7 +311,7 @@ impl BoardView {
 }
 
 impl App {
-    /// Open the Text Box for this text, over the form that it is in.
+    /// Open the Text Box for this text, over the overlay that it is in.
     pub(super) fn open_text_box(&mut self, target: TextTarget) {
         let view = &mut self.view;
         let text_box = match target {
@@ -326,6 +329,10 @@ impl App {
             TextTarget::Retro => {
                 let retro = view.retro.as_ref();
                 retro.map(|retro| TextBox::of_notes(&retro.work.notes))
+            }
+            TextTarget::Prompt | TextTarget::Note | TextTarget::Planner => {
+                let text = view.only_text(target);
+                text.map(|text| TextBox::new(target, text))
             }
         };
         if text_box.is_none() {
@@ -361,7 +368,7 @@ impl App {
         text_box
     }
 
-    /// Put the text into the form.
+    /// Put the text where it belongs.
     fn finish_text_box(&mut self) {
         let Some(text_box) = self.take_text_box() else {
             return;
@@ -375,7 +382,7 @@ impl App {
         }
     }
 
-    /// Put the text into the form as well, in case the editor fails.
+    /// Put the text where it belongs as well, in case the editor fails.
     fn go_on_in_editor(&mut self) {
         let Some(text_box) = self.take_text_box() else {
             return;
@@ -427,9 +434,9 @@ mod tests {
     use super::*;
     use crate::config::unsaved_dir;
     use crate::service::{load_form_draft, remove_form_draft};
-    use crate::tui::app::NewItemField;
-    use crate::tui::app::drafts::{new_item_key, rework_key};
+    use crate::tui::app::drafts::{new_item_key, note_key, planner_key, prompt_key, rework_key};
     use crate::tui::app::test_support::{app_in_review, test_app};
+    use crate::tui::app::{NewItemField, NoteAction, SpawnKind};
 
     /// A text in the upper left corner of a screen of this size.
     fn written(text: &str, width: u16, height: u16) -> TextBox {
@@ -663,22 +670,31 @@ mod tests {
         // A name of its own, because all tests share the directory for what is not submitted.
         let slug = format!("s408-crash-{}", std::process::id());
         let new_item = TextTarget::NewItem(NewItemField::Acceptance);
+        // Only a message needs an agent. With one, a Rework asks Herdr about it.
+        let open_form = |app: &mut App, open: char| {
+            let agent = (open == 'p').then(|| "dev".to_string());
+            app.view.items[0].agent_name = agent;
+            key(app, KeyCode::Char(open));
+        };
         for (target, open, draft) in [
             (new_item, 'n', new_item_key().to_string()),
             (TextTarget::Rework, 'w', rework_key("S-1")),
+            (TextTarget::Prompt, 'p', prompt_key("S-1")),
+            (TextTarget::Note, 'b', note_key("S-1", NoteAction::Block)),
+            (TextTarget::Planner, 'G', planner_key().to_string()),
         ] {
             let mut app = app_in_review(&slug);
             let board = app.board.clone();
             let kept = || load_form_draft(&unsaved_dir(), &board, &draft);
             let _ = remove_form_draft(&unsaved_dir(), &board, &draft);
 
-            key(&mut app, KeyCode::Char(open));
+            open_form(&mut app, open);
             app.open_text_box(target);
             app.keep_texts();
             assert_eq!(kept(), None, "nothing is written yet");
             app.handle_paste("重试，\nand");
             app.keep_texts();
-            assert!(kept().is_some());
+            assert!(kept().is_some(), "{target:?}");
 
             // At most once a second, but nothing is forgotten.
             key(&mut app, KeyCode::Char('!'));
@@ -690,7 +706,7 @@ mod tests {
             drop(app);
 
             let mut app = app_in_review(&slug);
-            key(&mut app, KeyCode::Char(open));
+            open_form(&mut app, open);
             app.open_text_box(target);
             let text = app.view.text_box.as_ref().map(TextBox::text);
             assert_eq!(text, Some("重试，\nand!"));
@@ -734,19 +750,79 @@ mod tests {
         );
     }
 
+    /// Where there is only one text, the keys write at its end, and Enter sends it.
+    #[test]
+    fn a_message_or_a_note_still_takes_the_keys_as_before() {
+        for (open, target) in [
+            ('p', TextTarget::Prompt),
+            ('b', TextTarget::Note),
+            ('G', TextTarget::Planner),
+        ] {
+            let mut app = app_in_review("s411-keys");
+            app.config.sprint_planner.command = Some("true".to_string());
+            app.view.items[0].agent_name = Some("dev".to_string());
+            key(&mut app, KeyCode::Char(open));
+            key(&mut app, KeyCode::Char('a'));
+            app.handle_paste("b\nc");
+            let no_effect = [KeyCode::Left, KeyCode::Home, KeyCode::Delete, KeyCode::Tab];
+            for code in no_effect {
+                key(&mut app, code);
+            }
+            key(&mut app, KeyCode::Backspace);
+            key(&mut app, KeyCode::Char('e'));
+            assert!(app.view.text_box.is_none(), "{open}");
+            let text = app.view.only_text(target).expect("the input");
+            assert_eq!(text, "ab\ne", "{open}");
+
+            // What comes from the box is a text like any other.
+            app.open_text_box(target);
+            key(&mut app, KeyCode::Up);
+            key(&mut app, KeyCode::Char('!'));
+            app.handle_key(KeyCode::Char('s'), KeyModifiers::CONTROL);
+            key(&mut app, KeyCode::Char('?'));
+            let text = app.view.only_text(target).expect("the input");
+            assert_eq!(text, "a!b\ne?", "{open}");
+            if target == TextTarget::Prompt {
+                // As if another one was on its way, so that this one goes nowhere.
+                app.starting.insert("S-1".to_string(), SpawnKind::Prompt);
+            }
+            key(&mut app, KeyCode::Enter);
+            assert!(app.view.text_box.is_none(), "{open}");
+            assert!(app.take_long_text_request().is_none(), "{open}");
+            match target {
+                TextTarget::Prompt => assert_eq!(app.view.status, "S-1: messaging…"),
+                TextTarget::Note => assert_eq!(app.view.status, "S-1 blocked"),
+                _ => {
+                    let sent = app.view.planner.messages.last().expect("a message");
+                    assert_eq!(sent.text, "a!b\ne?");
+                    assert!(app.view.planner.busy);
+                }
+            }
+        }
+    }
+
     #[test]
     fn the_editor_goes_on_with_what_is_in_the_box() {
-        let mut app = test_app();
-        key(&mut app, KeyCode::Char('n'));
-        let target = TextTarget::NewItem(NewItemField::Description);
-        app.open_text_box(target);
-        app.handle_paste("a\nb");
-        app.handle_key(KeyCode::Char('e'), KeyModifiers::CONTROL);
-        assert!(app.view.text_box.is_none());
-        let request = app.take_long_text_request().expect("the editor");
-        assert_eq!((request.target, request.initial.as_str()), (target, "a\nb"));
-        // Also if the editor fails.
-        let form = app.view.new_item.as_ref().expect("the form");
-        assert_eq!(form.description, "a\nb");
+        for (open, target) in [
+            ('n', TextTarget::NewItem(NewItemField::Description)),
+            ('p', TextTarget::Prompt),
+            ('b', TextTarget::Note),
+            ('G', TextTarget::Planner),
+        ] {
+            let mut app = app_in_review("s411-editor");
+            app.view.items[0].agent_name = Some("dev".to_string());
+            key(&mut app, KeyCode::Char(open));
+            app.open_text_box(target);
+            app.handle_paste("a\nb");
+            app.handle_key(KeyCode::Char('e'), KeyModifiers::CONTROL);
+            assert!(app.view.text_box.is_none(), "{open}");
+            let request = app.take_long_text_request().expect("the editor");
+            assert_eq!((request.target, request.initial.as_str()), (target, "a\nb"));
+            // Also if the editor fails.
+            let form = app.view.new_item.as_ref();
+            let description = form.map(|form| form.description.clone());
+            let text = app.view.only_text(target).cloned().or(description);
+            assert_eq!(text.as_deref(), Some("a\nb"), "{open}");
+        }
     }
 }

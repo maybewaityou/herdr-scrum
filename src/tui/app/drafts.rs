@@ -7,7 +7,9 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use super::App;
-use super::forms::{LinkField, NewItemForm, NoteAction, SprintEditField, SprintField, SprintMode};
+use super::forms::{
+    LinkField, NewItemForm, NoteAction, SprintEditField, SprintField, SprintMode, TextTarget,
+};
 use super::view::{BoardView, Modal, RetroWork};
 use crate::config::unsaved_dir;
 use crate::service::retro::{RetroDraft, RetroNotes};
@@ -187,7 +189,7 @@ impl BoardView {
                     )
                 }),
                 Modal::ReworkForm => self.rework_form.as_ref().map(|form| {
-                    let text = self.written_reason().unwrap_or(&form.text);
+                    let text = self.written_in(TextTarget::Rework).unwrap_or(&form.text);
                     let is_changed = text != form.opened_with;
                     let draft = is_changed.then(|| FormDraft::Rework {
                         item_key: form.item_key.clone(),
@@ -196,23 +198,22 @@ impl BoardView {
                     (rework_key(&form.item_key), draft)
                 }),
                 Modal::PromptForm => self.prompt_form.as_ref().map(|form| {
-                    (
-                        prompt_key(&form.item_key),
-                        form.is_changed().then(|| FormDraft::Prompt {
-                            item_key: form.item_key.clone(),
-                            text: form.text.clone(),
-                        }),
-                    )
+                    let text = self.written_in(TextTarget::Prompt).unwrap_or(&form.text);
+                    let is_changed = text != form.opened_with;
+                    let draft = is_changed.then(|| FormDraft::Prompt {
+                        item_key: form.item_key.clone(),
+                        text: text.to_string(),
+                    });
+                    (prompt_key(&form.item_key), draft)
                 }),
                 Modal::NoteForm => self.note_form.as_ref().map(|form| {
-                    (
-                        note_key(&form.item_key, form.action),
-                        form.is_changed().then(|| FormDraft::Note {
-                            item_key: form.item_key.clone(),
-                            action: form.action,
-                            text: form.text.clone(),
-                        }),
-                    )
+                    let text = self.written_in(TextTarget::Note).unwrap_or(&form.text);
+                    let draft = (!text.is_empty()).then(|| FormDraft::Note {
+                        item_key: form.item_key.clone(),
+                        action: form.action,
+                        text: text.to_string(),
+                    });
+                    (note_key(&form.item_key, form.action), draft)
                 }),
                 Modal::SprintForm => self.sprint_form.as_ref().map(|form| {
                     (
@@ -237,12 +238,14 @@ impl BoardView {
                         }),
                     )
                 }),
-                Modal::Planner => Some((
-                    planner_key().to_string(),
-                    (!self.planner.input.is_empty()).then(|| FormDraft::Planner {
-                        text: self.planner.input.clone(),
-                    }),
-                )),
+                Modal::Planner => {
+                    let text = self.written_in(TextTarget::Planner);
+                    let text = text.unwrap_or(&self.planner.input);
+                    let draft = (!text.is_empty()).then(|| FormDraft::Planner {
+                        text: text.to_string(),
+                    });
+                    Some((planner_key().to_string(), draft))
+                }
                 Modal::SprintReview => self.sprint_review.as_ref().map(|view| {
                     let key = sprint_review_key(view.review.sprint.id);
                     let draft = view
@@ -257,7 +260,7 @@ impl BoardView {
                 }),
                 Modal::Retro => self.retro.as_ref().map(|view| {
                     let mut work = view.work.clone();
-                    if let Some(text) = self.written_notes() {
+                    if let Some(text) = self.written_in(TextTarget::Retro) {
                         work.notes = RetroNotes::parse(text);
                         work.changed = true;
                     }

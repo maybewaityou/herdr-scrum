@@ -423,7 +423,7 @@ mod tests {
     use crate::store::{ItemFilter, SprintFilter, Store, connect_to_sample_hub};
     use crate::tui::app::test_support::*;
     use crate::tui::app::view::{ChatRole, PlannerPreview, new_planner_session};
-    use crate::tui::app::{App, PlannerResult, PlannerTurn};
+    use crate::tui::app::{App, Modal, PlannerResult, PlannerTurn, TextTarget};
     use crate::tui::ui;
 
     #[test]
@@ -510,6 +510,35 @@ mod tests {
         // Nothing is left to ask about.
         app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
         assert!(!app.view.planner_open);
+    }
+
+    /// The human finishes what they are writing first, and it is still there after the plan.
+    #[test]
+    fn a_plan_waits_below_the_text_box() {
+        let mut app = test_app();
+        let press = |app: &mut App, code| app.handle_key(code, KeyModifiers::NONE);
+        press(&mut app, KeyCode::Char('G'));
+        app.view.planner.say(ChatRole::User, "hello");
+        app.view.planner.busy = true;
+        app.open_text_box(TextTarget::Planner);
+        press(&mut app, KeyCode::Char('a'));
+        let session = app.view.planner.session.clone();
+        app.planner_tx
+            .send(PlannerResult {
+                session,
+                turn: PlannerTurn::Plan,
+                result: Ok(r#"{"days":7,"items":[{"title":"Do it"}]}"#.to_string()),
+                requirements_expected: false,
+            })
+            .unwrap();
+        app.poll_planner_results();
+        assert_eq!(app.view.active_modal(), Some(Modal::TextBox));
+        press(&mut app, KeyCode::Char('y'));
+        app.handle_key(KeyCode::Char('s'), KeyModifiers::CONTROL);
+        assert_eq!(app.view.active_modal(), Some(Modal::PlannerPreview));
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(app.view.active_modal(), Some(Modal::Planner));
+        assert_eq!(app.view.planner.input, "ay");
     }
 
     #[test]
