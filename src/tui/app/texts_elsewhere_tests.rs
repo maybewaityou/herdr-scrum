@@ -967,7 +967,7 @@ fn a_conflict_does_not_hide_why_the_text_was_not_saved() {
 fn other_keys() -> Keymap {
     let keys = [("mark", "x"), ("archive", "Z")];
     let keys = keys.map(|(name, key)| (name.to_string(), key.to_string()));
-    Keymap::from_config(&HashMap::from(keys).into())
+    Keymap::from_config(&HashMap::from(keys))
 }
 
 /// The status line and the details name the keys that restore the item as they are bound now.
