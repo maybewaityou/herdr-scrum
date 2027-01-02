@@ -17,6 +17,18 @@ fn open_description(board: &mut Screen) {
     board.wait_to_see("[ Done ]");
 }
 
+/// Whether a file in `dir` or in a directory there has this `text`. The board writes each of them
+/// under another name first, and a crash before it gets its own leaves the one from before: a test
+/// that ends the board must not take the new one for saved.
+fn is_kept(dir: &Path, text: &str) -> bool {
+    let mut files = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    files.any(|file| {
+        let path = file.path();
+        let has_text = || std::fs::read_to_string(&path).is_ok_and(|it| it.contains(text));
+        is_kept(&path, text) || path.extension().is_none_or(|it| it != "new") && has_text()
+    })
+}
+
 /// What a finger and the keyboard on the screen send, and nothing else.
 #[test]
 fn a_reason_that_was_written_with_taps_alone_reaches_the_agent() {
@@ -67,12 +79,8 @@ fn a_text_that_was_being_written_is_still_there_after_a_crash() {
     board.send("\x1b[200~and a\rpaste\x1b[201~");
     board.wait_to_see("paste");
     // The first characters are saved at once, and the rest a second later.
-    let drafts = board.root().join("state/unsaved");
-    board.wait_until("saved", |_| {
-        let files = std::fs::read_dir(&drafts).into_iter().flatten().flatten();
-        let mut texts = files.filter_map(|file| std::fs::read_to_string(file.path()).ok());
-        texts.any(|text| text.contains("first line\\nand a\\npaste"))
-    });
+    let unsaved = board.root().join("state/unsaved");
+    board.wait_until("saved", |_| is_kept(&unsaved, "first line\\nand a\\npaste"));
 
     let mut board = board.crash_and_open_again();
     board.wait_to_see("▸ S-1");
@@ -106,17 +114,9 @@ fn an_item_that_was_being_edited_on_the_board_is_finished_after_a_crash() {
     board.send(&field);
     board.wait_to_see("[ Done ]");
     board.send("第一行\rsecond line");
-    let texts = board.root().join("state/unsaved");
-    // The text about an item has a directory of its own, as the one from the editor has.
-    let is_kept = || {
-        let files_in = |dir: &Path| std::fs::read_dir(dir).into_iter().flatten().flatten();
-        let mut files = files_in(&texts).flat_map(|dir| files_in(&dir.path()));
-        files.any(|file| {
-            let text = std::fs::read_to_string(file.path()).unwrap_or_default();
-            text.contains("第一行\nsecond line")
-        })
-    };
-    board.wait_until("saved", |_| is_kept());
+    let unsaved = board.root().join("state/unsaved");
+    let written = "第一行\nsecond line";
+    board.wait_until("saved", |_| is_kept(&unsaved, written));
 
     let mut board = board.crash_and_open_again();
     edit_on_the_board(&mut board);
@@ -136,7 +136,7 @@ fn an_item_that_was_being_edited_on_the_board_is_finished_after_a_crash() {
     for same in ["priority", "points", "labels", "acceptance", "status"] {
         assert_eq!(after[same], before[same], "{same}");
     }
-    assert!(!is_kept(), "nothing is left to save");
+    assert!(!is_kept(&unsaved, written), "nothing is left to save");
 }
 
 /// The notes of a Retrospective are in no form, and they stay until they are in the document.
@@ -158,12 +158,8 @@ fn notes_that_were_written_with_taps_survive_a_crash_and_reach_the_document() {
     edit(&mut board);
     board.send("shipped\r- tested\r- x\x7f");
     board.wait_to_see("- tested");
-    let drafts = board.root().join("state/unsaved");
-    board.wait_until("saved", |_| {
-        let files = std::fs::read_dir(&drafts).into_iter().flatten().flatten();
-        let mut texts = files.filter_map(|file| std::fs::read_to_string(file.path()).ok());
-        texts.any(|text| text.contains("- shipped\\n- tested"))
-    });
+    let unsaved = board.root().join("state/unsaved");
+    board.wait_until("saved", |_| is_kept(&unsaved, "- shipped\\n- tested"));
 
     let mut board = board.crash_and_open_again();
     board.wait_to_see("▸ S-1");
