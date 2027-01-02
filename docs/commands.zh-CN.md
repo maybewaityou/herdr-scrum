@@ -349,7 +349,7 @@ herdr-scrum doctor
 
 ### 截止日与时间
 
-`--due` 接受 `YYYY-MM-DD`,解析失败会拒绝。`--estimate` / `--spent` 以分钟计;用 `--clear-due`、`--clear-estimate`、`--clear-spent` 清除。`item show` 会打印这三项。[TUI 卡片](board.zh-CN.md#卡片)和详情面板会标出逾期的工作项;CLI 用 `item list --overdue` 过滤。Done 与 Cancelled 项不会显示为逾期。
+`--due` 接受 `YYYY-MM-DD`,解析失败会拒绝。能解析的其他写法,例如 `20270131` 或 `2027-01-31T10:00`,一律按 `2027-01-31` 保存和显示,在编辑器里填写时也一样。`--estimate` / `--spent` 以分钟计;用 `--clear-due`、`--clear-estimate`、`--clear-spent` 清除。`item show` 会打印这三项。[TUI 卡片](board.zh-CN.md#卡片)和详情面板会标出逾期的工作项;CLI 用 `item list --overdue` 过滤。Done 与 Cancelled 项不会显示为逾期。
 
 ## 导出与导入
 

@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use super::super::changes;
 use super::super::hub::tests::Computer;
 use super::super::hub::{self as connection, check_in_with};
-use super::super::shared_boards::tests::main_machine;
+use super::super::shared_boards::tests::{git, main_machine};
 use super::*;
 use crate::config::TEST_HERDR_BIN;
 use crate::domain::{
@@ -23,6 +23,7 @@ use crate::store::{
     EntryVerdicts, FirstStep, ItemFilter, NewFinalize, NewReport, NewReview, NewRework, NextStep,
     ReorderTarget, SprintFilter,
 };
+use crate::test_dispatch::dispatched;
 use crate::test_fake::write_fake;
 use crate::test_hub::TestHub;
 
@@ -81,7 +82,7 @@ impl Pair {
     }
 
     /// Have `mini` send a request. Returns its id.
-    fn send(&mut self, payload: Value) -> String {
+    pub(super) fn send(&mut self, payload: Value) -> String {
         let message = NewMessage {
             board: &self.hub.board("demo")[0],
             to: &self.hub.machine_id("mac"),
@@ -94,7 +95,7 @@ impl Pair {
         id
     }
 
-    fn payload(&self, key: &str, action: &str, args: Value, seen: Value) -> Value {
+    pub(super) fn payload(&self, key: &str, action: &str, args: Value, seen: Value) -> Value {
         let until = Timestamp::now() + SignedDuration::from_secs(30);
         let mut payload = json!({
             "format": 1, "machine": "mini", "expires_at": until.to_string(),
@@ -644,6 +645,7 @@ fn what_the_rules_do_not_allow_is_refused_as_on_this_computer() {
     assert_eq!(reason, error.to_string());
 
     // What the other machine should not have let through.
+    pair.hub.leave_unchecked("change");
     for (action, args, seen, expected) in [
         ("move", json!({ "to": "done" }), seen("backlog"), "accepted"),
         (
@@ -855,11 +857,43 @@ fn refused_after_taking_over(action: &str, args: Value) {
     assert_eq!(kind, "changed");
 }
 
+/// It is In Progress by then, or waits for another machine, and nothing goes on here. An item whose
+/// agent still has to get the reason is in Review.
+#[test]
+fn an_item_that_goes_back_to_another_machine_is_returned_at_once() {
+    for (is_away, status) in [(false, "in_progress"), (true, "ready")] {
+        let mut pair = Pair::new();
+        let repo = pair.mac.dir.path().join("repo");
+        std::fs::create_dir(&repo).expect("a directory");
+        git(&repo, &["init", "-q"]);
+        let store = &mut pair.mac.store;
+        let repo = format!("UPDATE board SET repo_root = '{}'", repo.display());
+        write(store, &repo);
+        let database = rusqlite::Connection::open(store.path().expect("a file")).expect("open");
+        dispatched(&database, "S-6", "mini");
+        let report = store.report_completion(pair.demo.id, "S-6", "done there", None);
+        report.expect("report");
+        if is_away {
+            let mini = pair.hub.machine_id("mini");
+            let away = store.send_away(&mini, false, &[], "claude");
+            away.expect("send it away");
+        }
+
+        let seen = pair.seen_review("S-6");
+        let (kind, answer) = pair.ask("S-6", "rework", json!({ "reason": "no tests" }), seen);
+        let told = (&*kind, &answer["status"], &answer["next"]);
+        assert_eq!(told, ("changed", &json!(status), &Value::Null), "{answer}");
+        let returned = ("rework_requested".to_string(), "mini".to_string());
+        assert_eq!(pair.asked_for("S-6"), [returned]);
+    }
+}
+
 /// Neither the one that is not known, nor what is known with something in it that is not, such as
 /// a way around the rules.
 #[test]
 fn what_is_not_known_is_not_ignored() {
     let mut pair = Pair::new();
+    pair.hub.leave_unchecked("change");
     let of_review = pair.seen_review("S-6");
     for (key, action, args, seen) in [
         ("S-6", "start", json!({}), seen("review")),
@@ -1166,6 +1200,7 @@ fn only_who_may_change_the_board_does_and_hears_why_not() {
         assert_eq!(refused(&mut pair, payload), expected);
     }
     // Nothing is looked at that comes after that.
+    pair.hub.leave_unchecked("change");
     let payload = pair.payload("S-99", "transfer", json!({}), json!({}));
     assert_eq!(refused(&mut pair, payload), expected);
 
@@ -1198,6 +1233,7 @@ fn only_who_may_change_the_board_does_and_hears_why_not() {
 
     // It has the name of another one in the message, or the Hub says so.
     let mut pair = Pair::new();
+    pair.hub.leave_unchecked("change");
     let mut payload = archive(&pair);
     payload["machine"] = json!("air");
     assert_eq!(

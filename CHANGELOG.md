@@ -180,6 +180,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
   shown, says whether it is marked. Where its marks have no room behind the key, the first of `✓`,
   `⛓` and `◎` goes into the free cell before it, as in `▸✓S-372`. The key stays whole and at its
   place. Until now it ended in `…`, which looked like a longer key that was cut.
+- A due date is kept as `2027-01-31` however it was entered. `20270131` was accepted as well and kept
+  like that, so its item only showed as overdue in the next year, and another machine got a date that
+  the protocol does not have.
 - Two columns no longer have the same title in a narrow window. Ready and Review could both be `Re…`,
   and Cancelled and Archived both `已…` in Chinese. Where the beginning of the status is not enough,
   the title has a short name, such as `Rdy (5)` and `Rev (4)`.

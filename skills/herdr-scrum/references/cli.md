@@ -483,7 +483,8 @@ archived; same-board transfers are rejected.
 ### Due dates and time tracking
 
 - `--due YYYY-MM-DD` is validated by the CLI and store; invalid dates are
-  rejected before anything is written.
+  rejected before anything is written. A date is always saved and shown as
+  `YYYY-MM-DD`, however it was entered.
 - `--estimate` and `--spent` are minutes. Either can be set independently.
 - `item show --json` includes `due_on`, `estimate_minutes` and
   `spent_minutes`; the text output and TUI details display them.

@@ -474,7 +474,9 @@ a `moved_to_board` event. The target board must exist and must not be archived.
 
 ### Due dates and time
 
-`--due` accepts `YYYY-MM-DD` and is rejected when it does not parse.
+`--due` accepts `YYYY-MM-DD` and is rejected when it does not parse. Other ways to write a
+date that it can read, such as `20270131` or `2027-01-31T10:00`, are saved and shown as
+`2027-01-31`, also when you enter them in the editor.
 `--estimate` / `--spent` are minutes; clear them with `--clear-due`,
 `--clear-estimate`, `--clear-spent`. `item show` prints all three. Overdue
 items are marked on [TUI cards](board.md#cards) and in the details panel; `item list
