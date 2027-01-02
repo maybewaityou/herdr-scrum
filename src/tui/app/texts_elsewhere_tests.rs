@@ -789,8 +789,8 @@ fn a_note_written_in_the_text_box_is_sent_to_the_main_machine() {
         desk.get_answers();
         let item = desk.there(key);
         let events = desk.both.mac.store.events_for_item(item.id);
-        let events = events.expect("events").into_iter();
-        let noted = events.filter(|event| event.kind == kind).last();
+        let mut events = events.expect("events").into_iter();
+        let noted = events.rfind(|event| event.kind == kind);
         let noted = noted.expect("an event").note;
         assert_eq!(noted.as_deref(), Some("等密钥\nno key"), "{key}");
         desk.get_copy();
