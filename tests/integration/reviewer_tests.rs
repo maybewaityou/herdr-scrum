@@ -283,6 +283,10 @@ fn the_event_hook_leaves_the_wait_for_the_test_to_its_end() {
     wait_until("Automatic Review follows after the test", || {
         reviewing.board.step() == "stopped"
     });
+    let why = format!("S-1 needs you: {} ended without a verdict", reviewing.name);
+    wait_until("the human is told", || {
+        reviewing.board.notifications().contains(&why)
+    });
     reviewing.assert_stopped();
 }
 

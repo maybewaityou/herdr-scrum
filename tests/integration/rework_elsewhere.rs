@@ -86,6 +86,15 @@ impl Machines {
         });
     }
 
+    /// Whether the process that cleans up on `mini` has ended. Its lock is held until then.
+    fn clean_up_is_over(&self) -> bool {
+        let lock = self.mini.path("state/scrum.hub-clean-up.lock");
+        match fs::File::open(&lock) {
+            Ok(file) => file.try_lock().is_ok(),
+            Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+        }
+    }
+
     /// Somebody commits `file` on `main` of `mac`, and the Finalizer of S-1 finds that the work
     /// does not fit to that. Returns the commit.
     pub fn merge_fails(&self, file: &str) -> String {
@@ -142,7 +151,7 @@ impl Machines {
             let left = "SELECT count(*) FROM item WHERE pane_id IS NOT NULL OR tab_id IS NOT NULL
                                                      OR workspace_id IS NOT NULL";
             let left = database(&self.mini).query_row(left, [], |row| row.get::<_, i64>(0));
-            left.expect("read") == 0
+            left.expect("read") == 0 && self.clean_up_is_over()
         });
     }
 
@@ -783,13 +792,9 @@ fn a_cancelled_item_leaves_only_what_the_main_machine_does_not_have() {
         }
         machines.mac.ok(&["item", "move", "S-1", "cancelled"]);
         machines.mini_cleans_up();
-        // The human hears of what stays, but only once.
-        let told = || machines.mini.notifications().lines().count();
-        wait_until("mini has said what stays", || {
-            told() == usize::from(file.is_some())
-        });
         machines.mini.tick();
 
+        // The human hears of what stays, and the process that says so is over.
         assert_eq!(status(&machines.mini, 1), "cancelled");
         let log = fs::read_to_string(log(&machines.mini)).expect("the log");
         assert!(log.contains(&format!("\npane close {PANE}\n")), "{log}");

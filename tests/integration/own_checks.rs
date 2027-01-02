@@ -569,7 +569,8 @@ fn the_board_follows_after_the_checks_end_without_a_timer() {
     wait_until("the human is told", || {
         slow.board.notifications().contains(STOPPED)
     });
-    assert_eq!(slow.board.notifications().lines().count(), 1);
+    let told = slow.board.notifications();
+    assert_eq!(told.lines().count(), 1, "{told}");
 }
 
 /// The agent was still at work when the checks ended, and stopped within their grace. The hook
@@ -605,7 +606,8 @@ fn the_hook_hands_the_grace_after_the_checks_to_a_sync() {
     wait_until("the human is told", || {
         slow.board.notifications().contains(STOPPED)
     });
-    assert_eq!(slow.board.notifications().lines().count(), 1);
+    let told = slow.board.notifications();
+    assert_eq!(told.lines().count(), 1, "{told}");
 }
 
 /// Herdr 0.9.5 runs at most 32 plugin commands at the same time and drops the rest. With

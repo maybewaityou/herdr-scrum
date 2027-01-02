@@ -350,7 +350,7 @@ fn a_cancelled_item_takes_along_what_its_agent_has_left_and_nothing_else() {
     // Nobody waits for the one that takes long.
     assert!(is_running(left[4]), "after {:?}", began.elapsed());
 
-    wait_until("the human hears of the others", || {
+    wait_until("the leftovers are kept", || {
         desk.0.events("leftovers_kept") == 1
     });
     wait_until_gone(&left[1..]);
@@ -361,7 +361,11 @@ fn a_cancelled_item_takes_along_what_its_agent_has_left_and_nothing_else() {
     // The test has not asked yet how its shell has ended.
     assert_eq!(running, [&left[0]]);
     others.go_on();
+    wait_until("the human hears of the others", || {
+        desk.0.notifications().contains(&others.note())
+    });
     let told = desk.0.notifications();
+    assert_eq!(told.lines().count(), 1, "{told}");
     assert!(told.contains(&others.note()), "{told}");
 }
 

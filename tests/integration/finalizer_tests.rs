@@ -295,7 +295,11 @@ fn the_event_hook_leaves_the_wait_for_the_test_to_its_end() {
     test.wait().expect("wait");
     wait_until("the merge queue follows after the test", || {
         merging.queue.round(1)["stopped_at"].is_string()
-            && !merging.queue.board.notifications().is_empty()
+            && merging
+                .queue
+                .board
+                .notifications()
+                .contains("S-1 needs you: finalize-demo-s-1 stopped without a result")
     });
     merging.assert_waits_for_the_human();
 }
