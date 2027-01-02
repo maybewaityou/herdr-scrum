@@ -19,8 +19,9 @@ pub enum Value {
         separator: &'static str,
         messages: Vec<Message>,
     },
-    /// What herdr-scrum on another Machine says in English. It is translated if this version knows
-    /// that sentence, and stays as it is otherwise.
+    /// English text of herdr-scrum whose words the TUI knows: what another Machine says, or a
+    /// duration in the history. It is shown in the language of the board, and stays as it is if
+    /// this version does not know it.
     Written(String),
     /// For how long something has been so. Each language has its own units.
     Lasted(SignedDuration),

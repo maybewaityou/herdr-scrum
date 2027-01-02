@@ -210,13 +210,19 @@ fn settling_since(view: &BoardView, picker: &MachinePicker, name: &str) -> Optio
     service::settling_since(view.hub.as_ref()?, settings, name, view.now)
 }
 
+/// How long this computer has not reached the Hub, as the list says it: in seconds during
+/// the first minute, as the header does.
+fn no_contact_note(now: Timestamp, at: Timestamp) -> String {
+    let lasted = lasted_label(Lasted::since_contact(now.duration_since(at)));
+    let text = "no contact with the hub for {}; `herdr-scrum hub status` says why";
+    fill(text, &[lasted])
+}
+
 /// What there is to say below the names, and in which colour.
 fn note(view: &BoardView, picker: &MachinePicker) -> (String, Color) {
     let lost = view.hub.as_ref().filter(|hub| !hub.is_current(view.now));
     if let Some(at) = lost.and_then(|hub| hub.listed_at) {
-        let lasted = lasted_label(Lasted::of(view.now.duration_since(at)));
-        let text = "no contact with the hub for {}; `herdr-scrum hub status` says why";
-        return (fill(text, &[lasted]), yellow());
+        return (no_contact_note(view.now, at), yellow());
     }
     let rule = if picker.only_known {
         "only machines that are registered with the hub; `herdr-scrum hub invite NAME` adds one"
@@ -557,6 +563,21 @@ mod tests {
                 "says why",
             ]
         );
+        // The note counts the first minute in seconds, as the header does.
+        let fresh = connected(|link| link.listed_at = Some(now() - SignedDuration::from_secs(12)));
+        let lines = list(&fresh);
+        assert!(lines.iter().all(|line| !line.contains("0m")), "{lines:?}");
+        let cells = in_chinese(|| screen_cells(120, 30, |frame| draw(frame, &fresh)));
+        let screen: String = cells.iter().flatten().map(String::as_str).collect();
+        assert!(!screen.contains("0分钟"), "{screen}");
+        let at = now() - SignedDuration::from_secs(12);
+        let english = no_contact_note(now(), at);
+        assert!(
+            english.starts_with("no contact with the hub for 12s;"),
+            "{english}"
+        );
+        let chinese = in_chinese(|| no_contact_note(now(), at));
+        assert!(chinese.contains("已经 12秒 没有连上同步服务"), "{chinese}");
         assert_eq!(
             list(&picking("air", None)),
             [
