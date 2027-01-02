@@ -77,8 +77,9 @@ pub enum StoreError {
     /// The Hub would refuse it, so the change that it tells of is not made either.
     #[error(
         "this is too long to be sent to another machine: {size} KB, and at most {} KB are \
-         possible; shorten it",
-        crate::domain::LARGEST_PAYLOAD / 1024
+         possible; shorten it by {} KB",
+        crate::domain::LARGEST_PAYLOAD / 1024,
+        size.saturating_sub(crate::domain::LARGEST_PAYLOAD / 1024)
     )]
     MessageTooLong { size: usize },
 

@@ -1382,6 +1382,9 @@ fn forms(screens: &mut Screens) {
     screens.overlay(Modal::ReworkForm, "to another machine", |view| {
         view.rework_form.as_mut().unwrap().recipient = Recipient::Elsewhere("甲".to_string());
     });
+    screens.overlay(Modal::ReworkForm, "on a joined board", |view| {
+        view.rework_form.as_mut().unwrap().recipient = Recipient::AsFoundOn("甲".to_string());
+    });
     screens.overlay(Modal::NoteForm, "unblock", |view| {
         view.note_form.as_mut().unwrap().action = NoteAction::Unblock;
     });

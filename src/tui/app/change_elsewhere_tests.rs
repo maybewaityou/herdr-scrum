@@ -22,19 +22,19 @@ use crate::test_hub::Fault;
 use crate::tui::ui::{StatusText, in_chinese, joined_label};
 
 /// Two computers, and the board of `mac` on the screen of `mini`.
-struct Desk {
-    both: Joining,
+pub(super) struct Desk {
+    pub both: Joining,
     /// That of `mac`.
-    config: Config,
-    app: App,
+    pub config: Config,
+    pub app: App,
 }
 
 impl Desk {
-    fn new() -> Self {
+    pub fn new() -> Self {
         Self::with_settings("[machines.mini]\nmay_change = true\n")
     }
 
-    fn with_settings(settings: &str) -> Self {
+    pub fn with_settings(settings: &str) -> Self {
         let config: Config = toml::from_str(settings).expect("config");
         let both = Joining::with_work(&config);
         herdr_running(both.mac.dir.path(), "exit 1");
@@ -50,18 +50,18 @@ impl Desk {
         Self { both, config, app }
     }
 
-    fn press(&mut self, code: KeyCode) {
+    pub fn press(&mut self, code: KeyCode) {
         self.app.handle_key(code, KeyModifiers::NONE);
     }
 
-    fn type_in(&mut self, keys: &str) {
+    pub fn type_in(&mut self, keys: &str) {
         for key in keys.chars() {
             self.press(KeyCode::Char(key));
         }
     }
 
     /// Press the keys with this item selected.
-    fn on(&mut self, key: &str, keys: &str) {
+    pub fn on(&mut self, key: &str, keys: &str) {
         self.app.select_item(key);
         let selected = self.app.view.selected_item().map(|item| item.key.clone());
         assert_eq!(selected.as_deref(), Some(key));
@@ -69,20 +69,20 @@ impl Desk {
     }
 
     /// `m`, and the entry for this status.
-    fn open_move(&mut self, key: &str, to: Status) {
+    pub fn open_move(&mut self, key: &str, to: Status) {
         self.on(key, "m");
         let picker = self.app.view.move_picker.as_mut().expect("the list");
         let place = picker.options.iter().position(|it| *it == to);
         picker.selected = place.expect("the status");
     }
 
-    fn move_to(&mut self, key: &str, to: Status) {
+    pub fn move_to(&mut self, key: &str, to: Status) {
         self.open_move(key, to);
         self.press(KeyCode::Enter);
     }
 
     /// Have `mac` do what it was asked for, until this board knows about it all.
-    fn get_answers(&mut self) {
+    pub fn get_answers(&mut self) {
         let begun = Instant::now();
         while !self.app.starting.is_empty() {
             self.both.exchange_with(&self.config);
@@ -93,18 +93,18 @@ impl Desk {
         assert!(self.app.view.pending.is_empty());
     }
 
-    fn get_copy(&mut self) {
+    pub fn get_copy(&mut self) {
         self.both.check_in_with(&self.config);
         self.app.reload();
     }
 
-    fn said(&self) -> (String, bool) {
+    pub fn said(&self) -> (String, bool) {
         let view = &self.app.view;
         (view.status.to_string(), view.status_is_error)
     }
 
     /// What the status line says is going on.
-    fn sent(&self) -> Vec<String> {
+    pub fn sent(&self) -> Vec<String> {
         let pending = self.app.view.pending.values();
         let sent = pending.filter_map(|it| Some(it.sent.as_ref()?.what.to_string()));
         let mut sent: Vec<String> = sent.collect();
@@ -113,31 +113,31 @@ impl Desk {
     }
 
     /// The status of an item on the screen, and that on the board of `mac`.
-    fn statuses(&self, key: &str) -> [Status; 2] {
+    pub fn statuses(&self, key: &str) -> [Status; 2] {
         let here = self.app.view.items.iter().find(|item| item.key == key);
         let there = self.both.mac.store.get_item(self.both.demo.id, key);
         let there = there.expect("read").expect("there");
         [here.expect("here").status, there.status]
     }
 
-    fn requests(&self) -> usize {
+    pub fn requests(&self) -> usize {
         let messages = self.both.hub.messages();
         messages.iter().filter(|it| it.kind == CHANGE).count()
     }
 
     /// Nothing has gone out, and nothing will.
-    fn assert_nothing_is_sent(&self) {
+    pub fn assert_nothing_is_sent(&self) {
         assert!(self.app.starting.is_empty() && self.app.view.pending.is_empty());
         assert_eq!(self.both.mini.store.outgoing_messages().expect("read"), []);
         assert_eq!(self.requests(), 0);
     }
 }
 
-fn error(text: &str) -> (String, bool) {
+pub(super) fn error(text: &str) -> (String, bool) {
     (text.to_string(), true)
 }
 
-fn info(text: &str) -> (String, bool) {
+pub(super) fn info(text: &str) -> (String, bool) {
     (text.to_string(), false)
 }
 
@@ -396,7 +396,7 @@ fn a_late_answer_takes_the_place_of_no_answer() {
     let unknown = "no answer from mac: whether S-12 was changed shows in the next copy";
     let no_answer = |desk: &mut Desk| {
         let app = &mut desk.app;
-        app.finish_change("S-12", &asking, Err(samples::no_answer().into()));
+        app.finish_change(&asking, Err(samples::no_answer().into()));
     };
     let answer = |desk: &mut Desk| {
         let done = samples::done(accept(), None, &[]);
@@ -720,8 +720,8 @@ fn every_ending_has_its_words_in_both_languages() {
         ],
         [
             "S-12 was not changed: this is too long to be sent to another machine: 300 KB, and at \
-             most 256 KB are possible; shorten it",
-            "S-12 没有修改：内容太长，不能发给另一台机器：300 KB，最多 256 KB；请缩短",
+             most 256 KB are possible; shorten it by 44 KB",
+            "S-12 没有修改：内容太长，不能发给另一台机器：300 KB，最多 256 KB；请缩短 44 KB",
         ],
         [
             "S-12 was not changed: mac has no live connection and did not notice in time",
@@ -747,6 +747,19 @@ fn every_ending_has_its_words_in_both_languages() {
     ];
     let texts = samples::unanswered().iter().map(words).collect::<Vec<_>>();
     assert_eq!(texts, expected);
+    let expected = [
+        [
+            "no answer from mac: whether the new item was created shows in the next copy, and it \
+             is not sent again before that",
+            "mac 没有回答：不知道有没有建成，下一份副本会显示；在那之前不会再次发送",
+        ],
+        [
+            "the new item was not created: it is not on the board of mac; send it again if you \
+             still want it",
+            "没有新建工作项：mac 的看板上没有它；如果还需要，请再次发送",
+        ],
+    ];
+    assert_eq!(samples::new_item().each_ref().map(words), expected);
 
     for (code, reason, now, expected) in [
         (

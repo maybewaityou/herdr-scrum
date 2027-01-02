@@ -637,11 +637,10 @@ editable · main machine mac · 3s ago
 ```
 
 **What you can do there.** These keys work as on the main machine and ask the same questions, and
-so do clicks on their hints: accept `d`, move `m`, block `b`, unblock `u`, into the sprint or out of
-it `P`, up and down `[` `]`, archive and restore `A`, and dependencies `a`. Every other key that
-changes something says that it can only be done on the main machine. The main machine can also be
-asked to return an item for Rework, and to create or edit one, but the board has no keys for these
-yet.
+so do clicks on their hints: accept `d`, return for Rework `w`, move `m`, block `b`, unblock `u`, new
+item `n`, edit `e`, into the sprint or out of it `P`, up and down `[` `]`, archive and restore `A`,
+and dependencies `a`. Every other key that changes something says that it can only be done on the
+main machine.
 
 The main machine does what it is asked for as if you had done it there: it makes the same checks,
 refuses for the same reasons, and merges, notifies and goes on with the Start Queue afterwards.
@@ -664,6 +663,27 @@ seconds.
   instead.
 - If you close the board while it waits, the main machine can still do it, but not once the 30
   seconds are over.
+
+**What you write there** is a new item, an edit in the editor of this computer, or the reason of a
+Rework. It is sent once you have finished it, and stays on this computer until the main machine has
+it:
+
+- The form stays open while it waits, and takes no other key than `Esc`. If nothing came of it, the
+  form says why, and you can send the same again. If you have closed it, or the board, `n` or `w`
+  opens it again with your text. An edit that is not saved is kept [as on the main
+  machine](board.md#your-editor), and `e` goes on with it.
+- An edit sends only the fields that you have changed. If somebody else has changed one of them
+  since you began, nothing is saved, and the board shows both texts. `y` sends yours, which then
+  replaces the other one, `e` goes on in the editor, and `x` discards what you wrote. `Esc` leaves it
+  for later: `e` on the item shows it again.
+- A new item is selected once the next copy has it. Without an answer, the form waits for a copy that
+  shows whether the item was created, and sends nothing before that, so you never get two.
+- Which machines and difficulties are possible is up to the settings of the main machine. Its
+  refusals and warnings show here.
+- The form for a Rework begins with what the Reviewer or a failed merge had to say, as on the main
+  machine. The agent there gets the reason, or a new one starts with it.
+- At most 256 KB can be sent at once, and an edit has the old text with it as well. If yours is too
+  long, the board says how much has to go before it sends anything.
 
 **What it cannot ask for.** To start an agent, write to it or begin a review, to push, to start or
 close a sprint, to change boards, machines or settings, or to do anything with `--force`. That is up

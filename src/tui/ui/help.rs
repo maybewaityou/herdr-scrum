@@ -974,22 +974,22 @@ mod tests {
         }
     }
 
-    /// What needs the code, an agent or a long text is done on the Main Machine.
+    /// What needs the code or an agent is done on the Main Machine.
     #[test]
     fn the_footer_has_the_keys_that_a_joined_board_may_be_changed_with() {
         for (status, keys) in [
-            (Status::Backlog, "m Move  • a Dependencies  • "),
-            (Status::Ready, "m Move  • a Dependencies  • "),
+            (Status::Backlog, "m Move  • e Edit  • a Dependencies  • "),
+            (Status::Ready, "m Move  • e Edit  • a Dependencies  • "),
             (Status::InProgress, "m Move  • b Block  • "),
             (Status::Blocked, "u Unblock  • m Move  • "),
-            (Status::Review, "d Accept  • m Move  • "),
+            (Status::Review, "w Rework  • d Accept  • m Move  • "),
             (Status::Done, "m Move  • "),
         ] {
             let mut view = view_of(status);
             show_joined(&mut view, "mac");
             view.joined.as_mut().expect("joined").may_change = MayChange::Yes;
-            let others = "⏎ Full details  • i Details  • / Filter  • hjkl Navigate  • r Reload  \
-                          • z Expand  • ? Help  • q Quit";
+            let others = "⏎ Full details  • i Details  • n New  • / Filter  • hjkl Navigate  \
+                          • r Reload  • z Expand  • ? Help  • q Quit";
             assert_eq!(footer(&view, 200), format!("{keys}{others}"), "{status}");
 
             view.marked.insert("S-1".to_string());

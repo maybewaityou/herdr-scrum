@@ -7,13 +7,16 @@ use std::time::Duration;
 use jiff::SignedDuration;
 use serde_json::json;
 
-use super::super::change_elsewhere::{Asking, NotDone, ask, state_of, wait, wait_for_late_answer};
+use super::super::change_elsewhere::{
+    Asking, NotDone, ask, find_out_if_created, state_of, wait, wait_again, wait_for_late_answer,
+};
 use super::super::hub::check_in_with;
-use super::super::joined_boards::MayChange;
-use super::change_tests::Pair;
+use super::super::joined_boards::tests::Joining;
+use super::super::joined_boards::{MayChange, leave};
+use super::change_tests::{Pair, new_item};
 use super::*;
 use crate::domain::{
-    AskedState, CHANGE, CHANGED, ChangeAction, ChangeEnd, JoinedBoard, LARGEST_PAYLOAD,
+    AskedState, CHANGE, CHANGED, ChangeAction, ChangeEnd, ItemEdit, JoinedBoard, LARGEST_PAYLOAD,
     NOT_CHANGED, Place, SeenReport, Status, is_awaited_by_human,
 };
 use crate::test_hub::Fault;
@@ -420,6 +423,115 @@ fn a_late_answer_says_whether_it_was_done_after_all() {
     team.step();
     let late = wait_for_late_answer(&team.pair.mini.store, &asking);
     assert_eq!(late.map(said), Some(Ok("S-1 -> Ready".to_string())));
+}
+
+/// A new item that `mini` asks for and gets no answer about. Its copy goes on coming.
+struct NewItem {
+    both: Joining,
+    config: Config,
+    asking: Asking,
+    /// The last item from before.
+    last: i64,
+}
+
+impl NewItem {
+    fn asked() -> Self {
+        let config = toml::from_str("[machines.mini]\nmay_change = true\n").expect("config");
+        let mut both = Joining::with_work(&config);
+        let last = both.mac.store.last_item_id(both.demo.id).expect("read");
+        both.hub.hold_back(CHANGED);
+        let new = ItemEdit {
+            title: Some(" a login ".to_string()),
+            ..ItemEdit::default()
+        };
+        let action = ChangeAction::Create {
+            sprint: None,
+            new: Box::new(new),
+        };
+        let asking = ask(&mut both.mini.store, &both.joined, None, action).expect("ask");
+        Self {
+            both,
+            config,
+            asking,
+            last,
+        }
+    }
+
+    /// What is found out with `known` once the next copy is here. It would go on for ever without.
+    fn becomes(&mut self, known: (i64, &[String])) -> Option<Said> {
+        self.both.check_in_with(&self.config);
+        let store = &mut self.both.mini.store;
+        find_out_if_created(store, &self.asking, &self.both.joined, known).map(said)
+    }
+}
+
+/// A second one would be created if the human sent it again too early.
+#[test]
+fn a_new_item_without_an_answer_shows_in_the_next_copy() {
+    let mut new = NewItem::asked();
+    let last = new.last;
+    let created = Some(Ok("created S-9".to_string()));
+    assert_eq!(new.becomes((last, &[])), created);
+    // Somebody has corrected it since.
+    let store = &mut new.both.mac.store;
+    let edit = ItemEdit {
+        title: Some("log in".to_string()),
+        ..ItemEdit::default()
+    };
+    let edited = store.update_item(new.both.demo.id, "S-9", &edit, None);
+    edited.expect("edit");
+    assert_eq!(new.becomes((last, &[])), created);
+
+    // That one is known, and this one is from the Main Machine itself. Only a copy from after the
+    // request settles that it is not there.
+    new.both.hub.set_clock_ahead(SignedDuration::from_secs(60));
+    let board = new.both.demo.id;
+    let store = &mut new.both.mac.store;
+    let own = store.create_item(board, &new_item("a login"), None);
+    own.expect("create");
+    let not_there = "the new item was not created: it is not on the board of mac; send it again \
+                     if you still want it";
+    let not_there = Some(Err(not_there.to_string()));
+    assert_eq!(new.becomes((last, &["S-9".to_string()])), not_there);
+    assert_eq!(new.becomes((last + 1, &[])), not_there);
+}
+
+/// It is not worth waiting for a copy then.
+#[test]
+fn an_answer_that_is_late_says_what_has_become_of_a_new_item() {
+    let mut new = NewItem::asked();
+    new.both.check_in_with(&new.config);
+    new.both.hub.deliver(CHANGED);
+    new.both.mini.check_in().expect("check in");
+    // It would not be found in the copy with these.
+    let known = (i64::MAX, &[][..]);
+    assert_eq!(new.becomes(known), Some(Ok("created S-9".to_string())));
+}
+
+#[test]
+fn nobody_goes_on_looking_for_a_new_item_on_a_board_that_was_left() {
+    let mut new = NewItem::asked();
+    let store = &mut new.both.mini.store;
+    leave(store, &new.both.joined, &Config::default()).expect("leave");
+    let found = find_out_if_created(store, &new.asking, &new.both.joined, (0, &[]));
+    assert_eq!(found.map(said), None);
+}
+
+/// A request that is recorded no more may have been anything.
+#[test]
+fn whoever_was_closed_in_between_waits_for_the_same_request() {
+    let mut new = NewItem::asked();
+    let again = Asking::for_new_item(&new.both.joined, new.asking.id(), "a login");
+    new.both.check_in_with(&new.config);
+    new.both.hub.deliver(CHANGED);
+    new.both.mini.check_in().expect("check in");
+    let store = &mut new.both.mini.store;
+    let end = wait_again(store, &Config::default(), &again);
+    assert_eq!(said(end), Ok("created S-9".to_string()));
+
+    let unknown = Asking::for_new_item(&new.both.joined, "msg_gone", "a login");
+    let end = wait_again(store, &Config::default(), &unknown);
+    assert!(why(&end.expect_err("unknown")).is_unknown());
 }
 
 /// A version that does not know these messages.

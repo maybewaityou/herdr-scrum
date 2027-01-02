@@ -395,6 +395,7 @@ impl App {
             Modal::PromptPreview => &view.prompt_preview.as_ref()?.scroll,
             Modal::Flow => &view.flow.as_ref()?.scroll,
             Modal::Away => &view.away.as_ref()?.scroll,
+            Modal::EditConflict => &view.conflict.as_ref()?.scroll,
             Modal::ReworkForm => &view.rework_form.as_ref()?.scroll,
             Modal::Push => &view.push_dialog.as_ref()?.scroll,
             _ => return None,
@@ -587,6 +588,9 @@ impl BoardView {
     }
 
     pub(super) fn focus(&mut self, field: FormField) -> Option<()> {
+        if self.form_waits(self.active_modal()?).is_some() {
+            return None;
+        }
         match field {
             FormField::Start(field) => self.start_form.as_mut()?.field = field,
             FormField::Link(field) => self.link_form.as_mut()?.field = field,

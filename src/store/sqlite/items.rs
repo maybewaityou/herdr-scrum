@@ -514,6 +514,16 @@ impl Store {
         Ok(has_items)
     }
 
+    /// The id of the item that was created last, 0 if there has been none.
+    pub fn last_item_id(&self, board_id: i64) -> Result<i64, StoreError> {
+        let last = self.conn.query_row(
+            "SELECT COALESCE(MAX(id), 0) FROM item WHERE board_id = ?1",
+            [board_id],
+            |row| row.get(0),
+        )?;
+        Ok(last)
+    }
+
     /// How many items the board has that were created on this computer, those that are over or
     /// archived included. Others came with a Dispatch while another board was joined in its
     /// place.

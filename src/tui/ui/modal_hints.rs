@@ -7,6 +7,7 @@ use super::help::{Hint, overlay_key, press};
 use crate::domain::ScrumEvent;
 use crate::service::Round;
 use crate::service::away::SendAway;
+use crate::service::edit_elsewhere::KeptEdit;
 use crate::tui::app::{
     BoardView, KeyAction, LinkField, MachineField, MachinePicker, Modal, NewItemField, NoteAction,
     PushField, PushShows, ReworkField, SprintEditField, SprintField, SprintMode, StartField,
@@ -80,6 +81,19 @@ pub(super) fn modal_hints(view: &BoardView, modal: Modal, scrolls: bool) -> (Vec
     let cancel_q: Key<'_> = (quit_esc.as_str(), "Cancel", ESC);
     let no_q: Key<'_> = (no_esc.as_str(), "No", ESC);
     let (keys, close): (Vec<Key<'_>>, Key<'_>) = match modal {
+        _ if view.form_waits(modal).is_some() => (vec![SCROLL], CLOSE),
+        Modal::EditConflict => {
+            let kept = view.conflict.as_ref().map(|dialog| &dialog.kept);
+            let again = kept.is_some_and(KeptEdit::is_complete);
+            let again = again.then_some(("y", "Send mine", letter('y')));
+            let others = [
+                ("e", "Go on editing", letter('e')),
+                ("x", "Discard mine", letter('x')),
+                SCROLL,
+            ];
+            let keys = again.into_iter().chain(others).collect();
+            (keys, (quit_esc.as_str(), "Later", ESC))
+        }
         Modal::ClickQuestion => {
             let yes = view.click_question.as_ref().map_or("", |it| it.yes);
             (vec![("y", yes, letter('y'))], no_q)
@@ -455,11 +469,12 @@ pub(super) mod tests {
     use jiff::Timestamp;
 
     use crate::domain::{
-        Away, CfdPoint, GoalProgress, HubLink, ItemReview, Presence, ReviewState, Sprint,
-        SprintSnapshot, Status,
+        Away, CfdPoint, EditedField, GoalProgress, HubLink, ItemEdit, ItemReview, Presence,
+        ReviewState, Sprint, SprintSnapshot, Status,
     };
     use crate::service::Recipient;
     use crate::service::away::SendAway;
+    use crate::service::edit_elsewhere::{Conflict, Wish};
     use crate::service::increment::SprintReview;
     use crate::service::push::PushPlan;
     use crate::service::push_apart::Said;
@@ -470,20 +485,20 @@ pub(super) mod tests {
     use crate::tui::app::test_support::test_app;
     use crate::tui::app::{
         App, AwayDialog, BatchMovePicker, BoardList, BurndownView, CfdView, ChatRole,
-        ClickQuestion, CloseSprintPreview, DependencyPicker, FlowView, FollowUpsView,
-        ItemDetailView, Keymap, LinkField, LinkForm, MachineForm, MachinePicker, MovePicker,
-        NewItemField, NewItemForm, NoteForm, PendingArchive, PendingUnplan, PlannerPreview,
-        PromptForm, PromptPreview, PushDialog, RenameForm, ReworkField, ReworkForm, RoundDialog,
-        SprintEditField, SprintEditForm, SprintEventPrompt, SprintField, SprintForm, SprintHistory,
-        SprintMode, SprintReviewView, SprintView, StandupView, StartField, StartForm, StartMode,
-        SwimlaneGroup, SwimlaneView,
+        ClickQuestion, CloseSprintPreview, ConflictDialog, DependencyPicker, FlowView,
+        FollowUpsView, ItemDetailView, Keymap, LinkField, LinkForm, MachineForm, MachinePicker,
+        MovePicker, NewItemField, NewItemForm, NoteForm, PendingArchive, PendingUnplan,
+        PlannerPreview, PromptForm, PromptPreview, PushDialog, RenameForm, ReworkField, ReworkForm,
+        RoundDialog, SprintEditField, SprintEditForm, SprintEventPrompt, SprintField, SprintForm,
+        SprintHistory, SprintMode, SprintReviewView, SprintView, StandupView, StartField,
+        StartForm, StartMode, SwimlaneGroup, SwimlaneView,
     };
     use crate::tui::ui::i18n::{Locale, TEST_LOCALE, tr};
     use crate::tui::ui::test_support::*;
     use crate::tui::ui::{StatusText, draw, status_text};
 
     /// All of them, in the order of the enum.
-    pub(in crate::tui::ui) const MODALS: [Modal; 42] = [
+    pub(in crate::tui::ui) const MODALS: [Modal; 43] = [
         Modal::ClickQuestion,
         Modal::PlannerPreview,
         Modal::Planner,
@@ -503,6 +518,7 @@ pub(super) mod tests {
         Modal::PendingUnplan,
         Modal::PromptPreview,
         Modal::PendingUnlink,
+        Modal::EditConflict,
         Modal::BatchMove,
         Modal::MovePicker,
         Modal::Dependencies,
@@ -711,6 +727,25 @@ pub(super) mod tests {
             Modal::PendingUnlink => {
                 view.pending_unlink = Some(key());
                 "y Unlink  • n/q/Esc No"
+            }
+            Modal::EditConflict => {
+                view.conflict = Some(ConflictDialog {
+                    item_key: key(),
+                    kept: KeptEdit {
+                        wish: Wish {
+                            edit: ItemEdit::default(),
+                            seen: ItemEdit::default(),
+                            text: String::new(),
+                        },
+                        conflicts: vec![Conflict {
+                            field: EditedField::Description,
+                            now: Some("主机上的内容\n".repeat(60)),
+                            mine: "我写的".to_string(),
+                        }],
+                    },
+                    scroll: Default::default(),
+                });
+                "y Send mine  • e Go on editing  • x Discard mine  • ↑/↓ Scroll  • q/Esc Later"
             }
             Modal::BatchMove => {
                 view.batch_move = Some(BatchMovePicker {
@@ -1397,6 +1432,7 @@ pub(super) mod tests {
             | Modal::ItemDetail
             | Modal::Round
             | Modal::PromptPreview
+            | Modal::EditConflict
             | Modal::BatchMove
             | Modal::MovePicker
             | Modal::Dropdown
@@ -1462,6 +1498,7 @@ pub(super) mod tests {
             Modal::ItemDetail => assert!(app.view.item_detail.is_none()),
             Modal::Round => assert!(app.view.round_dialog.is_none()),
             Modal::PromptPreview => assert!(app.view.prompt_preview.is_none()),
+            Modal::EditConflict => assert!(app.view.conflict.is_none()),
             Modal::BatchMove => {
                 assert!(app.view.batch_move.is_none());
                 assert_eq!(app.view.status, "batch move cancelled");

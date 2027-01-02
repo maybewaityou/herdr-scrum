@@ -35,15 +35,19 @@ impl App {
         }
         // Find out now that the agent waits for an answer, not after the human
         // wrote the reason.
-        let recipient =
-            match rework_recipient(&mut self.store, &self.board, &self.config, &item, false) {
-                Ok(recipient) => recipient,
-                Err(error) => {
-                    let why = shortened(&self.explain(&error));
-                    self.view.error(StatusText::verbatim(why));
-                    return;
-                }
-            };
+        let recipient = if self.is_joined() {
+            self.rework_recipient_elsewhere(&item)
+        } else {
+            rework_recipient(&mut self.store, &self.board, &self.config, &item, false)
+        };
+        let recipient = match recipient {
+            Ok(recipient) => recipient,
+            Err(error) => {
+                let why = shortened(&self.explain(&error));
+                self.view.error(StatusText::verbatim(why));
+                return;
+            }
+        };
         let language = self.config.agent_language();
         let suggestion = match suggested_reason(&self.store, &item, &language) {
             Ok(suggestion) => suggestion.unwrap_or_default(),
@@ -95,6 +99,11 @@ impl App {
                 status_text!("rework: a reason is required"),
                 Some(FormField::Rework(ReworkField::Reason)),
             );
+            return;
+        }
+        if self.joined.is_some() {
+            let form = form.clone();
+            self.submit_rework_elsewhere(&form);
             return;
         }
         let key = form.item_key.clone();

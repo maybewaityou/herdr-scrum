@@ -183,6 +183,95 @@ impl ItemEdit {
         }
     }
 
+    /// Keeps only the fields that `other` sets as well, to whatever.
+    pub fn only(self, other: &Self) -> Self {
+        self.where_other(other, true)
+    }
+
+    /// Keeps only the fields that `other` does not set.
+    pub fn except(self, other: &Self) -> Self {
+        self.where_other(other, false)
+    }
+
+    fn where_other(self, other: &Self, sets: bool) -> Self {
+        let kept = |is_set: bool| is_set == sets;
+        Self {
+            title: self.title.filter(|_| kept(other.title.is_some())),
+            kind: self.kind.filter(|_| kept(other.kind.is_some())),
+            priority: self.priority.filter(|_| kept(other.priority.is_some())),
+            points: self.points.filter(|_| kept(other.points.is_some())),
+            difficulty: self.difficulty.filter(|_| kept(other.difficulty.is_some())),
+            description: self
+                .description
+                .filter(|_| kept(other.description.is_some())),
+            acceptance: self.acceptance.filter(|_| kept(other.acceptance.is_some())),
+            labels: self.labels.filter(|_| kept(other.labels.is_some())),
+            external_ref: self
+                .external_ref
+                .filter(|_| kept(other.external_ref.is_some())),
+            due_on: self.due_on.filter(|_| kept(other.due_on.is_some())),
+            estimate_minutes: self
+                .estimate_minutes
+                .filter(|_| kept(other.estimate_minutes.is_some())),
+            spent_minutes: self
+                .spent_minutes
+                .filter(|_| kept(other.spent_minutes.is_some())),
+            machine: self.machine.filter(|_| kept(other.machine.is_some())),
+            base_branch: self
+                .base_branch
+                .filter(|_| kept(other.base_branch.is_some())),
+            parent: self.parent.filter(|_| kept(other.parent.is_some())),
+        }
+    }
+
+    /// The `item` with what this sets. The parent is not part of an item that is shown.
+    pub fn onto(self, item: Item) -> Item {
+        Item {
+            title: self.title.unwrap_or(item.title),
+            kind: self.kind.unwrap_or(item.kind),
+            priority: self.priority.unwrap_or(item.priority),
+            points: self.points.unwrap_or(item.points),
+            difficulty: self.difficulty.unwrap_or(item.difficulty),
+            description: self.description.unwrap_or(item.description),
+            acceptance: self.acceptance.unwrap_or(item.acceptance),
+            labels: self.labels.unwrap_or(item.labels),
+            external_ref: self.external_ref.unwrap_or(item.external_ref),
+            due_on: self.due_on.unwrap_or(item.due_on),
+            estimate_minutes: self.estimate_minutes.unwrap_or(item.estimate_minutes),
+            spent_minutes: self.spent_minutes.unwrap_or(item.spent_minutes),
+            machine: self.machine.unwrap_or(item.machine),
+            base_branch: self.base_branch.unwrap_or(item.base_branch),
+            ..item
+        }
+    }
+
+    /// What it sets `field` to, as the human's editor shows it; empty if that is nothing. `None` if
+    /// it does not set it.
+    pub fn text_of(&self, field: EditedField) -> Option<String> {
+        fn text<T: ToString>(value: &Option<T>) -> String {
+            value.as_ref().map(T::to_string).unwrap_or_default()
+        }
+        match field {
+            EditedField::Title => self.title.clone(),
+            EditedField::Kind => self.kind.map(|kind| kind.as_str().to_string()),
+            EditedField::Priority => self.priority.map(|priority| priority.to_string()),
+            EditedField::Points => self.points.as_ref().map(text),
+            EditedField::Difficulty => self.difficulty.map(|difficulty| {
+                let name = difficulty.map(Difficulty::as_str);
+                name.unwrap_or_default().to_string()
+            }),
+            EditedField::Labels => self.labels.as_ref().map(|labels| labels.join(", ")),
+            EditedField::ExternalRef => self.external_ref.as_ref().map(text),
+            EditedField::DueOn => self.due_on.as_ref().map(text),
+            EditedField::EstimateMinutes => self.estimate_minutes.as_ref().map(text),
+            EditedField::SpentMinutes => self.spent_minutes.as_ref().map(text),
+            EditedField::Machine => self.machine.as_ref().map(text),
+            EditedField::BaseBranch => self.base_branch.as_ref().map(text),
+            EditedField::Description => self.description.as_ref().map(text),
+            EditedField::Acceptance => self.acceptance.as_ref().map(text),
+        }
+    }
+
     /// The same without the blanks around a text, and with none where nothing else is left.
     pub fn trimmed(self) -> Self {
         let trimmed = |text: String| text.trim().to_string();
@@ -461,6 +550,57 @@ mod tests {
             assert_eq!(json, field.as_str());
         }
         assert_eq!(EditedField::parse("fields updated"), None);
+    }
+
+    /// Every field, so that none is forgotten where they are written down one by one.
+    #[test]
+    fn an_edit_is_split_by_fields_and_put_onto_an_item() {
+        let edit: ItemEdit = serde_json::from_value(serde_json::json!({
+            "title": "download", "kind": "bug", "priority": 1, "points": 8, "difficulty": "hard",
+            "labels": ["web", "api"], "external_ref": "GH-7", "due_on": "2027-02-01",
+            "estimate_minutes": 90, "spent_minutes": 30, "machine": "mac",
+            "description": "what", "acceptance": "- it works",
+        }))
+        .expect("an edit");
+        let edit = ItemEdit {
+            base_branch: Some(Some("dev".to_string())),
+            ..edit
+        };
+        let texts = EditedField::ALL.map(|field| (field.as_str(), edit.text_of(field)));
+        let of = |name: &str| {
+            let (_, text) = texts.iter().find(|(field, _)| *field == name)?;
+            text.as_deref()
+        };
+        assert!(texts.iter().all(|(_, text)| text.is_some()), "{texts:?}");
+        let some = ["kind", "points", "difficulty", "labels", "estimate_minutes"];
+        let expected = ["bug", "8", "hard", "web, api", "90"].map(Some);
+        assert_eq!(some.map(of), expected);
+
+        let none = ItemEdit::default();
+        assert_eq!(edit.clone().only(&edit), edit);
+        assert_eq!(edit.clone().except(&none), edit);
+        assert_eq!(edit.clone().except(&edit), none);
+        assert_eq!(edit.clone().only(&none), none);
+        let title = ItemEdit {
+            title: Some("another".to_string()),
+            ..ItemEdit::default()
+        };
+        assert_eq!(edit.clone().only(&title).fields(), ["title"]);
+        assert!(!edit.clone().except(&title).fields().contains(&"title"));
+
+        let before = item(Some("fast"));
+        let after = edit.clone().onto(before.clone());
+        assert_eq!(edit.clone().without(&ItemEdit::of(&after)), none);
+        let same = none.onto(before.clone());
+        assert_eq!(ItemEdit::of(&same), ItemEdit::of(&before));
+        // What is emptied is set as well.
+        let empty = ItemEdit {
+            acceptance: Some(None),
+            ..ItemEdit::default()
+        };
+        assert_eq!(empty.text_of(EditedField::Acceptance).as_deref(), Some(""));
+        assert_eq!(empty.text_of(EditedField::Title), None);
+        assert_eq!(empty.onto(before).acceptance, None);
     }
 
     #[test]

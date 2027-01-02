@@ -131,6 +131,7 @@ impl App {
     fn focused_input(&mut self) -> Option<Input<'_>> {
         let view = &mut self.view;
         match view.active_modal() {
+            Some(modal) if view.form_waits(modal).is_some() => None,
             Some(Modal::Planner) => Some(Input::lines(&mut view.planner.input)),
             Some(Modal::SprintReview) => {
                 let feedback = &mut view.sprint_review.as_mut()?.feedback_input;
@@ -169,6 +170,7 @@ impl App {
                 | Modal::PendingUnplan
                 | Modal::PromptPreview
                 | Modal::PendingUnlink
+                | Modal::EditConflict
                 | Modal::BatchMove
                 | Modal::MovePicker
                 | Modal::Away

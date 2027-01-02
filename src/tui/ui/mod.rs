@@ -21,6 +21,7 @@ mod answers;
 mod board;
 mod boards;
 mod charts;
+mod conflict;
 mod details;
 mod dialogs;
 mod follow_ups;
@@ -77,7 +78,8 @@ pub use self::board::{BoardPart, part_at, sprint_view_label};
 #[cfg(test)]
 pub use self::i18n::in_chinese;
 pub use self::i18n::{
-    fill, is_translated, set_locale, status_label, tr, translate, waiting_keys_in_text,
+    edited_field_label, fill, is_translated, set_locale, status_label, tr, translate,
+    waiting_keys_in_text,
 };
 pub use self::joined::joined_label;
 pub use self::marks::difficulty_label;
@@ -108,6 +110,7 @@ use self::answers::draw_click_question;
 use self::board::{board_layout, draw_arrows, draw_columns, draw_header, first_to_fit};
 use self::boards::{draw_boards, draw_deleted};
 use self::charts::{draw_burndown, draw_cfd, draw_flow, draw_swimlane};
+use self::conflict::draw_conflict;
 use self::details::{draw_details, draw_item_detail};
 use self::dialogs::{
     DoneEvidence, draw_archive_modal, draw_batch_move_picker, draw_close_sprint_modal,
@@ -244,6 +247,11 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal, area: Rect) -> 
         Modal::MachineForm => {
             if let Some(form) = &view.machine_form {
                 return draw_machine_form(frame, view, form, asks, area);
+            }
+        }
+        Modal::EditConflict => {
+            if let Some(dialog) = &view.conflict {
+                return draw_conflict(frame, view, dialog, area);
             }
         }
         Modal::BatchMove => {

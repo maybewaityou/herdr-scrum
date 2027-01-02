@@ -650,6 +650,10 @@ pub struct NotChanged {
     /// What the human has seen otherwise, if that is the reason.
     #[serde(default)]
     pub now: Option<Map<String, Value>>,
+    /// The fields that are missing in `now`, because they are too long for the answer. The next
+    /// copy has them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<String>,
 }
 
 impl NotChanged {
@@ -658,6 +662,7 @@ impl NotChanged {
             code,
             reason: reason.into(),
             now: None,
+            left_out: Vec::new(),
         }
     }
 
@@ -984,6 +989,7 @@ mod tests {
                 code: expected,
                 reason,
                 now,
+                left_out: Vec::new(),
             };
             assert_eq!(
                 not_changed(answer),
@@ -991,6 +997,11 @@ mod tests {
             );
         }
         assert_eq!(not_changed(json!({ "code": "stale" })), None);
+        let too_long = json!({ "code": "stale", "reason": "-", "now": {}, "left_out": ["title"] });
+        let Some(ChangeAnswer::NotChanged(answer)) = not_changed(too_long) else {
+            panic!("an answer");
+        };
+        assert_eq!(answer.left_out, ["title"]);
     }
 
     /// Less would be done or checked than the human expects.

@@ -154,6 +154,29 @@ impl Pair {
     }
 }
 
+pub(super) fn new_item(title: &str) -> NewItem {
+    NewItem {
+        kind: ItemKind::Task,
+        title: title.to_string(),
+        description: None,
+        acceptance: None,
+        priority: 3,
+        points: None,
+        difficulty: None,
+        labels: Vec::new(),
+        external_ref: None,
+        workspace_id: None,
+        pane_id: None,
+        tab_id: None,
+        agent_name: None,
+        due_on: None,
+        estimate_minutes: None,
+        spent_minutes: None,
+        goal_item: false,
+        machine: None,
+    }
+}
+
 /// S-1 and S-2 are in the Backlog, S-3 is Ready, S-4 In Progress, S-5 Blocked, S-6 in Review with
 /// a report, S-7 Done and S-8 archived. S-3 to S-7 are in the sprint, S-2 waits for S-1.
 /// Items in every status, some of them in the sprint `m3`.
@@ -163,24 +186,8 @@ pub(in crate::service) fn fill(store: &mut Store, board: &Board) {
         .expect("sprint");
     for number in 1..=8 {
         let new = NewItem {
-            kind: ItemKind::Task,
-            title: format!("work {number}"),
-            description: None,
-            acceptance: None,
-            priority: 3,
             points: Some(2),
-            difficulty: None,
-            labels: Vec::new(),
-            external_ref: None,
-            workspace_id: None,
-            pane_id: None,
-            tab_id: None,
-            agent_name: None,
-            due_on: None,
-            estimate_minutes: None,
-            spent_minutes: None,
-            goal_item: false,
-            machine: None,
+            ..new_item(&format!("work {number}"))
         };
         let sprint = (3..=7).contains(&number).then_some(sprint.id);
         store.create_item(board.id, &new, sprint).expect("create");

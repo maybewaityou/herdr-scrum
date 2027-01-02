@@ -49,12 +49,14 @@ mod dependencies;
 #[cfg(test)]
 mod dispatch_tests;
 mod drafts;
+mod edit_elsewhere;
 #[cfg(test)]
 mod elsewhere_tests;
 mod focus_elsewhere;
 mod follow_ups;
 mod form_keys;
 mod forms;
+mod forms_elsewhere;
 #[cfg(test)]
 mod hint_tests;
 mod input;
@@ -90,12 +92,15 @@ mod sprints;
 mod status_tests;
 mod take_back;
 mod targets;
+#[cfg(test)]
+mod texts_elsewhere_tests;
 mod view;
 
 #[cfg(test)]
 pub(super) mod test_support;
 
 pub use self::click_question::ClickQuestion;
+pub use self::edit_elsewhere::ConflictDialog;
 pub use self::follow_ups::FollowUpsView;
 pub use self::forms::{
     BatchMovePicker, CloseSprintPreview, DependencyPicker, Dropdown, DropdownTarget, LinkField,
@@ -233,7 +238,6 @@ enum WorkerUpdate {
     },
     /// The Main Machine of this Joined Board has answered a request, or has not in time.
     ChangedElsewhere {
-        key: String,
         asking: asked_change::Asking,
         result: anyhow::Result<asked_change::Done>,
     },
@@ -509,8 +513,9 @@ impl App {
         self.view.work_by_machine = self.store.work_by_machine(self.board.id)?;
         self.view.queued_by_machine = self.store.queued_by_machine(self.board.id)?;
         self.view.shared = self.store.shared_board(self.board.id)?;
-        // What is kept here was written about a board of this computer.
-        if !self.is_joined() {
+        if self.is_joined() {
+            self.read_unsaved_elsewhere();
+        } else {
             self.view.unsaved = unsaved_items(&unsaved_dir(), &self.board, &self.view.items);
         }
         let sprint = self.view.viewed_sprint();
@@ -768,6 +773,8 @@ impl App {
         if let Some(key) = self.pending_select.take() {
             self.select_item(&key);
         }
+        self.select_created();
+        self.refresh_conflict();
         // Keep the optimistic badges in sync with workers that may have died
         // without sending a result.
         self.view

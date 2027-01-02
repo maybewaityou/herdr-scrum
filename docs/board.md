@@ -793,6 +793,10 @@ field: `auto` joins the active sprint, `current` requires one, and `backlog`
 keeps the item unassigned. The [difficulty](commands.md#difficulty) can stay `not set`. To
 change or clear it later, edit the item with `e`, where it is a line of its own.
 
+On the board of another machine that [lets this computer change
+it](machines.md#which-machines-may-change-a-board), a form stays open until that machine has
+answered.
+
 ### Esc in a form
 
 `Esc` closes a form right away only if you have not changed anything in it.
@@ -837,7 +841,8 @@ Only the fields of the item that you have changed are saved. What an agent or so
 changes in the others while your editor is open stays. If a field that you have changed has got
 another value on the board in the meantime, nothing is saved: the message names these fields, and
 your text is kept as above. Edit the item again to decide. What you save then replaces the value
-on the board; to keep that one, write it into the field.
+on the board; to keep that one, write it into the field. On the board of another machine, `e`
+[shows both texts first](machines.md#which-machines-may-change-a-board).
 
 ## What goes on in the background
 

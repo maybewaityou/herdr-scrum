@@ -10,7 +10,7 @@ use super::App;
 use super::forms::{LinkField, NewItemForm, NoteAction, SprintEditField, SprintField, SprintMode};
 use super::view::{BoardView, Modal};
 use crate::config::unsaved_dir;
-use crate::service::{load_form_draft, remove_form_draft, save_form_draft};
+use crate::service::{Texts, load_form_draft, remove_form_draft, save_form_draft};
 
 /// A form that was being filled in when the board ended.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -221,50 +221,66 @@ impl BoardView {
 }
 
 impl App {
-    /// Keep what is in the open forms of this board and of the boards that were left until
-    /// they are submitted or discarded.
-    pub fn save_drafts(&self) {
-        let root = unsaved_dir();
-        self.save_drafts_at(&root);
-        for app in self.left.values() {
-            app.save_drafts_at(&root);
+    /// Where the texts about the board on the screen are that are not saved.
+    pub(super) fn texts(&self) -> Texts {
+        match &self.joined {
+            Some(joined) => Texts::of_joined(self.local(), joined.board(), &self.board),
+            None => Texts {
+                root: unsaved_dir(),
+                board: self.board.clone(),
+            },
         }
     }
 
-    fn save_drafts_at(&self, root: &Path) {
-        if self.is_joined() {
-            return;
+    /// Keep what is in the open forms of this board and of the boards that were left until
+    /// they are submitted or discarded.
+    pub fn save_drafts(&self) {
+        self.save_own_drafts();
+        for app in self.left.values() {
+            app.save_own_drafts();
         }
+    }
+
+    pub(super) fn save_own_drafts(&self) {
+        self.save_drafts_at(&self.texts().root);
+    }
+
+    fn save_drafts_at(&self, root: &Path) {
+        let board = self.texts().board;
         for (key, draft) in self.view.open_form_drafts() {
             match draft {
                 Some(draft) => {
                     let Ok(value) = serde_json::to_value(&draft) else {
                         continue;
                     };
-                    let _ = save_form_draft(root, &self.board, &key, value);
+                    let _ = save_form_draft(root, &board, &key, value);
                 }
                 // The form is back at the values it has without a draft, so
                 // an old draft must not come back the next time it opens.
                 None => {
-                    let _ = remove_form_draft(root, &self.board, &key);
+                    let _ = remove_form_draft(root, &board, &key);
                 }
             }
         }
     }
 
     pub(super) fn saved_draft(&self, key: &str) -> Option<FormDraft> {
-        if self.is_joined() {
-            return None;
-        }
-        let value = load_form_draft(&unsaved_dir(), &self.board, key)?;
+        let Texts { root, board } = self.texts();
+        let value = load_form_draft(&root, &board, key)?;
         serde_json::from_value(value).ok()
     }
 
-    pub(super) fn discard_draft(&self, key: &str) {
-        if self.is_joined() {
-            return;
+    /// Keep this draft now, whether its form is open or not.
+    pub(super) fn save_draft(&self, key: &str, draft: &FormDraft) {
+        let Texts { root, board } = self.texts();
+        if let Ok(value) = serde_json::to_value(draft) {
+            let _ = save_form_draft(&root, &board, key, value);
         }
-        let _ = remove_form_draft(&unsaved_dir(), &self.board, key);
+    }
+
+    pub(super) fn discard_draft(&self, key: &str) {
+        let Texts { root, board } = self.texts();
+        let _ = remove_form_draft(&root, &board, key);
     }
 }
 

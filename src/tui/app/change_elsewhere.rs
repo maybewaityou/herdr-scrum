@@ -3,16 +3,25 @@
 //! What a key does here becomes a request to the Main Machine, if the copy says that this computer
 //! may send one. Until there is an answer, the card says that it was sent, and the human goes on
 //! with other items. The item itself moves with the next copy.
+//!
+//! What the human writes for that is not lost if nothing comes of it: [`super::forms_elsewhere`]
+//! has the forms, and [`super::edit_elsewhere`] what comes from the editor.
 
 use std::collections::HashMap;
 
 use super::forms::{NoteAction, NoteForm};
 use super::{App, KeyAction, PendingOperation, SentTo, SpawnKind, WorkerUpdate, drafts};
-use crate::domain::{ChangeAction, SeenReport};
-use crate::service::change_elsewhere::{Asking, Done, NotDone, ask, wait, wait_for_late_answer};
+use crate::domain::{ChangeAction, EditedField, ItemEdit, SeenReport};
+use crate::service::change_elsewhere::{
+    Asking, Done, MeanwhileThere, NotDone, ask, find_out_if_created, wait_again,
+    wait_for_late_answer,
+};
 use crate::service::joined_boards::MayChange;
 use crate::store::Store;
-use crate::tui::ui::{StatusText, status_text};
+use crate::tui::ui::{StatusText, edited_field_label, status_text};
+
+/// In place of a key, for the item that is being created. No item has it.
+pub const NEW_ITEM: &str = "";
 
 /// What the board remembers about the requests from here.
 #[derive(Default)]
@@ -25,6 +34,18 @@ pub(super) struct AskedChanges {
     notes: HashMap<String, String>,
     /// What was said about a request of which nobody knows how it has ended, by the id of that.
     unknown: HashMap<String, StatusText>,
+    /// The texts of the edits that were sent, by the ids of the requests.
+    pub(super) edits: HashMap<String, String>,
+    /// The item that was edited last, for as long as the human does nothing but wait for it.
+    pub(super) watched: Option<String>,
+    /// What others have changed on the Main Machine while the human has edited an item here, by
+    /// its key, and what the human knew before. The copy does not have it yet, or had not when the
+    /// answer came.
+    pub(super) meanwhile: HashMap<String, (ItemEdit, MeanwhileThere)>,
+    /// The items that were created from here.
+    pub(super) created: Vec<String>,
+    /// The last of them, until a copy has it, and what was selected when it was created.
+    pub(super) to_select: Option<(String, Option<String>)>,
 }
 
 impl App {
@@ -36,6 +57,9 @@ impl App {
         }
         if !self.view.offers(action) {
             return self.guard_on_main_machine();
+        }
+        if action == KeyAction::NewItem {
+            return false;
         }
         let is_for_marked = matches!(
             action,
@@ -113,19 +137,33 @@ impl App {
         if let Some(why) = self.waits_for_answer(key) {
             return Err(why);
         }
+        let asking = self.send(Some(key), action(seen))?;
+        self.wait_for_answer(asking, None);
+        Ok(())
+    }
+
+    /// Send a request about the item `key`, or for a new one. The error says why nothing was sent.
+    pub(super) fn send(
+        &mut self,
+        key: Option<&str>,
+        action: ChangeAction,
+    ) -> Result<Asking, StatusText> {
         let Some((local, joined)) = self
             .joined
             .as_deref_mut()
             .map(super::Joined::local_and_board)
         else {
-            return Err(status_text!("{} is no longer available", key));
+            return Err(status_text!("{} is no longer available", key.unwrap_or("")));
         };
-        let asking = match ask(local, joined, Some(key), action(seen)) {
-            Ok(asking) => asking,
-            Err(error) => return Err(self.why_unchanged(&error)),
-        };
+        let asking = ask(local, joined, key, action);
+        let asking = asking.map_err(|error| self.why_unchanged(&error))?;
+        self.show_as_sent(&asking);
+        Ok(asking)
+    }
 
+    pub(super) fn show_as_sent(&mut self, asking: &Asking) {
         let (machine, what) = (self.main_machine(), self.message(&asking.message()));
+        let key = key_of(asking);
         self.starting.insert(key.to_string(), SpawnKind::Change);
         let pending = PendingOperation {
             kind: SpawnKind::Change,
@@ -133,8 +171,6 @@ impl App {
             sent: Some(SentTo { machine, what }),
         };
         self.view.pending.insert(key.to_string(), pending);
-        self.wait_for_answer(key, asking);
-        Ok(())
     }
 
     /// The same for a key that acts at once, or after a question. What goes wrong is for the
@@ -149,70 +185,80 @@ impl App {
         }
     }
 
-    /// In a thread, which also gets the message to the Hub if nobody else does.
-    fn wait_for_answer(&self, key: &str, asking: Asking) {
+    /// In a thread, which also gets the message to the Hub if nobody else does. For a new item,
+    /// `known` are the ones that it cannot be, see [`find_out_if_created`].
+    pub(super) fn wait_for_answer(&self, asking: Asking, known: Option<(i64, Vec<String>)>) {
         // A copy has no part in this. A database in memory is that of a test.
         let Some(database) = self.local().path().map(ToOwned::to_owned) else {
             return;
         };
-        let (tx, config, key) = (self.start_tx.clone(), self.config.clone(), key.to_string());
+        let joined = self.joined.as_ref().map(|it| it.board().clone());
+        let (tx, config) = (self.start_tx.clone(), self.config.clone());
         std::thread::spawn(move || {
             let mut store = match Store::open(&database) {
                 Ok(store) => store,
                 Err(error) => {
                     let result = Err(error.into());
-                    let _ = tx.send(WorkerUpdate::ChangedElsewhere {
-                        key,
-                        asking,
-                        result,
-                    });
+                    let _ = tx.send(WorkerUpdate::ChangedElsewhere { asking, result });
                     return;
                 }
             };
-            let result = wait(&mut store, &config, &asking);
-            let is_unknown = result.as_ref().is_err_and(|error| {
-                let why = error.downcast_ref::<NotDone>();
-                why.is_some_and(NotDone::is_unknown)
-            });
+            let result = wait_again(&mut store, &config, &asking);
+            let is_unknown = is_unknown(&result);
             let sent = tx.send(WorkerUpdate::ChangedElsewhere {
-                key,
                 asking: asking.clone(),
                 result,
             });
-            if is_unknown
-                && sent.is_ok()
-                && let Some(result) = wait_for_late_answer(&store, &asking)
-            {
+            if !is_unknown || sent.is_err() {
+                return;
+            }
+            let late = match (&known, &joined) {
+                (Some((last, others)), Some(joined)) => {
+                    find_out_if_created(&mut store, &asking, joined, (*last, others))
+                }
+                _ => wait_for_late_answer(&store, &asking),
+            };
+            if let Some(result) = late {
                 let _ = tx.send(WorkerUpdate::AnsweredLate { asking, result });
             }
         });
     }
 
     /// The Main Machine has answered, or it is certain that it does not in time.
-    pub(super) fn finish_change(
-        &mut self,
-        key: &str,
-        asking: &Asking,
-        result: anyhow::Result<Done>,
-    ) {
+    pub(super) fn finish_change(&mut self, asking: &Asking, result: anyhow::Result<Done>) {
+        if matches!(asking.action(), ChangeAction::Create { .. }) {
+            self.finish_new_item(asking, result);
+            return;
+        }
+        let key = key_of(asking);
         self.starting.remove(key);
         self.view.pending.remove(key);
-        let is_unknown = result.as_ref().is_err_and(|error| {
-            let why = error.downcast_ref::<NotDone>();
-            why.is_some_and(NotDone::is_unknown)
-        });
+        let is_unknown = is_unknown(&result);
         if result.is_ok() {
             self.view.marked.remove(key);
             for action in [NoteAction::Block, NoteAction::Unblock] {
-                self.asked_changes
-                    .notes
-                    .remove(&drafts::note_key(key, action));
+                let note = drafts::note_key(key, action);
+                self.discard_draft(&note);
+                self.asked_changes.notes.remove(&note);
             }
         }
-        let (text, failed) = self.read_answer(result);
+        let there = conflict_of(&result);
+        let (why, failed) = self.read_answer(result);
+        let text = self.about_answer(asking, &why, there.as_ref(), failed);
         if is_unknown {
             let id = asking.id().to_string();
             self.asked_changes.unknown.insert(id, text.clone());
+        }
+        if let ChangeAction::Edit { seen, .. } = asking.action() {
+            self.settle_edit(asking, seen, there, &why, failed);
+            if self.opens_conflict(key) {
+                return;
+            }
+        }
+        if matches!(asking.action(), ChangeAction::Rework { .. })
+            && self.finish_rework_elsewhere(key, &why, failed)
+        {
+            return;
         }
         match &mut self.view.dependency_picker {
             // The list is still open in which the human has chosen this.
@@ -221,13 +267,70 @@ impl App {
         }
     }
 
+    /// What the status line says about an answer: `why`, or what it is that `there` has instead.
+    /// If what the human wrote is still here, also which key goes on with it.
+    pub(super) fn about_answer(
+        &self,
+        asking: &Asking,
+        why: &StatusText,
+        there: Option<&MeanwhileThere>,
+        failed: bool,
+    ) -> StatusText {
+        let action = match asking.action() {
+            ChangeAction::Edit { .. } => KeyAction::Edit,
+            ChangeAction::Rework { .. } => KeyAction::Rework,
+            ChangeAction::Create { .. } => KeyAction::NewItem,
+            _ => return why.clone(),
+        };
+        let key = self.view.keymap.key(action).filter(|_| failed);
+        let (mut text, way_on) = match there {
+            Some(there) => (
+                status_text!(
+                    "{} was not changed: {} has something else by now in {}",
+                    key_of(asking),
+                    self.main_machine(),
+                    names_of_fields(there)
+                ),
+                key.map(|key| status_text!("{} shows both", key)),
+            ),
+            None => (
+                why.clone(),
+                key.map(|key| status_text!("{} goes on with what you wrote", key)),
+            ),
+        };
+        if let Some(way_on) = way_on {
+            text.push(way_on);
+        }
+        text
+    }
+
     /// An answer has come after all. It takes the place of the text that says that nobody knows.
     /// If the human does something else by now, the next copy has to do.
     pub(super) fn finish_late_change(&mut self, asking: &Asking, result: anyhow::Result<Done>) {
+        if matches!(asking.action(), ChangeAction::Create { .. }) {
+            self.finish_new_item(asking, result);
+            return;
+        }
         let Some(before) = self.asked_changes.unknown.remove(asking.id()) else {
             return;
         };
-        let (text, failed) = self.read_answer(result);
+        let there = conflict_of(&result);
+        let (why, failed) = self.read_answer(result);
+        let text = self.about_answer(asking, &why, there.as_ref(), failed);
+        if let ChangeAction::Edit { seen, .. } = asking.action() {
+            self.settle_edit(asking, seen, there, &why, failed);
+        }
+        if let ChangeAction::Rework { .. } = asking.action() {
+            let was_open = self.reworks_in_form(key_of(asking));
+            if self.finish_rework_elsewhere(key_of(asking), &why, failed) {
+                return;
+            }
+            if was_open {
+                // The form has closed by itself, so this says why.
+                self.report(text, failed);
+                return;
+            }
+        }
         if let Some(waiting) = self
             .waiting_reports
             .iter_mut()
@@ -241,7 +344,7 @@ impl App {
 
     /// What to say about a result, and whether it is a failure. If the Main Machine takes no
     /// changes from here, the board is read-only from now on.
-    fn read_answer(&mut self, result: anyhow::Result<Done>) -> (StatusText, bool) {
+    pub(super) fn read_answer(&mut self, result: anyhow::Result<Done>) -> (StatusText, bool) {
         match result {
             Ok(done) => {
                 let mut text = StatusText::default();
@@ -257,6 +360,15 @@ impl App {
                 }
                 (self.why_unchanged(&error), true)
             }
+        }
+    }
+
+    /// What the human has looked at is not what is there. So whatever they decide next is about
+    /// what the board shows then.
+    pub(super) fn look_again(&mut self, key: &str) {
+        let looked_at = &mut self.asked_changes.looked_at;
+        if looked_at.as_ref().is_some_and(|(of, _)| of == key) {
+            *looked_at = None;
         }
     }
 
@@ -299,4 +411,30 @@ impl App {
             .get(&drafts::note_key(key, action))
             .cloned()
     }
+}
+
+/// The key under which the board keeps what is going on with a request.
+pub(super) fn key_of(asking: &Asking) -> &str {
+    asking.key().unwrap_or(NEW_ITEM)
+}
+
+pub(super) fn is_unknown(result: &anyhow::Result<Done>) -> bool {
+    let why = result.as_ref().err();
+    let why = why.and_then(|error| error.downcast_ref::<NotDone>());
+    why.is_some_and(NotDone::is_unknown)
+}
+
+/// The names of the fields that are not as the human has seen them, in the language of the board.
+fn names_of_fields(there: &MeanwhileThere) -> String {
+    let fields = EditedField::ALL.into_iter();
+    let fields = fields
+        .filter(|field| there.now.text_of(*field).is_some() || there.unknown.contains(field))
+        .map(edited_field_label);
+    fields.collect::<Vec<_>>().join(", ")
+}
+
+/// What somebody else has changed in the same fields, if nothing was saved because of that.
+fn conflict_of(result: &anyhow::Result<Done>) -> Option<MeanwhileThere> {
+    let why = result.as_ref().err()?.downcast_ref::<NotDone>()?;
+    why.is_conflict()
 }

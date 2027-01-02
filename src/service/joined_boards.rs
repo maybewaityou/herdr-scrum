@@ -19,6 +19,7 @@ use jiff::Timestamp;
 use miniz_oxide::inflate::decompress_to_vec_zlib_with_limit;
 use serde::{Deserialize, Serialize};
 
+pub(in crate::service) use self::newest::get_until;
 pub use self::newest::{CopyDoubt, get_newest};
 
 use self::newest::Answers;

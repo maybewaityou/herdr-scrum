@@ -116,6 +116,8 @@ type Verdict = Result<(), CopyDoubt>;
 /// so they are only compared with each other.
 #[derive(Debug, Default)]
 pub(super) struct Answers {
+    /// What was on the board before this is enough. `None` for all of it from before the command.
+    until: Option<Timestamp>,
     /// When it got the first question that it had a copy for.
     first_asked_at: Option<Timestamp>,
     /// The copy in its last answer.
@@ -132,10 +134,11 @@ impl Answers {
         self.as_of = offered.and_then(|offered| offered.as_of);
     }
 
-    /// Whether the last copy has all that was on the board when the command began. The Main
-    /// Machine may have looked long before that, and has said nothing then about what came after.
+    /// Whether the last copy has all that is wanted. The Main Machine may have looked long before
+    /// the command began, and has said nothing then about what came after.
     fn has_everything(&self) -> bool {
-        self.first_asked_at
+        self.until
+            .or(self.first_asked_at)
             .zip(self.as_of)
             .is_some_and(|(asked_at, as_of)| as_of >= asked_at)
     }
@@ -315,13 +318,35 @@ impl Files {
 /// This waits for a Main Machine that has to make a copy first, but for no more than three
 /// seconds in total, and not at all if that is of no use.
 pub fn get_newest(store: &mut Store, boards: &[JoinedBoard]) -> Vec<Option<CopyDoubt>> {
-    get_newest_within(LIMIT, store, boards)
+    get_within(LIMIT, store, boards, None)
 }
 
+/// The same for whoever only needs to know what was on the board `until` then, by the clock of the
+/// Hub. This also finds that out with a Main Machine that looks for news only once a minute: then
+/// nobody gets its newest copy for certain, but one that is late enough comes all the same.
+pub(in crate::service) fn get_until(
+    store: &mut Store,
+    joined: &JoinedBoard,
+    until: Timestamp,
+) -> Option<CopyDoubt> {
+    let board = std::slice::from_ref(joined);
+    get_within(LIMIT, store, board, Some(until)).pop().flatten()
+}
+
+#[cfg(test)]
 fn get_newest_within(
     limit: Duration,
     store: &mut Store,
     boards: &[JoinedBoard],
+) -> Vec<Option<CopyDoubt>> {
+    get_within(limit, store, boards, None)
+}
+
+fn get_within(
+    limit: Duration,
+    store: &mut Store,
+    boards: &[JoinedBoard],
+    until: Option<Timestamp>,
 ) -> Vec<Option<CopyDoubt>> {
     // Only a database in memory has no files, and that is never connected.
     let mut boards: Vec<Sought> = boards
@@ -331,7 +356,10 @@ fn get_newest_within(
             Some(Sought {
                 joined,
                 files,
-                answers: Answers::default(),
+                answers: Answers {
+                    until,
+                    ..Answers::default()
+                },
                 verdict: None,
             })
         })
