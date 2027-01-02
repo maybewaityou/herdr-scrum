@@ -248,6 +248,10 @@ _Avoid_: Gone, dead, down
 What one **Machine** asks another through the **Hub** when a human wants to see an agent that is there: that Herdr moves its focus to it. The **Main Machine** passes on what is for a third one. It has an effect for 30 seconds only, moves the focus once at most, and changes neither the item nor its history. In Chinese it is 跳转请求.
 _Avoid_: Remote focus, jump command, ping
 
+**Change Request**:
+What one **Machine** asks the **Main Machine** of a **Shared Board** through the **Hub** when a human there wants to change an item: a single action, such as accepting it, with what they saw when they decided. The **Main Machine** does it by its own rules, if the human has allowed this for that **Machine** in its settings (`may_change`). It has an effect for 30 seconds only, is carried out once at most, and is refused if the item is not as they saw it any more. The history of the item names the **Machine**. It never starts an agent of its own accord. In Chinese it is 修改请求.
+_Avoid_: Remote command, remote write, proposal
+
 **Live Connection**:
 A process that keeps a **Machine** connected to the **Hub**, so that what happens elsewhere arrives within seconds. The operating system keeps it running, next to the **Background Timer**, which does the same once a minute without it. In Chinese it is 实时连接.
 _Avoid_: Daemon, listener, socket, sync process

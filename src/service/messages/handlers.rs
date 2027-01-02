@@ -4,6 +4,7 @@ use serde_json::Value;
 
 use super::away::away;
 use super::base::{self, BASE};
+use super::change;
 use super::commits::HAS;
 use super::focus;
 use super::not_started::{not_started, start_not_understood};
@@ -18,11 +19,12 @@ use crate::domain::dispatch::{
     NOT_STARTED, PROGRESS, REWORK, START, START_WITH_CONTINUE, STARTED, STOP,
 };
 use crate::domain::{
-    AWAY, FOCUS, FOCUSED, Incoming, MESSAGE_FORMAT, NOT_DELIVERED, NOT_FOCUSED, NOT_UNDERSTOOD,
-    Outcome, PROMPT, REPORT,
+    AWAY, CHANGE, FOCUS, FOCUSED, Incoming, MESSAGE_FORMAT, NOT_DELIVERED, NOT_FOCUSED,
+    NOT_UNDERSTOOD, Outcome, PROMPT, REPORT,
 };
 use crate::service::arrived_reports;
 use crate::service::base_branches::begin_to_follow;
+use crate::service::changes;
 use crate::service::finished_elsewhere;
 use crate::service::focus_requests;
 use crate::service::leaving;
@@ -54,6 +56,7 @@ impl Handler for Handlers {
             FOCUS,
             FOCUSED,
             NOT_FOCUSED,
+            CHANGE,
         ];
         match format {
             MESSAGE_FORMAT => known.contains(&kind) || agents::is_known(kind),
@@ -82,6 +85,7 @@ impl Handler for Handlers {
         // These are about a human who waits, whatever has become of the Dispatch.
         match message.kind.as_str() {
             FOCUS => return focus::asked(message, handling),
+            CHANGE => return change::asked(message, handling),
             FOCUSED | NOT_FOCUSED => return focus::answered(message, handling),
             NOT_UNDERSTOOD => {
                 if let Some(outcome) = focus::not_understood(message, handling)? {
@@ -132,8 +136,9 @@ impl Handler for Handlers {
     }
 
     fn begin_work(&self, store: &mut Store, config: &Config) {
-        // Somebody waits for this.
+        // Somebody waits for these.
         focus_requests::begin(store);
+        changes::begin(store, config);
         begin_to_follow(store);
         // The next step tries again.
         let _ = let_go(store);

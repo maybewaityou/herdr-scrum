@@ -15,6 +15,7 @@ pub mod board_pane;
 mod boot;
 mod bundle;
 pub mod cancel;
+pub mod changes;
 pub mod check_queue;
 pub mod cleanup;
 mod command_path;

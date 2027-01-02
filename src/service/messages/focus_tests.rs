@@ -13,6 +13,7 @@ use super::*;
 use crate::config::TEST_HERDR_BIN;
 use crate::domain::{
     AskedState, Board, FOCUS, FOCUSED, FocusEnd, JoinedBoard, NOT_FOCUSED, Status,
+    is_awaited_by_human,
 };
 use crate::service::focus::Nowhere;
 use crate::service::focus_elsewhere::{Asking, NotShown, SeenOn, ask, state_of};
@@ -496,7 +497,7 @@ struct Old;
 
 impl Handler for Old {
     fn knows(&self, kind: &str, format: u64) -> bool {
-        !is_about_focus(kind) && Handlers.knows(kind, format)
+        !is_awaited_by_human(kind) && Handlers.knows(kind, format)
     }
 
     fn handle(&self, message: &Incoming, handling: &Handling<'_>) -> Result<Outcome, StoreError> {
@@ -692,7 +693,7 @@ fn a_request_waits_for_no_other_message_of_its_item_and_none_for_it() {
         }
 
         fn handle(&self, it: &Incoming, handling: &Handling<'_>) -> Result<Outcome, StoreError> {
-            match is_about_focus(&it.kind) {
+            match is_awaited_by_human(&it.kind) {
                 true => Handlers.handle(it, handling),
                 false => Ok(Outcome::Later("not yet".to_string())),
             }

@@ -329,6 +329,9 @@ const FIND: &[(&str, Find)] = &[
     ("machines.<name>.color", |c, at| {
         text(c.machine(at.name.trim()).color)
     }),
+    ("machines.<name>.may_change", |c, at| {
+        truth(c.machine(at.name.trim()).may_change)
+    }),
     ("facilitator.enabled", |c, at| {
         truth(c.facilitator_for(at.board).enabled)
     }),

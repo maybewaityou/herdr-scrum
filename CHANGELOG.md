@@ -40,6 +40,16 @@ intends to follow [Semantic Versioning](https://semver.org/).
   has the rules.
 - Every question of the board has buttons for its answers, such as `[ Accept ]` and `[ No ]`. Taking
   an item back from another machine, which only `y` could do, is one of them.
+- `[machines.NAME] may_change = true` in the `config.toml` of a main machine lets that other machine
+  ask it to change its boards: to accept, return, move, block, unblock, edit, create, archive and
+  restore items, and to change their sprint, place and dependencies. The main machine does it by its
+  own rules, as if you had done it there, and the history of the item says `from` which machine it
+  came; `from_machine` in `item show --json` has the real name. Nobody can start an agent, push,
+  change settings or use `--force` that way. It is off for every machine, and neither the hub nor
+  another machine can switch it on. This is the part of the main machine: the board on the other
+  machines is still read-only, until a later version lets it ask. `hub status`, `doctor` and `config
+  list` show the setting. See [Which machines may change a
+  board](https://github.com/maybewaityou/herdr-scrum/blob/main/docs/machines.md#which-machines-may-change-a-board).
 
 ### Changed
 

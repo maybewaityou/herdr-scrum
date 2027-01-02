@@ -11,8 +11,7 @@ pub const FOCUS: &str = "focus";
 pub const FOCUSED: &str = "focused";
 pub const NOT_FOCUSED: &str = "not_focused";
 
-/// Whether messages of this kind are about a Focus Request. They are for a human who waits, so
-/// they wait for no other message, and none waits for them.
+/// Whether messages of this kind are about a Focus Request.
 pub fn is_about_focus(kind: &str) -> bool {
     [FOCUS, FOCUSED, NOT_FOCUSED].contains(&kind)
 }
@@ -142,9 +141,14 @@ impl FocusRequest {
     /// Whether the focus may still move for it. `now` is by the clock of the Hub, which has
     /// nothing to do with that of either computer.
     pub fn is_valid(&self, now: Timestamp) -> bool {
-        let left = self.expires_at.duration_since(now);
-        left.is_positive() && left <= LONGEST_VALID
+        is_valid_until(self.expires_at, now)
     }
+}
+
+/// Whether a request that has an effect until `expires_at` still has one.
+pub(super) fn is_valid_until(expires_at: Timestamp, now: Timestamp) -> bool {
+    let left = expires_at.duration_since(now);
+    left.is_positive() && left <= LONGEST_VALID
 }
 
 /// A request that this computer has sent.
@@ -187,7 +191,7 @@ pub enum FocusEnd {
     Refused(String),
 }
 
-mod as_text {
+pub(super) mod as_text {
     use jiff::Timestamp;
     use serde::de::Error;
     use serde::{Deserialize, Deserializer, Serializer};

@@ -87,6 +87,7 @@ fn event(note: &str) -> ItemEvent {
         note: some(note),
         edit: None,
         extra_changes: None,
+        from_machine: None,
         rework: None,
     }
 }

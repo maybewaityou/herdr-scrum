@@ -20,7 +20,7 @@ These rules belong to it:
 - **Every machine follows the Base Branch, and none is overwritten.** After a merge the new commits go to every machine. The branch itself only moves by a fast-forward, and only while nothing is uncommitted.
 - **Pushing stays with the human**, as in ADR 0003. The machines follow by themselves, but GitHub gets nothing without a confirmation. [ADR 0007](0007-a-human-confirms-every-push.md) says how, and why no setting does without it.
 
-The price is one more program to run, update and back up. While it is down, the board on the Main Machine goes on, the other machines show what they had last, and their reports wait. The Hub can read what a Shared Board and its commits contain, so it belongs on a computer of the human. And other machines can only look at the board for now: who wants to change something does so on the Main Machine.
+The price is one more program to run, update and back up. While it is down, the board on the Main Machine goes on, the other machines show what they had last, and their reports wait. The Hub can read what a Shared Board and its commits contain, so it belongs on a computer of the human. And other machines can only look at the board, unless the human lets one of them ask the Main Machine for a change, which [ADR 0008](0008-the-main-machine-changes-a-board-for-others.md) is about.
 
 ## Considered Options
 

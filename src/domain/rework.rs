@@ -220,6 +220,7 @@ mod tests {
             note: None,
             edit: None,
             extra_changes: None,
+            from_machine: None,
             rework: None,
         };
         let auto = (AutoReworkRequested, Some(Review), Some(InProgress));
@@ -256,6 +257,7 @@ mod tests {
             note: Some(note.to_string()),
             edit: None,
             extra_changes: None,
+            from_machine: None,
             rework: None,
         };
         let mut events: Vec<ItemEvent> = [
@@ -298,6 +300,7 @@ mod tests {
                 note: Some(note.to_string()),
                 edit: None,
                 extra_changes: None,
+                from_machine: None,
                 rework: detail,
             };
         let review = Rework::from_event(&event(

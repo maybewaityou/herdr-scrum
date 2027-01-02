@@ -1204,6 +1204,7 @@ mod tests {
                         note: Some("agent blocked".to_string()),
                         edit: None,
                         extra_changes: None,
+                        from_machine: None,
                         rework: None,
                     },
                 );

@@ -166,6 +166,7 @@ pub(super) fn blocked_view() -> BoardView {
             note: Some("block me".to_string()),
             edit: None,
             extra_changes: None,
+            from_machine: None,
             rework: None,
         },
         ItemEvent {
@@ -178,6 +179,7 @@ pub(super) fn blocked_view() -> BoardView {
             note: Some("need API key".to_string()),
             edit: None,
             extra_changes: None,
+            from_machine: None,
             rework: None,
         },
     ];

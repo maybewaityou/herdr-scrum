@@ -49,6 +49,7 @@
 #[machines.mini]
 #alias = "Mac mini"    # only what you see; commands still use the name
 #color = "violet"      # a name from this list, or any other colour like "#a98bfb"
+#may_change = true     # it may ask this computer to accept, move and edit items; only for one you trust
 # The colours with a name. Each can be read on a dark and on a light background:
 #   cyan      cyan, between blue and green
 #   sky       sky blue

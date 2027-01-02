@@ -31,9 +31,14 @@ const LEFT_OUT: [&str; 9] = [
 ];
 
 /// What belongs to the computer and not to a board, and is in every copy all the same: the other
-/// Machines show it with the board: how they call each other, their colours, and which of them
-/// the human has sent away.
-const IN_EVERY_COPY: [&str; 3] = ["machine_alias", "machine_color", "away_machine"];
+/// Machines show it with the board: how they call each other, their colours, which of them may
+/// change the board, and which the human has sent away.
+const IN_EVERY_COPY: [&str; 4] = [
+    "machine_alias",
+    "machine_color",
+    "allowed_machine",
+    "away_machine",
+];
 
 /// A board as it was at one moment.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -234,6 +239,8 @@ mod tests {
         store.show_machine_aliases(&aliases).expect("show");
         let colors = [("air".to_string(), "violet".to_string())].into();
         store.show_machine_colors(&colors).expect("show");
+        let allowed = ["air".to_string()].into();
+        store.show_allowed_machines(&allowed).expect("show");
         store.send_away("m_air", true, &[], "claude").expect("away");
         let other = board_with_everything(&mut store, "elsewhere");
         let board = board_with_everything(&mut store, "demo");

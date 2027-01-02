@@ -15,8 +15,8 @@ use super::planner::SprintPlan;
 use super::refusal::Refusal;
 use super::warnings;
 use crate::config::Config;
-use crate::domain::{Board, Difficulty, HubLink, Item, Message, NewItem, Status};
-use crate::store::{ItemEdit, Store, StoreError};
+use crate::domain::{Board, Difficulty, HubLink, Item, ItemEdit, Message, NewItem, Status};
+use crate::store::{Store, StoreError};
 
 /// Refuse to create an item that is assigned to a Machine which does not take it.
 pub fn guard_new_item(store: &Store, config: &Config, new: &NewItem) -> anyhow::Result<()> {

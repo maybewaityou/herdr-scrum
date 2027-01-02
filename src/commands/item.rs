@@ -30,9 +30,9 @@ use crate::domain::dispatch::Dispatch;
 use crate::domain::facilitator::format_lasted;
 use crate::domain::{
     Acceptance, AcceptancePart, AgentWait, Board, Completion, CurrentRework, Difficulty,
-    ExtraChanges, Item, ItemEvent, ItemFinalize, ItemKind, Message, NewItem, Presence, QueuedStart,
-    ReviewState, ReworkBy, ReworkKind, ShownItem, Status, Steps, automatic_acceptance, hanging,
-    reworks_since_acceptance, short_commit,
+    ExtraChanges, Item, ItemEdit, ItemEvent, ItemFinalize, ItemKind, Message, NewItem, Presence,
+    QueuedStart, ReviewState, ReworkBy, ReworkKind, ShownItem, Status, Steps, automatic_acceptance,
+    hanging, reworks_since_acceptance, short_commit,
 };
 use crate::herdr::{Herdr, PluginContext, own_pane_id};
 use crate::output;
@@ -56,7 +56,7 @@ use crate::service::{
     rework_item, send_prompt, take_in_arrived, take_in_by_hand, too_hard_by_now, unblock_item,
     update_item,
 };
-use crate::store::{ItemEdit, ItemFilter, NewReport, NewRework, ReorderTarget, Store};
+use crate::store::{ItemFilter, NewReport, NewRework, ReorderTarget, Store};
 
 pub fn run(args: ItemArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let result = match args.command {
@@ -926,7 +926,7 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
                 // Printed in full above.
                 event.note = None;
             }
-            print_event(&event, &item.key);
+            print_event(&event, &item.key, config);
         }
     }
 
@@ -2029,14 +2029,18 @@ fn print_item(item: &Item) {
     println!("  {}", item.title);
 }
 
-fn print_event(event: &ItemEvent, key: &str) {
+fn print_event(event: &ItemEvent, key: &str, config: &Config) {
     let transition = match (event.from_status, event.to_status) {
         (Some(from), Some(to)) => format!("{from} -> {to}"),
         (None, Some(to)) => format!("-> {to}"),
         (Some(from), None) => format!("{from} ->"),
         (None, None) => String::new(),
     };
-    println!("    {}  {:<14} {}", event.at, event.kind, transition);
+    let from = event.from_machine.as_deref();
+    let from = from.map(|machine| format!("from {}", config.display_name(machine)));
+    let mut what = [transition, from.unwrap_or_default()].to_vec();
+    what.retain(|text| !text.is_empty());
+    println!("    {}  {:<14} {}", event.at, event.kind, what.join(", "));
     let note = event
         .note
         .as_deref()

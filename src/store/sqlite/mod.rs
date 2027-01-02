@@ -17,6 +17,7 @@ mod agents;
 mod auto_review;
 mod base_branches;
 mod boards;
+mod change_requests;
 mod checks;
 mod completion;
 mod copy;
@@ -94,7 +95,7 @@ pub use self::hand_over::{HandOver, NotThere, WentOn, WorkGoesOn};
 pub use self::herdr_runs::{
     HerdrRun, IdOf, RecordedId, SeenAgent, SeenWorkspace, SeenWorkspaces, original_id, workspace_of,
 };
-pub use self::items::{ItemEdit, ItemFilter, ReorderTarget};
+pub use self::items::{ItemFilter, ReorderTarget};
 pub use self::joined_boards::NewJoin;
 pub use self::leftovers::AgentPane;
 pub use self::machines::AtWork;

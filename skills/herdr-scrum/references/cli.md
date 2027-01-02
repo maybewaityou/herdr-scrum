@@ -579,6 +579,14 @@ machine](#start-on-another-machine).
   for that long, but only for items for which the queue chose it, and that another machine takes.
   Without it, items wait for their machine. Both are up to the user. The events are `taken_back` and, once the item goes on,
   `handed_over`: `from mini to air, with the work as of 2026-12-29 14:05`.
+- `[machines.NAME] may_change = true` lets a machine ask this computer to change its boards, such as
+  to accept an item. It is off for every machine, and only the user switches it on: never propose it
+  to get around a refusal, and never write it yourself. No command sends such a request. An event
+  that came of one has `from_machine` in `item show --json`, the real name of that machine, and its
+  line in `item show` ends with `, from mini`; the field is missing for everything that was done on
+  this computer. `change_failed` says why nothing came of a request after all, for example because a
+  check has failed: the item is still where it was. See [Which machines may change a
+  board](https://github.com/maybewaityou/herdr-scrum/blob/main/docs/machines.md#which-machines-may-change-a-board).
 - Events are recorded as `machine_changed`, with a note such as `assigned to mini`,
   `reassigned from mini to studio` or `no longer assigned to studio`.
 - `item take-back KEY...` takes items back from the machine that works on them, whether or not
@@ -1986,7 +1994,9 @@ and returns:
   does not answer), what [`[machines]`](#machines) in the `config.toml` of this computer says,
   which is `priority`
   (1 to 5), `assign` (`false` if the machine gets no new items), `max_difficulty` (the hardest
-  that it takes, `null` for all) and `hand_over_after_mins` (or `null`), `away` (`null`, or since
+  that it takes, `null` for all), `hand_over_after_mins` (or `null`) and `may_change` (whether it
+  may ask for changes to the boards of this computer; always `false` for this computer itself, which
+  needs no permission), `away` (`null`, or since
   when the user has [sent it away](#machines) as `since`, with `keep` if it finishes what it has),
   `back_since` (`null`, or since when it is online again without the queue choosing it yet, which
   takes five minutes for a machine with `hand_over_after_mins`),
@@ -2196,6 +2206,8 @@ mini = 2                  # instead of in_progress, on this machine
 priority = 5              # 1 (first) to 5 (last), 3 by default
 max_difficulty = "medium" # the hardest items that it takes: easy | medium | hard; all by default
 assign = false            # this machine gets no new items
+# may_change = true       # it may ask this computer to accept, move and edit items; only the user
+                          # sets this
 # alias = "VPS 主机"      # only what the board shows; commands still use vps. Set it on the
                           # main machine: joined boards show what is set there
 # color = "violet"        # on the board: one of the 16 names under Machines, or "#rrggbb";

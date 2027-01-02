@@ -8,8 +8,8 @@ use jiff::civil::Date;
 use super::assign::{EditedItem, update_item_since};
 use super::unsaved::{UnsavedText, editor_command};
 use crate::config::{Config, unsaved_dir};
-use crate::domain::{Board, Difficulty, Item, ItemKind, machine_name};
-use crate::store::{ItemEdit, Store};
+use crate::domain::{Board, Difficulty, Item, ItemEdit, ItemKind, machine_name};
+use crate::store::Store;
 
 /// Let the human edit the item, and save the fields that they have changed. The others keep what
 /// they have on the board by then, which may be new. A text that cannot be saved is kept, and the

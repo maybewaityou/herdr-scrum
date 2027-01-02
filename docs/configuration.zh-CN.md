@@ -98,6 +98,7 @@ herdr-scrum config template                  # 新文件的内容,可以从中�
 | `[machines.<name>]` `hand_over_after_mins` | 1 或更大 | 无 | 离线多少分钟以后,由其他机器接着做它的工作项;不设置时从不转交 | [机器离线太久时](machines.zh-CN.md#机器离线太久时) |
 | `[machines.<name>]` `alias` | 最多 20 个显示列的名称,例如 `"Mac mini"` | 无 | 看板上显示这台机器用的别名,只用于显示;在主机上设一次,每台电脑都生效 | [机器别名](machines.zh-CN.md#机器别名);看板和 `hub machine` 可以[替你设置](machines.zh-CN.md#设置别名或颜色) |
 | `[machines.<name>]` `color` | 16 个名称之一,例如 `"violet"`、`"orange"`,或任意颜色,例如 `"#a98bfb"` | 由看板分配 | 这台机器在看板上的颜色;在主机上设一次,每台电脑都生效 | [机器颜色](machines.zh-CN.md#机器颜色);看板和 `hub machine` 可以[替你设置](machines.zh-CN.md#设置别名或颜色) |
+| `[machines.<name>]` `may_change` | `true` 或 `false` | `false` | 这台机器是否可以修改这台电脑的看板;只有主机会看这一项 | [哪些机器可以修改看板](machines.zh-CN.md#哪些机器可以修改看板) |
 | `[facilitator]` `enabled` | `true` 或 `false` | `false` | 是否提醒你和升级障碍 | [Facilitator](facilitator-and-notifications.zh-CN.md#facilitator推动者) |
 | `[facilitator]` `standup_at` | 本地时间,例如 `"08:45"`,或 `"off"` | `"09:00"` | 每天什么时候发站会摘要 | [Facilitator](facilitator-and-notifications.zh-CN.md#facilitator推动者) |
 | `[facilitator]` `approval_after_mins` | 1 到 10080 | `10` | Agent 等待你确认多少分钟以后升级 | [Facilitator](facilitator-and-notifications.zh-CN.md#facilitator推动者) |

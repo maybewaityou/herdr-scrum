@@ -26,9 +26,9 @@ use super::turns::mark_own;
 use super::waiting::{waits, waits_after_move};
 use super::{Store, clean_text, now_rfc3339};
 use crate::domain::{
-    AgentLinkPayload, AgentRole, AgentWait, BlockedBy, Difficulty, DomainError, EditDetail,
-    EditPayload, EditedField, EventKind, EventPayload, Item, ItemKind, Message, NewItem,
-    QueuedStart, Status, event_note, machine_name,
+    AgentLinkPayload, AgentRole, AgentWait, BlockedBy, Difficulty, EditDetail, EditPayload,
+    EditedField, EventKind, EventPayload, Item, ItemEdit, ItemKind, Message, NewItem, QueuedStart,
+    Status, event_note, machine_name,
 };
 
 /// SQL: the agent that has been Waiting for Approval for the longest while the item is in Review,
@@ -188,107 +188,6 @@ pub(super) fn validate_due_on(value: Option<&str>) -> Result<Option<String>, Sto
         .parse::<Date>()
         .map_err(|_| StoreError::InvalidDueDate(value.to_string()))?;
     Ok(Some(value.to_string()))
-}
-
-/// What an edit sets. `None` keeps the value that the item has when the edit is written, which may
-/// be another one than the editor has seen; `Some(None)` clears it.
-#[derive(Debug, Clone, Default)]
-pub struct ItemEdit {
-    pub title: Option<String>,
-    pub kind: Option<ItemKind>,
-    pub priority: Option<u8>,
-    pub points: Option<Option<u32>>,
-    pub difficulty: Option<Option<Difficulty>>,
-    pub description: Option<Option<String>>,
-    pub acceptance: Option<Option<String>>,
-    pub labels: Option<Vec<String>>,
-    pub external_ref: Option<Option<String>>,
-    pub due_on: Option<Option<String>>,
-    pub estimate_minutes: Option<Option<u32>>,
-    pub spent_minutes: Option<Option<u32>>,
-    pub machine: Option<Option<String>>,
-    pub parent: Option<Option<String>>,
-}
-
-impl ItemEdit {
-    /// Sets every field to what `item` has.
-    pub fn of(item: &Item) -> Self {
-        Self {
-            title: Some(item.title.clone()),
-            kind: Some(item.kind),
-            priority: Some(item.priority),
-            points: Some(item.points),
-            difficulty: Some(item.difficulty),
-            description: Some(item.description.clone()),
-            acceptance: Some(item.acceptance.clone()),
-            labels: Some(item.labels.clone()),
-            external_ref: Some(item.external_ref.clone()),
-            due_on: Some(item.due_on.clone()),
-            estimate_minutes: Some(item.estimate_minutes),
-            spent_minutes: Some(item.spent_minutes),
-            machine: Some(item.machine.clone()),
-            parent: None,
-        }
-    }
-
-    /// Leaves out what `other` sets to the same.
-    pub fn without(self, other: &Self) -> Self {
-        fn new<T: PartialEq>(mine: Option<T>, other: &Option<T>) -> Option<T> {
-            mine.filter(|mine| other.as_ref() != Some(mine))
-        }
-        Self {
-            title: new(self.title, &other.title),
-            kind: new(self.kind, &other.kind),
-            priority: new(self.priority, &other.priority),
-            points: new(self.points, &other.points),
-            difficulty: new(self.difficulty, &other.difficulty),
-            description: new(self.description, &other.description),
-            acceptance: new(self.acceptance, &other.acceptance),
-            labels: new(self.labels, &other.labels),
-            external_ref: new(self.external_ref, &other.external_ref),
-            due_on: new(self.due_on, &other.due_on),
-            estimate_minutes: new(self.estimate_minutes, &other.estimate_minutes),
-            spent_minutes: new(self.spent_minutes, &other.spent_minutes),
-            machine: new(self.machine, &other.machine),
-            parent: new(self.parent, &other.parent),
-        }
-    }
-
-    /// The names of the fields that it sets, as the human's editor shows them.
-    pub fn fields(&self) -> Vec<&'static str> {
-        [
-            ("title", self.title.is_some()),
-            ("kind", self.kind.is_some()),
-            ("priority", self.priority.is_some()),
-            ("points", self.points.is_some()),
-            ("difficulty", self.difficulty.is_some()),
-            ("labels", self.labels.is_some()),
-            ("external_ref", self.external_ref.is_some()),
-            ("due_on", self.due_on.is_some()),
-            ("estimate_minutes", self.estimate_minutes.is_some()),
-            ("spent_minutes", self.spent_minutes.is_some()),
-            ("machine", self.machine.is_some()),
-            ("description", self.description.is_some()),
-            ("acceptance", self.acceptance.is_some()),
-            ("parent", self.parent.is_some()),
-        ]
-        .into_iter()
-        .filter_map(|(field, is_set)| is_set.then_some(field))
-        .collect()
-    }
-
-    fn validate(&self) -> Result<(), DomainError> {
-        if self.title.as_deref().is_some_and(|it| it.trim().is_empty()) {
-            return Err(DomainError::EmptyTitle);
-        }
-        if self.priority.is_some_and(|it| !(1..=5).contains(&it)) {
-            return Err(DomainError::InvalidPriority);
-        }
-        if self.points.flatten().is_some_and(|points| points > 100) {
-            return Err(DomainError::InvalidPoints);
-        }
-        Ok(())
-    }
 }
 
 /// Refuse an `edit` of somebody who has seen the item as in `seen`, if it sets a field that has

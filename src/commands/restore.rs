@@ -158,14 +158,14 @@ mod tests {
     use std::path::Path;
 
     use crate::domain::{
-        AgentStatus, Automation, Board, ItemKind, NewItem, ReworkBy, ReworkKind, Status,
+        AgentStatus, Automation, Board, ItemEdit, ItemKind, NewItem, ReworkBy, ReworkKind, Status,
         replaced_since_start,
     };
     use crate::service::flow;
     use crate::service::{build_backup, file_follow_up};
     use crate::store::{
-        AgentStateUpdate, ItemEdit, NewReport, NewReview, NewRework, StoredColumn,
-        board_with_every_column, columns_of_board,
+        AgentStateUpdate, NewReport, NewReview, NewRework, StoredColumn, board_with_every_column,
+        columns_of_board,
     };
 
     /// What a restored board does not have, although it belongs to a board: whole tables, and

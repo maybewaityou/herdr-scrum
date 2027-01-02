@@ -124,12 +124,13 @@ mod tests {
     use std::slice;
 
     use crate::domain::{
-        AgentStatus, Board, EventKind, MachineRule, MachineRules, ReworkBy, ReworkKind, Status,
+        AgentStatus, Board, EventKind, ItemEdit, MachineRule, MachineRules, ReworkBy, ReworkKind,
+        Status,
     };
     use crate::store::sqlite::test_support::*;
     use crate::store::{
-        AgentStateUpdate, ItemEdit, NewAgentLink, NewQueuedStart, NewRework, RestorePayload,
-        ReusedItem, StartAt,
+        AgentStateUpdate, NewAgentLink, NewQueuedStart, NewRework, RestorePayload, ReusedItem,
+        StartAt,
     };
     use crate::test_dispatch;
 

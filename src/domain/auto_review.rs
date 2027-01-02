@@ -422,6 +422,7 @@ mod tests {
                     note: None,
                     edit: None,
                     extra_changes: None,
+                    from_machine: None,
                     rework: None,
                 })
                 .collect();

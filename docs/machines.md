@@ -124,6 +124,8 @@ hub: https://hub.example.com
   be over.
 - `messages` says whether the hub has all [messages](#messages-between-machines) from here.
 - `away since` stands below a machine that you have [sent away](#take-a-machine-with-you).
+- `may change the boards of this computer` stands below a machine that you have [allowed to do
+  so](#which-machines-may-change-a-board).
 - `--json` has the same for programs. Neither shows the token or the key. A machine with an
   [alias](#machine-aliases) is shown as `next-m6 (M6 主机)`, and `--json` has `alias` with the
   alias or `null`.
@@ -614,6 +616,64 @@ not used.
 **With different versions.** A copy from an older herdr-scrum can be opened, which changes nothing
 on the main machine. One from a newer version cannot: the board names both versions, and goes on
 once you have [updated](updating.md) this computer.
+
+## Which machines may change a board
+
+A [board from another machine](#open-a-board-on-another-machine) is read-only, because only its
+main machine changes it. On the main machine you can let single machines ask it for a change, in
+its [`config.toml`](configuration.md):
+
+```toml
+[machines.macbook-pro]
+may_change = true
+```
+
+**So far, only the main machine can do its part.** No version of the board asks for changes yet, so
+a shared board stays read-only on the other machines, and the setting has no effect that you can
+see.
+
+**What such a machine may ask for.** To accept an item or return it for Rework, to move, block,
+unblock, archive or restore it, to put it into the active sprint or take it out, to change its
+place, its fields or what it depends on, and to create one. The main machine does this as if you
+had done it there: it makes the same checks, refuses for the same reasons, and merges, notifies and
+goes on with the Start Queue afterwards. If you return an item whose agent is gone, a new one starts
+by the settings of the main machine.
+
+**What it cannot ask for.** To start an agent, write to it or begin a review, to push, to start or
+close a sprint, to change boards, machines or settings, or to do anything with `--force`. That is up
+to you on the main machine. There is no command for a request either, because an agent could use it
+to accept its own work.
+
+**Only allow a machine that you trust.** What is accepted from there gets merged, queued items start
+after the merge, and what somebody writes into a description is what an agent works by.
+
+- No machine is allowed by default, and only this setting changes that. Neither the hub nor another
+  machine can switch it on.
+- It is about all boards of this computer that the machine has joined. It is read anew for each
+  request, so if you take it back, that counts from the next one on.
+- For the name of the main machine itself it has no effect: that one can always change its boards.
+  `hub status` and `doctor` say so.
+- `hub status` and `doctor` say `may change the boards of this computer` for each machine that is
+  allowed.
+
+**At once or not at all.** A request has an effect for 30 seconds and is carried out once at most.
+It is refused if the item is not any more as it was shown when somebody decided, for example because
+the agent has reported again. Nothing is kept until the main machine is back. With only the
+background timer, it looks once a minute, so most requests come too late.
+
+**The history says where it came from**, in `item show` and on the board, with the
+[alias](#machine-aliases) of the machine if it has one. `item show --json` has the real name as
+`from_machine`:
+
+```text
+2026-12-28T23:10:04Z  moved          review -> done, from macbook-pro
+```
+
+Checks, merges and the start of an agent go on after the other machine has got its answer. If
+nothing comes of the request then, because a check fails, for example, the item stays in Review and
+its history has the event `change_failed` with the reason.
+
+[ADR 0008](adr/0008-the-main-machine-changes-a-board-for-others.md) has the reasons.
 
 ## The Base Branch on every machine
 
