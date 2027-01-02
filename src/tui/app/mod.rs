@@ -301,7 +301,7 @@ pub struct App {
     /// When what is in the Text Box was last saved.
     text_kept_at: Option<Instant>,
     /// The saved texts are not as those on the board are now: since then the Text Box has closed,
-    /// or the notes of a Retrospective have become others.
+    /// the notes of a Retrospective have become others, or the planner has sent a draft of them.
     has_texts_to_keep: bool,
     pending_select: Option<String>,
     /// Last successful single-item move, for Ctrl-Z.
@@ -336,7 +336,7 @@ pub struct App {
     /// while the overlay is closed.
     retro_work: HashMap<i64, RetroWork>,
     /// What the planner has sent for the Retrospective of this sprint while its notes are in the
-    /// Text Box.
+    /// Text Box. It is saved with them, but joins them only once that has closed.
     late_retro_draft: Option<(i64, Result<RetroDraft, String>)>,
     /// Review/finalize state captured when the detail overlay was opened.
     /// A reload that changes it refreshes the overlay once, so an async

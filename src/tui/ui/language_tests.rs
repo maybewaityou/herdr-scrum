@@ -2067,6 +2067,13 @@ fn reports(screens: &mut Screens) {
             selected: true,
         }];
     });
+    screens.overlay(Modal::Retro, "not written", |view| {
+        let work = &mut view.retro.as_mut().unwrap().work;
+        (work.changed, work.notes.went_well) = (true, "- 测试快了".to_string());
+    });
+    screens.overlay(Modal::Retro, "discards", |view| {
+        view.retro.as_mut().unwrap().asks_to_discard_notes = true;
+    });
 }
 
 /// The Retrospective of a sprint in which nothing happened, with an action of its own

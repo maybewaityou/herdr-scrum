@@ -139,6 +139,48 @@ fn an_item_that_was_being_edited_on_the_board_is_finished_after_a_crash() {
     assert!(!is_kept(&unsaved, written), "nothing is left to save");
 }
 
+/// The planner does not wait for the human to be done, and the board may end before they are.
+#[test]
+fn a_draft_that_arrives_while_the_notes_are_written_survives_a_crash() {
+    // It is done once the test says so, or after 10 seconds.
+    let planner = r#"n=0; until [ -e go ] || [ $n = 200 ]; do n=$((n + 1)); sleep 0.05; done
+        echo '{"went_well":["S-1 shipped"],"to_improve":[],"actions":[]}'"#;
+    let mut board = Screen::open(&format!(
+        "[ui]\nrefresh_secs = 300\n\
+         [sprint_planner]\ncommand = \"sh\"\nargs = [\"-c\", '''{planner}''', \"planner\"]\n"
+    ));
+    board.scrum(&["sprint", "start", "--name", "s1", "--days", "7", "--json"]);
+    board.wait_to_see("▸ S-1");
+    board.send("T");
+    board.wait_to_see("Retrospective · s1");
+    board.send("d");
+    board.wait_to_see("the planner is drafting");
+    let edit = click(&board, "Edit");
+    board.send(&edit);
+    board.wait_to_see("[ Done ]");
+    board.send("mine");
+    board.wait_to_see("- mine");
+    std::fs::write(board.root().join("project/go"), "").expect("let the planner finish");
+    let unsaved = board.root().join("state/unsaved");
+    let both = "- mine\\n- S-1 shipped\\n";
+    board.wait_until("saved", |_| is_kept(&unsaved, both));
+
+    let mut board = board.crash_and_open_again();
+    board.wait_to_see("▸ S-1");
+    board.send("T");
+    board.wait_to_see("- S-1 shipped");
+    let shown = board.shown();
+    assert_eq!(shown.matches("- S-1 shipped").count(), 1, "{shown}");
+    assert!(shown.contains("- mine"), "{shown}");
+
+    // Without a document there is nothing to go back to.
+    board.send("x");
+    board.wait_to_see("Discard these notes?");
+    board.send("y");
+    board.wait_to_see("your notes are discarded");
+    board.wait_until("gone", |_| !is_kept(&unsaved, "mine"));
+}
+
 /// The notes of a Retrospective are in no form, and they stay until they are in the document.
 #[test]
 fn notes_that_were_written_with_taps_survive_a_crash_and_reach_the_document() {

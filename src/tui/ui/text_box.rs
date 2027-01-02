@@ -87,7 +87,7 @@ mod tests {
     use crate::tui::app::{App, Modal};
     use crate::tui::ui::draw;
     use crate::tui::ui::forms::tests::{
-        at, place, screen, screen_text, scroll_to, show, tap, type_text,
+        at, double_tap, place, screen, screen_text, scroll_to, show, tap, type_text,
     };
     use crate::tui::ui::i18n::{Locale, TEST_LOCALE};
     use crate::tui::ui::test_support::terminal_cells;
@@ -235,6 +235,87 @@ mod tests {
                 ] {
                     assert!(document.contains(part), "{case}:\n{document}");
                 }
+            }
+        }
+        TEST_LOCALE.set(None);
+    }
+
+    /// A finger gets back to the document, and the way to it is not where the other hints were.
+    #[test]
+    fn notes_that_are_not_written_can_be_discarded_with_taps_alone() {
+        for (locale, hints, [discard, no], question) in [
+            (
+                Locale::En,
+                ["Edit", "Write"],
+                ["[ Discard notes ]", "[ No ]"],
+                "Discard these notes?",
+            ),
+            (
+                Locale::Zh,
+                ["编辑", "写入"],
+                ["[ 放弃笔记 ]", "[ 否 ]"],
+                "放弃这些笔记？",
+            ),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            for (width, height) in [(34, 12), (40, 12), (120, 40)] {
+                let case = format!("{width}x{height}");
+                let repo = tempfile::tempdir().expect("tempdir");
+                let document = repo.path().join("docs/retro/s1.md");
+                std::fs::create_dir_all(document.parent().expect("a directory")).expect("docs");
+                let text = "# Retrospective · s1\n\n## What went well\n\n- by hand\n";
+                std::fs::write(&document, text).expect("the document");
+                let mut app = test_app();
+                app.board.repo_root = Some(repo.path().display().to_string());
+                let sprint = app.store.start_sprint(app.board.id, "s1", 7, None);
+                sprint.expect("sprint");
+                press(&mut app, KeyCode::Char('T'));
+                let (area, now) = (screen(width, height), &mut Instant::now());
+                let went_well = |app: &App| {
+                    let retro = app.view.retro.as_ref().expect("the retrospective");
+                    retro.work.notes.went_well.clone()
+                };
+                let assert_hints = |app: &App| {
+                    let cells = show(app, width, height);
+                    for hint in hints {
+                        let line = &cells[usize::from(height) - 1..];
+                        let shown = screen_text(&cells);
+                        assert!(place(line, hint).is_some(), "{case}, {hint}:\n{shown}");
+                    }
+                };
+                // These are from the document.
+                assert_eq!(went_well(&app), "- by hand", "{case}");
+                assert_eq!(place(&show(&app, width, height), discard), None, "{case}");
+                assert_hints(&app);
+
+                let retro = app.view.retro.as_mut().expect("the retrospective");
+                retro.work.notes.went_well = "- mine".to_string();
+                retro.work.changed = true;
+                // Also while the planner is at work.
+                for drafting in [true, false] {
+                    let retro = app.view.retro.as_mut().expect("the retrospective");
+                    retro.work.drafting = drafting;
+                    assert_hints(&app);
+                    for answer in [no, discard] {
+                        if drafting && answer == discard {
+                            continue;
+                        }
+                        // A finger that trembles has only tapped once.
+                        let button = at(&show(&app, width, height), discard);
+                        double_tap(&mut app, area, button, now);
+                        let cells = show(&app, width, height);
+                        let shown = screen_text(&cells);
+                        assert!(place(&cells, question).is_some(), "{case}:\n{shown}");
+                        assert_eq!(went_well(&app), "- mine", "{case}");
+                        tap(&mut app, area, at(&cells, answer), now);
+                        let cells = show(&app, width, height);
+                        assert_eq!(place(&cells, question), None, "{case}");
+                        let left = if answer == no { "- mine" } else { "- by hand" };
+                        assert_eq!(went_well(&app), left, "{case}");
+                    }
+                }
+                assert_eq!(place(&show(&app, width, height), discard), None, "{case}");
+                assert_hints(&app);
             }
         }
         TEST_LOCALE.set(None);

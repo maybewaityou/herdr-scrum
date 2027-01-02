@@ -1,6 +1,7 @@
 //! The buttons below a question, for whoever has no keyboard. They say the same as the footer and
 //! are on the lower side of the frame, so that the text has all the room in it.
 
+use crossterm::event::{KeyCode, KeyModifiers};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -21,6 +22,13 @@ const GAP: u16 = 2;
 pub(super) struct Answers(Vec<Vec<(String, Target)>>);
 
 impl Answers {
+    /// A single button for what an overlay can do without having asked. `does` says more than the
+    /// footer, which has no room for that.
+    pub(super) fn button(does: &'static str, code: KeyCode) -> Self {
+        let target = Target::Key(code, KeyModifiers::NONE);
+        Self(vec![vec![(label(does), target)]])
+    }
+
     /// Those of `modal` in its present state, for a frame of this `width`. All of them are there,
     /// however narrow it is.
     pub(super) fn of(view: &BoardView, modal: Modal, width: u16) -> Self {
@@ -32,7 +40,7 @@ impl Answers {
                 (Modal::TakeBack, "Edit") => "Alias and colour",
                 (_, description) => description,
             };
-            Some((format!("[ {} ]", tr(does)), hint.target?))
+            Some((label(does), hint.target?))
         });
         let room = width.saturating_sub(2);
         let mut rows: Vec<Vec<(String, Target)>> = Vec::new();
@@ -93,6 +101,10 @@ impl Answers {
             }
         }
     }
+}
+
+fn label(does: &'static str) -> String {
+    format!("[ {} ]", tr(does))
 }
 
 fn width_of(label: &str) -> u16 {

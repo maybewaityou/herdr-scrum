@@ -157,6 +157,7 @@ impl App {
             scroll: Default::default(),
             show_action: Default::default(),
             existing: None,
+            asks_to_discard_notes: false,
             message: None,
         });
     }
@@ -204,6 +205,16 @@ impl App {
             }
             return;
         }
+        if view.asks_to_discard_notes {
+            let no = quit || matches!(code, KeyCode::Char('n' | 'N') | KeyCode::Esc);
+            if no || matches!(code, KeyCode::Char('y' | 'Y')) {
+                view.asks_to_discard_notes = false;
+                if !no {
+                    self.discard_retro_notes();
+                }
+            }
+            return;
+        }
         let close = quit || code == KeyCode::Esc || code == KeyCode::Char('T');
         match code {
             _ if close => self.close_retro(),
@@ -222,6 +233,8 @@ impl App {
             KeyCode::Char('d') => self.draft_retro(),
             KeyCode::Char('e') => self.edit_retro(),
             KeyCode::Char('w') => self.write_retro(false),
+            // The notes are nowhere else, so the key asks as well, and not only a click.
+            KeyCode::Char('x') => view.asks_to_discard_notes = view.can_discard_notes(),
             KeyCode::Char('r') => self.refresh_retro(status_text!("retrospective refreshed")),
             _ => {}
         }
@@ -241,6 +254,29 @@ impl App {
                 view.show_message(message);
             }
         }
+    }
+
+    /// Go back to the notes that the document has. Without one there are none. What the planner is
+    /// still drafting comes all the same.
+    fn discard_retro_notes(&mut self) {
+        // First, because an action in the document may have become an item meanwhile.
+        self.refresh_retro(status_text!("your notes are discarded"));
+        let Some(view) = &mut self.view.retro else {
+            return;
+        };
+        let in_document = notes_in_document(&self.board, &view.retro);
+        if in_document.is_some()
+            && let Some(message) = &mut view.message
+        {
+            message.push(status_text!("these are the notes in the document"));
+        }
+        view.work = RetroWork {
+            notes: in_document.unwrap_or_default(),
+            drafting: view.work.drafting,
+            ..RetroWork::default()
+        };
+        view.selected_action = 0;
+        self.has_texts_to_keep = true;
     }
 
     pub(super) fn edit_retro(&mut self) {
@@ -327,20 +363,23 @@ impl App {
         if is_open && is_writing {
             // The box has the notes from before, and Done would put them in place of these. An
             // editor has the whole board wait.
+            self.has_texts_to_keep |= result.is_ok();
             self.late_retro_draft = Some((sprint_id, result));
             return;
         }
         let work = match open {
-            Some(view) => &mut view.work,
+            Some(view) => {
+                // These are not the notes any more that the human is asked about.
+                view.asks_to_discard_notes &= result.is_err();
+                &mut view.work
+            }
             None => self.retro_work.entry(sprint_id).or_default(),
         };
         work.drafting = false;
         let failed = result.is_err();
         let message = match result {
             Ok(draft) => {
-                work.notes.add_draft(&draft);
-                work.changed = true;
-                work.unedited_draft = true;
+                work.add_draft(&draft);
                 self.has_texts_to_keep = true;
                 if is_open {
                     status_text!("draft added · edit it before you write the document")
@@ -986,6 +1025,158 @@ mod tests {
         assert!(repo.path().join("docs/retro/s1.md").exists());
         app.keep_texts();
         assert_eq!(kept(), None);
+    }
+
+    /// The planner is done while the human writes, and the board ends before the Text Box closes or
+    /// soon after that.
+    #[test]
+    fn a_draft_that_arrives_while_the_notes_are_written_is_there_once_after_a_crash() {
+        // A name of its own, because all tests share the directory for what is not submitted.
+        let slug = format!("s412-late-{}", std::process::id());
+        type End = fn(&mut App);
+        let ends: [(&str, &str, &str, End); 6] = [
+            ("nothing written", "", "", |app| app.keep_texts()),
+            ("a crash", "mine", "- mine\n", |app| app.keep_texts()),
+            ("more written", "mine", "- mine\n- more\n", |app| {
+                app.keep_texts();
+                app.handle_paste("\n- more");
+                app.text_kept_at = None;
+                app.keep_texts();
+            }),
+            ("quit", "mine", "- mine\n", |app| app.save_drafts()),
+            ("the box has closed", "mine", "- mine\n", |app| {
+                app.keep_texts();
+                app.handle_key(KeyCode::Char('s'), KeyModifiers::CONTROL);
+                app.poll_start_results();
+                app.keep_texts();
+            }),
+            (
+                "quit before the draft is added",
+                "mine",
+                "- mine\n",
+                |app| {
+                    app.handle_key(KeyCode::Char('s'), KeyModifiers::CONTROL);
+                    press(app, KeyCode::Esc);
+                    app.save_drafts();
+                },
+            ),
+        ];
+        for (case, typed, mine, end) in ends {
+            let (mut app, sprint, _repo) = closed_app_called(&slug);
+            let (board, key) = (app.board.clone(), drafts::retro_key(sprint.id));
+            let _ = remove_form_draft(&unsaved_dir(), &board, &key);
+            press(&mut app, KeyCode::Char('s'));
+            app.view.retro.as_mut().unwrap().work.drafting = true;
+            app.open_text_box(TextTarget::Retro);
+            app.handle_paste(typed);
+            draft(&mut app, &sprint, Ok(sample_draft()));
+            end(&mut app);
+            drop(app);
+
+            let (mut app, _, _repo) = closed_app_called(&slug);
+            press(&mut app, KeyCode::Char('s'));
+            let notes = &work(&app).notes;
+            assert_eq!(notes.went_well, format!("{mine}- S-1 shipped"), "{case}");
+            assert_eq!(notes.actions.len(), 2, "{case}");
+            assert!(work(&app).unedited_draft && !work(&app).drafting, "{case}");
+            assert!(!app.poll_start_results(), "{case}: nothing is left to add");
+            let _ = remove_form_draft(&unsaved_dir(), &board, &key);
+        }
+    }
+
+    /// `s1` has a document with these notes, and others that are not in there.
+    fn app_with_unwritten_notes(slug: &str) -> (App, Sprint, tempfile::TempDir) {
+        let (mut app, sprint, repo) = closed_app_called(slug);
+        let path = repo.path().join("docs/retro/s1.md");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let text = "# Retrospective · s1\n\n## What went well\n\n- by hand\n";
+        std::fs::write(&path, text).unwrap();
+        press(&mut app, KeyCode::Char('s'));
+        app.apply_long_text(TextTarget::Retro, edited("- mine"));
+        (app, sprint, repo)
+    }
+
+    fn asks_to_discard(app: &App) -> bool {
+        app.view.retro.as_ref().unwrap().asks_to_discard_notes
+    }
+
+    #[test]
+    fn discarded_notes_make_room_for_those_of_the_document() {
+        let slug = format!("s412-discard-{}", std::process::id());
+        let (mut app, sprint, repo) = app_with_unwritten_notes(&slug);
+        let key = drafts::retro_key(sprint.id);
+        let board = app.board.clone();
+        let kept = || load_form_draft(&unsaved_dir(), &board, &key);
+        // The document stays, and so do the notes.
+        press(&mut app, KeyCode::Char('w'));
+        press(&mut app, KeyCode::Char('k'));
+        app.keep_texts();
+        assert!(kept().is_some());
+
+        // Nothing but yes discards them.
+        for no in [KeyCode::Char('n'), KeyCode::Char('q'), KeyCode::Esc] {
+            press(&mut app, KeyCode::Char('x'));
+            assert!(asks_to_discard(&app), "{no:?}");
+            for other in ['x', 'w', 'e', 'd', ' ', 'T'] {
+                press(&mut app, KeyCode::Char(other));
+                assert!(asks_to_discard(&app), "{other}");
+            }
+            press(&mut app, no);
+            assert!(!asks_to_discard(&app), "{no:?}");
+            assert_eq!(work(&app).notes.went_well, "- mine", "{no:?}");
+        }
+        assert!(app.take_long_text_request().is_none());
+
+        press(&mut app, KeyCode::Char('x'));
+        press(&mut app, KeyCode::Char('y'));
+        assert_eq!(work(&app).notes.went_well, "- by hand");
+        assert!(!work(&app).changed);
+        let message = app.view.retro.as_ref().unwrap().message.as_deref();
+        let expected = "your notes are discarded · these are the notes in the document";
+        assert_eq!(message, Some(expected));
+        app.keep_texts();
+        assert_eq!(kept(), None);
+        // There is nothing more to discard.
+        press(&mut app, KeyCode::Char('x'));
+        assert!(!asks_to_discard(&app));
+        press(&mut app, KeyCode::Esc);
+        assert!(app.retro_work.is_empty());
+        app.open_retro(&sprint);
+        assert_eq!(work(&app).notes.went_well, "- by hand");
+
+        // Without a document there are no notes then.
+        std::fs::remove_file(repo.path().join("docs/retro/s1.md")).unwrap();
+        app.apply_long_text(TextTarget::Retro, edited("- mine"));
+        press(&mut app, KeyCode::Char('x'));
+        press(&mut app, KeyCode::Char('y'));
+        assert_eq!(work(&app).notes, RetroNotes::default());
+        let message = app.view.retro.as_ref().unwrap().message.as_deref();
+        assert_eq!(message, Some("your notes are discarded"));
+    }
+
+    /// The human has agreed to discard what was there when the board asked.
+    #[test]
+    fn a_draft_that_arrives_takes_back_the_question_whether_to_discard_the_notes() {
+        let slug = format!("s412-question-{}", std::process::id());
+        let (mut app, sprint, _repo) = app_with_unwritten_notes(&slug);
+        app.view.retro.as_mut().unwrap().work.drafting = true;
+        press(&mut app, KeyCode::Char('x'));
+        draft(&mut app, &sprint, Ok(sample_draft()));
+        assert!(!asks_to_discard(&app));
+        press(&mut app, KeyCode::Char('y'));
+        assert_eq!(work(&app).notes.went_well, "- mine\n- S-1 shipped");
+
+        // What the planner drafts after the answer is added to what is there then.
+        app.view.retro.as_mut().unwrap().work.drafting = true;
+        press(&mut app, KeyCode::Char('x'));
+        draft(&mut app, &sprint, Err("timed out".to_string()));
+        assert!(asks_to_discard(&app), "the notes are the same");
+        app.view.retro.as_mut().unwrap().work.drafting = true;
+        press(&mut app, KeyCode::Char('y'));
+        assert!(work(&app).drafting && !work(&app).unedited_draft);
+        assert_eq!(work(&app).notes.went_well, "- by hand");
+        draft(&mut app, &sprint, Ok(sample_draft()));
+        assert_eq!(work(&app).notes.went_well, "- by hand\n- S-1 shipped");
     }
 
     /// Otherwise nobody would get back to what the document has.
