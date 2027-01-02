@@ -5,6 +5,7 @@
 
 mod table;
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -13,7 +14,7 @@ use toml::{Table, Value};
 
 use self::table::Row;
 use super::start::default_agent_kind;
-use crate::config::{Config, ConfigError, PlannerBackend};
+use crate::config::{BoardOverrides, Config, ConfigError, PlannerBackend};
 use crate::domain::keys::{KEY_NAMES, NO_KEY};
 use crate::domain::{Difficulty, Keymap, Status};
 
@@ -122,9 +123,17 @@ pub struct SettingsFile {
 /// Where a value is wanted: for which board, and under which name if the human chooses it.
 #[derive(Clone, Copy)]
 struct At<'a> {
-    /// Empty for all boards: no slug is.
-    board: &'a str,
+    /// The slugs under which the settings of the board are written, its own first. Empty for
+    /// all boards.
+    boards: &'a [&'a str],
     name: &'a str,
+}
+
+impl<'a> At<'a> {
+    /// The slug under which the merged settings of the board stand.
+    fn board(&self) -> &'a str {
+        self.boards.first().copied().unwrap_or("")
+    }
 }
 
 /// How the value of a setting is found that counts. `None` if it is nothing.
@@ -184,7 +193,7 @@ const FIND: &[(&str, Find)] = &[
         )
     }),
     ("workspace_mode", |c, at| {
-        text(Some(c.workspace_mode_for(at.board).as_str()))
+        text(Some(c.workspace_mode_for(at.board()).as_str()))
     }),
     ("agent_language", |c, _| {
         text(Some(c.agent_language().label()))
@@ -196,69 +205,69 @@ const FIND: &[(&str, Find)] = &[
         text(c.start.prompt_template_file.as_ref())
     }),
     ("worktree.base_branch", |c, at| {
-        text(c.base_branch_for(at.board))
+        text(c.base_branch_for(at.board()))
     }),
     ("worktree.setup", |c, at| {
-        text(c.setup_for(at.board).command)
+        text(c.setup_for(at.board()).command)
     }),
     ("worktree.setup_timeout_secs", |c, at| {
-        number(c.setup_for(at.board).timeout.as_secs())
+        number(c.setup_for(at.board()).timeout.as_secs())
     }),
     ("review.agent", |c, at| {
-        text(Some(c.review_for(at.board).agent))
+        text(Some(c.review_for(at.board()).agent))
     }),
     ("review.fallback_agent", |c, at| {
-        text(c.review_for(at.board).fallback_agent)
+        text(c.review_for(at.board()).fallback_agent)
     }),
-    ("review.auto", |c, at| truth(c.review_for(at.board).auto)),
+    ("review.auto", |c, at| truth(c.review_for(at.board()).auto)),
     ("review.max_rework", |c, at| {
-        number(c.review_for(at.board).max_rework)
+        number(c.review_for(at.board()).max_rework)
     }),
     ("review.auto_done", |c, at| {
-        truth(c.review_for(at.board).auto_done)
+        truth(c.review_for(at.board()).auto_done)
     }),
     ("finalize.agent", |c, at| {
-        text(c.finalize_for(at.board).agent)
+        text(c.finalize_for(at.board()).agent)
     }),
     ("finalize.merge_args", |c, at| {
-        list(&c.finalize_for(at.board).merge_args)
+        list(&c.finalize_for(at.board()).merge_args)
     }),
     ("finalize.prepare_ahead", |c, at| {
-        truth(c.finalize_for(at.board).prepare_ahead)
+        truth(c.finalize_for(at.board()).prepare_ahead)
     }),
     ("finalize.base_branch", former_base_branch),
     ("agent_tests.max_mins", |c, _| {
         number(c.agent_test_max_mins())
     }),
     ("dod.items", |c, at| {
-        Value::try_from(&c.dod_for(at.board).items).ok()
+        Value::try_from(&c.dod_for(at.board()).items).ok()
     }),
     ("dod.enforce", |c, at| {
-        text(Some(c.dod_for(at.board).enforce.as_str()))
+        text(Some(c.dod_for(at.board()).enforce.as_str()))
     }),
     ("dod.timeout_secs", |c, at| {
-        number(c.dod_for(at.board).timeout().as_secs())
+        number(c.dod_for(at.board()).timeout().as_secs())
     }),
     ("dod.max_running", |c, _| {
         c.max_running_checks().and_then(number)
     }),
     ("dor.require_acceptance", |c, at| {
-        truth(c.dor_for(at.board).require_acceptance)
+        truth(c.dor_for(at.board()).require_acceptance)
     }),
     ("dor.require_points", |c, at| {
-        truth(c.dor_for(at.board).require_points)
+        truth(c.dor_for(at.board()).require_points)
     }),
     ("dor.require_description", |c, at| {
-        truth(c.dor_for(at.board).require_description)
+        truth(c.dor_for(at.board()).require_description)
     }),
     ("dor.require_dependencies_done", |c, at| {
-        truth(c.dor_for(at.board).require_dependencies_done)
+        truth(c.dor_for(at.board()).require_dependencies_done)
     }),
     ("dor.max_points", |c, at| {
-        c.dor_for(at.board).max_points.and_then(number)
+        c.dor_for(at.board()).max_points.and_then(number)
     }),
     ("dor.enforce", |c, at| {
-        text(Some(c.dor_for(at.board).enforce.as_str()))
+        text(Some(c.dor_for(at.board()).enforce.as_str()))
     }),
     ("sprint.auto_close", |c, _| truth(c.sprint.auto_close)),
     ("sprint.forecast_sprints", |c, _| {
@@ -330,25 +339,25 @@ const FIND: &[(&str, Find)] = &[
         text(c.machine(at.name.trim()).color)
     }),
     ("facilitator.enabled", |c, at| {
-        truth(c.facilitator_for(at.board).enabled)
+        truth(c.facilitator_for(at.board()).enabled)
     }),
     ("facilitator.standup_at", |c, at| {
-        let time = c.facilitator_for(at.board).standup_at;
+        let time = c.facilitator_for(at.board()).standup_at;
         let time = time.map(|time| time.strftime("%H:%M").to_string());
         text(Some(time.unwrap_or_else(|| "off".to_string())))
     }),
     ("facilitator.approval_after_mins", |c, at| {
-        number(c.facilitator_for(at.board).approval_after.as_mins())
+        number(c.facilitator_for(at.board()).approval_after.as_mins())
     }),
     ("facilitator.impediment_after_hours", |c, at| {
-        number(c.facilitator_for(at.board).impediment_after.as_hours())
+        number(c.facilitator_for(at.board()).impediment_after.as_hours())
     }),
     ("facilitator.aging_after_hours", |c, at| {
-        let time = c.facilitator_for(at.board).aging_after;
+        let time = c.facilitator_for(at.board()).aging_after;
         number(time.map_or(0, |time| time.as_hours()))
     }),
     ("facilitator.refine_below", |c, at| {
-        number(c.facilitator_for(at.board).refine_below)
+        number(c.facilitator_for(at.board()).refine_below)
     }),
     ("notifications.enabled", |c, _| {
         truth(c.notifications.enabled)
@@ -404,12 +413,12 @@ fn list(texts: impl IntoIterator<Item = impl ToString>) -> Option<Value> {
 /// What `[finalize] base_branch` adds: nothing where `[worktree]` has one as well. The sections
 /// of a board come before those for all boards, see [`Config::base_branch_for`].
 fn former_base_branch(config: &Config, at: At<'_>) -> Option<Value> {
-    let board = config.boards.get(at.board);
+    let board = config.boards.get(at.board());
     let board = board.map(|board| (&board.worktree.base_branch, &board.finalize.base_branch));
     let board = board.filter(|(newer, former)| newer.is_some() || former.is_some());
     let global = (&config.worktree.base_branch, &config.finalize.base_branch);
     match board.unwrap_or(global) {
-        (None, Some(_)) => text(config.base_branch_for(at.board)),
+        (None, Some(_)) => text(config.base_branch_for(at.board())),
         _ => None,
     }
 }
@@ -525,23 +534,46 @@ impl SettingsFile {
         self.config.ui.locale()
     }
 
-    /// The settings with their values for the board with the slug `board`, or for all boards.
-    /// With `wanted`, only that section or setting.
+    /// The settings with their values for a board whose sections are under `boards`: its own
+    /// slug, then the one it has on its Main Machine if it is joined, in the order in which they
+    /// count. Empty for all boards. With `wanted`, only that section or setting.
     pub fn settings(
         &self,
-        board: Option<&str>,
+        boards: &[&str],
         wanted: Option<&str>,
     ) -> Result<Vec<Setting>, UnknownSetting> {
         let rows = table::rows(self.locale());
-        let board = board.unwrap_or_default();
+        let config = self.merged(boards);
         match wanted {
-            None => Ok(rows.iter().map(|row| self.setting(row, board)).collect()),
-            Some(name) => self.select(&rows, board, name),
+            None => Ok(rows
+                .iter()
+                .map(|row| self.setting(&config, row, boards))
+                .collect()),
+            Some(name) => self.select(&config, &rows, boards, name),
         }
     }
 
+    /// The settings with the sections of all the names of a board merged into the first one:
+    /// what one sets wins over the next, and the rest comes from `config.toml` for all boards.
+    fn merged<'a>(&'a self, boards: &[&str]) -> Cow<'a, Config> {
+        let Some((first, rest)) = boards.split_first() else {
+            return Cow::Borrowed(&self.config);
+        };
+        if rest.is_empty() {
+            return Cow::Borrowed(&self.config);
+        }
+        let overrides = boards
+            .iter()
+            .rev()
+            .filter_map(|slug| self.config.boards.get(*slug))
+            .fold(BoardOverrides::default(), |base, own| own.over(&base));
+        let mut config = self.config.clone();
+        config.boards.insert((*first).to_string(), overrides);
+        Cow::Owned(config)
+    }
+
     /// The setting of `row`, with all that is set for it if the human chooses a name in it.
-    fn setting(&self, row: &Row, board: &str) -> Setting {
+    fn setting(&self, config: &Config, row: &Row, boards: &[&str]) -> Setting {
         let has_name = row.path.iter().any(|name| is_placeholder(name));
         let entries = match (is_slug_row(&row.path), has_name) {
             (true, _) => self.overrides(),
@@ -551,7 +583,7 @@ impl SettingsFile {
         let now = if has_name {
             Now::default()
         } else {
-            self.now(&row.path, At { board, name: "" })
+            self.now(config, &row.path, At { boards, name: "" })
         };
         Setting {
             entries,
@@ -581,7 +613,7 @@ impl SettingsFile {
             let is_set = written(&self.written, &own).is_some();
             (is_set || path[0] == "keys").then(|| Entry {
                 name: name_of(&own),
-                now: self.now(path, At { board: "", name }),
+                now: self.now(&self.config, path, At { boards: &[], name }),
                 default: self.default(path, name),
             })
         };
@@ -604,11 +636,13 @@ impl SettingsFile {
     /// The setting at `path` as the board `slug` has it.
     fn overridden(&self, slug: &str, path: &[&str]) -> Entry {
         let own: Vec<&str> = ["boards", slug].iter().chain(path).copied().collect();
+        let boards = [slug];
         let now = match is_per_board(path) {
             true => self.now(
+                &self.config,
                 path,
                 At {
-                    board: slug,
+                    boards: &boards,
                     name: "",
                 },
             ),
@@ -646,16 +680,16 @@ impl SettingsFile {
             ["default_agent_kind"] => &Config::default(),
             _ => &self.defaults,
         };
-        find(defaults, path, At { board: "", name })
+        find(defaults, path, At { boards: &[], name })
     }
 
     /// What the setting at `path` is now.
-    fn now(&self, path: &[&str], at: At<'_>) -> Now {
+    fn now(&self, config: &Config, path: &[&str], at: At<'_>) -> Now {
         if self.problem.is_some() {
             return Now::default();
         }
-        let value = find(&self.config, path, at);
-        let (source, written) = match origin(&self.written, &with_name(path, at.name), at.board) {
+        let value = find(config, path, at);
+        let (source, written) = match origin(&self.written, &with_name(path, at.name), at.boards) {
             Some((source, written)) => (source, Some(written)),
             None => (Source::Default, None),
         };
@@ -670,8 +704,9 @@ impl SettingsFile {
     /// What `name` is about: a setting, or all of a section.
     fn select(
         &self,
+        config: &Config,
         rows: &[Row],
-        board: &str,
+        boards: &[&str],
         name: &str,
     ) -> Result<Vec<Setting>, UnknownSetting> {
         let wanted = path_of(name);
@@ -680,7 +715,7 @@ impl SettingsFile {
         if !found.is_empty() {
             return Ok(found
                 .into_iter()
-                .map(|row| self.setting(row, board))
+                .map(|row| self.setting(config, row, boards))
                 .collect());
         }
 
@@ -702,7 +737,7 @@ impl SettingsFile {
         if self.problem.is_some() {
             return Ok(fitting
                 .into_iter()
-                .map(|row| self.setting(row, board))
+                .map(|row| self.setting(config, row, boards))
                 .collect());
         }
         let found: Vec<Setting> = match wanted[..] {
@@ -729,7 +764,7 @@ impl SettingsFile {
         let names = self.names(&row.path);
         let name = names.iter().find(|known| known.trim() == *name)?;
         let default = self.default(&row.path, name);
-        let now = self.now(&row.path, At { board: "", name });
+        let now = self.now(&self.config, &row.path, At { boards: &[], name });
         Some(described(row, &with_name(&row.path, name), default, now))
     }
 
@@ -784,24 +819,29 @@ fn find(config: &Config, path: &[&str], at: At<'_>) -> Option<Value> {
     find(config, at)
 }
 
-/// Where the setting at `path` is written that counts for the board `slug`, and what that says.
-/// `None` if the default counts.
-fn origin<'a>(file: &'a Table, path: &[&str], slug: &str) -> Option<(Source, &'a Value)> {
+/// Where the setting at `path` is written that counts for a board with the slugs `boards`, in
+/// their order, and what that says. `None` if the default counts.
+fn origin<'a>(file: &'a Table, path: &[&str], boards: &[&str]) -> Option<(Source, &'a Value)> {
     // Each place can have the Base Branch under its former name too.
     let any_of = |table: &'a Table| {
         let former = (path == ["worktree", "base_branch"])
             .then(|| written(table, &["finalize", "base_branch"]));
         written(table, path).or(former.flatten())
     };
-    let boards = file.get("boards").and_then(Value::as_table);
-    let board = boards.and_then(|boards| boards.get(slug)?.as_table());
-    if let Some(board) = board.filter(|_| is_per_board(path)) {
-        if let Some(value) = any_of(board) {
-            return Some((Source::Board(slug.to_string()), value));
-        }
-        // These take the place of the whole section.
-        if matches!(path[0], "dod" | "dor") && board.contains_key(path[0]) {
-            return None;
+    if is_per_board(path) {
+        let sections = file.get("boards").and_then(Value::as_table);
+        for slug in boards {
+            let board = sections.and_then(|boards| boards.get(*slug)?.as_table());
+            let Some(board) = board else {
+                continue;
+            };
+            if let Some(value) = any_of(board) {
+                return Some((Source::Board((*slug).to_string()), value));
+            }
+            // These take the place of the whole section.
+            if matches!(path[0], "dod" | "dor") && board.contains_key(path[0]) {
+                return None;
+            }
         }
     }
     any_of(file).map(|value| (Source::File, value))
@@ -826,13 +866,23 @@ mod tests {
 
     /// The only setting that `name` is about.
     fn only(file: &SettingsFile, board: Option<&str>, name: &str) -> Setting {
-        let mut found = file.settings(board, Some(name)).expect(name);
+        only_of(file, board.as_slice(), name)
+    }
+
+    /// The only setting that `name` is about, for a board whose sections are under `boards`.
+    fn only_of(file: &SettingsFile, boards: &[&str], name: &str) -> Setting {
+        let mut found = file.settings(boards, Some(name)).expect(name);
         assert_eq!(found.len(), 1, "{name}: {found:?}");
         found.remove(0)
     }
 
     fn now(file: &SettingsFile, board: Option<&str>, name: &str) -> (Option<Value>, String) {
         let now = only(file, board, name).now;
+        (now.value, now.source.expect("a source").as_text())
+    }
+
+    fn now_of(file: &SettingsFile, boards: &[&str], name: &str) -> (Option<Value>, String) {
+        let now = only_of(file, boards, name).now;
         (now.value, now.source.expect("a source").as_text())
     }
 
@@ -1035,6 +1085,86 @@ mod tests {
         );
     }
 
+    /// A board of another Machine has its own slug here and the one it has there. Its own slug
+    /// comes first, and each field takes the first one that sets it, as for its items.
+    #[test]
+    fn a_board_of_another_machine_has_both_names() {
+        let file = file(
+            "[review]\nmax_rework = 5\nauto = true\n\
+             [boards.demo.review]\nmax_rework = 7\nagent = \"codex\"\n\
+             [boards.demo-2.review]\nmax_rework = 1\n\
+             [boards.demo.worktree]\nsetup = \"of host\"\nsetup_timeout_secs = 33\n\
+             [boards.demo-2.worktree]\nsetup = \"of local\"",
+        );
+        let names = ["demo-2", "demo"];
+        let number = |number: i64| Some(Value::Integer(number));
+        for (name, value, source) in [
+            ("review.max_rework", number(1), "[boards.demo-2]"),
+            ("review.agent", text(Some("codex")), "[boards.demo]"),
+            ("review.auto", truth(true), "config.toml"),
+            ("worktree.setup", text(Some("of local")), "[boards.demo-2]"),
+            ("worktree.setup_timeout_secs", number(33), "[boards.demo]"),
+        ] {
+            assert_eq!(
+                now_of(&file, &names, name),
+                (value, source.to_string()),
+                "{name}"
+            );
+        }
+        // Alone, each name is the board's own slug and nothing more.
+        assert_eq!(
+            now(&file, Some("demo-2"), "review.agent"),
+            (text(Some("claude")), "default".into())
+        );
+        assert_eq!(
+            now(&file, Some("demo"), "review.max_rework"),
+            (number(7), "[boards.demo]".into())
+        );
+    }
+
+    /// A section under the name of another Machine on the Base Branch counts like one under
+    /// the board's own name, and a whole `dod` section replaces the one for all boards.
+    #[test]
+    fn the_other_name_carries_every_per_board_setting() {
+        let settings = file(
+            "[dod]\ntimeout_secs = 5\n\
+             [boards.demo.dod]\ntimeout_secs = 7\n\
+             [boards.demo.finalize]\nbase_branch = \"from-host\"\n\
+             [boards.demo-2.worktree]\nbase_branch = \"from-local\"",
+        );
+        let names = ["demo-2", "demo"];
+        let number = |number: i64| Some(Value::Integer(number));
+        assert_eq!(
+            now_of(&settings, &names, "worktree.base_branch"),
+            (text(Some("from-local")), "[boards.demo-2]".into())
+        );
+        assert_eq!(
+            now_of(&settings, &names, "finalize.base_branch"),
+            (None, "[boards.demo]".into())
+        );
+        assert_eq!(
+            now(&settings, Some("demo-2"), "worktree.setup"),
+            (None, "default".into())
+        );
+
+        let only_local = file(
+            "[dod]\ntimeout_secs = 5\n[boards.demo.dod]\ntimeout_secs = 7\n\
+             [boards.demo-2.dod]\nenforce = \"block\"",
+        );
+        assert_eq!(
+            now_of(&only_local, &names, "dod.enforce"),
+            (text(Some("block")), "[boards.demo-2]".into())
+        );
+        assert_eq!(
+            now_of(&only_local, &names, "dod.timeout_secs"),
+            (number(600), "default".into())
+        );
+        assert_eq!(
+            now(&only_local, Some("demo"), "dod.timeout_secs"),
+            (number(7), "[boards.demo]".into())
+        );
+    }
+
     /// A board that has one of these sections gets nothing from the one for all boards.
     #[test]
     fn a_definition_of_a_board_replaces_the_one_for_all() {
@@ -1142,7 +1272,7 @@ mod tests {
              [boards.demo.review]\nauto = true\n[agent_args]\n\"my agent\" = [\"-x\"]",
         );
         let names = |wanted: &str| -> Vec<String> {
-            let found = file.settings(None, Some(wanted)).expect(wanted);
+            let found = file.settings(&[], Some(wanted)).expect(wanted);
             found.into_iter().map(|setting| setting.name).collect()
         };
         for wanted in ["review.auto", "[review] auto", " review.auto "] {
@@ -1164,7 +1294,7 @@ mod tests {
         assert_eq!(names("boards.demo.review"), ["[boards.demo.review] auto"]);
 
         let set: Vec<String> = file
-            .settings(None, Some("machines"))
+            .settings(&[], Some("machines"))
             .expect("machines")
             .into_iter()
             .flat_map(|setting| setting.entries)
@@ -1177,7 +1307,7 @@ mod tests {
     fn a_name_that_is_no_setting_says_where_to_look() {
         let file = file("[boards.demo.review]\nauto = true");
         let refusal = |wanted: &str| {
-            let refused = file.settings(None, Some(wanted)).expect_err(wanted);
+            let refused = file.settings(&[], Some(wanted)).expect_err(wanted);
             refused.to_string()
         };
         for (wanted, says) in [
@@ -1225,7 +1355,7 @@ mod tests {
     fn without_the_file_only_the_defaults_are_known() {
         let file = file("[review]\nauto = true\nautoo = true\n[machines.mini]\nassign = false");
         assert_eq!(file.problem.as_ref().and_then(ConfigError::line), Some(3));
-        let all = file.settings(Some("demo"), None).expect("all");
+        let all = file.settings(&["demo"], None).expect("all");
         assert_eq!(all.len(), table::rows("en").len());
         for setting in &all {
             assert_eq!(setting.now, Now::default(), "{}", setting.name);
@@ -1233,7 +1363,7 @@ mod tests {
         let auto = only(&file, None, "review.auto");
         assert_eq!(auto.default, truth(false));
         // Nobody can say whether there is a machine with this name.
-        let of_machine = file.settings(None, Some("machines.mini.alias"));
+        let of_machine = file.settings(&[], Some("machines.mini.alias"));
         assert_eq!(
             of_machine.expect("a setting")[0].name,
             "[machines.<name>] alias"

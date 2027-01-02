@@ -299,6 +299,7 @@ pub fn parse_template(text: &str) -> anyhow::Result<ItemEdit> {
         estimate_minutes: Some(estimate_minutes),
         spent_minutes: Some(spent_minutes),
         machine,
+        base_branch: None,
         parent: None,
     })
 }

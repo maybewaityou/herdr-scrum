@@ -459,6 +459,10 @@ fn edit_text(dir: &Path, editor: &str, initial: &str) -> anyhow::Result<EditedTe
 /// Whichever is installed opens a text if no variable names an editor, the first one first.
 const EDITORS: [&str; 3] = ["nvim", "vim", "vi"];
 
+/// What runs if none of them is. What `sh` says about it names a program that the human can
+/// install.
+const NO_EDITOR: &str = "vi";
+
 /// What opens the human's editor, as a command for `sh`. A variable that is empty counts as
 /// not set.
 pub fn editor_command() -> String {
@@ -466,6 +470,19 @@ pub fn editor_command() -> String {
         let own = std::env::var_os("PATH").unwrap_or_default();
         installed_editor(command_path(), &own)
     })
+}
+
+/// What the human knows that editor by: the command as they have set it, or the name of the
+/// program that is installed.
+pub fn editor_name() -> String {
+    let command = editor_of_variables(|name| std::env::var(name).ok());
+    command.map_or_else(
+        || {
+            let own = std::env::var_os("PATH").unwrap_or_default();
+            name_of_installed(command_path(), &own).to_string()
+        },
+        |command| command.trim().to_string(),
+    )
 }
 
 fn editor_of_variables(variable: impl Fn(&str) -> Option<String>) -> Option<String> {
@@ -479,24 +496,37 @@ fn editor_of_variables(variable: impl Fn(&str) -> Option<String>) -> Option<Stri
 /// this process. An editor that only the shell finds also gets the `PATH` from there, for
 /// the programs that its plugins run.
 fn installed_editor(path: &CommandPath, own: &OsStr) -> String {
-    let of_shell = match path {
-        CommandPath::OfShell(path) => Some(path),
-        CommandPath::Own | CommandPath::Unknown(_) => None,
-    };
-    let dirs = of_shell.map_or(own, OsString::as_os_str);
+    let quoted = |text: &OsStr| shell_quote(&text.to_string_lossy());
+    match (find_installed(path, own), path_of_shell(path)) {
+        (Some((_, file)), Some(path)) => {
+            format!("PATH={} {}", quoted(path), quoted(file.as_os_str()))
+        }
+        (Some((_, file)), None) => quoted(file.as_os_str()),
+        (None, _) => NO_EDITOR.to_string(),
+    }
+}
+
+/// The name of the program that [`installed_editor`] opens.
+fn name_of_installed(path: &CommandPath, own: &OsStr) -> &'static str {
+    find_installed(path, own).map_or(NO_EDITOR, |(name, _)| name)
+}
+
+/// The first of [`EDITORS`] that is installed, and its file.
+fn find_installed(path: &CommandPath, own: &OsStr) -> Option<(&'static str, PathBuf)> {
+    let dirs = path_of_shell(path).map_or(own, OsString::as_os_str);
     let is_program = |file: &PathBuf| {
         fs::metadata(file).is_ok_and(|it| it.is_file() && it.permissions().mode() & 0o111 != 0)
     };
-    let find = |name| {
+    EDITORS.into_iter().find_map(|name| {
         let mut files = std::env::split_paths(dirs).map(|dir| dir.join(name));
-        files.find(is_program)
-    };
-    let quoted = |text: &OsStr| shell_quote(&text.to_string_lossy());
-    match (EDITORS.into_iter().find_map(find), of_shell) {
-        (Some(file), Some(path)) => format!("PATH={} {}", quoted(path), quoted(file.as_os_str())),
-        (Some(file), None) => quoted(file.as_os_str()),
-        // What `sh` says about it names a program that the human can install.
-        (None, _) => "vi".to_string(),
+        files.find(is_program).map(|file| (name, file))
+    })
+}
+
+fn path_of_shell(path: &CommandPath) -> Option<&OsString> {
+    match path {
+        CommandPath::OfShell(path) => Some(path),
+        CommandPath::Own | CommandPath::Unknown(_) => None,
     }
 }
 
@@ -626,6 +656,7 @@ mod tests {
         let own = std::env::var("PATH").expect("the PATH of the tests");
 
         assert_eq!(installed_editor(&CommandPath::Own, &path), "vi");
+        assert_eq!(name_of_installed(&CommandPath::Own, &path), "vi");
         // Neither a directory nor a file that nobody can run is an editor.
         fs::create_dir(dirs[0].join("nvim")).expect("mkdir");
         fs::write(dirs[0].join("vim"), "").expect("write");
@@ -633,12 +664,14 @@ mod tests {
             install(dirs[dir].join(name));
             let text = opened(&CommandPath::Own, &path).expect("edited");
             assert_eq!(text, format!("{name} in {own}"));
+            assert_eq!(name_of_installed(&CommandPath::Own, &path), name);
         }
 
         // Herdr has not got the PATH that the user has in a terminal.
         let of_shell = CommandPath::OfShell(path.clone());
         let text = opened(&of_shell, OsStr::new("/nowhere")).expect("edited");
         assert_eq!(text, format!("nvim in {}", path.display()));
+        assert_eq!(name_of_installed(&of_shell, OsStr::new("/nowhere")), "nvim");
         let unknown = CommandPath::Unknown("no shell".to_string());
         let text = opened(&unknown, &path).expect("edited");
         assert_eq!(text, format!("nvim in {own}"));

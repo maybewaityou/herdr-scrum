@@ -12,7 +12,7 @@ use jiff::SignedDuration;
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
-use crate::common::{git, git_run, wait_until, write_config};
+use crate::common::{git, git_run, wait_until, with_git, write_config};
 use crate::live_connection::Process;
 use crate::messages::{main_machine, send};
 use crate::screen::Screen;
@@ -211,6 +211,20 @@ impl Machines {
 
 fn text(bytes: &[u8]) -> String {
     String::from_utf8(bytes.to_vec()).expect("utf-8")
+}
+
+/// Run a command from a message as a human would paste it, with the settings of `home`.
+fn run_as_a_human(home: &Home, command: &str) {
+    let mut shell = with_git("sh");
+    let configured = home.command(&[]);
+    for (name, value) in configured.get_envs() {
+        if let Some(value) = value {
+            shell.env(name, value);
+        }
+    }
+    shell.args(["-c", command]).current_dir(home.path("demo"));
+    let output = shell.output().expect("run the command");
+    assert!(output.status.success(), "{command}: {output:?}");
 }
 
 pub fn payload(message: &Message) -> Value {
@@ -526,19 +540,106 @@ fn an_item_that_cannot_start_there_says_why_and_stays_as_it_was() {
     assert!(machines.starts().is_empty());
 }
 
-/// Another Machine follows the Base Branch as its own local branch. A remote-tracking branch
-/// or a tag is refused before anything is dispatched, with what to set instead.
+/// An item that was started from a remote-tracking branch or a tag keeps that Base Branch while
+/// its branch exists. The dispatch says so, and gives the command that keeps its work and
+/// continues from the local branch.
 #[test]
-fn an_item_with_a_remote_branch_or_tag_as_base_is_not_dispatched() {
+fn an_item_started_from_a_remote_base_keeps_its_work_with_a_local_base() {
     for (base, reference) in [
         ("origin/main", "refs/remotes/origin/main"),
         ("v1", "refs/tags/v1"),
     ] {
         let machines = Machines::new();
-        let mac = &machines.mac;
+        let Machines { mac, .. } = &machines;
         let repo = mac.path("demo");
         let main = git(&repo, &["rev-parse", "main"]);
         git(&repo, &["update-ref", reference, &main]);
+        // The item was started from the Base Branch and has a commit on its branch since.
+        let earlier = mac.path("earlier");
+        let earlier = earlier.to_str().expect("UTF-8");
+        git(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "--quiet",
+                "-b",
+                "scrum/demo/s-1",
+                earlier,
+                "main",
+            ],
+        );
+        let earlier = PathBuf::from(earlier);
+        fs::write(earlier.join("work"), "progress\n").expect("write");
+        git(&earlier, &["add", "work"]);
+        git(&earlier, &["commit", "--quiet", "-m", "progress"]);
+        let work = git(&earlier, &["rev-parse", "HEAD"]);
+        git(
+            &repo,
+            &["worktree", "remove", earlier.to_str().expect("UTF-8")],
+        );
+        machines
+            .database()
+            .execute("UPDATE item SET base_branch = ?1 WHERE key = 'S-1'", [base])
+            .expect("record the Base Branch");
+        mac.configure("enabled = true\n[boards.demo.worktree]\nbase_branch = \"main\"\n");
+
+        let why = machines.refused(&["item", "start", "S-1", "--on", "mini"]);
+        assert!(
+            why.contains(&format!("S-1 was started from {base}")),
+            "{why}"
+        );
+        assert!(why.contains("its branch scrum/demo/s-1 exists"), "{why}");
+        assert!(
+            why.contains("[worktree] base_branch does not apply"),
+            "{why}"
+        );
+        let command = why
+            .split('`')
+            .find(|part| part.contains("item edit S-1 --base-branch main"))
+            .unwrap_or_else(|| panic!("a runnable command in: {why}"))
+            .to_string();
+        assert!(machines.starts().is_empty());
+
+        run_as_a_human(mac, &command);
+        assert_eq!(machines.show("S-1")["item"]["base_branch"], "main");
+
+        let started = mac.ok(&["item", "start", "S-1", "--on", "mini", "--json"]);
+        let started: Value = serde_json::from_str(&started).expect("json");
+        assert_eq!(started["base_branch"], "main");
+        let earlier_work = started["earlier_work"].as_str().expect("earlier work");
+        assert!(earlier_work.contains("scrum/demo/s-1"), "{earlier_work}");
+        let start = machines.start();
+        let start = payload(&start);
+        assert_eq!(start["format"], 2);
+        assert_eq!(start["base"]["branch"], "main");
+        assert_eq!(start["continue"]["commit"], work);
+    }
+}
+
+/// Another Machine follows the Base Branch as its own local branch. A remote-tracking branch,
+/// a tag or a revision such as `main~1` is refused before anything is dispatched, with what to
+/// set instead.
+#[test]
+fn an_item_with_a_remote_branch_or_tag_as_base_is_not_dispatched() {
+    for (base, reference) in [
+        ("origin/main", Some("refs/remotes/origin/main")),
+        ("v1", Some("refs/tags/v1")),
+        ("main~1", None),
+        ("main^{commit}", None),
+    ] {
+        let machines = Machines::new();
+        let mac = &machines.mac;
+        let repo = mac.path("demo");
+        // A parent for `main~1`, and a commit for it and `main^{commit}` to resolve to.
+        git(
+            &repo,
+            &["commit", "--quiet", "--allow-empty", "-m", "second"],
+        );
+        let main = git(&repo, &["rev-parse", "main"]);
+        if let Some(reference) = reference {
+            git(&repo, &["update-ref", reference, &main]);
+        }
         mac.configure(&format!(
             "enabled = true\n[boards.demo.worktree]\nbase_branch = \"{base}\"\n"
         ));

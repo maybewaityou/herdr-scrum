@@ -74,6 +74,16 @@ pub fn config_of(
     Ok(Some(config_for(store, config, board, &dispatch.start)?))
 }
 
+/// The names under which the settings of `board` can be written in `config.toml`: its slug on
+/// this computer, then, if it joined the board of another Machine, the slug it has there.
+pub fn board_names(store: &Store, board: &Board) -> Result<Vec<String>, StoreError> {
+    let joined = store.joined_board(board.id)?;
+    let host = joined
+        .map(|joined| joined.slug)
+        .filter(|slug| *slug != board.slug);
+    Ok(std::iter::once(board.slug.clone()).chain(host).collect())
+}
+
 /// The settings of this computer, except for what the Main Machine has decided: the Definition
 /// of Done, the language, and that the item has a worktree of its own. A setup that this
 /// computer has for the board wins, because only here somebody knows how that has to be done.
@@ -84,10 +94,10 @@ pub(super) fn config_for(
     start: &StartPayload,
 ) -> Result<Config, StoreError> {
     // The human may write either name of the board.
-    let joined = store.joined_board(board.id)?;
-    let slugs = [Some(&board.slug), joined.as_ref().map(|it| &it.slug)];
-    let own = slugs.into_iter().flatten();
-    let own = own.filter_map(|slug| Some(&config.boards.get(slug)?.worktree));
+    let names = board_names(store, board)?;
+    let own = names
+        .iter()
+        .filter_map(|slug| Some(&config.boards.get(slug)?.worktree));
     let setup = own.clone().find_map(|own| own.setup.clone());
     let timeout = own.clone().find_map(|own| own.setup_timeout_secs);
 
@@ -707,6 +717,68 @@ mod tests {
         }
         start.setup = None;
         assert_eq!(of("", &start).setup_for(slug).command, None);
+    }
+
+    /// What `config list --board` shows for a joined board is what a dispatched item uses from
+    /// the same `config.toml`, whichever of its two names the setting is written under.
+    #[test]
+    fn config_list_shows_the_setup_that_a_dispatched_item_uses() {
+        use crate::service::settings::SettingsFile;
+
+        let clones = Clones::new();
+        let names = board_names(&clones.store, &clones.board).expect("names");
+        assert_eq!(names, ["demo-2", "demo"]);
+        let slugs: Vec<&str> = names.iter().map(String::as_str).collect();
+        let start = example().start;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let cases = [
+            (
+                "[boards.demo.worktree]\nsetup = \"of host\"\nsetup_timeout_secs = 33\n",
+                ("of host", 33, "[boards.demo]", "[boards.demo]"),
+            ),
+            (
+                "[boards.demo-2.worktree]\nsetup = \"of local\"\nsetup_timeout_secs = 12\n",
+                ("of local", 12, "[boards.demo-2]", "[boards.demo-2]"),
+            ),
+            (
+                "[boards.demo.worktree]\nsetup = \"of host\"\nsetup_timeout_secs = 33\n\
+                 [boards.demo-2.worktree]\nsetup = \"of local\"\nsetup_timeout_secs = 12\n",
+                ("of local", 12, "[boards.demo-2]", "[boards.demo-2]"),
+            ),
+            (
+                "[boards.demo.worktree]\nsetup_timeout_secs = 33\n\
+                 [boards.demo-2.worktree]\nsetup = \"of local\"\n",
+                ("of local", 33, "[boards.demo-2]", "[boards.demo]"),
+            ),
+        ];
+        for (index, (text, (setup, timeout, setup_from, timeout_from))) in
+            cases.into_iter().enumerate()
+        {
+            let path = dir.path().join(format!("config-{index}.toml"));
+            std::fs::write(&path, text).expect("write");
+            let file = SettingsFile::read(&path);
+            let config: Config = toml::from_str(text).expect("settings");
+            let of = config_for(&clones.store, &config, &clones.board, &start).expect("read");
+            let own = of.setup_for(&clones.board.slug);
+            assert_eq!(own.command.as_deref(), Some(setup), "{text}");
+            assert_eq!(own.timeout.as_secs(), timeout, "{text}");
+
+            let shown = |name: &str| {
+                let mut settings = file.settings(&slugs, Some(name)).expect(name);
+                assert_eq!(settings.len(), 1);
+                settings.remove(0).now
+            };
+            let listed = shown("worktree.setup");
+            let value = listed.value.as_ref().and_then(|value| value.as_str());
+            assert_eq!(value, Some(setup), "{text}");
+            let source = listed.source.expect("source").as_text();
+            assert_eq!(source, setup_from, "{text}");
+            let listed = shown("worktree.setup_timeout_secs");
+            let value = listed.value.as_ref().and_then(|value| value.as_integer());
+            assert_eq!(value, Some(timeout as i64), "{text}");
+            let source = listed.source.expect("source").as_text();
+            assert_eq!(source, timeout_from, "{text}");
+        }
     }
 
     #[test]

@@ -222,6 +222,7 @@ fn every_hint(open: impl Fn() -> App) -> BTreeSet<String> {
             continue;
         }
         assert!(reacts, "{hint:?}");
+        assert_eq!(for_the_editor(&clicked), None, "{hint:?}");
         // A second tap right after that is not another key.
         let after = outcome(&clicked);
         let soon = now + Duration::from_millis(200);
@@ -230,7 +231,7 @@ fn every_hint(open: impl Fn() -> App) -> BTreeSet<String> {
 
         pressed.handle_key(code, modifiers);
         if clicked.view.active_modal() == Some(Modal::ClickQuestion) {
-            let asks = ["Archive", "Restore", "Tosprint", "Tobacklog"];
+            let asks = ["Archive", "Restore", "Tosprint", "Tobacklog", "Edit"];
             assert!(asks.contains(&hint.does.as_str()), "{hint:?}");
             press(&mut clicked, KeyCode::Char('y'));
         }

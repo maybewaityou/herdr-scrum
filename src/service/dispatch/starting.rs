@@ -193,7 +193,7 @@ fn replace(
     let branch = super::worktree_branch(&board, &before);
     let configured = config.base_branch_for(&board.slug);
     let machine = dispatch.machine.as_str();
-    let mut base = base_for_dispatch(repo, &before, &branch, configured.as_deref())?;
+    let mut base = base_for_dispatch(repo, &board.slug, &before, &branch, configured.as_deref())?;
     let exchange = Some(exchange);
     let earlier_work = EarlierWork::find(store, &board, &before, repo, &base.commit)?;
     let parcel = if let Some(work) = earlier_work {

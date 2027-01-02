@@ -407,7 +407,7 @@ git update-index --no-assume-unchanged config.local
 
 这里的原因也只有一行,`--json` 里也一样,即使 Git 返回的错误有好几行,或者文件名里有换行。
 
-- 是哪个分支,由主机的设置决定。没有设置 `base_branch` 时,就是主检出当前所在的分支;如果你会在主检出里切换分支,最好设置它。
+- 是哪个分支,由主机的设置决定。没有设置 `base_branch` 时,就是主检出当前所在的分支;如果你会在主检出里切换分支,最好设置它。它必须是本地分支:设置指向远端分支或标签时,`hub status` 会用和派发相同的说法提示该改成什么。
 - 提交只从主机送往其他机器。你在其他机器的这个分支上做的提交,会留在那里。
 - 一次最多送 64 MB。缺少的提交超过这个大小时,主机的 `hub status` 会在看板下面提醒;先在那台机器上用 Git 获取,再运行一次 `boards join`,主机就会知道那里现在有什么。
 
@@ -496,7 +496,7 @@ herdr-scrum item start S-20 S-21 --queue --anywhere       # 不管怎样设置,�
 - 几个工作项会同时启动,各有自己的标签页。其中一个 setup 很慢或者失败,不会耽误其他几个;那里的 WIP 上限也不会。
 - 完成定义(DoD)、校验的时限、语言和 setup 命令都来自主机。只有 `[agent_args]`、`[extra_agent_args]`、自定义的任务简报和[最多同时校验几个工作项](review-and-merge.zh-CN.md#校验队列check-queue)用那台电脑自己的。
 - 那里的参数[和难度有关](working-with-agents.zh-CN.md#extra-agent-args)时,用主机上这个工作项的难度。那台电脑在启动 Agent 之前从看板的最新副本里查,最多等三秒。主机没有及时回应时用上一份副本;副本里没有这个工作项时按中等算。
-- 如果 setup 在那里要用别的命令,把它写进那台电脑的[配置](configuration.zh-CN.md),放在这块看板的名称下面。这时用它,不用主机的。那里为所有看板写的 setup 不起这个作用:
+- 如果 setup 在那里要用别的命令,把它写进那台电脑的[配置](configuration.zh-CN.md),放在这块看板的任一名称下面(见[单个看板的设置](configuration.zh-CN.md#单个看板的设置))。这时用它,不用主机的。那里为所有看板写的 setup 不起这个作用:
 
   ```toml
   [boards.demo.worktree]

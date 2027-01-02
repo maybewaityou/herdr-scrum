@@ -352,18 +352,28 @@ fn the_readme_and_the_guide_for_agents_name_every_page() {
     }
 }
 
-/// The command of `docs/updating.md` that puts a backup in place of the database. A reader
-/// gets the same one in both languages.
-fn command_for_going_back() -> String {
+/// The commands of `docs/updating.md` for going back: the one that puts a backup in place
+/// of the database, and the one that puts back what a failed run moved. A reader gets the
+/// same ones in both languages.
+fn commands_for_going_back() -> (String, String) {
     let [english, chinese] = ["updating.md", "updating.zh-CN.md"].map(|page| {
         let text = fs::read_to_string(repository().join("docs").join(page)).expect(page);
-        let command = text
+        let blocks: Vec<&str> = text
             .split("```")
             .filter_map(|block| block.strip_prefix("bash\n"))
-            .find(|block| block.contains("backup="));
-        command.expect(page).to_string()
+            .collect();
+        let going_back = blocks
+            .iter()
+            .find(|block| block.contains("backup="))
+            .expect(page);
+        let recovering = blocks
+            .iter()
+            .find(|block| block.contains("rmdir \"$upgraded\""))
+            .expect(page);
+        (going_back.to_string(), recovering.to_string())
     });
-    assert_eq!(english, chinese);
+    assert_eq!(english.0, chinese.0);
+    assert_eq!(english.1, chinese.1);
     english
 }
 
@@ -375,10 +385,21 @@ fn database(directory: &Path) -> Vec<String> {
         .collect()
 }
 
+/// The directories in `directory`, in the order of their names.
+fn directories(directory: &Path) -> Vec<PathBuf> {
+    let mut paths: Vec<PathBuf> = fs::read_dir(directory)
+        .expect("directory")
+        .map(|entry| entry.expect("entry").path())
+        .filter(|path| path.is_dir())
+        .collect();
+    paths.sort();
+    paths
+}
+
 /// What was changed since the upgrade is only in the upgraded database.
 #[test]
 fn going_back_to_an_older_version_never_loses_the_upgraded_database() {
-    let command = command_for_going_back();
+    let (command, _) = commands_for_going_back();
     let home = tempfile::tempdir().expect("tempdir");
     let state = home
         .path()
@@ -480,4 +501,141 @@ fn going_back_to_an_older_version_never_loses_the_upgraded_database() {
     assert!(succeeds(), "without the companions");
     assert_eq!(database(&state), ["backup"]);
     assert_eq!(kept(), [earlier, first, second, third, fourth].into());
+}
+
+/// Each step of the command that goes back can fail, and the page says how to put back
+/// what the failed run moved before running it again. Run in bash, and in zsh where it is
+/// installed.
+#[test]
+fn going_back_after_a_failed_step_leaves_the_upgraded_database_in_one_directory() {
+    let (command, recovering) = commands_for_going_back();
+    let (_, rest) = command.split_once("backup=").expect("the name");
+    let backup = rest.split_whitespace().next().unwrap().to_string();
+    let shells: Vec<&str> = ["bash", "zsh"]
+        .into_iter()
+        .filter(|shell| {
+            start(*shell)
+                .args(["-c", ":"])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .is_ok_and(|status| status.success())
+        })
+        .collect();
+    assert!(shells.contains(&"bash"), "the test needs bash");
+
+    for shell in shells {
+        for step in [
+            "ls",
+            "mktemp",
+            "scrum.db-wal",
+            "scrum.db-shm",
+            "scrum.db",
+            "cp",
+        ] {
+            let home = tempfile::tempdir().expect("tempdir");
+            let state = home
+                .path()
+                .join(".local/state/herdr/plugins/maybewaityou.scrum");
+            let failing = home.path().join("failing");
+            for directory in [&state, &failing] {
+                fs::create_dir_all(directory).expect("directory");
+            }
+            for name in ["scrum.db", "scrum.db-shm", "scrum.db-wal"] {
+                fs::write(state.join(name), format!("upgraded {name}")).expect(name);
+            }
+            let expected = database(&state);
+            fs::write(state.join(&backup), "backup").expect("backup");
+
+            let always_fails = home.path().join("always-fails");
+            fs::write(&always_fails, "#!/bin/sh\nexit 1\n").expect("a program that fails");
+            fs::set_permissions(&always_fails, fs::Permissions::from_mode(0o755))
+                .expect("executable");
+            let injected = if step == "ls" || step == "mktemp" {
+                let link = failing.join(step);
+                symlink(&always_fails, &link).expect(step);
+                link
+            } else {
+                let program = if step == "cp" { "cp" } else { "mv" };
+                let fail_on = if step == "cp" { backup.as_str() } else { step };
+                let action = if step == "cp" {
+                    "printf partial > \"$2\"; exit 1"
+                } else {
+                    "exit 1"
+                };
+                let script = format!(
+                    "#!/bin/sh\n\
+                     if [ \"$1\" = \"{fail_on}\" ]; then\n  {action}\nfi\n\
+                     PATH=\"${{PATH#*:}}\"\nexport PATH\nexec {program} \"$@\"\n"
+                );
+                let path = failing.join(program);
+                fs::write(&path, script).expect("the failing program");
+                fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("executable");
+                path
+            };
+
+            let path = format!("{}:{}", failing.display(), std::env::var("PATH").unwrap());
+            let runs_with = |script: &str| {
+                start(shell)
+                    .args(["-c", script])
+                    .env("HOME", home.path())
+                    .env("PATH", &path)
+                    .output()
+                    .expect("run the command")
+            };
+
+            let failed = runs_with(&command);
+            assert!(!failed.status.success(), "{shell}: {step} fails");
+            fs::remove_file(&injected).expect("remove the failure");
+            if step == "ls" || step == "mktemp" {
+                assert_eq!(
+                    database(&state),
+                    expected,
+                    "{shell}: {step} before the first move"
+                );
+            } else {
+                if step == "cp" {
+                    assert_eq!(
+                        database(&state),
+                        ["partial"],
+                        "{shell}: {step} left a partial copy"
+                    );
+                }
+                let recovered = runs_with(&recovering);
+                assert!(
+                    recovered.status.success(),
+                    "{shell}: recovering from {step}: {}",
+                    String::from_utf8_lossy(&recovered.stderr)
+                );
+                assert_eq!(
+                    database(&state),
+                    expected,
+                    "{shell}: after recovering from {step}"
+                );
+            }
+            assert!(
+                directories(&state).is_empty(),
+                "{shell}: {step} left an upgraded directory"
+            );
+
+            let again = runs_with(&command);
+            assert!(
+                again.status.success(),
+                "{shell}: running again after {step}: {}",
+                String::from_utf8_lossy(&again.stderr)
+            );
+            assert_eq!(database(&state), ["backup"], "{shell}: after {step}");
+            let upgraded = directories(&state);
+            assert_eq!(
+                upgraded.len(),
+                1,
+                "{shell}: one upgraded directory after {step}"
+            );
+            assert_eq!(
+                database(&upgraded[0]),
+                expected,
+                "{shell}: complete after {step}"
+            );
+        }
+    }
 }

@@ -15,7 +15,7 @@ use anyhow::{Context, anyhow};
 use super::badges::item_workspace_mode;
 use super::dod::is_clean;
 use super::file_lock::FileLock;
-use super::finalize::{branch_is_merged, git, rev_parse, same_path, shell_quote};
+use super::finalize::{branch_is_merged, git, local_branch, rev_parse, same_path, shell_quote};
 use super::refusal::Refusal;
 use crate::config::{Config, WorkspaceMode, herdr_worktrees};
 use crate::domain::{Board, Item, Message, Status};
@@ -679,9 +679,7 @@ pub(super) fn base_branch_for_start(
     branch: &str,
     configured: Option<&str>,
 ) -> anyhow::Result<String> {
-    if let Some(recorded) = recorded_base_branch(item, branch)
-        && local_branch_exists(repo, branch)
-    {
+    if let Some(recorded) = recorded_base_in_use(repo, item, branch) {
         if rev_parse(repo, recorded).is_none() {
             return Err(Refusal::BaseBranchGone {
                 key: item.key.clone(),
@@ -698,6 +696,28 @@ pub(super) fn base_branch_for_start(
         return Err(Refusal::BaseBranchMissing { base, repo }.into());
     }
     Ok(base)
+}
+
+/// The Base Branch recorded on `item`, while its branch `branch` still exists.
+pub(super) fn recorded_base_in_use<'a>(
+    repo: &Path,
+    item: &'a Item,
+    branch: &str,
+) -> Option<&'a str> {
+    recorded_base_branch(item, branch).filter(|_| local_branch_exists(repo, branch))
+}
+
+/// A local branch that the settings or the main checkout of `repo` name, other than `branch`.
+pub(super) fn local_branch_to_follow(
+    repo: &Path,
+    configured: Option<&str>,
+    branch: &str,
+) -> Option<String> {
+    let current = current_branch(repo);
+    let names = configured.map(str::to_string).into_iter().chain(current);
+    names
+        .filter_map(|name| local_branch(repo, &name))
+        .find(|local| local != branch)
 }
 
 /// The commit that the worktree branch of an item about to start is cut from, if somebody
@@ -812,8 +832,8 @@ pub(super) fn local_branch_exists(repo: &Path, branch: &str) -> bool {
         Command::new("git")
             .arg("-C")
             .arg(repo)
-            .args(["rev-parse", "--verify", "--quiet"])
-            .arg(format!("refs/heads/{branch}^{{commit}}")),
+            .args(["show-ref", "--verify", "--quiet"])
+            .arg(format!("refs/heads/{branch}")),
     )
     .is_ok_and(|output| output.status.success())
 }
@@ -1041,6 +1061,20 @@ branch refs/heads/scrum/demo/s-12
         assert_eq!(main_checkout_branch(listing).as_deref(), Some("feat/login"));
         let detached = listing.replacen("branch refs/heads/feat/login", "detached", 1);
         assert_eq!(main_checkout_branch(&detached), None);
+    }
+
+    #[test]
+    fn a_revision_is_not_a_local_branch() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let repo = dir.path();
+        git(repo, &["init", "-q", "-b", "main"]);
+        identify(repo);
+        git(repo, &["commit", "-q", "--allow-empty", "-m", "one"]);
+        git(repo, &["commit", "-q", "--allow-empty", "-m", "two"]);
+        assert!(local_branch_exists(repo, "main"));
+        for base in ["main~1", "main^{commit}"] {
+            assert!(!local_branch_exists(repo, base), "{base}");
+        }
     }
 
     /// The Base Branch is whatever Git resolves by that name: a local branch, a remote-tracking
