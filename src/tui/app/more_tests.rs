@@ -110,7 +110,7 @@ impl Finger {
         item.map(|item| item.key.as_str())
     }
 
-    fn status(&self) -> String {
+    fn says(&self) -> String {
         self.app.view.status.to_string()
     }
 
@@ -318,7 +318,7 @@ fn the_list_follows_the_item_or_closes_once_its_agent_has_reported() {
             assert_eq!(finger.selected(), Some("S-2"));
             assert_eq!(finger.app.view.open_modals(), []);
             let text = "closed the list: S-1 is no longer selected";
-            assert_eq!(finger.status(), text);
+            assert_eq!(finger.says(), text);
         }
     }
 }
@@ -342,7 +342,7 @@ fn nothing_is_done_to_another_item_that_is_selected_by_now() {
     archive_it(&mut finger);
     finger.app.prepare_frame();
     assert_eq!(finger.app.view.open_modals(), []);
-    assert_eq!(finger.status(), text);
+    assert_eq!(finger.says(), text);
     let header = shown_on(&finger.app, Rect::new(0, 0, 80, 24));
     assert!(header.contains(text), "{header}");
     // The finger was on its way already, and hits a card or nothing.
@@ -367,7 +367,7 @@ fn nothing_is_done_to_another_item_that_is_selected_by_now() {
         archive_it(&mut finger);
         act(&mut finger);
         assert_eq!(finger.app.view.open_modals(), []);
-        assert_eq!(finger.status(), text);
+        assert_eq!(finger.says(), text);
         let board = finger.app.board.id;
         let other = finger.app.store.get_item(board, "S-2").expect("read");
         assert_eq!(other.expect("there").status, Status::Review);
@@ -390,7 +390,7 @@ fn nothing_is_done_if_other_items_are_marked_by_now() {
     assert_eq!(finger.selected(), Some("S-2"));
     assert_eq!(finger.app.view.open_modals(), []);
     assert_eq!(
-        finger.status(),
+        finger.says(),
         "closed the list: other items are marked by now"
     );
 }
@@ -405,7 +405,7 @@ fn the_list_closes_if_something_else_opens() {
     finger.reload();
     assert_eq!(finger.app.view.open_modals(), [Modal::EventPrompt]);
     assert_eq!(
-        finger.status(),
+        finger.says(),
         "closed the list: something else is open by now"
     );
 }
@@ -456,7 +456,7 @@ fn a_keyboard_goes_through_the_list_and_every_key_in_it_works() {
     let mut finger = open();
     press(&mut finger.app, KeyCode::Esc);
     assert_eq!(finger.app.view.open_modals(), []);
-    assert!(!finger.app.should_quit && finger.status().is_empty());
+    assert!(!finger.app.should_quit && finger.says().is_empty());
 }
 
 /// Who presses the key has meant it. A tap asks, also one on the hint for Enter.
@@ -624,7 +624,7 @@ fn the_list_over_an_overlay_is_about_what_is_selected_there() {
     assert_ne!(id(&finger), first);
     assert_eq!(finger.app.view.open_modals(), [Modal::FollowUps]);
     assert_eq!(
-        finger.status(),
+        finger.says(),
         "closed the list: something else is selected by now"
     );
 }
