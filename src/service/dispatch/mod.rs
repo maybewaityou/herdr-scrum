@@ -21,7 +21,7 @@ use serde::Serialize;
 use super::assign::{guard_not_away, guard_start_on};
 use super::bundle::{self, Packed};
 use super::earlier_work::EarlierWork;
-use super::finalize::{local_branch, rev_parse};
+use super::finalize::{local_branch, own_command, rev_parse, shell_word};
 use super::hub::{self, SOON, connection};
 use super::live_connection;
 use super::machine_choice;
@@ -36,7 +36,7 @@ use super::start_queue::QueueFor;
 use super::unmerged;
 use super::warnings as own_warnings;
 use super::watch;
-use super::worktree::base_branch_for_start;
+use super::worktree::{base_branch_for_start, local_branch_to_follow, recorded_base_in_use};
 use crate::config::Config;
 use crate::domain::dispatch::{
     Base, Continue, DispatchedItem, NewDispatch, START_WITH_CONTINUE, StartPayload,
@@ -697,7 +697,7 @@ fn try_dispatch(
     let repo = repository(board, &before)?;
     let branch = worktree_branch(board, &before);
     let configured = config.base_branch_for(&board.slug);
-    let base = base_for_dispatch(repo, &before, &branch, configured.as_deref())?;
+    let base = base_for_dispatch(repo, &board.slug, &before, &branch, configured.as_deref())?;
     let earlier_work = EarlierWork::find(store, board, &before, repo, &base.commit)?;
     let parcel = match &earlier_work {
         _ if options.dry_run => Parcel {
@@ -803,12 +803,34 @@ fn try_dispatch(
 /// Machine merges.
 pub(super) fn base_for_dispatch(
     repo: &Path,
+    board_slug: &str,
     item: &Item,
     branch: &str,
     configured: Option<&str>,
 ) -> anyhow::Result<Base> {
     let base = base_branch_for_start(repo, item, branch, configured)?;
     let Some(local) = local_branch(repo, &base) else {
+        if let Some(recorded) = recorded_base_in_use(repo, item, branch)
+            && recorded == base.as_str()
+            && let Some(to) = local_branch_to_follow(repo, configured, branch)
+        {
+            let key = item.key.clone();
+            let keep = format!(
+                "{} --board {} item edit {} --base-branch {}",
+                own_command(),
+                board_slug,
+                key,
+                shell_word(&to)
+            );
+            return Err(Refusal::RecordedBaseNotLocalToFollow {
+                key,
+                base,
+                branch: branch.to_string(),
+                repo: repo.display().to_string(),
+                keep: keep.into(),
+            }
+            .into());
+        }
         let repo = repo.display().to_string();
         return Err(Refusal::BaseBranchNotLocalToFollow { base, repo }.into());
     };

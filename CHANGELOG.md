@@ -50,6 +50,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
   machines is still read-only, until a later version lets it ask. `hub status`, `doctor` and `config
   list` show the setting. See [Which machines may change a
   board](https://github.com/maybewaityou/herdr-scrum/blob/main/docs/machines.md#which-machines-may-change-a-board).
+- `item edit KEY --base-branch BRANCH` records the Base Branch of an item, and
+  `--clear-base-branch` forgets it so the setting applies again. The item's branch and the work on
+  it stay; the next start or dispatch continues from the new Base Branch.
 
 ### Changed
 
@@ -68,9 +71,33 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - A click on a hint asks first if its key acts at once and `Ctrl-Z` cannot take that back, for example
   to accept an item, start an agent or archive the marked items. The keyboard asks no more than
   before.
+- Two clicks on an entry in the list of the columns ask the same as the hint there, for example before
+  they accept an item. So far they did it at once.
+- A click that opens your editor asks first and names the editor: on `e Edit`, on `⏎ Edit in $EDITOR`,
+  and two clicks on a field of a form. Without a keyboard you can neither save in an editor such as
+  Neovim nor leave it, so the board did not come back. The keys open it at once, as before.
+- A second quick click is never the answer to a question that the first one has opened, wherever it
+  is.
 
 ### Fixed
 
+- `hub status` said `no base branch to send: there is no branch origin/main here` when
+  `[worktree] base_branch` named a remote-tracking branch or a tag, without saying what to set.
+  It now gives the same message as dispatching: set `[worktree] base_branch` to the local branch
+  to follow, or to another local branch when the branch does not exist.
+- A Base Branch written as a revision such as `main~1` or `main^{commit}` was taken for a local
+  branch, because `git rev-parse refs/heads/...` resolves it. Dispatching and the Start Queue now
+  check that the branch really exists (`git show-ref --verify`), so they refuse it with what to
+  set instead of sending an invalid branch name.
+- Dispatching an item that was started from a remote-tracking branch or a tag and whose branch
+  still exists refused with only the advice to change `[worktree] base_branch`, which did not
+  apply to it. The refusal now says that the item still records its first Base Branch while its
+  branch exists, and gives the command `herdr-scrum item edit KEY --base-branch BRANCH` to keep
+  the work on that branch and continue from the local branch. The CLI and the board say the same
+  thing, in English and Chinese.
+- `herdr-scrum config list --board` now reads the settings of a joined board under the slug it has on
+  this computer or the one it has on its main machine, as an item dispatched there does: the value
+  under its own slug here wins when both set it, and the list names the section that it read.
 - `retro write` and `sprint review` now write the whole document to a temporary file before they commit
   the new items and the held record on the board, and only rename it into place at the end, so a
   document that cannot be written leaves the board as it was even when the disk is full. If the final
@@ -101,20 +128,30 @@ intends to follow [Semantic Versioning](https://semver.org/).
   and `scrum.db-shm`, and the last two only when they exist. A backup renamed to a name
   that starts with `scrum.db`, such as `scrum.db.bak`, stays where it is and can be used
   as the backup.
+- If the command in [Updating and going back](docs/updating.md#go-back-to-an-older-version)
+  stops after moving part of the upgraded database, the page now says how to move those
+  files back from the newest `upgraded-*` directory before running it again, so that the
+  upgraded database stays in one directory and no records in its WAL file are left behind.
+  A test lets each step fail in turn, in bash and in zsh, and follows the steps of the page.
 - `item prompt` and `item rework` no longer send a message to another agent that has taken the
   name or pane of the item's agent. An agent counts as the same when it is in the item's pane or
   has the recorded agent session, so a renamed agent, one in another tab, and one whose session
   Herdr restored after a restart still get it. If nothing confirms it, `item prompt` sends
   nothing and says why, and `item rework` starts a new agent and says why.
+- A card in a very narrow column, as in a window of 40 cells or at 80 with Cancelled and Archived
+  shown, says whether it is marked. Where its marks have no room behind the key, the first of `✓`,
+  `⛓` and `◎` goes into the free cell before it, as in `▸✓S-372`. The key stays whole and at its
+  place. Until now it ended in `…`, which looked like a longer key that was cut.
+- Two columns no longer have the same title in a narrow window. Ready and Review could both be `Re…`,
+  and Cancelled and Archived both `已…` in Chinese. Where the beginning of the status is not enough,
+  the title has a short name, such as `Rdy (5)` and `Rev (4)`.
+  [More](https://github.com/maybewaityou/herdr-scrum/blob/main/docs/board.md#what-a-narrow-column-shortens).
 - Stopping the agent of an item follows the same identity rule. Finishing, cancelling or taking
   back an item, or starting it again over an earlier agent, closes the pane of the confirmed
   agent also after it was renamed and moved to another pane. Another agent that has taken its
   name or pane is left alone; when nothing confirms the agent, no pane is closed. Without an
   agent session on record, it still goes by the item's pane, or by the agent's name when the item
   has no pane.
-- A card whose marks have no room behind its key shows the whole key alone. It ended in `…` right
-  behind the key, as at 80 columns with Cancelled and Archived shown, which looked like a longer key
-  that was cut.
 
 ## [0.5.0] - 2027-01-01
 

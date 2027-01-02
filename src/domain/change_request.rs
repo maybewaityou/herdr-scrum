@@ -828,6 +828,12 @@ mod tests {
             ),
             (
                 "edit",
+                json!({ "fields": { "base_branch": "main" } }),
+                json!({ "base_branch": null }),
+                "`base_branch`",
+            ),
+            (
+                "edit",
                 json!({ "fields": { "title": "a" } }),
                 json!({ "priority": 1 }),
                 "the same fields",

@@ -70,6 +70,24 @@ To go back, for example to 0.4.0 with schema v73:
      cp "$backup" scrum.db
    ```
 
+   If it stops before the first `mv`, for example because the backup is missing
+   or `mktemp` fails, nothing has moved: fix the cause and run it again. If it
+   stops at a `mv` or at `cp`, do not run it again right away: the next run makes
+   another `upgraded-*` directory, and what the failed run moved would be in two
+   places. Run these lines to move back what the newest `upgraded-*` directory
+   (the one the failed run made) holds, and then run the command above again. A
+   `scrum.db` that the failed `cp` left behind is removed first, because the
+   moved original is in that directory. If the directory is empty, these lines
+   only remove it:
+
+   ```bash
+   cd ~/.local/state/herdr/plugins/maybewaityou.scrum &&
+     upgraded=$(ls -dt upgraded-* | head -1) &&
+     [ -n "$upgraded" ] &&
+     { [ ! -e "$upgraded/scrum.db" ] || rm -f scrum.db; } &&
+     { rmdir "$upgraded" 2>/dev/null || { mv "$upgraded"/* . && rmdir "$upgraded"; }; }
+   ```
+
 4. Remove the settings that the old version does not know from
    [`config.toml`](configuration.md). Each command warns as long as there is one, names
    it, and ignores the whole file. Do this before you open the board or run

@@ -207,7 +207,7 @@ pub use sync::{
 };
 pub use tips::Tips;
 pub use unsaved::{
-    EditedText, KeptText, Unsaved, UnsavedText, edit_text_interactive, editor_command,
+    EditedText, KeptText, Unsaved, UnsavedText, edit_text_interactive, editor_command, editor_name,
     load_form_draft, remove_form_draft, retro_text, run_editor, save_form_draft, unsaved_items,
 };
 pub use wip_limits::{ExceededLimit, exceeded_by_work, exceeded_limits};

@@ -22,12 +22,13 @@ pub enum EditedField {
     EstimateMinutes,
     SpentMinutes,
     Machine,
+    BaseBranch,
     Description,
     Acceptance,
 }
 
 impl EditedField {
-    pub const ALL: [EditedField; 13] = [
+    pub const ALL: [EditedField; 14] = [
         EditedField::Title,
         EditedField::Kind,
         EditedField::Priority,
@@ -39,6 +40,7 @@ impl EditedField {
         EditedField::EstimateMinutes,
         EditedField::SpentMinutes,
         EditedField::Machine,
+        EditedField::BaseBranch,
         EditedField::Description,
         EditedField::Acceptance,
     ];
@@ -57,6 +59,7 @@ impl EditedField {
             Self::EstimateMinutes => "estimate_minutes",
             Self::SpentMinutes => "spent_minutes",
             Self::Machine => "machine",
+            Self::BaseBranch => "base_branch",
             Self::Description => "description",
             Self::Acceptance => "acceptance",
         }
@@ -80,6 +83,7 @@ impl EditedField {
             Self::EstimateMinutes => before.estimate_minutes != after.estimate_minutes,
             Self::SpentMinutes => before.spent_minutes != after.spent_minutes,
             Self::Machine => before.machine != after.machine,
+            Self::BaseBranch => before.base_branch != after.base_branch,
             Self::Description => !says_the_same(&before.description, &after.description),
             Self::Acceptance => !says_the_same(&before.acceptance, &after.acceptance),
         };
@@ -97,7 +101,7 @@ fn says_the_same(one: &Option<String>, other: &Option<String>) -> bool {
 /// be another one than the editor has seen; `Some(None)` clears it.
 ///
 /// As JSON it has only the fields that it sets, as the protocol of the Hub writes them, and reading
-/// it refuses any other. The parent is not one of them.
+/// it refuses any other. The Base Branch and the parent are not among them.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ItemEdit {
@@ -128,6 +132,8 @@ pub struct ItemEdit {
     #[serde(deserialize_with = "set", skip_serializing_if = "Option::is_none")]
     pub machine: Option<Option<String>>,
     #[serde(skip)]
+    pub base_branch: Option<Option<String>>,
+    #[serde(skip)]
     pub parent: Option<Option<String>>,
 }
 
@@ -148,6 +154,7 @@ impl ItemEdit {
             estimate_minutes: Some(item.estimate_minutes),
             spent_minutes: Some(item.spent_minutes),
             machine: Some(item.machine.clone()),
+            base_branch: Some(item.base_branch.clone()),
             parent: None,
         }
     }
@@ -171,6 +178,7 @@ impl ItemEdit {
             estimate_minutes: new(self.estimate_minutes, &other.estimate_minutes),
             spent_minutes: new(self.spent_minutes, &other.spent_minutes),
             machine: new(self.machine, &other.machine),
+            base_branch: new(self.base_branch, &other.base_branch),
             parent: new(self.parent, &other.parent),
         }
     }
@@ -189,6 +197,7 @@ impl ItemEdit {
             external_ref: self.external_ref.map(said),
             due_on: self.due_on.map(said),
             machine: self.machine.map(said),
+            base_branch: self.base_branch.map(said),
             description: self.description.map(said),
             acceptance: self.acceptance.map(said),
             ..self
@@ -209,6 +218,7 @@ impl ItemEdit {
             ("estimate_minutes", self.estimate_minutes.is_some()),
             ("spent_minutes", self.spent_minutes.is_some()),
             ("machine", self.machine.is_some()),
+            ("base_branch", self.base_branch.is_some()),
             ("description", self.description.is_some()),
             ("acceptance", self.acceptance.is_some()),
             ("parent", self.parent.is_some()),

@@ -1379,6 +1379,7 @@ mod tests {
             estimate_minutes: None,
             spent_minutes: None,
             machine: None,
+            base_branch: None,
             parent: None,
         };
         store

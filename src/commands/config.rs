@@ -8,8 +8,8 @@ use unicode_width::UnicodeWidthStr;
 use super::context::board_named;
 use crate::cli::{ConfigArgs, ConfigCommand, ConfigListArgs};
 use crate::config::plugin_config_dir;
-use crate::service::CONFIG_TEMPLATE;
 use crate::service::settings::{Now, Setting, SettingsFile, Source};
+use crate::service::{CONFIG_TEMPLATE, received};
 use crate::store::Store;
 use crate::tui::ui::{fill, hanging_text, set_locale, tr};
 
@@ -47,14 +47,21 @@ fn list(args: &ConfigListArgs, board: Option<&str>) -> anyhow::Result<()> {
     let file = SettingsFile::read(&path);
     // Without the values for all boards, those for one are not known either.
     let board = board.filter(|_| file.problem.is_none());
-    let board = board.map(slug_of).transpose()?;
-    let settings = file.settings(board.as_deref(), args.name.as_deref())?;
+    let names = board.map(names_of).transpose()?;
+    let slugs: Vec<&str> = names
+        .as_deref()
+        .unwrap_or_default()
+        .iter()
+        .map(String::as_str)
+        .collect();
+    let board = names.as_ref().and_then(|names| names.first());
+    let settings = file.settings(&slugs, args.name.as_deref())?;
     let path = path.display().to_string();
     if args.json {
         let listed = Listed {
             config: path,
             exists: file.exists,
-            board,
+            board: board.cloned(),
             error: file.problem.as_ref().map(|problem| Problem {
                 line: problem.line(),
                 message: problem.reason(),
@@ -65,7 +72,7 @@ fn list(args: &ConfigListArgs, board: Option<&str>) -> anyhow::Result<()> {
     } else {
         set_locale(file.locale());
         println!("{path}");
-        print_wrapped("", &heading(&file, board.as_deref()));
+        print_wrapped("", &heading(&file, board.map(String::as_str)));
         for setting in &settings {
             println!();
             print_setting(setting, file.problem.is_none());
@@ -78,10 +85,13 @@ fn list(args: &ConfigListArgs, board: Option<&str>) -> anyhow::Result<()> {
     }
 }
 
-/// The slug of the board that `--board` names. Only this needs the database.
-fn slug_of(board: &str) -> anyhow::Result<String> {
+/// The names of the board that `--board` names: its slug on this computer, then the one it has
+/// on its Main Machine if it is joined, in the order in which their sections count. Only this
+/// needs the database.
+fn names_of(board: &str) -> anyhow::Result<Vec<String>> {
     let store = Store::open_default_for_reading().context("open scrum database")?;
-    Ok(board_named(&store, board)?.slug)
+    let board = board_named(&store, board)?;
+    Ok(received::board_names(&store, &board)?)
 }
 
 /// What the values below are, under the path of the file.

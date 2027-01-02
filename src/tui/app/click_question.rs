@@ -1,8 +1,10 @@
-//! What a click on a key asks first, if the key acts at once and `Ctrl-Z` cannot take it back.
+//! What a click on a key asks first, if the key acts at once and `Ctrl-Z` cannot take it back, or
+//! if it opens the human's editor.
 //!
-//! A finger easily comes down in the wrong place. Who presses the key has meant it, so the
-//! keyboard is asked nothing. Keys that only show something, open a form or a question, or answer
-//! one do for a click what they always do.
+//! A finger easily comes down in the wrong place, and without a keyboard nobody can save in the
+//! editor or leave it. Who presses the key has meant it, so the keyboard is asked nothing. Keys
+//! that only show something, open a form or a question, or answer one do for a click what they
+//! always do.
 
 use crossterm::event::{KeyCode, KeyModifiers};
 
@@ -20,7 +22,7 @@ use super::view::{ChatRole, Modal};
 use crate::domain::{Item, Status};
 use crate::service::increment::review_doc_path;
 use crate::service::retro::retro_doc_path;
-use crate::service::scope_change;
+use crate::service::{editor_name, scope_change};
 use crate::tui::ui::{self, StatusText, status_text};
 
 /// The question before a click does what its key does.
@@ -54,6 +56,22 @@ impl App {
         self.should_quit = quits;
     }
 
+    /// The second click of a double click, on what does the same as this key. Two clicks on the
+    /// button of a form are not a slip. In the lists of the columns they ask all the same, because
+    /// an accepted item does not come back, and so they do before the editor.
+    pub(super) fn double_click_key(&mut self, code: KeyCode) {
+        let modifiers = KeyModifiers::NONE;
+        let is_list_of_columns = matches!(
+            self.view.active_modal(),
+            Some(Modal::MovePicker | Modal::BatchMove)
+        );
+        if is_list_of_columns || self.question_before_editing(code, modifiers).is_some() {
+            self.click_key(code, modifiers);
+        } else {
+            self.handle_key(code, modifiers);
+        }
+    }
+
     pub(super) fn key_click_question(&mut self, code: KeyCode) {
         if self.view.keymap.is_quit(code) || matches!(code, KeyCode::Char('n' | 'N') | KeyCode::Esc)
         {
@@ -83,16 +101,76 @@ impl App {
     /// What to ask before a click presses this key. `None` if it can do so at once.
     fn question_before(&self, code: KeyCode, modifiers: KeyModifiers) -> Option<ClickQuestion> {
         let over = self.view.active_modal();
-        let (text, yes) = match over {
+        let asks = self.question_before_editing(code, modifiers);
+        let (text, yes) = asks.or_else(|| match over {
             None => self.question_on_the_board(code, modifiers),
             Some(modal) => self.question_in(modal, code, modifiers),
-        }?;
+        })?;
         Some(ClickQuestion {
             text,
             yes,
             key: (code, modifiers),
             over,
         })
+    }
+
+    /// Everything that opens the human's editor is here, also what two clicks do.
+    fn question_before_editing(
+        &self,
+        code: KeyCode,
+        modifiers: KeyModifiers,
+    ) -> Option<(StatusText, &'static str)> {
+        let view = &self.view;
+        let is_enter = code == KeyCode::Enter;
+        let what = match view.active_modal() {
+            None => {
+                let KeyCode::Char(character) = code else {
+                    return None;
+                };
+                if view.filter_mode || !modifiers.is_empty() {
+                    return None;
+                }
+                match view.keymap.action_for(character)? {
+                    KeyAction::EditConfig => status_text!("Edit {}?", "config.toml"),
+                    KeyAction::Edit if !view.read_only() => {
+                        // The key says that one in the archive has to be restored first.
+                        let item = view.selected_item();
+                        let item = item.filter(|item| item.archived_at.is_none())?;
+                        status_text!("Edit {}?", item.key)
+                    }
+                    _ => return None,
+                }
+            }
+            Some(Modal::NewItem) if is_enter => {
+                let field = view.new_item.as_ref()?.field;
+                field
+                    .is_long_text()
+                    .then(|| status_text!("Edit this text?"))?
+            }
+            Some(Modal::ReworkForm) if is_enter => {
+                let field = view.rework_form.as_ref()?.field;
+                (field == ReworkField::Reason).then(|| status_text!("Edit this text?"))?
+            }
+            Some(Modal::Retro) => {
+                let retro = view.retro.as_ref()?;
+                match code {
+                    _ if retro.existing.is_some() => return None,
+                    KeyCode::Char('e') => status_text!("Edit the notes?"),
+                    // A draft goes through the editor before it is written.
+                    KeyCode::Char('w') if retro.work.unedited_draft => {
+                        status_text!("Edit the draft first?")
+                    }
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        };
+        let text = status_text!(
+            "{} This opens {}. Without a keyboard you cannot save there or come back to the board.",
+            what,
+            editor_name()
+        );
+        Some((text, "Edit"))
     }
 
     fn question_on_the_board(
@@ -292,8 +370,7 @@ impl App {
             KeyCode::Char('d') if !retro.work.drafting => {
                 Some((status_text!("Have the planner draft the notes?"), "Draft"))
             }
-            // A draft goes through the editor first.
-            KeyCode::Char('w') if !retro.work.unedited_draft => {
+            KeyCode::Char('w') => {
                 let path = retro_doc_path(&self.board, &retro.retro.sprint)?;
                 let text = status_text!("Write the document of the Retrospective?");
                 path.symlink_metadata().is_err().then_some((text, "Write"))
@@ -419,7 +496,7 @@ mod tests {
     use super::super::test_support::*;
     use super::*;
     use crate::service::Recipient;
-    use crate::tui::app::{SpawnKind, Target};
+    use crate::tui::app::{FormField, SpawnKind, Target};
     use crate::tui::ui::in_chinese;
 
     const SCREEN: Rect = Rect::new(0, 0, 200, 40);
@@ -476,20 +553,47 @@ mod tests {
             self.tap_at(Position::new(x, SCREEN.height - 1));
         }
 
+        /// Where this is above the last line.
+        fn place_of(&self, target: Target) -> Position {
+            let _ = hints_on(&self.app, SCREEN);
+            let targets = self.app.view.targets.borrow();
+            let above = Rect::new(0, 0, SCREEN.width, SCREEN.height - 1);
+            let mut at = above.positions();
+            let at = at.find(|at| targets.at(at.x, at.y) == Some(target));
+            at.unwrap_or_else(|| panic!("no {target:?}"))
+        }
+
         /// Tap on the button for this key.
         fn answer(&mut self, code: KeyCode) {
-            let _ = hints_on(&self.app, SCREEN);
-            let target = Target::Key(code, KeyModifiers::NONE);
-            let above = Rect::new(0, 0, SCREEN.width, SCREEN.height - 1);
-            let at = above
-                .positions()
-                .find(|at| self.app.view.targets.borrow().at(at.x, at.y) == Some(target));
-            self.tap_at(at.expect("a button"));
+            self.tap_at(self.place_of(Target::Key(code, KeyModifiers::NONE)));
         }
 
         fn tap_at(&mut self, at: Position) {
             self.now += Duration::from_secs(1);
             click_on(&mut self.app, SCREEN, at.into(), self.now);
+        }
+
+        /// The second tap comes soon after the first one.
+        fn tap_twice(&mut self, target: Target) {
+            let at = self.place_of(target);
+            self.tap_at(at);
+            assert_eq!(self.asks(), None, "one tap only selects");
+            assert!(self.tap_soon(at));
+        }
+
+        fn tap_soon(&mut self, at: Position) -> bool {
+            self.now += Duration::from_millis(200);
+            click_on(&mut self.app, SCREEN, at.into(), self.now)
+        }
+
+        /// However often the finger trembles, and wherever it comes down.
+        fn assert_soon_is_no_answer(&mut self) {
+            let asked = self.asks().expect("a question");
+            for code in [KeyCode::Char('y'), KeyCode::Esc, KeyCode::Char('y')] {
+                let at = self.place_of(Target::Key(code, KeyModifiers::NONE));
+                assert!(!self.tap_soon(at), "{asked}");
+                assert_eq!(self.asks().as_ref(), Some(&asked));
+            }
         }
 
         fn asks(&self) -> Option<String> {
@@ -568,6 +672,22 @@ mod tests {
         let accepts = |app: &App| app.starting.get("S-1") == Some(&SpawnKind::Finalize);
         assert!(!accepts(&finger.app));
         finger.tap("Move");
+        finger.assert_soon_is_no_answer();
+        finger.answer(KeyCode::Char('y'));
+        assert!(accepts(&finger.app), "{}", finger.app.view.status);
+
+        // Two quick taps on the entry ask as well.
+        let mut finger = Finger::on(at_done());
+        let picker = finger.app.view.move_picker.as_mut().expect("the list");
+        let done = Target::Entry(std::mem::take(&mut picker.selected));
+        assert_ne!(done, Target::Entry(0));
+        finger.tap_twice(done);
+        assert_eq!(finger.asks().as_deref(), Some("Accept S-1 as Done?"));
+        finger.assert_soon_is_no_answer();
+        assert!(!accepts(&finger.app));
+        finger.answer(KeyCode::Esc);
+        assert!(finger.app.view.move_picker.is_some(), "back in the list");
+        finger.tap_twice(done);
         finger.answer(KeyCode::Char('y'));
         assert!(accepts(&finger.app), "{}", finger.app.view.status);
 
@@ -593,6 +713,202 @@ mod tests {
             .app
             .handle_key(KeyCode::Char('z'), KeyModifiers::CONTROL);
         assert_eq!(status_of(&finger.app, "S-1"), Status::Backlog);
+    }
+
+    /// The other moves that the hint asks about: of an item with an agent, and of several at once.
+    #[test]
+    fn two_clicks_in_a_list_of_columns_ask_what_the_hint_there_does() {
+        let with_agent = || {
+            let mut app = with_item(&[Status::Ready, Status::InProgress]);
+            let linked = app
+                .store
+                .link_item(app.board.id, "S-1", None, None, None, Some("dev"));
+            linked.expect("link");
+            app.reload();
+            app.select_item("S-1");
+            press(&mut app, KeyCode::Char('m'));
+            app
+        };
+        let marked = || {
+            let mut app = with_item(&[]);
+            press(&mut app, KeyCode::Char(' '));
+            press(&mut app, KeyCode::Char('m'));
+            app
+        };
+        let list = |app: &App| {
+            let view = &app.view;
+            let several = view.batch_move.as_ref().map(|it| it.options.clone());
+            several.or_else(|| view.move_picker.as_ref().map(|it| it.options.clone()))
+        };
+        let opens: [(&dyn Fn() -> App, _, _); 2] = [
+            (&with_agent, Modal::MovePicker, Status::Ready),
+            (&marked, Modal::BatchMove, Status::Ready),
+        ];
+        for (open, modal, target) in opens {
+            let mut finger = Finger::on(open());
+            assert_eq!(finger.app.view.active_modal(), Some(modal));
+            let before = status_of(&finger.app, "S-1");
+            let options = list(&finger.app).expect("the list");
+            let row = options.iter().position(|it| *it == target);
+            let entry = Target::Entry(row.expect("the column"));
+            finger.tap_twice(entry);
+            assert_eq!(finger.asks().as_deref(), Some("Move S-1 to Ready?"));
+            finger.assert_soon_is_no_answer();
+            finger.answer(KeyCode::Esc);
+            assert_eq!(finger.app.view.active_modal(), Some(modal));
+            assert_eq!(status_of(&finger.app, "S-1"), before);
+            finger.tap_twice(entry);
+            finger.answer(KeyCode::Char('y'));
+            assert_eq!(status_of(&finger.app, "S-1"), target, "{modal:?}");
+
+            let mut app = open();
+            (0..row.expect("the column")).for_each(|_| press(&mut app, KeyCode::Down));
+            press(&mut app, KeyCode::Enter);
+            assert!(app.view.click_question.is_none());
+            assert_eq!(status_of(&app, "S-1"), target, "{modal:?}");
+        }
+    }
+
+    /// How a click opens the editor.
+    enum Way {
+        /// With the hint that says this, for this key.
+        Hint(&'static str, KeyCode),
+        /// With two clicks on a field.
+        Twice(FormField),
+        /// With this key, which no hint is for so far.
+        Key(char),
+    }
+
+    /// `no_click_opens_the_editor_without_a_question` finds all that can be clicked.
+    #[test]
+    fn a_click_asks_before_it_opens_the_editor_and_the_key_does_not() {
+        let new_item = |field| {
+            let mut app = with_item(&[Status::Ready]);
+            app.view.new_item = Some(NewItemForm {
+                field,
+                ..NewItemForm::default()
+            });
+            app
+        };
+        let rework = || {
+            let mut app = with_item(&[Status::Ready]);
+            let none = String::new;
+            let form = ReworkForm::new("S-1".to_string(), none(), none(), Recipient::New);
+            app.view.rework_form = Some(form);
+            app
+        };
+        let retro = |unedited_draft| {
+            let mut app = with_item(&[Status::Ready]);
+            let started = app.store.start_sprint(app.board.id, "sprint-1", 14, None);
+            app.open_retro(&started.expect("sprint"));
+            let retro = app.view.retro.as_mut().expect("the retrospective");
+            retro.work.unedited_draft = unedited_draft;
+            app
+        };
+        let in_editor = "Edit in $EDITOR";
+        let (enter, text) = (KeyCode::Enter, "Edit this text?");
+        let (description, acceptance) = (NewItemField::Description, NewItemField::Acceptance);
+        let reason = FormField::Rework(ReworkField::Reason);
+        type Place<'a> = (&'a dyn Fn() -> App, Way, &'a str);
+        let places: [Place<'_>; 11] = [
+            (
+                &|| with_item(&[Status::Ready]),
+                Way::Hint("Edit", KeyCode::Char('e')),
+                "Edit S-1?",
+            ),
+            (&|| with_item(&[]), Way::Key(','), "Edit config.toml?"),
+            (&test_app, Way::Key(','), "Edit config.toml?"),
+            (&|| new_item(description), Way::Hint(in_editor, enter), text),
+            (
+                &|| new_item(description),
+                Way::Twice(FormField::NewItem(description)),
+                text,
+            ),
+            (&|| new_item(acceptance), Way::Hint(in_editor, enter), text),
+            (
+                &|| new_item(acceptance),
+                Way::Twice(FormField::NewItem(acceptance)),
+                text,
+            ),
+            (&rework, Way::Hint(in_editor, enter), text),
+            (&rework, Way::Twice(reason), text),
+            (
+                &|| retro(false),
+                Way::Hint("Edit", KeyCode::Char('e')),
+                "Edit the notes?",
+            ),
+            (
+                &|| retro(true),
+                Way::Hint("Write", KeyCode::Char('w')),
+                "Edit the draft first?",
+            ),
+        ];
+        for (open, way, what) in places {
+            let mut app = open();
+            press(
+                &mut app,
+                match way {
+                    Way::Hint(_, code) => code,
+                    Way::Twice(_) => KeyCode::Enter,
+                    Way::Key(key) => KeyCode::Char(key),
+                },
+            );
+            assert!(app.view.click_question.is_none(), "{what}");
+            let by_key = for_the_editor(&app);
+            assert!(by_key.is_some(), "{what}");
+
+            let mut finger = Finger::on(open());
+            let click = |finger: &mut Finger| match way {
+                Way::Hint(does, _) => finger.tap(does),
+                Way::Twice(field) => finger.tap_twice(Target::Field(field)),
+                Way::Key(key) => finger.app.click_key(KeyCode::Char(key), KeyModifiers::NONE),
+            };
+            let before = finger.app.view.active_modal();
+            click(&mut finger);
+            let asked = finger.asks().expect("a question");
+            let editor = format!("This opens {}. Without a keyboard", editor_name());
+            assert!(
+                asked.starts_with(what) && asked.contains(&editor),
+                "{asked}"
+            );
+            if !matches!(way, Way::Key(_)) {
+                finger.assert_soon_is_no_answer();
+            }
+            finger.answer(KeyCode::Esc);
+            assert_eq!(finger.asks(), None);
+            assert_eq!(finger.app.view.active_modal(), before, "{asked}");
+            assert_eq!(for_the_editor(&finger.app), None, "{asked}");
+            click(&mut finger);
+            assert_eq!(for_the_editor(&finger.app), None, "{asked}");
+            finger.answer(KeyCode::Char('y'));
+            assert_eq!(finger.asks(), None);
+            assert_eq!(for_the_editor(&finger.app), by_key, "{asked}");
+        }
+    }
+
+    /// Where the key only says why it does nothing, so does the click.
+    #[test]
+    fn a_click_does_not_ask_about_an_editor_that_does_not_open() {
+        let edit = (KeyCode::Char('e'), KeyModifiers::NONE);
+        let asks = |app: &App| app.question_before(edit.0, edit.1).is_some();
+        assert!(asks(&with_item(&[])));
+        assert!(!asks(&test_app()), "no item");
+
+        let mut app = with_item(&[]);
+        press(&mut app, KeyCode::Char('/'));
+        assert!(!asks(&app), "it is a letter of the filter");
+
+        let mut app = with_item(&[]);
+        press(&mut app, KeyCode::Char(' '));
+        press(&mut app, KeyCode::Char('A'));
+        press(&mut app, KeyCode::Char('H'));
+        app.reload();
+        app.select_item("S-1");
+        assert!(app.view.selected_item().is_some());
+        assert!(!asks(&app), "it is in the archive");
+        app.click_key(edit.0, edit.1);
+        assert_eq!(for_the_editor(&app), None);
+        assert!(app.view.status.contains("restore it first"));
     }
 
     #[test]
@@ -807,5 +1123,9 @@ mod tests {
         let ask = || app.question_before(KeyCode::Char('A'), KeyModifiers::NONE);
         let text = in_chinese(ask).expect("a question").text.to_string();
         assert!(text.contains("归档") && text.contains("S-1"), "{text}");
+        let ask = || app.question_before(KeyCode::Char('e'), KeyModifiers::NONE);
+        let text = in_chinese(ask).expect("a question").text.to_string();
+        let opens = format!("编辑 S-1？会打开 {}。", editor_name());
+        assert!(text.starts_with(&opens), "{text}");
     }
 }

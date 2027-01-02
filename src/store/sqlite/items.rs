@@ -227,6 +227,14 @@ pub(super) fn update_in_tx(
         None => item.due_on.clone(),
     };
     let difficulty = edit.difficulty.unwrap_or(item.difficulty);
+    let base_branch = match &edit.base_branch {
+        Some(value) => value
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string),
+        None => item.base_branch.clone(),
+    };
 
     tx.execute(
         "UPDATE item
@@ -234,8 +242,8 @@ pub(super) fn update_in_tx(
              description = ?5, acceptance = ?6, labels = ?7,
              external_ref = ?8, updated_at = ?9,
              due_on = ?10, estimate_minutes = ?11, spent_minutes = ?12,
-             difficulty = ?13
-         WHERE id = ?14",
+             difficulty = ?13, base_branch = ?14
+         WHERE id = ?15",
         params![
             title,
             edit.kind.unwrap_or(item.kind).as_str(),
@@ -250,6 +258,7 @@ pub(super) fn update_in_tx(
             edit.estimate_minutes.unwrap_or(item.estimate_minutes),
             edit.spent_minutes.unwrap_or(item.spent_minutes),
             difficulty.map(Difficulty::as_str),
+            base_branch,
             item.id
         ],
     )?;
@@ -1447,6 +1456,37 @@ mod tests {
     }
 
     #[test]
+    fn an_edit_records_or_clears_the_base_branch() {
+        let mut store = store();
+        let board = board(&mut store);
+        let item = store
+            .create_item(board.id, &new_item("work", Some(1)), None)
+            .expect("item");
+        let recorded = ItemEdit {
+            base_branch: Some(Some(" main ".to_string())),
+            ..ItemEdit::default()
+        };
+        let updated = store
+            .update_item(board.id, &item.key, &recorded, None)
+            .expect("record");
+        assert_eq!(updated.base_branch.as_deref(), Some("main"));
+        let events = store.events_for_item(item.id).expect("events");
+        assert_eq!(
+            events.last().expect("event").note.as_deref(),
+            Some("changed: base_branch")
+        );
+
+        let cleared = ItemEdit {
+            base_branch: Some(None),
+            ..ItemEdit::default()
+        };
+        let updated = store
+            .update_item(board.id, &item.key, &cleared, None)
+            .expect("clear");
+        assert_eq!(updated.base_branch, None);
+    }
+
+    #[test]
     fn updates_item_fields() {
         let mut store = store();
         let board = board(&mut store);
@@ -1468,6 +1508,7 @@ mod tests {
             estimate_minutes: Some(Some(90)),
             spent_minutes: Some(Some(45)),
             machine: None,
+            base_branch: None,
             parent: None,
         };
         let updated = store

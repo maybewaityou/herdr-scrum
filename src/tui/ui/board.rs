@@ -15,8 +15,8 @@ use super::details::format_timestamp;
 use super::glide::{GlidingCard, mark_landed, take_gliding};
 use super::help::key_label;
 use super::i18n::{
-    agent_status_label, cycle_label, fill, lasted_label, rework_kind_label, tr, translate,
-    with_waiting_keys,
+    agent_status_label, cycle_label, fill, lasted_label, rework_kind_label, short_column_names, tr,
+    translate, with_waiting_keys,
 };
 use super::joined::{copy_is_current, joined_label, joined_problem};
 use super::machines::{chosen_on_card, machine_color, machine_on_card, offline_machines};
@@ -43,8 +43,9 @@ use crate::tui::app::{
 };
 
 /// Fixed two-cell card gutter: one cell for the selection arrow, one for the
-/// gap after it. Both selected and unselected rows reserve it, so changing
-/// the selection never shifts the card text sideways.
+/// gap after it, which takes a mark that has no room behind the key. Both selected
+/// and unselected rows reserve it, so changing the selection never shifts the card
+/// text sideways.
 const CARD_GUTTER: &str = "  ";
 
 /// Before the title and the states of a card: two cells more than before its key.
@@ -143,7 +144,7 @@ fn column_needs(view: &BoardView) -> ColumnNeeds {
     let keys = view.items.iter().map(|item| Span::raw(&item.key).width());
     let key = CARD_GUTTER.len() + keys.max().unwrap_or_default();
 
-    // `…` is always there for what a title has no room for.
+    // `least` has `…` and a blank before the number, or a short name of two cells without one.
     let cells = |title: usize| u16::try_from(key.max(title) + 2).unwrap_or(u16::MAX);
     ColumnNeeds {
         least: cells(1 + count),
@@ -1184,10 +1185,21 @@ fn card_heading(
             }
         }
     };
-    // For marks without room, `…` right behind the key would look like the end of a longer one.
-    let key = heading.spans[..2].iter().map(Span::width).sum::<usize>();
-    if heading.width() > width && (key..key + 2).contains(&width) {
-        heading.spans.truncate(2);
+    let key = CARD_GUTTER.len() + Span::raw(&item.key).width();
+    if heading.width() > width && width < key + 3 {
+        // Not even the first mark has room behind the key next to the `…` for the others, so
+        // it takes the gap before the key, which stays where it is.
+        let mut marks = marks.into_iter();
+        let gap = marks.next().map(|mark| mark.alone(style));
+        heading = Line::from(vec![
+            Span::styled(arrow, style.fg(accent())),
+            gap.unwrap_or_else(|| Span::styled(" ", style)),
+            Span::styled(item.key.clone(), style.fg(accent())),
+        ]);
+        // `…` right behind the key would look like the end of a longer one.
+        if width == key + 2 {
+            heading.extend(marks.chain(difficulty).map(|mark| mark.behind(style)));
+        }
     }
     fit_line(heading, width)
 }
@@ -1891,16 +1903,30 @@ fn out_of_sight_label((above, below): (usize, usize), width: usize) -> Option<St
     .find(|label| Span::raw(label).width() <= width)
 }
 
-/// The status of a column and its number of items, in `width` terminal columns.
+/// The status of a `column` and its number of items, in `width` terminal columns.
 /// Without room for all of it, the blanks around it go first, then the end of the
-/// status.
-fn column_title(status: &str, count: usize, width: usize) -> String {
+/// status. If what is left of that could be another column of the board as well, the title has
+/// a short name instead, and gives up the blank before the number for it. This goes by the hidden
+/// columns too, so that a title stays the same while the columns move.
+fn column_title(view: &BoardView, column: BoardColumn, count: usize, width: usize) -> String {
+    let fits = |title: &String| Span::raw(title).width() <= width;
+    let status = tr(column.label());
     let title = format!(" {status} ({count}) ");
-    if Span::raw(&title).width() <= width {
-        title
-    } else {
-        fit_count(status, count, width)
+    if fits(&title) {
+        return title;
     }
+    let cut = fit_count(status, count, width);
+    let Some((beginning, _)) = cut.split_once('…') else {
+        return cut;
+    };
+    let mut others = view.columns().into_iter().filter(|other| *other != column);
+    if !beginning.is_empty() && !others.any(|other| tr(other.label()).starts_with(beginning)) {
+        return cut;
+    }
+    let names = short_column_names(column).iter();
+    let mut titles =
+        names.flat_map(|name| [" ", ""].map(|blank| format!("{name}{blank}({count})")));
+    titles.find(fits).unwrap_or(cut)
 }
 
 /// What moves in the columns that a frame shows.
@@ -1959,7 +1985,7 @@ fn draw_column(frame: &mut Frame, view: &BoardView, shown: ShownColumn) {
         Style::default().fg(gray())
     };
     let width = usize::from(inner.width);
-    let title = column_title(tr(column.label()), cards.cards.len(), width);
+    let title = column_title(view, column, cards.cards.len(), width);
     let mut block = Block::default()
         .borders(Borders::ALL)
         .border_style(border_style)
@@ -5176,14 +5202,83 @@ pub(super) mod tests {
             (16, "  S-5 ✓ ⛓ ◎ P1"),
             (11, "  S-5 ✓ ⛓ ◎"),
             (9, "  S-5 ✓ …"),
-            (7, "  S-5 …"),
+            (8, "  S-5 ✓…"),
+            (7, " ✓S-5 …"),
             // `S-5…` could be the beginning of S-51.
-            (6, "  S-5"),
-            (5, "  S-5"),
-            (4, "  S…"),
+            (6, " ✓S-5"),
+            (5, " ✓S-5"),
+            (4, " ✓S…"),
         ] {
             assert_eq!(heading(width), text, "{width}");
         }
+    }
+
+    #[test]
+    fn the_first_mark_without_room_behind_the_key_is_before_it() {
+        const KEY: u16 = 7;
+        let mut view = two_cards();
+        view.items[0].key = "S-372".to_string();
+        view.selected_col = 2;
+        let blocker = view.items[1].id;
+        for (marks, difficulty, two_more, one_more, none_more) in [
+            ("✓", None, "  S-372 ✓", " ✓S-372", " ✓S-372"),
+            ("⛓", None, "  S-372 ⛓", " ⛓S-372", " ⛓S-372"),
+            ("◎", None, "  S-372 ◎", " ◎S-372", " ◎S-372"),
+            ("✓⛓", None, " ✓S-372 ⛓", " ✓S-372", " ✓S-372"),
+            ("✓◎", None, " ✓S-372 ◎", " ✓S-372", " ✓S-372"),
+            ("⛓◎", None, " ⛓S-372 ◎", " ⛓S-372", " ⛓S-372"),
+            ("✓⛓◎", None, " ✓S-372 …", " ✓S-372", " ✓S-372"),
+            ("✓", Some(()), " ✓S-372 ▲", " ✓S-372", " ✓S-372"),
+            ("✓◎", Some(()), " ✓S-372 …", " ✓S-372", " ✓S-372"),
+            // How hard it is has no place there.
+            ("", Some(()), "  S-372 ▲", "  S-372", "  S-372"),
+            ("", None, "  S-372", "  S-372", "  S-372"),
+        ] {
+            view.marked.clear();
+            view.dependencies.clear();
+            if marks.contains('✓') {
+                view.marked.insert("S-372".to_string());
+            }
+            if marks.contains('⛓') {
+                view.dependencies.insert(1, vec![blocker]);
+            }
+            view.items[0].goal_item = marks.contains('◎');
+            view.items[0].difficulty = difficulty.map(|()| Difficulty::Hard);
+            for (selected_row, arrow) in [(1, ' '), (0, '▸')] {
+                view.selected_row = selected_row;
+                for (width, text) in [(KEY + 2, two_more), (KEY + 1, one_more), (KEY, none_more)] {
+                    let text = format!("{arrow}{}", &text[1..]);
+                    assert_eq!(heading(&view, width), text, "{marks} {width}");
+                }
+                // With room for the first one, all of them are behind the key.
+                for width in KEY + 3..40 {
+                    let text = heading(&view, width);
+                    let start = format!("{arrow} S-372");
+                    let behind = text.strip_prefix(&start).expect("the key");
+                    let first = marks.chars().next().map(|mark| format!(" {mark}"));
+                    let first = first.unwrap_or_default();
+                    assert!(behind.starts_with(&first), "{marks} {width}: {text}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_mark_before_the_key_has_its_own_colour() {
+        let mut view = two_cards();
+        view.marked.insert("S-5".to_string());
+        in_every_theme(|theme| {
+            for width in [5, 40] {
+                let heading = card_lines(&view, 2, 0, &view.items[0], width).remove(0);
+                let color = |text: &str| {
+                    let mut spans = heading.spans.iter();
+                    let span = spans.find(|span| span.content.trim() == text);
+                    span.expect(text).style.fg
+                };
+                assert_eq!(color("✓"), Some(green()), "{theme:?} {width}");
+                assert_eq!(color("S-5"), Some(accent()), "{theme:?} {width}");
+            }
+        });
     }
 
     #[test]
@@ -6687,11 +6782,11 @@ pub(super) mod tests {
                 ],
                 [
                     "Bac… (5)",
-                    "Re… (12)",
+                    "Rdy (12)",
                     "In… (12)",
                     "Blo… (0)",
-                    "R… (103)",
-                    "… (1000)",
+                    "Rev(103)",
+                    "Do(1000)",
                     "Can… (7)",
                     "Ar… (48)",
                 ],
@@ -6711,16 +6806,57 @@ pub(super) mod tests {
                     "就… (12)",
                     "进… (12)",
                     "阻塞 (0)",
-                    "… (103)",
-                    "… (1000)",
-                    "已… (7)",
-                    "已… (48)",
+                    "评 (103)",
+                    "完(1000)",
+                    "取消 (7)",
+                    "归档(48)",
                 ],
             ),
         ] {
             TEST_LOCALE.set(Some(locale));
             assert_eq!(column_titles(80, &six), in_six);
             assert_eq!(column_titles(80, &eight), in_eight);
+        }
+    }
+
+    /// Also next to a column that is one cell wider or narrower, as in most windows.
+    #[test]
+    fn the_title_of_a_column_is_never_that_of_another_one() {
+        for locale in [Locale::En, Locale::Zh] {
+            TEST_LOCALE.set(Some(locale));
+            for (cancelled, archived) in
+                [(false, false), (true, false), (false, true), (true, true)]
+            {
+                let mut view = sample_view();
+                (view.show_cancelled, view.show_archived) = (cancelled, archived);
+                let columns = view.columns();
+                for count in [0, 7, 12, 103, 1000] {
+                    let number = format!("({count})");
+                    // The least that `column_needs` leaves for a title.
+                    for width in number.len() + 2..30 {
+                        let name = |column: BoardColumn, width| {
+                            let title = column_title(&view, column, count, width);
+                            let case = format!("{locale:?} {width}: {title}");
+                            assert!(Span::raw(&title).width() <= width, "{case}");
+                            let name = title.trim_end().strip_suffix(&number).expect(&case);
+                            let name = name.trim();
+                            assert!(!name.trim_end_matches('…').is_empty(), "{case}");
+                            name.to_string()
+                        };
+                        for &column in &columns {
+                            let own = name(column, width);
+                            let beginning = own.trim_end_matches('…');
+                            for &other in columns.iter().filter(|other| **other != column) {
+                                let whole = tr(other.label());
+                                assert!(!whole.starts_with(beginning), "{own}: {whole}");
+                                for width in [width, width + 1] {
+                                    assert_ne!(own, name(other, width), "{locale:?} {width}");
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 

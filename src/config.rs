@@ -621,6 +621,82 @@ pub struct BoardOverrides {
     pub facilitator: Option<FacilitatorConfig>,
 }
 
+impl BoardOverrides {
+    /// `self` with every field that it leaves unset taken from `base`, the section of the
+    /// board's other name. A field that both set is the one of `self`. `dod` and `dor` replace
+    /// the section as a whole, so `self` takes them whole.
+    pub fn over(&self, base: &BoardOverrides) -> BoardOverrides {
+        // The board's name wins as a whole, also between `[worktree] base_branch` and its
+        // former name in `[finalize]`.
+        let base_branch = match (&self.worktree.base_branch, &self.finalize.base_branch) {
+            (Some(_), _) => (
+                self.worktree.base_branch.clone(),
+                self.finalize.base_branch.clone(),
+            ),
+            (None, Some(_)) => (None, self.finalize.base_branch.clone()),
+            (None, None) => (
+                base.worktree.base_branch.clone(),
+                base.finalize.base_branch.clone(),
+            ),
+        };
+        BoardOverrides {
+            workspace_mode: self
+                .workspace_mode
+                .clone()
+                .or_else(|| base.workspace_mode.clone()),
+            worktree: WorktreeConfig {
+                base_branch: base_branch.0,
+                setup: self
+                    .worktree
+                    .setup
+                    .clone()
+                    .or_else(|| base.worktree.setup.clone()),
+                setup_timeout_secs: self
+                    .worktree
+                    .setup_timeout_secs
+                    .or(base.worktree.setup_timeout_secs),
+            },
+            review: ReviewConfig {
+                agent: self
+                    .review
+                    .agent
+                    .clone()
+                    .or_else(|| base.review.agent.clone()),
+                fallback_agent: self
+                    .review
+                    .fallback_agent
+                    .clone()
+                    .or_else(|| base.review.fallback_agent.clone()),
+                auto: self.review.auto.or(base.review.auto),
+                max_rework: self.review.max_rework.or(base.review.max_rework),
+                auto_done: self.review.auto_done.or(base.review.auto_done),
+            },
+            finalize: FinalizeConfig {
+                agent: self
+                    .finalize
+                    .agent
+                    .clone()
+                    .or_else(|| base.finalize.agent.clone()),
+                base_branch: base_branch.1,
+                merge_args: self
+                    .finalize
+                    .merge_args
+                    .clone()
+                    .or_else(|| base.finalize.merge_args.clone()),
+                prepare_ahead: self.finalize.prepare_ahead.or(base.finalize.prepare_ahead),
+            },
+            dod: self.dod.clone().or_else(|| base.dod.clone()),
+            dor: self.dor.clone().or_else(|| base.dor.clone()),
+            facilitator: match (&self.facilitator, &base.facilitator) {
+                (Some(own), Some(other)) => Some(own.over(other)),
+                (Some(own), None) => Some(own.clone()),
+                (None, Some(other)) => Some(other.clone()),
+                (None, None) => None,
+            },
+        }
+    }
+}
+
 /// The Facilitator (see `GLOSSARY.md` and ADR 0001): a rule-based step of
 /// every sync that escalates long Impediments and Waiting for Approval, sends a
 /// daily standup digest and reminds about Sprint events. It only notifies,

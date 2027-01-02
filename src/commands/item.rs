@@ -1656,7 +1656,9 @@ fn edit(args: ItemEditArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         || args.spent.is_some()
         || args.clear_spent
         || args.machine.is_some()
-        || args.clear_machine;
+        || args.clear_machine
+        || args.base_branch.is_some()
+        || args.clear_base_branch;
     let has_parent_flags = args.parent.is_some() || args.clear_parent;
     let caller = own_pane_id();
     let parent = if args.clear_parent {
@@ -1689,6 +1691,7 @@ fn edit(args: ItemEditArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             estimate_minutes: field(args.clear_estimate, args.estimate),
             spent_minutes: field(args.clear_spent, args.spent),
             machine: field(args.clear_machine, args.machine),
+            base_branch: field(args.clear_base_branch, args.base_branch),
             parent: has_parent_flags.then(|| parent.map(str::to_string)),
         };
         let edited = update_item(

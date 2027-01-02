@@ -1062,6 +1062,14 @@ pub struct ItemEditArgs {
     #[arg(long)]
     pub clear_machine: bool,
 
+    /// Record the branch this item's work starts from and is merged into
+    #[arg(long, value_name = "BRANCH", conflicts_with = "clear_base_branch")]
+    pub base_branch: Option<String>,
+
+    /// Forget the item's recorded Base Branch, so the setting applies again
+    #[arg(long)]
+    pub clear_base_branch: bool,
+
     /// Mark the item as directly serving the Sprint Goal
     #[arg(long, conflicts_with = "no_goal_item")]
     pub goal_item: bool,
