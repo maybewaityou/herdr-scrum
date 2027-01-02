@@ -683,8 +683,7 @@ fn a_rework_of_an_archived_item_says_to_restore_it_first() {
         .hub
         .messages()
         .into_iter()
-        .filter(|message| message.kind == "change")
-        .last()
+        .rfind(|message| message.kind == "change")
         .expect("the request");
     assert_eq!(asked.contents()["args"]["reason"], "no tests");
     desk.get_answers();
