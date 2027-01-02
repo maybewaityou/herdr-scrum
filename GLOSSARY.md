@@ -209,7 +209,7 @@ A **Board Copy** that is not the newest any more. The **Hub** keeps it for a few
 _Avoid_: Old copy, previous version, history
 
 **Joined Board**:
-A **Shared Board** that a **Machine** other than its **Main Machine** shows from a **Board Copy**, in its own clone of the repository. It is read-only there, and nothing happens to its items by itself. In Chinese it is 已加入的看板.
+A **Shared Board** that a **Machine** other than its **Main Machine** shows from a **Board Copy**, in its own clone of the repository. It is read-only there, unless the **Main Machine** lets that **Machine** send **Change Requests**, and nothing happens to its items by itself. In Chinese it is 已加入的看板.
 _Avoid_: Remote board, linked board, subscribed board
 
 **Message**:

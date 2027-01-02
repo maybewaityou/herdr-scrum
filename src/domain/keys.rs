@@ -126,6 +126,25 @@ impl KeyAction {
     }
 }
 
+impl KeyAction {
+    /// Whether this computer can have the Main Machine do this on a Joined Board, if the settings
+    /// of that one allow it. What is missing needs long texts, or is up to the agents there.
+    pub fn can_be_asked_for(self) -> bool {
+        matches!(
+            self,
+            Self::Done
+                | Self::Move
+                | Self::Block
+                | Self::Unblock
+                | Self::Plan
+                | Self::RankUp
+                | Self::RankDown
+                | Self::Archive
+                | Self::Depend
+        )
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Keymap {
     new_item: char,

@@ -67,8 +67,9 @@ pub use auto_review::{AutoReview, AutoReviewStep, StopCause, automatic_acceptanc
 pub use base_branch::{MachineCommits, NotFollowed, ReceivedBase, SentBase, not_followed};
 pub use board::{Board, is_valid_board_slug};
 pub use change_request::{
-    CHANGE, ChangeAction, ChangeAnswer, ChangePayload, ChangeProblem, ChangeRequest, Changed,
-    NextStep, NotChanged, Place, SeenReport, Unfit, edited_meanwhile, is_awaited_by_human,
+    AskedChange, CHANGE, CHANGED, ChangeAction, ChangeAnswer, ChangeEnd, ChangePayload,
+    ChangeProblem, ChangeRequest, Changed, NOT_CHANGED, NextStep, NotChanged, Place, SeenReport,
+    Unfit, edited_meanwhile, is_awaited_by_human,
 };
 pub use check::{CheckRound, CheckState, OpenCheck, short_commit};
 pub use completion::{Completion, REPORT, ReportPayload, ReportedCheck};
@@ -87,7 +88,7 @@ pub use extra_changes::ExtraChanges;
 pub use failure::{Failure, FailureKind};
 pub use finalize::{ChosenAgent, FinalizeState, ItemFinalize};
 pub use focus_request::{
-    ANSWER_MAY_TAKE, AskedFocus, AskedState, FOCUS, FOCUS_VALID_FOR, FOCUSED, FocusAnswerPayload,
+    ANSWER_MAY_TAKE, ASKED_VALID_FOR, AskedFocus, AskedState, FOCUS, FOCUSED, FocusAnswerPayload,
     FocusEnd, FocusPayload, FocusProblem, FocusRequest, NOT_FOCUSED, NotFocused,
 };
 pub use follow_up::{FollowUp, FollowUpSource, FollowUpState};

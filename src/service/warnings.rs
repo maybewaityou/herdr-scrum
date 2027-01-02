@@ -126,7 +126,7 @@ pub(crate) fn assert_known(message: &Message) {
     }
     for value in &message.values {
         match value {
-            Value::Text(_) => {}
+            Value::Text(_) | Value::Written(_) => {}
             Value::Message(message) => assert_known(message),
             Value::Joined { messages, .. } => messages.iter().for_each(assert_known),
         }

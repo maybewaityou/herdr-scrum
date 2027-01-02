@@ -9,7 +9,7 @@ use super::forms::{
 };
 use super::view::{SprintHistory, SprintView};
 use super::{App, FormField, Modal, clean_option};
-use crate::domain::{GoalProgress, Sprint, Status};
+use crate::domain::{ChangeAction, GoalProgress, Sprint, Status};
 use crate::herdr::Herdr;
 use crate::service::flow::{EndedSprint, close_sprint};
 use crate::service::{
@@ -349,6 +349,10 @@ impl App {
         } else {
             Some(sprint.id)
         };
+        if self.is_joined() {
+            self.plan_elsewhere(&key, &sprint, target.is_some());
+            return;
+        }
         match self.store.set_item_sprint(self.board.id, &key, target) {
             Ok(item) => {
                 self.view.info(if target.is_some() {
@@ -361,6 +365,18 @@ impl App {
             }
             Err(error) => self.view.error(status_text!("plan: {}", error)),
         }
+    }
+
+    /// Have the Main Machine of this Joined Board move an item into the active sprint or out of it.
+    fn plan_elsewhere(&mut self, key: &str, sprint: &Sprint, to_sprint: bool) {
+        let sprint = sprint.name.clone();
+        self.change_elsewhere(key, |seen| {
+            let seen = seen.status;
+            match to_sprint {
+                true => ChangeAction::AddToSprint { sprint, seen },
+                false => ChangeAction::RemoveFromSprint { sprint, seen },
+            }
+        });
     }
 
     /// Move the marked items into the active sprint, or back to the backlog if all of
@@ -416,6 +432,13 @@ impl App {
     }
 
     pub(super) fn apply_scope_change(&mut self, sprint: &Sprint, change: &ScopeChange) {
+        if self.is_joined() {
+            // The key has refused more than one.
+            if let Some(item) = change.items.first() {
+                self.plan_elsewhere(&item.key, sprint, change.to_sprint);
+            }
+            return;
+        }
         if let Err(error) = apply_scope_change(&mut self.store, &self.board, sprint, change) {
             self.view
                 .error(status_text!("plan: {}", format_args!("{error:#}")));

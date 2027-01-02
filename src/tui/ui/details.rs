@@ -466,7 +466,11 @@ fn item_info(view: &BoardView, item: &Item, events: &[ItemEvent]) -> Vec<Info> {
             SpawnKind::Review => view
                 .review(item.id)
                 .is_some_and(|review| review.state == ReviewState::Pending),
-            SpawnKind::Start | SpawnKind::Dispatch | SpawnKind::Rework | SpawnKind::Prompt => false,
+            SpawnKind::Start
+            | SpawnKind::Dispatch
+            | SpawnKind::Rework
+            | SpawnKind::Prompt
+            | SpawnKind::Change => false,
         };
         if !already_shown {
             infos.push(Info::meta("pending", pending_label(pending), warning));

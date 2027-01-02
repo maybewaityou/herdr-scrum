@@ -16,7 +16,7 @@ use super::forms::{
     MovePicker, NewItemForm, NoteForm, PendingArchive, PendingUnplan, PromptForm, RenameForm,
     ReworkForm, RoundDialog, SprintEditForm, SprintForm, StartForm,
 };
-use super::keymap::Keymap;
+use super::keymap::{KeyAction, Keymap};
 use super::machine_form::MachineForm;
 use super::machines::MachinePicker;
 use super::motion::Motion;
@@ -32,7 +32,7 @@ use crate::domain::{
     Status, Steps, event_note, markdown_excerpt, markdown_plain,
 };
 use crate::service::flow::FlowReport;
-use crate::service::joined_boards::CopyTrouble;
+use crate::service::joined_boards::{CopyTrouble, MayChange};
 use crate::service::live_connection::LiveStatus;
 use crate::service::push_apart::BoardPush;
 use crate::service::retro::{Retro, RetroNotes};
@@ -553,6 +553,8 @@ pub struct JoinedView {
     pub timer_runs: bool,
     /// The connection of this computer. [`BoardView::hub`] is that of the Main Machine.
     pub hub: Option<HubLink>,
+    /// Whether the Main Machine changes the board when this computer asks for it.
+    pub may_change: MayChange,
 }
 
 /// What a card in an expanded column shows in addition to what every card of its column
@@ -1129,10 +1131,19 @@ impl BoardView {
                 .is_some_and(|sprint| item.sprint_id == Some(sprint.id))
     }
 
-    /// The board of another Machine can only be looked at. So can a closed sprint, whose
-    /// history cannot be rewritten.
+    /// Whether the key of `action` does anything on this board. If it is that of another Machine,
+    /// most things can only be done there.
+    pub fn offers(&self, action: KeyAction) -> bool {
+        self.joined.as_ref().is_none_or(|joined| {
+            action.only_shows() || joined.may_change == MayChange::Yes && action.can_be_asked_for()
+        })
+    }
+
+    /// The board of another Machine can only be looked at, unless that one lets this computer
+    /// change it. So can a closed sprint, whose history cannot be rewritten.
     pub fn read_only(&self) -> bool {
-        if self.joined.is_some() {
+        let joined = self.joined.as_ref();
+        if joined.is_some_and(|joined| joined.may_change != MayChange::Yes) {
             return true;
         }
         match self.sprint_view {

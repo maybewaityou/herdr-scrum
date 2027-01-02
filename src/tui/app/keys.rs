@@ -27,7 +27,7 @@ impl App {
             KeyAction::Focus => false,
             // It has more to say about this.
             KeyAction::Assign => self.guard_machines_are_here(),
-            action => !action.only_shows() && self.guard_on_main_machine(),
+            action => self.guard_changes_elsewhere(action),
         };
         if is_refused {
             return;

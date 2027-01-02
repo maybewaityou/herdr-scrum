@@ -16,6 +16,9 @@ pub enum Value {
         separator: &'static str,
         messages: Vec<Message>,
     },
+    /// What herdr-scrum on another Machine says in English. It is translated if this version knows
+    /// that sentence, and stays as it is otherwise.
+    Written(String),
 }
 
 impl Value {
@@ -48,7 +51,7 @@ impl From<Message> for Value {
 impl fmt::Display for Value {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Text(text) => f.write_str(text),
+            Self::Text(text) | Self::Written(text) => f.write_str(text),
             Self::Message(message) => message.fmt(f),
             Self::Joined {
                 separator,

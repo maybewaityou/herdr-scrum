@@ -44,7 +44,7 @@ fn guide(view: &BoardView, reason: NoCards) -> (&'static str, Vec<Line<'static>>
     match reason {
         NoCards::NoItems => {
             // A sprint that is over takes no new item.
-            if !view.read_only() {
+            if !view.read_only() && view.offers(KeyAction::NewItem) {
                 lines.push(key_line(
                     view,
                     "Press {} to create an item",

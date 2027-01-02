@@ -6,6 +6,7 @@ use crate::domain::{
 };
 use crate::tui::app::{BoardColumn, Keymap, Lasted};
 use crate::tui::ui::details::format_timestamp;
+use crate::tui::ui::written::translate_written;
 
 /// Localized label for a status, for use in TUI messages.
 pub fn status_label(status: Status) -> &'static str {
@@ -134,6 +135,7 @@ pub fn translate_with(message: &Message, machine: &dyn Fn(&str) -> Option<String
                 None => output.push_str(text),
             },
             Some(Value::Text(text)) => output.push_str(text),
+            Some(Value::Written(text)) => output.push_str(&translate_written(text, machine)),
             Some(Value::Message(message)) => output.push_str(&translate_with(message, machine)),
             Some(Value::Joined {
                 separator,
@@ -188,7 +190,7 @@ pub(super) fn with_waiting_keys(message: &mut Message, keymap: &Keymap) {
                     with_waiting_keys(message, keymap);
                 }
             }
-            Value::Text(_) => {}
+            Value::Text(_) | Value::Written(_) => {}
         }
     }
 }
@@ -488,7 +490,7 @@ macro_rules! translations {
         }
 
         /// Each English text with its Chinese.
-        const TRANSLATIONS: &[(&str, &str)] = &[$($(($english, $chinese)),+),+];
+        pub(super) const TRANSLATIONS: &[(&str, &str)] = &[$($(($english, $chinese)),+),+];
     };
 }
 
@@ -738,6 +740,133 @@ translations! {
         }
         "this board is read-only here; change it on its main machine {}" => {
             "这里只能查看，请在主机 {} 上修改"
+        }
+        "editable" => "可以修改",
+        "this board is read-only here; change it on its main machine {}, or update herdr-scrum there to do it from here" => {
+            "这里只能查看，请在主机 {} 上修改；更新那里的 herdr-scrum 之后，也可以在这里修改"
+        }
+        "this can only be done on the main machine {}" => "这只能在主机 {} 上做",
+        "only one item at a time can be changed from here; change several on the main machine {}" => {
+            "从这里一次只能修改一项；要修改多项，请到主机 {} 上做"
+        }
+        "a move on the board of another machine cannot be undone; move the item back instead" => {
+            "在另一台机器的看板上，移动不能撤销；请把工作项移回去"
+        }
+        "{} checks and merges it as its settings say." => "由主机 {} 按它的设置校验并合并。",
+        "change: {}" => "修改：{}",
+        // What the Main Machine is asked for.
+        "accept {}" => "接受 {}",
+        "return {}" => "退回 {}",
+        "move {} to {}" => "把 {} 移到“{}”",
+        "block {}" => "阻塞 {}",
+        "unblock {}" => "解除 {} 的阻塞",
+        "put {} into {}" => "把 {} 加入 {}",
+        "take {} out of {}" => "把 {} 移出 {}",
+        "reorder {}" => "调整 {} 的顺序",
+        "archive {}" => "归档 {}",
+        "restore {}" => "恢复 {}",
+        "edit {}" => "编辑 {}",
+        "create {}" => "新建{}",
+        "let {} depend on {}" => "让 {} 依赖 {}",
+        "let {} no longer depend on {}" => "让 {} 不再依赖 {}",
+        "the new item" => "工作项",
+        "{}: sent to {}…" => "{}：已发给 {}…",
+        "sent to {}…" => "已发给 {}…",
+        "changing" => "修改中",
+        // What came of it.
+        "{} accepted; it is being checked" => "已接受 {}，正在校验",
+        "{} accepted; it is being merged" => "已接受 {}，正在合并",
+        "{} returned for a Rework" => "已退回 {} 返工",
+        "{} moved" => "已移动 {}",
+        "created {}" => "已创建 {}",
+        "{} was not changed again: {} has not answered yet" => "{} 没有再次修改：{} 还没有回答",
+        "{} was not changed: this computer has no connection to {}" => {
+            "{} 没有修改：这台电脑和 {} 没有连接"
+        }
+        "{} was not changed: {} has been offline for {}" => "{} 没有修改：{} 已离线 {}",
+        "{} was not changed: the hub cannot be reached" => "{} 没有修改：连不上同步服务",
+        "{} was not changed: {} has no live connection and did not notice in time" => {
+            "{} 没有修改：{} 没有实时连接，没能及时看到"
+        }
+        "{} was not changed: {} did not react in time" => "{} 没有修改：{} 没有及时处理",
+        "no answer from {}: whether {} was changed shows in the next copy" => {
+            "{} 没有回答：不知道 {} 有没有改成，请看下一份副本"
+        }
+        "{} was not changed: the hub does not ask {}: {}" => "{} 没有修改：同步服务没有转给 {}：{}",
+        "{} was not changed: herdr-scrum on {} is too old; update it there" => {
+            "{} 没有修改：{} 上的 herdr-scrum 太旧，请在那里更新"
+        }
+        "{} was not changed: herdr-scrum on {} is too old for that; update it there" => {
+            "{} 没有修改：{} 上的 herdr-scrum 太旧，做不了这件事；请在那里更新"
+        }
+        "{} was not changed: the settings of {} do not let this computer do that; set may_change = true there" => {
+            "{} 没有修改：{} 的设置不允许这台电脑修改；请在那里设置 may_change = true"
+        }
+        "{} was not changed: {}" => "{} 没有修改：{}",
+        "nothing was changed: {} is archived now" => "没有修改：{} 现在已归档",
+        "nothing was changed: {} is {} now" => "没有修改：{} 现在处于“{}”状态",
+        "nothing was changed: the active sprint is {} now" => "没有修改：现在进行中的冲刺是 {}",
+        "nothing was changed: there is no active sprint any more" => {
+            "没有修改：现在没有进行中的冲刺"
+        }
+        "nothing was changed: {} was reported again; look at the new report first" => {
+            "没有修改：{} 又有了新的报告，请先看新的报告"
+        }
+        "nothing was changed: {} has no Completion Report any more" => {
+            "没有修改：{} 已经没有完工报告"
+        }
+        "nothing was changed: {} came to Review again meanwhile" => {
+            "没有修改：{} 这期间又一次进入了“评审”"
+        }
+        "nothing was changed: {}" => "没有修改：{}",
+        // What the Main Machine says in English, see `written.rs`.
+        "{} is blocked by {}" => "{} 依赖的 {} 还没有完成",
+        "{} does not meet the Definition of Done: {}" => "{} 不满足完成定义：{}",
+        "the DoD checks of {} are running" => "{} 的完成定义校验正在运行",
+        "the DoD checks of {} are running in tab {}" => "{} 的完成定义校验正在标签页 {} 中运行",
+        "the DoD checks of {} are waiting for their turn" => "{} 的完成定义校验还在排队",
+        "{} is being reviewed by {}" => "{} 正由审核者 {} 审核",
+        "{} is being merged by {}" => "{} 正由收尾 Agent {} 合并",
+        "{} is already accepted and waits to be merged ({})" => {
+            "{} 已被接受，正在排队等待合并（{}）"
+        }
+        "the agent of {} is in the Herdr session {}" => "{} 的 Agent 在 Herdr 会话 {} 里",
+        "cannot move an item from {} to {}" => "工作项不能从“{}”移到“{}”",
+        "item must be Blocked before unblocking (currently {})" => {
+            "只有“阻塞”状态的工作项可以解除阻塞（现在是“{}”）"
+        }
+        "{} goes on by itself once its {} has an answer; `item focus {}` takes you there" => {
+            "{} 有 Agent 在等回答（{}），得到回答之后会自己继续；`item focus {}` 可以跳到那里"
+        }
+        "cannot move a {} item between sprints and backlog" => "“{}”状态的工作项不能移入或移出冲刺",
+        "cannot rank {} relative to {}: different status or priority" => {
+            "{} 不能排到 {} 旁边：状态或优先级不同"
+        }
+        "rank anchor not found in the same list: {}" => "同一列表里已经没有 {}",
+        "item {} is archived; unarchive it first" => "{} 已归档，请先恢复它",
+        "item {} cannot depend on itself" => "{} 不能依赖它自己",
+        "dependency would create a cycle: {} already depends on {}" => {
+            "依赖会形成循环：{} 已经依赖 {}"
+        }
+        "{} is not blocked by {}" => "{} 没有依赖 {}",
+        "changed on the board in the meantime: {}" => "看板上这期间改过：{}",
+        "{} is not the active sprint any more" => "{} 已经不是进行中的冲刺",
+        "this board is not on {} any more" => "这块看板已经不在 {} 上",
+        "{} cannot read its settings at the moment" => "{} 现在读不了它的设置",
+        "this is too long to be sent to another machine: {} KB, and at most {} KB are possible; shorten it" => {
+            "内容太长，不能发给另一台机器：{} KB，最多 {} KB；请缩短"
+        }
+        "it has left the board, or that is not shared any more" => {
+            "它已经离开这块看板，或者看板不再共享"
+        }
+        "Automatic Review does not begin if the item was moved from another machine; start the review on the main machine" => {
+            "从另一台机器移动的工作项不会开始自动审核；请在主机上开始审核"
+        }
+        "{} was {}; archiving removes it from sprint stats" => {
+            "{} 原来处于“{}”状态；归档之后，冲刺统计里不再有它"
+        }
+        "the sprint of {} is closed, so it returned to the Backlog" => {
+            "{} 所在的冲刺已关闭，所以它回到了 Backlog"
         }
         "the agents of this board and their changes are on its main machine {}" => {
             "这块看板的 Agent 和它们的改动都在主机 {} 上"

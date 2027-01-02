@@ -37,4 +37,6 @@ The price is that an allowed machine is as good as the Main Machine for whoever 
 - The **Board Copy** says which machines may change the board, so that the others know whether to offer it. That is for display only. What counts is the setting when the request arrives.
 - A Main Machine with only the **Background Timer** looks once a minute, so most requests come too late there. Nothing happens then.
 - The name from the Connection Code is kept apart from the one that the Hub reports. A machine that was connected before this takes the name that it has.
-- The Main Machine has its half first. Until the board on the other machines can ask, it stays as it was there.
+- The board on the other machines begins with what needs no long text: to accept, move, block, unblock, archive and restore an item, and to change its sprint, place and dependencies. To return an item, and to create or edit one, comes later. The Main Machine does all of it already.
+- Nothing shows as done before there is an answer, and the item moves with the next Board Copy. A board that showed the change at once would have to take it back whenever the Main Machine refuses.
+- The Main Machine gives its reasons in English, because it does not know which language the other one shows. That one looks for the sentence in its own translations, and shows it in English if it does not find it.

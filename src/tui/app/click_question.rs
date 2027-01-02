@@ -132,7 +132,7 @@ impl App {
                 }
                 match view.keymap.action_for(character)? {
                     KeyAction::EditConfig => status_text!("Edit {}?", "config.toml"),
-                    KeyAction::Edit if !view.read_only() => {
+                    KeyAction::Edit if !view.read_only() && view.offers(KeyAction::Edit) => {
                         // The key says that one in the archive has to be restored first.
                         let item = view.selected_item();
                         let item = item.filter(|item| item.archived_at.is_none())?;
@@ -182,6 +182,10 @@ impl App {
             return None;
         };
         if self.view.filter_mode || !modifiers.is_empty() || self.view.read_only() {
+            return None;
+        }
+        if self.is_joined() && self.view.marked.len() > 1 {
+            // The key says that another Machine is not asked for this.
             return None;
         }
         match self.view.keymap.action_for(character)? {

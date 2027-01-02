@@ -47,10 +47,17 @@ intends to follow [Semantic Versioning](https://semver.org/).
   came; `from_machine` in `item show --json` has the real name. Nobody can start an agent, push,
   change settings or use `--force` that way, and an item that is moved to Review like this gets no
   Automatic Review. It is off for every machine, and neither the hub nor
-  another machine can switch it on. This is the part of the main machine: the board on the other
-  machines is still read-only, until a later version lets it ask. `hub status`, `doctor` and `config
-  list` show the setting. See [Which machines may change a
+  another machine can switch it on. `hub status`, `doctor` and `config list` show the setting. See
+  [Which machines may change a
   board](https://github.com/maybewaityou/herdr-scrum/blob/main/docs/machines.md#which-machines-may-change-a-board).
+- On a machine with that setting, the header of the shared board says `editable` instead of
+  `read-only`, and these keys work as on the main machine, as do clicks on their hints: accept `d`,
+  move `m`, block `b`, unblock `u`, sprint `P`, place `[` `]`, archive `A` and dependencies `a`. The
+  card says `sent to mac…` until there is an answer, and moves with the next copy. If the main
+  machine is offline, nothing is sent; if the item has changed meanwhile, the board says how it is
+  now. It takes one item at a time, and `Ctrl-Z` takes nothing back there. Both machines need this
+  version: with an older main machine the board stays read-only and says so. Returning, creating and
+  editing items still needs the main machine.
 - `item edit KEY --base-branch BRANCH` records the Base Branch of an item, and
   `--clear-base-branch` forgets it so the setting applies again. The item's branch and the work on
   it stay; the next start or dispatch continues from the new Base Branch.

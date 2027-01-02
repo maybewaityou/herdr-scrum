@@ -4,7 +4,7 @@ use crossterm::event::{KeyCode, KeyModifiers};
 
 use super::App;
 use super::forms::DependencyPicker;
-use crate::domain::Status;
+use crate::domain::{ChangeAction, Status};
 use crate::store::{ItemFilter, SprintFilter, StoreError};
 use crate::tui::ui::status_text;
 
@@ -100,6 +100,24 @@ impl App {
         let board = self.board.id;
 
         let depends = self.view.depends_on(item_id, blocker_id);
+        if self.is_joined() {
+            let asked = self.ask_for_change(&item, |seen| {
+                let (on, seen) = (blocker, seen.status);
+                match depends {
+                    true => ChangeAction::RemoveDependency { on, seen },
+                    false => ChangeAction::AddDependency { on, seen },
+                }
+            });
+            let sent = self.view.pending.get(&item).and_then(|it| it.sent.as_ref());
+            let message = match asked {
+                Ok(()) => sent.map(|sent| (sent.what.clone(), false)),
+                Err(why) => Some((why, true)),
+            };
+            if let Some(picker) = &mut self.view.dependency_picker {
+                picker.message = message;
+            }
+            return;
+        }
         let changed = if depends {
             self.store.remove_dependency(board, &item, &blocker)
         } else {

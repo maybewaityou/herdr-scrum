@@ -631,6 +631,9 @@ fn item_count(view: &BoardView) -> String {
 /// What the workers are doing, such as `starting S-1 (running setup)`.
 pub(super) fn operations(pending: &HashMap<String, PendingOperation>) -> String {
     let operation = |(key, pending): (&String, &PendingOperation)| {
+        if let Some(sent) = &pending.sent {
+            return sent.what.to_string();
+        }
         let kind = tr(pending.kind.label());
         match pending.step.as_ref().and_then(|(step, _)| step_label(step)) {
             Some(step) => format!("{kind} {key} ({step})"),
@@ -1393,14 +1396,20 @@ fn card_now(view: &BoardView, item: &Item, room: usize) -> Vec<StateLine> {
         let already_shown = match pending.kind {
             SpawnKind::Finalize => finalize.is_some_and(ItemFinalize::is_open),
             SpawnKind::Review => review.is_some_and(|review| review.state == ReviewState::Pending),
-            SpawnKind::Start | SpawnKind::Dispatch | SpawnKind::Rework | SpawnKind::Prompt => false,
+            SpawnKind::Start
+            | SpawnKind::Dispatch
+            | SpawnKind::Rework
+            | SpawnKind::Prompt
+            | SpawnKind::Change => false,
         };
         if !already_shown {
             let pace = match pending.kind {
                 SpawnKind::Review | SpawnKind::Finalize => Pace::UnderWay,
-                SpawnKind::Start | SpawnKind::Dispatch | SpawnKind::Rework | SpawnKind::Prompt => {
-                    Pace::Unsaid
-                }
+                SpawnKind::Start
+                | SpawnKind::Dispatch
+                | SpawnKind::Rework
+                | SpawnKind::Prompt
+                | SpawnKind::Change => Pace::Unsaid,
             };
             states.push(("", pending_label(pending), yellow(), pace));
         }
@@ -1559,7 +1568,11 @@ fn card_rounds(view: &BoardView, item: &Item, room: usize) -> Vec<StateLine> {
         let already_shown = match pending.kind {
             SpawnKind::Finalize => finalize.is_some_and(ItemFinalize::is_open),
             SpawnKind::Review => review.is_some_and(|review| review.state == ReviewState::Pending),
-            SpawnKind::Start | SpawnKind::Dispatch | SpawnKind::Rework | SpawnKind::Prompt => false,
+            SpawnKind::Start
+            | SpawnKind::Dispatch
+            | SpawnKind::Rework
+            | SpawnKind::Prompt
+            | SpawnKind::Change => false,
         };
         if !already_shown && !item.is_in_review() {
             states.push(("", pending_label(pending), yellow(), Pace::Unsaid));
@@ -2692,6 +2705,7 @@ pub(super) mod tests {
         let start = PendingOperation {
             kind: SpawnKind::Start,
             step: Some((PreparationStep::CopyFiles(3), Instant::now())),
+            sent: None,
         };
         view.pending.insert("S-2".to_string(), start);
         view.pending

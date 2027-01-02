@@ -1,8 +1,9 @@
 //! The board of another Machine in this window (ADR 0005).
 //!
 //! The store and the board of its [`App`] are the copy, so that everything is shown from it.
-//! Nothing can be changed here, and a reload does nothing but read: the agents, the Merge
-//! Queue and the sprint are up to the Main Machine.
+//! Nothing is changed in there, and a reload does nothing but read: the agents, the Merge Queue
+//! and the sprint are up to the Main Machine. What the human may change all the same goes to that
+//! one as a request, see [`super::change_elsewhere`].
 
 use std::collections::HashMap;
 
@@ -13,7 +14,7 @@ use crate::service::CopyHere;
 use crate::service::focus::Nowhere;
 use crate::service::focus_elsewhere::{self, Asking, SeenOn};
 use crate::service::joined_boards::{
-    self, CopyOnHand, CopyStamp, CopyTrouble, CopyWatch, OpenedCopy, main_machine_link,
+    self, CopyOnHand, CopyStamp, CopyTrouble, CopyWatch, MayChange, OpenedCopy, main_machine_link,
 };
 use crate::service::watch::has_run_lately;
 use crate::service::{BoardOverview, joined_overview, live_connection};
@@ -34,9 +35,18 @@ pub(super) struct Joined {
     copy: Option<OpenedAt>,
     /// Why the one in the file cannot be shown.
     trouble: Option<CopyTrouble>,
+    /// Whether this computer may change the board, as the copy says or as the Main Machine has
+    /// said since.
+    may_change: MayChange,
 }
 
 impl Joined {
+    /// What it takes to ask the Main Machine for a change: the database of this computer, and the
+    /// board.
+    pub(super) fn local_and_board(&mut self) -> (&mut Store, &JoinedBoard) {
+        (&mut self.local, &self.joined)
+    }
+
     /// What this computer has of the board that is on the screen as a Board Copy.
     pub(super) fn copy_here(&mut self) -> CopyHere<'_> {
         CopyHere {
@@ -204,6 +214,7 @@ impl App {
             stamp: None,
             copy: None,
             trouble: None,
+            may_change: MayChange::No,
         }));
         Ok(())
     }
@@ -221,6 +232,10 @@ impl App {
             joined.trouble = None;
             match joined_boards::open_copy(&joined.local, &joined.joined) {
                 Ok(Some(copy)) => {
+                    // The same copy again knows no more than the Main Machine has said since.
+                    if joined.copy != Some(copy.made_at) {
+                        joined.may_change = copy.may_change;
+                    }
                     joined.copy = Some(copy.made_at);
                     self.view.board_name = copy.board.name.clone();
                     self.store = copy.store;
@@ -252,7 +267,17 @@ impl App {
             live: live_connection::status(&it.local),
             timer_runs: has_run_lately(&it.local),
             hub: it.local.hub().ok().flatten(),
+            may_change: it.may_change,
         })
+    }
+
+    /// The Main Machine takes no changes from here, whatever the copy says. Another copy may say
+    /// that it does again.
+    pub(super) fn turn_down_changes(&mut self, now: MayChange) {
+        if let Some(joined) = &mut self.joined {
+            joined.may_change = now;
+        }
+        self.view.joined = self.joined_view();
     }
 
     /// The numbers of a board of this computer, or of the one that is shown in its place.
@@ -282,10 +307,21 @@ impl App {
         let Some(joined) = &self.joined else {
             return false;
         };
-        let refused = status_text!(
-            "this board is read-only here; change it on its main machine {}",
-            self.view.display_name(&joined.joined.main_machine)
-        );
+        let machine = self.view.display_name(&joined.joined.main_machine);
+        let refused = match joined.may_change {
+            MayChange::Yes => {
+                status_text!("this can only be done on the main machine {}", machine)
+            }
+            MayChange::No => status_text!(
+                "this board is read-only here; change it on its main machine {}",
+                machine
+            ),
+            MayChange::MainIsTooOld => status_text!(
+                "this board is read-only here; change it on its main machine {}, or update \
+                 herdr-scrum there to do it from here",
+                machine
+            ),
+        };
         self.refuse(refused);
         true
     }

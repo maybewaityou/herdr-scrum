@@ -11,7 +11,7 @@ use super::details::draw_details;
 use super::i18n::{Locale, TEST_LOCALE, tr, translate};
 use super::modal_hints::tests::{MODALS, open, unpushed};
 use super::test_support::*;
-use super::{draw, explain_in};
+use super::{StatusText, draw, explain_in};
 use crate::domain::dispatch::{Dispatch, SavedProgress};
 use crate::domain::machine_choice::Lack;
 use crate::domain::{
@@ -26,7 +26,7 @@ use crate::domain::{
 use crate::herdr::AGENT_KINDS;
 use crate::service::flow::Impediment;
 use crate::service::increment::{ExcludedEntry, FeedbackEntry, IncrementEntry, UnfinishedEntry};
-use crate::service::joined_boards::CopyTrouble;
+use crate::service::joined_boards::{CopyTrouble, MayChange};
 use crate::service::live_connection::LiveState;
 use crate::service::push::{NotPushed, PushPlan};
 use crate::service::push_apart::{BoardPush, Outcome, Said, Why};
@@ -39,8 +39,9 @@ use crate::store::{ProgressElsewhere, Store};
 use crate::tui::app::{
     BoardColumn, BoardView, ChatRole, Dropdown, DropdownTarget, ItemDetailView, JoinedView, Keymap,
     LinkField, ListedBoard, MachineField, Modal, NewItemField, NewItemForm, NoteAction,
-    PendingOperation, PushDialog, PushShows, RetroView, ReworkField, SpawnKind, SprintChoice,
-    SprintEditField, SprintField, SprintMode, SprintView, StartField, StartMode, SwimlaneGroup,
+    PendingOperation, PushDialog, PushShows, RetroView, ReworkField, SentTo, SpawnKind,
+    SprintChoice, SprintEditField, SprintField, SprintMode, SprintView, StartField, StartMode,
+    SwimlaneGroup,
 };
 
 /// Wide enough for the whole header.
@@ -521,6 +522,21 @@ fn joined_boards() -> Vec<(String, Change)> {
     let mut changes: Vec<(&str, Change)> = vec![
         ("fine", Box::new(|_| {})),
         (
+            "which can be changed from here",
+            Box::new(|view| {
+                joined(view).may_change = MayChange::Yes;
+                let pending = PendingOperation {
+                    kind: SpawnKind::Change,
+                    step: None,
+                    sent: Some(SentTo {
+                        machine: "工作站".to_string(),
+                        what: StatusText::verbatim("阻塞 S-1：已发给 工作站…"),
+                    }),
+                };
+                view.pending.insert("S-1".to_string(), pending);
+            }),
+        ),
+        (
             "without a copy",
             Box::new(|view| {
                 joined(view).made_at = None;
@@ -881,7 +897,11 @@ fn items(screens: &mut Screens) {
         ] {
             screens.item(format!("{kind:?} at {step:?}"), |view| {
                 let step = step.clone().map(|step| (step, Instant::now()));
-                let pending = PendingOperation { kind, step };
+                let pending = PendingOperation {
+                    kind,
+                    step,
+                    sent: None,
+                };
                 view.pending.insert("S-1".to_string(), pending);
             });
         }
@@ -1738,6 +1758,10 @@ fn dialogs(screens: &mut Screens) {
         let why = Message::new(CheckRound::WORKTREE_GONE, values);
         view.done_obstacle = Some(translate(&why));
     });
+    screens.overlay(Modal::PendingDone, "on another machine", |view| {
+        show_joined(view, "工作站");
+        view.dod.insert(1, dod());
+    });
 }
 
 fn planner(screens: &mut Screens) {
@@ -2269,6 +2293,7 @@ fn item_with_all_fields() -> BoardView {
     let pending = PendingOperation {
         kind: SpawnKind::Start,
         step: None,
+        sent: None,
     };
     view.pending.insert("S-1".to_string(), pending);
     view

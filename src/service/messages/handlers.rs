@@ -19,8 +19,8 @@ use crate::domain::dispatch::{
     NOT_STARTED, PROGRESS, REWORK, START, START_WITH_CONTINUE, STARTED, STOP,
 };
 use crate::domain::{
-    AWAY, CHANGE, FOCUS, FOCUSED, Incoming, MESSAGE_FORMAT, NOT_DELIVERED, NOT_FOCUSED,
-    NOT_UNDERSTOOD, Outcome, PROMPT, REPORT,
+    AWAY, CHANGE, CHANGED, FOCUS, FOCUSED, Incoming, MESSAGE_FORMAT, NOT_CHANGED, NOT_DELIVERED,
+    NOT_FOCUSED, NOT_UNDERSTOOD, Outcome, PROMPT, REPORT,
 };
 use crate::service::arrived_reports;
 use crate::service::base_branches::begin_to_follow;
@@ -57,6 +57,8 @@ impl Handler for Handlers {
             FOCUSED,
             NOT_FOCUSED,
             CHANGE,
+            CHANGED,
+            NOT_CHANGED,
         ];
         match format {
             MESSAGE_FORMAT => known.contains(&kind) || agents::is_known(kind),
@@ -87,8 +89,12 @@ impl Handler for Handlers {
             FOCUS => return focus::asked(message, handling),
             CHANGE => return change::asked(message, handling),
             FOCUSED | NOT_FOCUSED => return focus::answered(message, handling),
+            CHANGED | NOT_CHANGED => return change::answered(message, handling),
             NOT_UNDERSTOOD => {
                 if let Some(outcome) = focus::not_understood(message, handling)? {
+                    return Ok(outcome);
+                }
+                if let Some(outcome) = change::not_understood(message, handling)? {
                     return Ok(outcome);
                 }
             }

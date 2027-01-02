@@ -14,7 +14,9 @@ use crate::store::migrations;
 
 mod agent_tests;
 mod agents;
+mod asked_changes;
 mod auto_review;
+mod awaited;
 mod base_branches;
 mod boards;
 mod change_requests;

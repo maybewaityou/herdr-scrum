@@ -11,7 +11,7 @@ use super::forms::{
 use super::item_moves::UndoMove;
 use super::items::note_action_for_move;
 use super::view::scroll_by;
-use crate::domain::Status;
+use crate::domain::{ChangeAction, Status};
 use crate::herdr::Herdr;
 use crate::service::moves::guard_blockers;
 use crate::service::{MoveOptions, refresh_workspace_summary, release_items};
@@ -233,7 +233,9 @@ impl App {
                         action,
                         text: String::new(),
                     };
-                    if let Some(FormDraft::Note {
+                    if let Some(text) = self.unsent_note(&key, action) {
+                        form.text = text;
+                    } else if let Some(FormDraft::Note {
                         item_key,
                         action: saved,
                         text,
@@ -253,6 +255,13 @@ impl App {
 
                 if target == Status::Done && picker.from == Status::Review {
                     self.spawn_done_flow(picker.item_key.clone());
+                    return;
+                }
+                if self.is_joined() {
+                    self.change_elsewhere(&picker.item_key, |seen| ChangeAction::Move {
+                        to: target,
+                        seen: seen.status,
+                    });
                     return;
                 }
 
@@ -499,6 +508,7 @@ impl App {
                 self.view.note_form = None;
                 if let Some(key) = key {
                     self.discard_draft(&key);
+                    self.forget_unsent_note(&key);
                 }
                 self.view.info(status_text!("note cancelled"));
             }
