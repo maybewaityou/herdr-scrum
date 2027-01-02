@@ -195,9 +195,13 @@ pub fn aging_escalated(events: &[ItemEvent], since: Timestamp, status: Status) -
     }
 }
 
-/// `12m`, `4h`, `4h 30m`, `2d 3h`.
+/// `20s`, `12m`, `4h`, `4h 30m`, `2d 3h`. Under a minute it counts seconds.
 pub fn format_lasted(lasted: SignedDuration) -> String {
-    let mins = lasted.as_mins().max(0);
+    let seconds = lasted.as_secs().max(0);
+    if seconds < 60 {
+        return format!("{seconds}s");
+    }
+    let mins = seconds / 60;
     match (mins / (24 * 60), (mins / 60) % 24, mins % 60) {
         (0, 0, m) => format!("{m}m"),
         (0, h, 0) => format!("{h}h"),
@@ -207,16 +211,14 @@ pub fn format_lasted(lasted: SignedDuration) -> String {
     }
 }
 
-/// The same with seconds, for what may have been only a moment ago.
+/// The same, with seconds for what may have been only a moment ago.
 pub fn format_age(age: SignedDuration) -> String {
-    match age.as_secs().max(0) {
-        seconds @ ..60 => format!("{seconds}s"),
-        _ => format_lasted(age),
-    }
+    format_lasted(age)
 }
 
-/// The duration that [`format_lasted`] or [`format_age`] wrote, such as `12s`, `12m`, `4h`,
-/// `4h 30m`, `2d` or `2d 3h`. `None` for anything else.
+/// The duration that [`format_lasted`] wrote, such as `12s`, `12m`, `4h`, `4h 30m`, `2d` or
+/// `2d 3h`, and the `0m` that older versions wrote for less than a minute. `None` for anything
+/// else.
 pub fn parse_lasted(text: &str) -> Option<SignedDuration> {
     let mut seconds: i64 = 0;
     for part in text.split(' ') {
@@ -237,7 +239,8 @@ pub fn parse_lasted(text: &str) -> Option<SignedDuration> {
         seconds = seconds.checked_add(count.checked_mul(unit)?)?;
     }
     let lasted = SignedDuration::from_secs(seconds);
-    (format_lasted(lasted) == text || format_age(lasted) == text).then_some(lasted)
+    let written = format_lasted(lasted) == text;
+    (written || (text == "0m" && seconds == 0)).then_some(lasted)
 }
 
 // ---------------------------------------------------------------------------
@@ -945,6 +948,10 @@ mod tests {
 
     #[test]
     fn formats_how_long_something_lasted() {
+        assert_eq!(format_lasted(SignedDuration::from_secs(0)), "0s");
+        assert_eq!(format_lasted(SignedDuration::from_secs(20)), "20s");
+        assert_eq!(format_lasted(SignedDuration::from_secs(59)), "59s");
+        assert_eq!(format_lasted(SignedDuration::from_secs(60)), "1m");
         assert_eq!(format_lasted(SignedDuration::from_mins(12)), "12m");
         assert_eq!(format_lasted(4 * HOUR), "4h");
         assert_eq!(format_lasted(SignedDuration::from_mins(270)), "4h 30m");
@@ -972,6 +979,8 @@ mod tests {
             let lasted = SignedDuration::from_secs(seconds);
             assert_eq!(parse_lasted(&format!("{seconds}s")), Some(lasted));
         }
+        // Older versions wrote `0m` for anything under a minute.
+        assert_eq!(parse_lasted("0m"), Some(SignedDuration::ZERO));
         for text in [
             "", "3", "1h 0m", "1m 60s", "-5m", "4h30m", "mini", "主机", "1分钟",
         ] {

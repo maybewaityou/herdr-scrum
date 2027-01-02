@@ -247,15 +247,30 @@ fn what_a_machine_has_begun_goes_on_elsewhere_when_it_is_taken_out() {
     );
     mac.ok(&["item", "new", "work"]);
     mac.ok(&["item", "move", "S-6", "ready"]);
+    // The machine has just gone: the refusal counts seconds, not `0m`.
+    let away_in_seconds = |why: &str| {
+        why.split("has been away for ").skip(1).any(|rest| {
+            let digits = rest
+                .chars()
+                .take_while(|it| it.is_ascii_digit())
+                .collect::<String>();
+            !digits.is_empty()
+                && rest[digits.len()..].starts_with('s')
+                && digits.parse::<u64>().is_ok_and(|it| it < 60)
+        })
+    };
     let why = refused(mac.run(&["item", "edit", "S-6", "--machine", "mini"]));
-    let away =
-        "mini has been away for 0m and gets no new items; `hub back mini` says that it is back";
-    assert!(why.contains(away), "{why}");
-    let why = refused(mac.run(&["item", "start", "S-6", "--on", "mini"]));
     assert!(
-        why.contains("mini, which has been away for 0m") || why.contains(away),
+        why.contains("and gets no new items; `hub back mini` says that it is back"),
         "{why}"
     );
+    assert!(away_in_seconds(&why), "{why}");
+    let why = refused(mac.run(&["item", "start", "S-6", "--on", "mini"]));
+    assert!(
+        why.contains("mini, which has been away for ") || why.contains("gets no new items"),
+        "{why}"
+    );
+    assert!(away_in_seconds(&why), "{why}");
 
     // It is seen, also by programs.
     let text = mac.ok(&["hub", "status"]);

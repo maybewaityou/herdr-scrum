@@ -684,7 +684,11 @@ it:
 - A new item is selected once the next copy has it. Without an answer, the form waits for a copy that
   shows whether the item was created, and sends nothing before that, so you never get two.
 - Which machines and difficulties are possible is up to the settings of the main machine. Its
-  refusals and warnings show here.
+  refusals and warnings show here. When it refuses a change, a duration under a minute is counted
+  in seconds: `20s` on the English board and `20秒` on the Chinese one. A minute and more reads as
+  before, and a `0m` from an older main machine still shows, as `0秒` in Chinese. The CLI and
+  `--json` also count these durations in seconds where they used to say `0m`, such as the refusal
+  and its event note, `item show` while an agent is starting, and `hub status`.
 - The form for a Rework begins with what the Reviewer or a failed merge had to say, as on the main
   machine. The agent there gets the reason, or a new one starts with it. If the item was archived
   meanwhile, the form says so: keep it open, restore the item on the main machine, then send the

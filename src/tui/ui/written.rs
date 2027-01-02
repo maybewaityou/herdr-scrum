@@ -466,6 +466,32 @@ mod tests {
                 "小机 已离开 3小时，不会得到新的工作项",
             ),
             (
+                Refusal::MachineAway {
+                    machine: "mini".to_string(),
+                    lasted: SignedDuration::from_secs(20),
+                }
+                .to_string(),
+                "小机 已离开 20秒，不会得到新的工作项",
+            ),
+            (
+                Refusal::StartAway {
+                    key: key(),
+                    machine: "mini".to_string(),
+                    lasted: SignedDuration::from_secs(59),
+                }
+                .to_string(),
+                "S-2 不能在 小机 上启动：这台机器已离开 59秒",
+            ),
+            (
+                Refusal::MachineOffline {
+                    keys: vec![key()],
+                    machine: "mini".to_string(),
+                    lasted: SignedDuration::from_secs(0),
+                }
+                .to_string(),
+                "S-2 不能在 小机 上启动：这台机器已离线 0秒",
+            ),
+            (
                 Refusal::MachineOffline {
                     keys: vec![key()],
                     machine: "mini".to_string(),
@@ -745,6 +771,7 @@ mod tests {
     fn a_duration_is_said_in_the_units_of_the_board() {
         for (english, chinese) in [
             ("0s", "0秒"),
+            ("0m", "0秒"),
             ("12s", "12秒"),
             ("21m", "21分钟"),
             ("4h", "4小时"),
@@ -757,6 +784,56 @@ mod tests {
             ("mini", "mini"),
         ] {
             assert_eq!(shown_here(english), chinese, "{english}");
+        }
+    }
+
+    /// Under a minute, a refusal keeps the actual seconds on both boards; a minute and more is
+    /// said as before.
+    #[test]
+    fn a_refusal_counts_seconds_in_its_first_minute() {
+        for (seconds, english, chinese) in [
+            (0, "0s", "0秒"),
+            (20, "20s", "20秒"),
+            (59, "59s", "59秒"),
+            (60, "1m", "1分钟"),
+            (90, "1m", "1分钟"),
+            (3 * 60 * 60, "3h", "3小时"),
+        ] {
+            let refusal = Refusal::StartAway {
+                key: key(),
+                machine: "mini".to_string(),
+                lasted: SignedDuration::from_secs(seconds),
+            };
+            let sent = refusal.to_string();
+            let expected =
+                format!("S-2 cannot be started on mini, which has been away for {english}");
+            assert_eq!(sent, expected);
+            assert_eq!(
+                shown_here(&sent),
+                format!("S-2 不能在 小机 上启动：这台机器已离开 {chinese}")
+            );
+        }
+    }
+
+    /// An older Main Machine writes `0m` for less than a minute. The board still shows it, not an
+    /// error and not nothing.
+    #[test]
+    fn a_refusal_with_0m_from_an_older_machine_is_still_shown() {
+        for (sent, chinese) in [
+            (
+                "S-2 cannot be started on mini, which has been away for 0m",
+                "S-2 不能在 小机 上启动：这台机器已离开 0秒",
+            ),
+            (
+                "mini has been away for 0m and gets no new items",
+                "小机 已离开 0秒，不会得到新的工作项",
+            ),
+            (
+                "S-2 cannot be started on mini, which has been offline for 0m",
+                "S-2 不能在 小机 上启动：这台机器已离线 0秒",
+            ),
+        ] {
+            assert_eq!(shown_here(sent), chinese, "{sent}");
         }
     }
 

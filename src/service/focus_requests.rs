@@ -19,7 +19,7 @@ use super::live_connection;
 use super::messages::stop::herdr_of;
 use crate::config::session_name;
 use crate::domain::dispatch::Dispatch;
-use crate::domain::facilitator::format_lasted;
+use crate::domain::facilitator::format_age;
 use crate::domain::{FocusProblem, FocusRequest, HubLink, Item, NotFocused, Presence, Status};
 use crate::herdr::{Herdr, HerdrError};
 use crate::store::{FocusedDispatch, Store, StoreError};
@@ -181,7 +181,7 @@ fn pass_on(
 }
 
 fn is_offline(machine: &str, lasted: SignedDuration) -> NotFocused {
-    let lasted = format_lasted(lasted);
+    let lasted = format_age(lasted);
     let why = format!("{machine} has been offline for {lasted}");
     NotFocused::new(FocusProblem::Offline, why)
 }
