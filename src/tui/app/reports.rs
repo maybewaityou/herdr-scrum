@@ -182,12 +182,12 @@ impl App {
     pub(super) fn refresh_standup(&mut self) {
         match self.standup_snapshot() {
             Ok(mut standup) => {
-                standup.message = Some(status_text!("standup refreshed"));
+                standup.show_message(status_text!("standup refreshed"));
                 self.view.standup = Some(standup);
             }
             Err(error) => {
                 if let Some(standup) = &mut self.view.standup {
-                    standup.message = Some(status_text!("refresh: {}", error));
+                    standup.show_message(status_text!("refresh: {}", error));
                 }
             }
         }
@@ -390,7 +390,14 @@ impl App {
                     view.show_message(message);
                 }
                 Err(error) => {
-                    view.show_message(status_text!("refresh: {}", format_args!("{error:#}")));
+                    let message = match message {
+                        Some(mut message) => {
+                            message.push(status_text!("refresh: {}", format_args!("{error:#}")));
+                            message
+                        }
+                        None => status_text!("refresh: {}", format_args!("{error:#}")),
+                    };
+                    view.show_message(message);
                 }
             }
         }
@@ -500,7 +507,7 @@ impl App {
             Err(error) => status_text!("write: {}", error),
         };
         if let Some(standup) = &mut self.view.standup {
-            standup.message = Some(message);
+            standup.show_message(message);
         }
     }
 }
@@ -882,6 +889,88 @@ mod tests {
         );
     }
 
+    /// A file-backed board with the Sprint Review open and `product_goal` dropped, so
+    /// that adding feedback works but rebuilding the review afterwards fails.
+    fn review_app_with_broken_rebuild() -> (App, tempfile::TempDir) {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join("scrum.db");
+        let mut store = Store::open(&path).expect("store");
+        let board = store
+            .get_or_create_board("demo", "Demo", Some(dir.path()))
+            .expect("board");
+        store
+            .start_sprint(board.id, "s1", 7, Some("ship"))
+            .expect("sprint");
+        let mut app = App::for_board(store, board, Config::default());
+        app.reload();
+        app.handle_key(KeyCode::Char('I'), KeyModifiers::NONE);
+        assert!(app.view.sprint_review.is_some(), "review opens");
+        rusqlite::Connection::open(&path)
+            .expect("database")
+            .execute_batch("DROP TABLE product_goal;")
+            .expect("drop product_goal");
+        (app, dir)
+    }
+
+    fn enter_feedback(app: &mut App, text: &str) {
+        app.handle_key(KeyCode::Char('a'), KeyModifiers::NONE);
+        for character in text.chars() {
+            app.handle_key(KeyCode::Char(character), KeyModifiers::NONE);
+        }
+        app.handle_key(KeyCode::Enter, KeyModifiers::NONE);
+    }
+
+    #[test]
+    fn saved_feedback_and_a_failed_rebuild_are_both_shown() {
+        let (mut app, _dir) = review_app_with_broken_rebuild();
+        enter_feedback(&mut app, "dark mode");
+
+        let view = app.view.sprint_review.as_ref().expect("review stays open");
+        let message = view.message.as_deref().expect("a message");
+        assert!(
+            message.contains("added to the Product Backlog"),
+            "{message}"
+        );
+        assert!(message.contains("refresh:"), "{message}");
+        assert!(message.contains("product_goal"), "{message}");
+        let item = app
+            .store
+            .get_item(app.board.id, "S-1")
+            .expect("get")
+            .expect("the feedback is saved");
+        assert_eq!(item.title, "dark mode");
+        assert_eq!(item.external_ref.as_deref(), Some("review:s1"));
+        let visible = readable(&app, 120, 40);
+        for expected in ["added to the Product Backlog", "refresh:", "product_goal"] {
+            assert!(visible.contains(expected), "{expected}: {visible}");
+        }
+    }
+
+    #[test]
+    fn unsaved_feedback_and_a_failed_rebuild_are_both_shown() {
+        let (mut app, dir) = review_app_with_broken_rebuild();
+        rusqlite::Connection::open(dir.path().join("scrum.db"))
+            .expect("database")
+            .execute_batch(
+                "CREATE TRIGGER refuse_feedback BEFORE INSERT ON item
+                 WHEN NEW.external_ref LIKE 'review:%'
+                 BEGIN SELECT RAISE(ABORT, 'feedback refused'); END",
+            )
+            .expect("trigger");
+        enter_feedback(&mut app, "dark mode");
+
+        let view = app.view.sprint_review.as_ref().expect("review stays open");
+        assert_eq!(view.feedback_input.as_deref(), Some("dark mode"));
+        let message = view.message.as_deref().expect("a message");
+        assert!(message.contains("feedback refused"), "{message}");
+        assert!(message.contains("refresh:"), "{message}");
+        assert!(message.contains("product_goal"), "{message}");
+        let visible = readable(&app, 120, 40);
+        for expected in ["feedback refused", "refresh:", "product_goal"] {
+            assert!(visible.contains(expected), "{expected}: {visible}");
+        }
+    }
+
     #[test]
     fn t_opens_a_standup_covering_review_work_and_blockers() {
         let mut app = test_app();
@@ -1039,7 +1128,9 @@ mod tests {
             .unwrap();
 
         app.handle_key(KeyCode::Char('t'), KeyModifiers::NONE);
+        app.view.standup.as_ref().unwrap().scroll.set(7);
         app.handle_key(KeyCode::Char('w'), KeyModifiers::NONE);
+        assert_eq!(app.view.standup.as_ref().unwrap().scroll.get(), 0);
 
         let name = format!("standup-{}.md", ZonedDateTime::now().strftime("%Y-%m-%d"));
         let path = repo.path().join(name);

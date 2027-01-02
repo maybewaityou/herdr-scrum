@@ -3,7 +3,7 @@
 
 use std::cell::Cell;
 use std::fs;
-use std::process::Output;
+use std::process::{Output, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -11,7 +11,7 @@ use jiff::SignedDuration;
 use rusqlite::Connection;
 use serde_json::Value;
 
-use crate::common::{PATIENCE, wait_until};
+use crate::common::{PATIENCE, output_within_at_most, wait_until};
 use crate::joined_boards::{
     LiveConnection, Machines, json_of, open_board, problem_until_confirmed,
 };
@@ -238,6 +238,40 @@ fn a_command_says_why_there_may_be_newer_changes_and_does_not_wait() {
         let [_, says] = texts(mini.run(command));
         assert!(says.contains(too_late), "{command:?}: {says}");
     }
+}
+
+/// A connected main machine has not said in time whether anything has changed. When the time of
+/// the command is up, `get_newest_within`, `seek` and `ask_once` hand `MainHasNotAnswered` back to
+/// the command, which tells the human why it stops waiting.
+#[test]
+fn a_main_machine_that_has_not_answered_in_time_is_told_about() {
+    let (machines, live) = Machines::joined();
+    let Machines { hub, mini, .. } = &machines;
+    // Neither computer keeps the hub busy with a connection of its own.
+    drop(live);
+    // `mac` has one, and has not said anything for longer than a question waits for it.
+    hub.pretend_live("mac", true);
+    hub.last_seen("mac", SignedDuration::from_secs(40));
+    // At the pace of a release build it would wait out the time of the command. Here the first
+    // answer is enough, so that only the product's own limit could hold it up.
+    let mut command = mini.command(&["item", "list"]);
+    command
+        .env("HERDR_SCRUM_TEST_POLL_MS", "60000")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let output = output_within_at_most(
+        command,
+        Duration::from_secs(2),
+        "a command whose time is up",
+    );
+    let [shown, says] = texts(output);
+    assert!(shown.contains("first on mac"), "{shown}");
+    let why = "mac has not said in time whether anything has changed there, and may be busy; \
+               run the command again in a few seconds";
+    assert!(
+        says.contains(&format!("warning: there may be newer changes: {why}")),
+        "{says}"
+    );
 }
 
 #[test]

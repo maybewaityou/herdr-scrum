@@ -308,7 +308,16 @@ pub(super) fn draw_standup(
         .min(area.width.saturating_sub(2))
         .max(1);
     let text_width = usize::from(width.saturating_sub(2));
+    let message = standup.message.as_deref().unwrap_or_default();
+    // A message that fits on one line stays in the footer under the report, as
+    // before; a longer one wraps at the top of the report where it scrolls with it.
+    let message_rows = message_lines(message, text_width);
+    let message_in_footer = message_rows.len() <= 1;
     let mut lines = Vec::new();
+    if !message_in_footer {
+        lines.extend(message_rows);
+        lines.push(Line::from(""));
+    }
     if let Some(goal) = &standup.report.sprint_goal {
         lines.push(Line::from(Span::styled(
             format!("{} · {}", tr("Sprint Goal progress"), goal.sprint),
@@ -385,13 +394,14 @@ pub(super) fn draw_standup(
     let offset = keep_in_range(&standup.scroll, max_scroll);
     frame.render_widget(Paragraph::new(lines).scroll((offset, 0)), chunks[0]);
 
-    let message = standup.message.as_deref().unwrap_or_default();
-    frame.render_widget(
-        Paragraph::new(message)
-            .style(Style::default().fg(yellow()))
-            .alignment(Alignment::Center),
-        chunks[1],
-    );
+    if message_in_footer {
+        frame.render_widget(
+            Paragraph::new(message)
+                .style(Style::default().fg(yellow()))
+                .alignment(Alignment::Center),
+            chunks[1],
+        );
+    }
     max_scroll > 0
 }
 
@@ -634,6 +644,144 @@ mod tests {
         assert!(contents.contains("Blocked (on mini)"));
         assert!(contents.contains("blocked by human"));
         assert!(contents.contains("w Write Markdown"));
+    }
+
+    fn standup_board(message: Option<&str>) -> BoardView {
+        let item = |key: &str, title: &str, status: Status| StandupItem {
+            key: key.to_string(),
+            title: title.to_string(),
+            status,
+            points: Some(3),
+            agent: None,
+            agent_status: None,
+            machine: None,
+            note: None,
+        };
+        let mut view = sample_view();
+        view.standup = Some(StandupView {
+            report: crate::service::StandupReport {
+                generated_at: "2026-12-10T09:41:00Z".to_string(),
+                since: "2026-12-09T09:41:00Z".to_string(),
+                yesterday: vec![item("S-1", "reviewed yesterday", Status::Review)],
+                today: vec![item("S-2", "working now", Status::InProgress)],
+                blockers: Vec::new(),
+                sprint_goal: None,
+            },
+            scroll: Default::default(),
+            message: message.map(StatusText::verbatim),
+        });
+        view
+    }
+
+    /// The rows inside the rounded popup of a screen, without its border, top to bottom.
+    fn popup_interior(contents: &str) -> Vec<String> {
+        let rows: Vec<Vec<char>> = contents
+            .lines()
+            .map(|line| line.chars().collect())
+            .collect();
+        let top = rows
+            .iter()
+            .position(|row| row.contains(&'╭'))
+            .expect("popup top");
+        let left = rows[top]
+            .iter()
+            .position(|cell| *cell == '╭')
+            .expect("popup left");
+        let right = rows[top]
+            .iter()
+            .rposition(|cell| *cell == '╮')
+            .expect("popup right");
+        let bottom = (top + 1..rows.len())
+            .find(|row| rows[*row].get(left) == Some(&'╰'))
+            .expect("popup bottom");
+        (top + 1..bottom)
+            .map(|row| rows[row][left + 1..right].iter().collect())
+            .collect()
+    }
+
+    /// Every line of the standup text, gathered from the top until scrolling stops.
+    fn scrolled_standup_lines(view: &mut BoardView, width: u16, height: u16) -> Vec<String> {
+        let mut collected: Vec<String> = Vec::new();
+        let mut previous: Option<Vec<String>> = None;
+        for offset in 0..=200u16 {
+            view.standup.as_ref().unwrap().scroll.set(offset);
+            let interior = popup_interior(&screen(view, width, height));
+            let content_rows = interior.len().saturating_sub(1);
+            let rows: Vec<String> = interior.into_iter().take(content_rows).collect();
+            if previous.as_ref() == Some(&rows) {
+                break;
+            }
+            for (line, row) in (usize::from(offset)..).zip(&rows) {
+                if line == collected.len() {
+                    collected.push(row.clone());
+                }
+            }
+            previous = Some(rows);
+        }
+        collected
+    }
+
+    #[test]
+    fn a_long_standup_message_is_readable_at_common_and_small_sizes() {
+        let messages = [
+            "wrote /home/agent/.local/state/herdr-scrum/boards/demo/standup-2027-01-02.md",
+            "write: cannot write /home/agent/.local/state/herdr-scrum/boards/demo/standup-2027-01-02.md: Permission denied (os error 13)",
+        ];
+        let without_whitespace =
+            |text: &str| -> String { text.chars().filter(|cell| !cell.is_whitespace()).collect() };
+        for (width, height) in [(80, 24), (40, 12)] {
+            for message in messages {
+                let mut view = standup_board(Some(message));
+                let top = screen(&view, width, height);
+                assert_eq!(
+                    popup_interior(&top).last().unwrap().trim(),
+                    "",
+                    "{width}x{height}: the footer is left out when the message wraps"
+                );
+                let lines = scrolled_standup_lines(&mut view, width, height);
+                let shown = without_whitespace(&lines.join(""));
+                assert!(
+                    shown.contains(&without_whitespace(message)),
+                    "{width}x{height}: {message}\n{shown}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_standup_message_that_fits_leaves_the_screen_as_it_was() {
+        let message = "standup refreshed";
+        for (width, height) in [(80, 24), (40, 12)] {
+            let plain = screen(&standup_board(None), width, height);
+            let with = screen(&standup_board(Some(message)), width, height);
+            let changed: Vec<usize> = plain
+                .lines()
+                .zip(with.lines())
+                .enumerate()
+                .filter(|(_, (before, after))| before != after)
+                .map(|(row, _)| row)
+                .collect();
+            assert_eq!(changed.len(), 1, "{width}x{height}: {changed:?}");
+
+            let plain_interior = popup_interior(&plain);
+            let with_interior = popup_interior(&with);
+            assert_eq!(plain_interior.len(), with_interior.len());
+            let footer = plain_interior.len() - 1;
+            assert_eq!(&plain_interior[..footer], &with_interior[..footer]);
+            assert_eq!(plain_interior[footer].trim(), "");
+            let inner = with_interior[footer].chars().count();
+            assert_eq!(
+                with_interior[footer],
+                format!("{message:^inner$}"),
+                "{width}x{height}: the footer keeps its centered message"
+            );
+            let rows: Vec<&str> = with.lines().collect();
+            let bottom = rows
+                .iter()
+                .rposition(|line| line.contains('╰'))
+                .expect("popup bottom");
+            assert_eq!(changed[0], bottom - 1, "only the footer row changes");
+        }
     }
 
     #[test]

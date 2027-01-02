@@ -15,6 +15,8 @@ use crate::notifications::everybody_syncs;
 use crate::own_checks::{
     STOPPED, agent_is, agent_status, in_progress, in_review_for_the_human, state,
 };
+use crate::reports_from_machines::{CHECKS, Machines, database, show, status};
+use crate::test_dispatch::{AGENT as DISPATCH_AGENT, PANE as DISPATCH_PANE};
 
 /// S-1 in progress. Its agent was started a while ago and is at work.
 fn at_work() -> Board {
@@ -312,4 +314,64 @@ fn a_command_that_already_runs_follows_the_current_setting() {
     assert_stopped(&board);
     let_it_end(&board);
     test.wait().expect("wait");
+}
+
+/// A command that runs on another machine counts as long as the `[agent_tests] max_mins` there
+/// says, not as the one of the main machine.
+#[test]
+fn a_command_at_another_machine_counts_by_the_setting_there() {
+    let machines = Machines::new(1, "[agent_tests]\nmax_mins = 5\n");
+    let Machines { hub, mac, mini, .. } = &machines;
+    mini.configure(&format!("[agent_tests]\nmax_mins = 120\n{CHECKS}"));
+    // The agent starts a test that goes on until the test lets it end.
+    fs::write(mini.path("hold"), "").expect("hold the test");
+    let mut command = mini.command(&["item", "test", "S-1", "--", "sh", "-c", &slow()]);
+    command
+        .current_dir(machines.worktree(1))
+        .env("HERDR_PANE_ID", DISPATCH_PANE)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let mut test = command.spawn().expect("start the test");
+    wait_until("the test begins", || mini.path("ran").exists());
+    // Herdr says that the agent has ended its turn while its command runs.
+    list_agent(
+        &mini.path("herdr.log"),
+        DISPATCH_AGENT,
+        DISPATCH_PANE,
+        "idle",
+    );
+    // The command has run longer than the five minutes of the main machine, and shorter than
+    // the 120 minutes of the machine where it runs.
+    let aged = "UPDATE finalizer_test
+                SET started_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-10 minutes')";
+    assert_eq!(database(mini).execute(aged, []).expect("age the test"), 1);
+    let link_was_long_ago = "UPDATE item
+                             SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 hour')";
+    assert_eq!(
+        database(mini)
+            .execute(link_was_long_ago, [])
+            .expect("age the link"),
+        1
+    );
+    machines.pass_on();
+    // Only the setting of the machine where the command runs counts.
+    assert_eq!(status(mini, 1), "in_progress");
+    assert_eq!(status(mac, 1), "in_progress");
+    let told = hub.told_about("S-1");
+    let last = told.last().map(|told| &told[0]);
+    assert_eq!(last, Some(&json!("working")), "{told:?}");
+
+    // Once the setting at the machine where the command runs is shorter, it counts no longer.
+    mac.configure(&format!(
+        "enabled = true\n[agent_tests]\nmax_mins = 120\n{CHECKS}"
+    ));
+    mini.configure(&format!("[agent_tests]\nmax_mins = 5\n{CHECKS}"));
+    machines.pass_on();
+    assert_eq!(status(mini, 1), "review");
+    assert_eq!(status(mac, 1), "review");
+    assert_eq!(show(mac, 1)["completion_report"]["state"], "missing");
+
+    fs::remove_file(mini.path("hold")).expect("let the test end");
+    let ended = test.wait().expect("wait for the test");
+    assert!(ended.success(), "{ended:?}");
 }
