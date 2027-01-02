@@ -96,6 +96,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
   in the board's Sprint Review and Retrospective overlays wrap and scroll with the document, so both
   reasons and everything left on the board can be read in full. Any new message returns the overlay to
   the top, so it is visible however far the text was scrolled.
+- In the board's standup overlay (`t`), a long message such as `wrote` with an absolute path or the
+  reason a write failed wraps at the top of the report and scrolls with it, so it can be read in full
+  in a small window; a message that fits on one line stays centered in the footer line as before.
+- When the board cannot rebuild the Sprint Review after you add feedback, it now says both whether the
+  feedback was saved or why it was not, and why the rebuild failed, instead of only `refresh: …`.
 - PgUp and PgDn scroll the board's Sprint Review while you type feedback, as in the forms, so a long
   reason why the feedback was not saved can be read in a small window without the wheel or a finger.
 - The notes of a GitHub release, printed by `scripts/release-notes.sh`, link to the files

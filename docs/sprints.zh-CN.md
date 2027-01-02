@@ -178,7 +178,7 @@ TUI 开着时,冲刺一关闭(包括由 CLI 或自动关闭),看板就会询问�
 
 ### Sprint Review
 
-`sprint review [--sprint NAME]` 把冲刺的增量汇总到 `docs/review/<sprint>.md`(`--out PATH`,或 `--print` 输出到标准输出;已有文件除非 `--force` 否则保留)。只有满足完成定义的 Done 项才属于增量;DoD 未通过或被 `--force` 跳过门禁的 Done 项单独列在 *Not in the Increment* 中。每一项会显示合并的分支以及 finalize 门禁记录的 base 分支 commit。未完成的工作项与反馈会显示它在看板[所在列](working-with-agents.zh-CN.md#agent-在-review-里等你)的状态:有 Agent 在 Review 里等待时是 Blocked。`--feedback "..."`(可重复)把每条反馈变成一个 Product Backlog 故事(`external_ref = review:<sprint>`,标签 `feedback`)。*Follow-ups* 一节列出这个冲刺的工作项上你还没有[处理](review-and-merge.zh-CN.md#遗留事项follow-up)的遗留事项。TUI 中按 `I` 打开同样的评审视图,`a` 添加反馈,`w` 写入文档(已有文档时先询问)。文档与它加入 Product Backlog 的反馈要么一起生效,要么都不生效:整份文档先写入临时文件,再把看板改动提交,最后只剩改名为正式文件;文档写不成时,两边都和以前一样,旧文档保持不变,再次写入也不会重复加入相同的反馈。若最后改名失败且看板改动也无法撤回,命令和看板会说明两个原因以及看板上留下了什么。长消息会在弹窗中换行并随文档一起滚动,可以完整查看,输入反馈时也能用 PageUp/PageDown 滚动;出现新消息时弹窗会回到顶部,确保提示可见。配置
+`sprint review [--sprint NAME]` 把冲刺的增量汇总到 `docs/review/<sprint>.md`(`--out PATH`,或 `--print` 输出到标准输出;已有文件除非 `--force` 否则保留)。只有满足完成定义的 Done 项才属于增量;DoD 未通过或被 `--force` 跳过门禁的 Done 项单独列在 *Not in the Increment* 中。每一项会显示合并的分支以及 finalize 门禁记录的 base 分支 commit。未完成的工作项与反馈会显示它在看板[所在列](working-with-agents.zh-CN.md#agent-在-review-里等你)的状态:有 Agent 在 Review 里等待时是 Blocked。`--feedback "..."`(可重复)把每条反馈变成一个 Product Backlog 故事(`external_ref = review:<sprint>`,标签 `feedback`)。*Follow-ups* 一节列出这个冲刺的工作项上你还没有[处理](review-and-merge.zh-CN.md#遗留事项follow-up)的遗留事项。TUI 中按 `I` 打开同样的评审视图,`a` 添加反馈,`w` 写入文档(已有文档时先询问)。文档与它加入 Product Backlog 的反馈要么一起生效,要么都不生效:整份文档先写入临时文件,再把看板改动提交,最后只剩改名为正式文件;文档写不成时,两边都和以前一样,旧文档保持不变,再次写入也不会重复加入相同的反馈。若最后改名失败且看板改动也无法撤回,命令和看板会说明两个原因以及看板上留下了什么。长消息会在弹窗中换行并随文档一起滚动,可以完整查看,输入反馈时也能用 PageUp/PageDown 滚动;出现新消息时弹窗会回到顶部,确保提示可见。添加反馈后若无法重建评审,看板会同时显示反馈是否已保存(或没保存的原因)以及重建失败的原因。配置
 
 ```toml
 [sprint_review]
