@@ -381,7 +381,8 @@ add the same feedback twice. If the final rename fails and the board changes can
 back, the command and the board say both reasons and what stayed on the board. The overlays
 wrap a long message and scroll it with the document, so it can be read in full, with
 PageUp/PageDown also while you type feedback; a new message returns the view to the top so
-that it is visible. With
+that it is visible. If the review cannot be rebuilt after you add feedback, the board shows
+both whether the feedback was saved or why it was not, and why the rebuild failed. With
 
 ```toml
 [sprint_review]

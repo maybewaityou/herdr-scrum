@@ -333,9 +333,15 @@ impl App {
                     view.error(refused);
                 }
             }
+            Some(Modal::Standup) => {
+                if let Some(standup) = view.standup.as_mut() {
+                    standup.show_message(refused);
+                } else {
+                    view.error(refused);
+                }
+            }
             modal => {
                 let message = match modal {
-                    Some(Modal::Standup) => view.standup.as_mut().map(|it| &mut it.message),
                     Some(Modal::FollowUps) => {
                         view.follow_up_list.as_mut().map(|it| &mut it.message)
                     }

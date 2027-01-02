@@ -282,8 +282,17 @@ impl RetroView {
 pub struct StandupView {
     pub report: StandupReport,
     pub scroll: Cell<u16>,
-    /// Feedback from `w` (or a failed refresh), shown in the overlay footer.
+    /// Feedback from `w` (or a failed refresh), in the footer while it fits on one
+    /// line, otherwise at the top of the scrollable text.
     pub message: Option<StatusText>,
+}
+
+impl StandupView {
+    /// Show `message` where the human can see it, even when the text was scrolled down.
+    pub(super) fn show_message(&mut self, message: StatusText) {
+        self.message = Some(message);
+        self.scroll.set(0);
+    }
 }
 
 /// Burndown overlay for the active (or last closed) sprint.
