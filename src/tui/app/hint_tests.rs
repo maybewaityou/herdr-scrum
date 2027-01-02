@@ -17,7 +17,7 @@ use crate::store::{CycleTime, NewReport, connect_to_sample_hub};
 use crate::tui::ui::in_chinese;
 
 /// Wide enough for all hints there are.
-const WIDE: Rect = Rect::new(0, 0, 300, 12);
+pub(super) const WIDE: Rect = Rect::new(0, 0, 300, 12);
 
 /// The moment that every board of these tests was made at, so that two boards opened on either
 /// side of a minute show the same times.
@@ -26,12 +26,12 @@ const FIXED_AT: &str = "2026-12-10T00:00:00Z";
 /// What the board must not do for a click: nobody gets back to it without a keyboard.
 const NEVER: &[&str] = &["Quit", "退出"];
 
-fn press(app: &mut App, code: KeyCode) {
+pub(super) fn press(app: &mut App, code: KeyCode) {
     app.handle_key(code, KeyModifiers::NONE);
 }
 
 /// S-1 with an agent in this status, and selected.
-fn with_item(status: Status) -> App {
+pub(super) fn with_item(status: Status) -> App {
     let mut app = test_app();
     add(&mut app, status);
     app.view.show_cancelled = true;
@@ -45,7 +45,7 @@ fn with_item(status: Status) -> App {
 }
 
 /// Another item in this status.
-fn add(app: &mut App, status: Status) {
+pub(super) fn add(app: &mut App, status: Status) {
     let board = app.board.id;
     let item = app.store.create_item(board, &sample_new_item("work"), None);
     let key = item.expect("item").key;
@@ -75,7 +75,7 @@ fn add(app: &mut App, status: Status) {
 }
 
 /// S-1 in this status is marked, and there is a sprint.
-fn marked(status: Status) -> App {
+pub(super) fn marked(status: Status) -> App {
     let mut app = with_item(status);
     let started = app.store.start_sprint(app.board.id, "sprint-1", 14, None);
     started.expect("sprint");
@@ -164,7 +164,7 @@ fn closed_sprint() -> App {
 
 /// All that an action can bring about: the screen, what is open, and what the board does before it
 /// draws again.
-fn outcome(app: &App) -> String {
+pub(super) fn outcome(app: &App) -> String {
     format!(
         "{}\n{:?} {:?} {:?} {} {} {} {:?}",
         shown_on(app, WIDE),
@@ -194,7 +194,7 @@ fn close_all(mut app: App) -> App {
 
 /// Show the times of `FIXED_AT` on this board, in what it shows and in the history that its
 /// details take from the store.
-fn at_a_fixed_moment(mut app: App) -> App {
+pub(super) fn at_a_fixed_moment(mut app: App) -> App {
     let at: jiff::Timestamp = FIXED_AT.parse().expect("a time");
     for item in &mut app.view.items {
         item.created_at = FIXED_AT.to_string();

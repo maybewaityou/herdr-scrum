@@ -494,7 +494,7 @@ The footer shows the keys that help with the selected item, as `[keys]` binds
 them: `D`, `w`, `v` and `d` in Review, `D`, `f` and `p` once an agent works on it,
 `s` in Ready, and `y` while [items wait for you](#your-turn). Where the board has only one
 column, the hint to expand it is left out, because it cannot be expanded. In a narrow window the
-most useful ones stay, and `?` and the quit key (`q` by default) are always there. `?` explains the [marks on the
+most useful ones stay, and `⋯ More` [leads to all of them](#more-hints-than-fit) in place of `q Quit`. `?` explains the [marks on the
 cards](#cards) and lists all keys as `[keys]` binds them, in two columns from 116 columns on;
 `no key` stands for an action that has [left its key to another one](configuration.md#keys), or
 is bound to something no key sends, such as a tab, and the name to set under `[keys]` is behind
@@ -622,6 +622,8 @@ a double click on a card, while one on the title, frame or blank part restores a
 | `[ Done ]`, `[ Open in editor ]` or `[ Discard ]` below it | [does that](#the-text-box) | the same |
 | A button of a form | goes to it | submits the form, or cancels it |
 | A hint in the last line, such as `s Start` or `Esc Close` | is that key, [with a few exceptions](#hints-in-the-last-line) | the same: two quick clicks are not two keys |
+| `⋯ More` in the last line | opens the [list of all that you can do](#more-hints-than-fit) now | the same |
+| A line in that list, such as `d  Accept` | is that hint | the same |
 | A button below a question, such as `[ Accept ]` or `[ No ]` | answers it | the same |
 | `[ Alias and colour ]` and `[ Close ]` below the list of the machines | [opens the form](machines.md#set-an-alias-or-a-colour) for the selected machine, or closes the list | the same |
 | `not pushed`, `pushing…` or `push failed` in the header, in any of its rows at the right end | opens the [question whether to push](review-and-merge.md#push-from-the-board) | nothing more |
@@ -709,6 +711,37 @@ All other keys only show something, open a form, or ask by themselves, such as `
 `X` to close the sprint or `x` to discard the notes of a Retrospective. A double click in the list of
 the columns asks what the hint there asks. In the other lists and on the button of a form it asks
 nothing, because two clicks are not a slip.
+
+#### More hints than fit
+
+Few windows have room for every hint: for an item in Review, they take almost 200 columns. If the last
+line of the board leaves out any that you can click, it has `⋯ More` before `? Help`. No key does the
+same. `q Quit` gives way to it, and if that is not enough, so do `? Help` and `M Machines`. What leads
+back, such as `q Clear marks`, stays. All this fits from 34 columns on.
+
+A click or tap on it opens the list of all that you can do now, whether the last line shows it or not:
+one line for each hint, with its key, in the usual order. Only what no click does is missing, such as
+`hjkl Navigate`, and the hint that leads back, which you have in the last line. The frame names the
+selected item, or says how many are marked. A tap on a line is a tap on its hint: what
+[asks first](#hints-in-the-last-line) still does, and on a [board of another
+machine](machines.md#which-machines-may-change-a-board) there is only what that one allows. With a
+keyboard, `↑` and `↓` go through the list, `Enter` takes the selected line, every key in the list works
+right there, and `Esc` or `q` closes it.
+
+If the window is too low as well, ` ↓ 5 ` on the lower side of the frame says how many lines are below,
+and ` ↑ 3 ` on the upper side how many are above. A tap on that side turns the page; the wheel, a swipe,
+`PgUp` and `PgDn` scroll as well.
+
+The list goes along with the item, for example when the board goes on to it in Review. If another item
+is selected by then, because yours has gone to another column or somebody has archived it, or if other
+items are marked or something else has opened, the list closes and the line above the columns says why.
+So you never do anything to an item that you have not chosen.
+
+An overlay has `⋯ More` too, before the hint that closes it, if the last line leaves out something that
+you cannot reach in another way: in the planner, the Sprint Review, the Retrospective, the follow-ups,
+the standup and the details of an item, for example `d Draft` in the Retrospective in 34 columns.
+Questions have a button for each answer instead, a click goes to a field of a form, and a double click
+does what `Enter` does in a list.
 
 #### Undo and refresh
 
@@ -849,8 +882,9 @@ form, the planner or the Retrospective.
 With a click or tap on `e Edit`, you can change an item without your editor, for example on a tablet.
 The question that it asks has a button for each way: `[ Edit on the board ]` (`b`) opens a form, and
 `[ Open in editor ]` (`y`) your editor. The hint is in the last line of the board for items in Backlog
-and Ready, if the window has room for it, and in the details of every item that can be changed, which
-a [double click on its card](#mouse-undo-and-refresh) opens. The key `e` opens [your
+and Ready, or behind [`⋯ More`](#more-hints-than-fit) if the window has no room for it, and in the
+details of every item that can be changed, which a [double click on its
+card](#mouse-undo-and-refresh) opens. The key `e` opens [your
 editor](#your-editor) as ever, without a question.
 
 The form is the one for a new item, with what the item has now: its title, kind, priority, points,

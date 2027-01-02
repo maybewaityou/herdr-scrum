@@ -13,6 +13,16 @@ intends to follow [Semantic Versioning](https://semver.org/).
   the editor or in the form, now begins with what you have just saved instead of the old copy. What
   somebody else changes in between still shows both texts. What you wrote is also no longer lost if
   it is the same as in the old copy and could not be sent.
+### Added
+
+- `⋯ More` in the last line of the board, where a narrow window has no room for every hint: a click or
+  tap on it lists [all that you can do now](https://github.com/maybewaityou/herdr-scrum/blob/main/docs/board.md#more-hints-than-fit),
+  one line for each key, and a tap on a line is that key. So everything that the hints offer, such as
+  `w Rework` and `d Accept`, can be reached without a keyboard from 34 columns on. It takes the place
+  of `q Quit`, which cannot be clicked; the key still quits. The planner, the Sprint Review, the
+  Retrospective, the follow-ups, the standup and the details of an item have it as well if they would
+  leave something out, and then another hint can move into the list, such as `w Write` in the
+  Retrospective in 40 columns.
 
 ## [0.6.0] - 2027-01-02
 

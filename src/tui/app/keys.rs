@@ -217,6 +217,7 @@ impl App {
             Some(modal) if self.view.form_waits(modal).is_some() => {
                 self.key_waiting_form(modal, code);
             }
+            Some(Modal::More) => self.key_more(code, modifiers),
             Some(Modal::ClickQuestion) => self.key_click_question(code),
             Some(Modal::TextBox) => self.key_text_box(code, modifiers),
             Some(Modal::PlannerPreview) => self.key_planner_preview(code),

@@ -1146,6 +1146,7 @@ pub(super) mod tests {
         App, BoardView, Dropdown, DropdownTarget, LinkForm, Modal, NewItemField, NewItemForm,
         NoteAction, NoteForm, PlannedStart, PromptForm, RenameForm, ReworkForm, SprintEditField,
         SprintEditForm, SprintField, SprintForm, SprintMode, StartField, StartForm, StartMode,
+        Target,
     };
     use crate::tui::ui::draw;
     use crate::tui::ui::i18n::{Locale, TEST_LOCALE};
@@ -1816,6 +1817,56 @@ pub(super) mod tests {
     pub(in crate::tui::ui) fn tap(app: &mut App, screen: Rect, at: (u16, u16), now: &mut Instant) {
         *now += Duration::from_secs(1);
         click_on(app, screen, at, *now);
+    }
+
+    /// Where the hint that does `what` is in the list behind `⋯`, if that is open.
+    pub(in crate::tui::ui) fn line_of_more(
+        app: &App,
+        screen: Rect,
+        what: &str,
+    ) -> Option<(u16, u16)> {
+        let cells = show(app, screen.width, screen.height);
+        let targets = app.view.targets.borrow();
+        let mut rows = screen.rows().filter(|row| {
+            let mut targets = row.positions().filter_map(|at| targets.at(at.x, at.y));
+            let is_line = targets.any(|target| matches!(target, Target::Entry(_)));
+            is_line
+                && cells[usize::from(row.y)]
+                    .concat()
+                    .contains(&format!("  {what} "))
+        });
+        let y = rows.next()?.y;
+        let (x, _) = at(&cells[usize::from(y)..], what);
+        Some((x, y))
+    }
+
+    /// Tap on the hint that does `what`: in the last line, or behind `⋯` if that has no room for
+    /// it.
+    pub(in crate::tui::ui) fn tap_hint(app: &mut App, screen: Rect, what: &str, now: &mut Instant) {
+        let last = screen.height - 1;
+        let cells = show(app, screen.width, screen.height);
+        let footer = &cells[usize::from(last)..];
+        if let Some((x, _)) = place(footer, &format!(" {what}")) {
+            return tap(app, screen, (x + 1, last), now);
+        }
+        let (x, _) = at(footer, "⋯");
+        tap(app, screen, (x, last), now);
+        let line = line_of_more(app, screen, what);
+        let line = line.unwrap_or_else(|| panic!("no {what} behind ⋯:\n{}", screen_text(&cells)));
+        tap(app, screen, line, now);
+    }
+
+    /// Whether [`tap_hint`] finds it.
+    pub(in crate::tui::ui) fn has_hint(app: &mut App, screen: Rect, what: &str) -> bool {
+        let cells = show(app, screen.width, screen.height);
+        let footer = &cells[usize::from(screen.height) - 1..];
+        if place(footer, &format!(" {what}")).is_some() || place(footer, "⋯").is_none() {
+            return place(footer, &format!(" {what}")).is_some();
+        }
+        app.view.more = Some(app.view.new_more());
+        let is_listed = line_of_more(app, screen, what).is_some();
+        app.view.more = None;
+        is_listed
     }
 
     /// Two taps close enough in time and place to be a double tap.

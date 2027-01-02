@@ -70,6 +70,9 @@ mod keymap;
 mod keys;
 mod machine_form;
 mod machines;
+mod more;
+#[cfg(test)]
+mod more_tests;
 mod motion;
 #[cfg(test)]
 mod motion_tests;
@@ -693,6 +696,7 @@ impl App {
     /// before each draw, so that the keys and the mouse find what is on the screen.
     pub fn prepare_frame(&mut self) {
         self.view.arrange();
+        self.close_outdated_more();
         // Best effort: the details panel shows no events rather than failing.
         let _ = self.ensure_selected_events();
     }

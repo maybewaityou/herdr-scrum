@@ -8,6 +8,7 @@ use crossterm::event::{KeyCode, KeyModifiers};
 use ratatui::layout::{Position, Rect};
 
 use super::i18n::{Locale, TEST_LOCALE};
+use super::keys_behind_more;
 use super::modal_hints::modal_hints;
 use super::modal_hints::tests::{MODALS, opened};
 use crate::tui::app::test_support::{assert_hints_are_hit, click_on, hints_on, test_app};
@@ -160,6 +161,76 @@ fn whatever_is_open_is_closed_with_a_tap_and_keeps_what_was_typed() {
         }
     }
     assert!(typed >= 2 * 10, "{typed}");
+}
+
+/// Without a button for it in the overlay, it is behind `⋯`, and there it does what it does as a hint
+/// in a wide window. Enter and Tab are a double click on the entry and a click on the field.
+#[test]
+fn whatever_a_narrow_window_leaves_out_of_an_overlay_is_still_a_tap_away() {
+    let fields = [KeyCode::Enter, KeyCode::Tab, KeyCode::BackTab];
+    let narrow = Rect::new(0, 0, 34, 24);
+    let mut listed = Vec::new();
+    for locale in LOCALES {
+        TEST_LOCALE.set(Some(locale));
+        for modal in MODALS {
+            let desk = Desk::new(opened(modal), narrow);
+            let (hints, _) = modal_hints(&desk.app.view, modal, true);
+            let shown = hints_on(&desk.app, narrow);
+            let shown: Vec<Target> = shown.iter().flat_map(|hint| hint.targets()).collect();
+            let missed = hints.iter().filter_map(|hint| hint.target);
+            let missed = missed.filter(|target| {
+                let is_field = matches!(target, Target::Key(key, _) if fields.contains(key));
+                !is_field && !shown.contains(target) && desk.buttons(*target).is_empty()
+            });
+            let missed: Vec<Target> = missed.collect();
+            assert_eq!(
+                shown.contains(&Target::More),
+                !missed.is_empty(),
+                "{modal:?}"
+            );
+            for target in missed {
+                listed.push((locale, modal));
+                let mut desk = Desk::new(opened(modal), narrow);
+                let more = hints_on(&desk.app, narrow);
+                let more = more.iter().find(|hint| hint.keys == "⋯").expect("the way");
+                assert!(
+                    desk.tap(Position::new(more.middle(), 23), 1000),
+                    "{modal:?}"
+                );
+                assert_eq!(desk.app.view.active_modal(), Some(Modal::More));
+                let keys = keys_behind_more(&desk.app.view).into_iter();
+                let mut keys = keys.map(|(code, modifiers)| Target::Key(code, modifiers));
+                let row = keys.position(|key| key == target).expect("its line");
+                let line = desk.buttons(Target::Entry(row))[0];
+                assert!(desk.tap(line, 1000), "{modal:?}");
+
+                let wide = Rect::new(0, 0, 200, 24);
+                let mut hinted = Desk::new(opened(modal), wide);
+                let hints = hints_on(&hinted.app, wide);
+                let hint = hints.iter().find(|hint| hint.targets().contains(&target));
+                let at = Position::new(hint.expect("the hint").middle(), 23);
+                assert!(hinted.tap(at, 1000), "{modal:?}");
+                let (open, asks) = (desk.app.view.open_modals(), &desk.app.view.click_question);
+                assert_eq!(open, hinted.app.view.open_modals(), "{modal:?}, {target:?}");
+                assert_eq!(
+                    *asks, hinted.app.view.click_question,
+                    "{modal:?}, {target:?}"
+                );
+            }
+        }
+    }
+    listed.dedup();
+    let english = listed.iter().filter(|(locale, _)| *locale == Locale::En);
+    let english: Vec<Modal> = english.map(|(_, modal)| *modal).collect();
+    let expected = [
+        Modal::Planner,
+        Modal::SprintReview,
+        Modal::Retro,
+        Modal::FollowUps,
+        Modal::Standup,
+        Modal::ItemDetail,
+    ];
+    assert_eq!(english, expected);
 }
 
 /// The board is gone, and so is what a click could lead back to.
