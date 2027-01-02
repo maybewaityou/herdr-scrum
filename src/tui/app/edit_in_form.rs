@@ -141,7 +141,6 @@ impl App {
         let key = edits.edit.key().to_string();
         let text = if is_changed {
             edits.edit.discard(&texts);
-            self.asked_changes.meanwhile.remove(&key);
             status_text!("{}: what you wrote is discarded", key)
         } else if edits.edit.is_kept() {
             self.kept_for_later(&key)

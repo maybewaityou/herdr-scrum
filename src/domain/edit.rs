@@ -185,12 +185,25 @@ impl ItemEdit {
 
     /// Keeps only the fields that `other` sets as well, to whatever.
     pub fn only(self, other: &Self) -> Self {
-        self.where_other(other, true)
-    }
-
-    /// Keeps only the fields that `other` does not set.
-    pub fn except(self, other: &Self) -> Self {
-        self.where_other(other, false)
+        Self {
+            title: self.title.filter(|_| other.title.is_some()),
+            kind: self.kind.filter(|_| other.kind.is_some()),
+            priority: self.priority.filter(|_| other.priority.is_some()),
+            points: self.points.filter(|_| other.points.is_some()),
+            difficulty: self.difficulty.filter(|_| other.difficulty.is_some()),
+            description: self.description.filter(|_| other.description.is_some()),
+            acceptance: self.acceptance.filter(|_| other.acceptance.is_some()),
+            labels: self.labels.filter(|_| other.labels.is_some()),
+            external_ref: self.external_ref.filter(|_| other.external_ref.is_some()),
+            due_on: self.due_on.filter(|_| other.due_on.is_some()),
+            estimate_minutes: self
+                .estimate_minutes
+                .filter(|_| other.estimate_minutes.is_some()),
+            spent_minutes: self.spent_minutes.filter(|_| other.spent_minutes.is_some()),
+            machine: self.machine.filter(|_| other.machine.is_some()),
+            base_branch: self.base_branch.filter(|_| other.base_branch.is_some()),
+            parent: self.parent.filter(|_| other.parent.is_some()),
+        }
     }
 
     /// Do not set `field`.
@@ -210,37 +223,6 @@ impl ItemEdit {
             EditedField::BaseBranch => self.base_branch = None,
             EditedField::Description => self.description = None,
             EditedField::Acceptance => self.acceptance = None,
-        }
-    }
-
-    fn where_other(self, other: &Self, sets: bool) -> Self {
-        let kept = |is_set: bool| is_set == sets;
-        Self {
-            title: self.title.filter(|_| kept(other.title.is_some())),
-            kind: self.kind.filter(|_| kept(other.kind.is_some())),
-            priority: self.priority.filter(|_| kept(other.priority.is_some())),
-            points: self.points.filter(|_| kept(other.points.is_some())),
-            difficulty: self.difficulty.filter(|_| kept(other.difficulty.is_some())),
-            description: self
-                .description
-                .filter(|_| kept(other.description.is_some())),
-            acceptance: self.acceptance.filter(|_| kept(other.acceptance.is_some())),
-            labels: self.labels.filter(|_| kept(other.labels.is_some())),
-            external_ref: self
-                .external_ref
-                .filter(|_| kept(other.external_ref.is_some())),
-            due_on: self.due_on.filter(|_| kept(other.due_on.is_some())),
-            estimate_minutes: self
-                .estimate_minutes
-                .filter(|_| kept(other.estimate_minutes.is_some())),
-            spent_minutes: self
-                .spent_minutes
-                .filter(|_| kept(other.spent_minutes.is_some())),
-            machine: self.machine.filter(|_| kept(other.machine.is_some())),
-            base_branch: self
-                .base_branch
-                .filter(|_| kept(other.base_branch.is_some())),
-            parent: self.parent.filter(|_| kept(other.parent.is_some())),
         }
     }
 
@@ -598,15 +580,18 @@ mod tests {
 
         let none = ItemEdit::default();
         assert_eq!(edit.clone().only(&edit), edit);
-        assert_eq!(edit.clone().except(&none), edit);
-        assert_eq!(edit.clone().except(&edit), none);
         assert_eq!(edit.clone().only(&none), none);
         let title = ItemEdit {
             title: Some("another".to_string()),
             ..ItemEdit::default()
         };
         assert_eq!(edit.clone().only(&title).fields(), ["title"]);
-        assert!(!edit.clone().except(&title).fields().contains(&"title"));
+        for field in EditedField::ALL {
+            let mut left = edit.clone();
+            left.leave_out(field);
+            let missing = edit.clone().without(&left).fields();
+            assert_eq!(missing, [field.as_str()]);
+        }
 
         let before = item(Some("fast"));
         let after = edit.clone().onto(before.clone());

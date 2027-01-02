@@ -1479,6 +1479,27 @@ fn a_copy_counts_as_soon_as_it_has_the_edit() {
     desk.assert_saved("mine again");
 }
 
+/// The copy has the same as before then, which the title alone does not tell either.
+#[test]
+fn a_conflict_is_over_once_others_have_taken_theirs_back() {
+    let mut desk = Desk::new();
+    let before = desk.title_in_copy().to_string();
+    desk.change_there("S-4", |edit| edit.title = Some("theirs".to_string()));
+    desk.change_title(EditedIn::Editor, "mine");
+    assert_eq!(desk.app.view.active_modal(), Some(Modal::EditConflict));
+    desk.change_there("S-4", |edit| edit.title = Some(before.clone()));
+    desk.get_copy();
+    assert_eq!(desk.app.view.active_modal(), None);
+    assert_eq!(desk.title_to_edit(), before);
+
+    // What the human wrote is still there.
+    desk.on("S-4", "e");
+    desk.in_editor("S-4", AS_IT_IS);
+    desk.get_answers();
+    desk.app.reload();
+    desk.assert_saved("mine");
+}
+
 #[test]
 fn an_answer_after_the_copy_does_not_hide_what_the_next_copy_says() {
     let mut desk = Desk::new();

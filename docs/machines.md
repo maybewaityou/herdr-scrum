@@ -678,9 +678,10 @@ it:
 - An edit sends only the fields that you have changed. If somebody else has changed one of them
   since you began, nothing is saved, and the board shows both texts, in the words that the cards and
   the details use. `y` sends yours, which then replaces the other one, `e` goes on in the editor, or
-  on the board if you click it, and `x` discards what you wrote. `Esc` leaves it for later: `e` on the item shows it again. If the item
-  was archived meanwhile, the board says to restore it first; what you wrote stays until then, and
-  `e` after restoring goes on with it. That is also so if you have sent yours with `y`.
+  on the board if you click it, and `x` discards what you wrote. `Esc` leaves it for later: `e` on
+  the item shows it again. If they have changed it back by then, `e` goes on with what you wrote. If
+  the item was archived meanwhile, the board says to restore it first; what you wrote stays until
+  then, and `e` after restoring goes on with it. That is also so if you have sent yours with `y`.
 - A new item is selected once the next copy has it. Without an answer, the form waits for a copy that
   shows whether the item was created, and sends nothing before that, so you never get two.
 - Which machines and difficulties are possible is up to the settings of the main machine. Its
