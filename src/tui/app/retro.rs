@@ -6,6 +6,7 @@ use std::path::Path;
 use crossterm::event::KeyCode;
 
 use super::agents::shortened;
+use super::drafts::{self, FormDraft};
 use super::forms::{TextEditRequest, TextTarget};
 use super::view::{RetroView, RetroWork, SprintEventPrompt, SprintView};
 use super::{App, WorkerUpdate};
@@ -140,13 +141,15 @@ impl App {
                 return;
             }
         };
-        let work = self
-            .retro_work
-            .remove(&retro.sprint.id)
-            .unwrap_or_else(|| RetroWork {
-                notes: notes_in_document(&self.board, &retro).unwrap_or_default(),
-                ..RetroWork::default()
-            });
+        let sprint_id = retro.sprint.id;
+        let work = self.retro_work.remove(&sprint_id).or_else(|| {
+            let draft = self.saved_draft(&drafts::retro_key(sprint_id));
+            draft.and_then(FormDraft::into_retro_work)
+        });
+        let work = work.unwrap_or_else(|| RetroWork {
+            notes: notes_in_document(&self.board, &retro).unwrap_or_default(),
+            ..RetroWork::default()
+        });
         self.view.retro = Some(RetroView {
             retro,
             work,
@@ -163,12 +166,12 @@ impl App {
         let Some(view) = self.view.retro.take() else {
             return;
         };
-        let unfinished = view.work.changed || view.work.drafting;
+        let unfinished = view.work.is_unwritten() || view.work.drafting;
         if unfinished {
             self.retro_work.insert(view.retro.sprint.id, view.work);
         }
         self.view.info(if unfinished {
-            status_text!("retrospective closed · T brings the notes back until you quit")
+            status_text!("retrospective closed · T brings the notes back")
         } else {
             status_text!("retrospective closed")
         });
@@ -212,7 +215,10 @@ impl App {
             KeyCode::End => view.scroll.set(u16::MAX),
             KeyCode::Tab => view.next_action(1),
             KeyCode::BackTab => view.next_action(-1),
-            KeyCode::Char(' ') => view.toggle_action(),
+            KeyCode::Char(' ') => {
+                view.toggle_action();
+                self.has_texts_to_keep = true;
+            }
             KeyCode::Char('d') => self.draft_retro(),
             KeyCode::Char('e') => self.edit_retro(),
             KeyCode::Char('w') => self.write_retro(false),
@@ -237,7 +243,7 @@ impl App {
         }
     }
 
-    fn edit_retro(&mut self) {
+    pub(super) fn edit_retro(&mut self) {
         if let Some(view) = &self.view.retro {
             let hint = ui::tr(
                 "Edit the notes. Mark an action with [x] to put it into the Product Backlog.",
@@ -249,13 +255,21 @@ impl App {
         }
     }
 
-    /// `failure` is why the editor failed. The human may not be done with a draft then.
-    pub(super) fn apply_retro_text(&mut self, text: &str, failure: Option<&str>) {
+    /// Have these notes. A draft among them stays one.
+    pub(super) fn set_retro_notes(&mut self, text: &str) {
         if let Some(view) = &mut self.view.retro {
             view.work.notes = RetroNotes::parse(text);
             view.work.changed = true;
-            view.work.unedited_draft &= failure.is_some();
             view.selected_action = 0;
+            self.has_texts_to_keep = true;
+        }
+    }
+
+    /// `failure` is why the editor failed. The human may not be done with a draft then.
+    pub(super) fn apply_retro_text(&mut self, text: &str, failure: Option<&str>) {
+        self.set_retro_notes(text);
+        if let Some(view) = &mut self.view.retro {
+            view.work.unedited_draft &= failure.is_some();
             view.show_message(match failure {
                 None => status_text!("notes updated, not written yet"),
                 Some(why) => status_text!("your notes are here, e goes on from them: {}", why),
@@ -287,17 +301,35 @@ impl App {
         });
     }
 
+    /// Add the draft that came while the human was writing the notes in the Text Box. Returns
+    /// whether there was one.
+    pub(super) fn finish_late_retro_draft(&mut self) -> bool {
+        if self.view.text_box.is_some() {
+            return false;
+        }
+        let late = self.late_retro_draft.take();
+        late.map(|(sprint_id, result)| self.finish_retro_draft(sprint_id, result))
+            .is_some()
+    }
+
     pub(super) fn finish_retro_draft(
         &mut self,
         sprint_id: i64,
         result: Result<RetroDraft, String>,
     ) {
+        let is_writing = self.view.is_writing_notes();
         let open = self
             .view
             .retro
             .as_mut()
             .filter(|view| view.retro.sprint.id == sprint_id);
         let is_open = open.is_some();
+        if is_open && is_writing {
+            // The box has the notes from before, and Done would put them in place of these. An
+            // editor has the whole board wait.
+            self.late_retro_draft = Some((sprint_id, result));
+            return;
+        }
         let work = match open {
             Some(view) => &mut view.work,
             None => self.retro_work.entry(sprint_id).or_default(),
@@ -309,6 +341,7 @@ impl App {
                 work.notes.add_draft(&draft);
                 work.changed = true;
                 work.unedited_draft = true;
+                self.has_texts_to_keep = true;
                 if is_open {
                     status_text!("draft added · edit it before you write the document")
                 } else {
@@ -332,7 +365,8 @@ impl App {
     }
 
     /// Write the document and add the selected actions to the backlog. A draft
-    /// goes through the editor first: what is in the document is the human's.
+    /// goes through the editor first, or for a click through the Text Box: what is in the
+    /// document is the human's.
     fn write_retro(&mut self, overwrite: bool) {
         let Some(view) = &mut self.view.retro else {
             return;
@@ -370,6 +404,7 @@ impl App {
                 view.work.notes.drop_selected();
                 view.work.changed = false;
                 view.selected_action = 0;
+                self.has_texts_to_keep = true;
                 let mut message = status_text!("wrote {}", shown);
                 if !written.created.is_empty() {
                     let keys: Vec<&str> = written
@@ -410,11 +445,13 @@ mod tests {
     use crossterm::event::KeyModifiers;
 
     use super::*;
-    use crate::service::EditedText;
+    use crate::config::{Config, unsaved_dir};
     use crate::service::retro::{ProposedAction, improvement_items};
+    use crate::service::{EditedText, load_form_draft, remove_form_draft};
     use crate::store::Store;
     use crate::tui::app::targets::Target;
     use crate::tui::app::test_support::*;
+    use crate::tui::app::text_box::TextBox;
     use crate::tui::app::view::Modal;
 
     fn press(app: &mut App, code: KeyCode) {
@@ -423,8 +460,15 @@ mod tests {
 
     /// `s1` is closed and its board has a repository.
     fn closed_app() -> (App, Sprint, tempfile::TempDir) {
+        closed_app_called("demo")
+    }
+
+    /// The same with this name of the board.
+    fn closed_app_called(slug: &str) -> (App, Sprint, tempfile::TempDir) {
         let repo = tempfile::tempdir().expect("tempdir");
-        let mut app = test_app();
+        let mut store = Store::open_in_memory().expect("store");
+        let board = store.get_or_create_board(slug, "Demo", None);
+        let mut app = App::for_board(store, board.expect("board"), Config::default());
         app.board.repo_root = Some(repo.path().display().to_string());
         app.store
             .start_sprint(app.board.id, "s1", 7, Some("ship"))
@@ -718,6 +762,254 @@ mod tests {
             click_on(&mut app, SCREEN, at, soon + later);
             assert_eq!(work(&app).notes.actions, actions);
         }
+    }
+
+    /// A tap on the hint that says this.
+    fn tap(app: &mut App, does: &str, now: &mut Instant) {
+        *now += Duration::from_secs(1);
+        let hints = hints_on(app, SCREEN);
+        let does = does.replace(' ', "");
+        let hint = hints.iter().find(|hint| hint.does == does);
+        let x = hint.unwrap_or_else(|| panic!("{does}: {hints:?}")).middle();
+        click_on(app, SCREEN, (x, SCREEN.height - 1), *now);
+    }
+
+    fn text_box(app: &App) -> Option<&str> {
+        app.view.text_box.as_ref().map(TextBox::text)
+    }
+
+    /// In the editor nobody can write without a keyboard.
+    #[test]
+    fn a_click_opens_the_notes_in_the_text_box_and_the_key_in_the_editor() {
+        for (key, hint, with_draft) in [
+            ('e', "Edit", false),
+            ('e', "Edit", true),
+            ('w', "Write", true),
+        ] {
+            let case = format!("{key}, {with_draft}");
+            let open = || {
+                let (mut app, sprint, repo) = closed_app();
+                press(&mut app, KeyCode::Char('s'));
+                if with_draft {
+                    draft(&mut app, &sprint, Ok(sample_draft()));
+                }
+                (app, repo)
+            };
+            let (mut app, _repo) = open();
+            press(&mut app, KeyCode::Char(key));
+            assert_eq!(text_box(&app), None, "{case}");
+            let request = app.take_long_text_request().expect("editor");
+            assert!(
+                request.initial.starts_with("<!--\nEdit the notes."),
+                "{case}"
+            );
+            let notes = RetroNotes::parse(&request.initial);
+
+            let (mut app, repo) = open();
+            tap(&mut app, hint, &mut Instant::now());
+            assert!(app.take_long_text_request().is_none(), "{case}");
+            assert_eq!(app.view.click_question, None, "{case}");
+            let shown = text_box(&app).expect("the text box");
+            assert!(shown.starts_with("## What went well\n"), "{case}: {shown}");
+            assert_eq!(RetroNotes::parse(shown), notes, "{case}");
+            assert!(!repo.path().join("docs").exists(), "{case}");
+        }
+    }
+
+    #[test]
+    fn a_draft_reaches_the_document_through_the_text_box_as_well() {
+        for (typed, expected) in [(" early", "- S-1 shipped early\n"), ("", "- S-1 shipped\n")] {
+            let (mut app, sprint, repo) = closed_app();
+            let now = &mut Instant::now();
+            press(&mut app, KeyCode::Char('s'));
+            draft(&mut app, &sprint, Ok(sample_draft()));
+            let path = repo.path().join("docs/retro/s1.md");
+
+            // Who only looks at it and goes back has not decided yet.
+            tap(&mut app, "Write", now);
+            tap(&mut app, "Discard", now);
+            assert_eq!(app.view.active_modal(), Some(Modal::Retro));
+            assert!(work(&app).unedited_draft);
+
+            tap(&mut app, "Write", now);
+            // It goes on behind the first entry.
+            app.handle_paste(typed);
+            tap(&mut app, "Done", now);
+            assert!(!work(&app).unedited_draft && !path.exists());
+            tap(&mut app, "Write", now);
+            assert!(app.view.click_question.is_some(), "only the usual question");
+            press(&mut app, KeyCode::Char('y'));
+            let document = std::fs::read_to_string(&path).expect("the document");
+            assert!(document.contains(expected), "{document}");
+        }
+    }
+
+    #[test]
+    fn notes_that_nobody_has_changed_in_the_text_box_are_not_waiting_for_a_document() {
+        let (mut app, _sprint, _repo) = closed_app();
+        let now = &mut Instant::now();
+        press(&mut app, KeyCode::Char('s'));
+        for button in ["Done", "Discard"] {
+            tap(&mut app, "Edit", now);
+            tap(&mut app, button, now);
+            assert!(!work(&app).changed, "{button}");
+        }
+        press(&mut app, KeyCode::Esc);
+        assert!(app.retro_work.is_empty());
+    }
+
+    #[test]
+    fn the_editor_goes_on_with_the_notes_in_the_text_box_and_a_draft_stays_one() {
+        let (mut app, sprint, _repo) = closed_app();
+        press(&mut app, KeyCode::Char('s'));
+        draft(&mut app, &sprint, Ok(sample_draft()));
+        app.open_text_box(TextTarget::Retro);
+        app.handle_paste(" early");
+        app.handle_key(KeyCode::Char('e'), KeyModifiers::CONTROL);
+        assert_eq!(text_box(&app), None);
+        let request = app.take_long_text_request().expect("editor");
+        assert_eq!(request.target, TextTarget::Retro);
+        // As if the key had opened it.
+        assert!(request.initial.starts_with("<!--\nEdit the notes."));
+        assert!(request.initial.contains("- S-1 shipped early\n"));
+        // The editor may still fail.
+        assert_eq!(work(&app).notes.went_well, "- S-1 shipped early");
+        assert!(work(&app).unedited_draft);
+        app.apply_long_text(request.target, edited(&request.initial));
+        assert!(!work(&app).unedited_draft);
+    }
+
+    /// The board goes on while the human writes, so the planner can be done at any moment.
+    #[test]
+    fn a_draft_that_arrives_while_the_notes_are_in_the_text_box_replaces_nothing() {
+        for (button, mine) in [("Done", true), ("Discard", false), ("Open in editor", true)] {
+            let (mut app, sprint, _repo) = closed_app();
+            let now = &mut Instant::now();
+            press(&mut app, KeyCode::Char('s'));
+            app.view.retro.as_mut().unwrap().work.drafting = true;
+            tap(&mut app, "Edit", now);
+            app.handle_paste("mine");
+            let before = text_box(&app).expect("the text box").to_string();
+            draft(&mut app, &sprint, Ok(sample_draft()));
+            assert_eq!(text_box(&app), Some(before.as_str()));
+            assert!(work(&app).notes.actions.is_empty(), "{button}: not yet");
+
+            tap(&mut app, button, now);
+            match button {
+                // It asks first.
+                "Discard" => press(&mut app, KeyCode::Esc),
+                "Open in editor" => {
+                    press(&mut app, KeyCode::Char('y'));
+                    let request = app.take_long_text_request().expect("editor");
+                    app.apply_long_text(request.target, edited(&request.initial));
+                }
+                _ => {}
+            }
+            app.poll_start_results();
+            let expected = if mine {
+                "- mine\n- S-1 shipped"
+            } else {
+                "- S-1 shipped"
+            };
+            assert_eq!(work(&app).notes.went_well, expected, "{button}");
+            assert_eq!(work(&app).notes.actions.len(), 2, "{button}");
+            assert!(
+                work(&app).unedited_draft && !work(&app).drafting,
+                "{button}"
+            );
+            assert!(!app.poll_start_results(), "{button}: only once");
+        }
+    }
+
+    /// The board ends without a word at each of these moments, and is opened again.
+    #[test]
+    fn notes_are_still_there_after_a_crash_until_they_are_in_the_document() {
+        // A name of its own, because all tests share the directory for what is not submitted.
+        let slug = format!("s410-crash-{}", std::process::id());
+        let (mut app, sprint, _repo) = closed_app_called(&slug);
+        let board = app.board.clone();
+        let kept = || load_form_draft(&unsaved_dir(), &board, &drafts::retro_key(sprint.id));
+        let _ = remove_form_draft(&unsaved_dir(), &board, &drafts::retro_key(sprint.id));
+        let again = || {
+            let (mut app, _, repo) = closed_app_called(&slug);
+            press(&mut app, KeyCode::Char('s'));
+            (app, repo)
+        };
+
+        // While they are being written.
+        press(&mut app, KeyCode::Char('s'));
+        app.open_text_box(TextTarget::Retro);
+        app.keep_texts();
+        assert_eq!(kept(), None, "nothing is written yet");
+        app.handle_paste("重试，\n- more");
+        app.keep_texts();
+        drop(app);
+        let (mut app, _repo) = again();
+        assert_eq!(work(&app).notes.went_well, "- 重试，\n- more");
+
+        // What is discarded is not there again, but what was there before is.
+        app.open_text_box(TextTarget::Retro);
+        app.handle_paste("?");
+        app.text_kept_at = None;
+        app.keep_texts();
+        assert!(kept().expect("a draft").to_string().contains("重试，?"));
+        press(&mut app, KeyCode::Esc);
+        press(&mut app, KeyCode::Esc);
+        app.keep_texts();
+        drop(app);
+        let (mut app, _repo) = again();
+        assert_eq!(work(&app).notes.went_well, "- 重试，\n- more");
+
+        // After Done, and with the overlay closed. The draft is still not the human's.
+        app.open_text_box(TextTarget::Retro);
+        app.handle_paste("!");
+        app.handle_key(KeyCode::Char('s'), KeyModifiers::CONTROL);
+        draft(&mut app, &sprint, Ok(sample_draft()));
+        press(&mut app, KeyCode::Char(' '));
+        press(&mut app, KeyCode::Esc);
+        app.keep_texts();
+        app.save_drafts();
+        drop(app);
+        let (mut app, repo) = again();
+        assert_eq!(
+            work(&app).notes.went_well,
+            "- 重试，!\n- more\n- S-1 shipped"
+        );
+        assert!(work(&app).unedited_draft && work(&app).changed);
+        assert_eq!(marks(&app), (vec![true, false], 0));
+
+        // Once they are in the document, that is where they come from.
+        press(&mut app, KeyCode::Char('e'));
+        let request = app.take_long_text_request().expect("editor");
+        app.apply_long_text(request.target, edited(&request.initial));
+        press(&mut app, KeyCode::Char('w'));
+        assert!(repo.path().join("docs/retro/s1.md").exists());
+        app.keep_texts();
+        assert_eq!(kept(), None);
+    }
+
+    /// Otherwise nobody would get back to what the document has.
+    #[test]
+    fn who_deletes_all_notes_gets_those_of_the_document_the_next_time() {
+        let slug = format!("s410-deleted-{}", std::process::id());
+        let (mut app, sprint, repo) = closed_app_called(&slug);
+        let path = repo.path().join("docs/retro/s1.md");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let text = "# Retrospective · s1\n\n## What went well\n\n- by hand\n";
+        std::fs::write(&path, text).unwrap();
+        press(&mut app, KeyCode::Char('s'));
+        app.apply_long_text(TextTarget::Retro, edited("- mine"));
+        app.keep_texts();
+        press(&mut app, KeyCode::Esc);
+        app.open_retro(&sprint);
+        assert_eq!(work(&app).notes.went_well, "- mine");
+
+        app.apply_long_text(TextTarget::Retro, edited(""));
+        app.keep_texts();
+        press(&mut app, KeyCode::Esc);
+        assert!(app.retro_work.is_empty());
+        app.open_retro(&sprint);
+        assert_eq!(work(&app).notes.went_well, "- by hand");
     }
 
     #[test]

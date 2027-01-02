@@ -1,6 +1,6 @@
 //! What the human has typed into a built-in form, kept until the form is submitted or
 //! discarded, also if the board ends before that. The next time the form opens, it goes on
-//! from there.
+//! from there. The notes of a Retrospective are kept in the same way until a document has them.
 
 use std::path::Path;
 
@@ -8,8 +8,9 @@ use serde::{Deserialize, Serialize};
 
 use super::App;
 use super::forms::{LinkField, NewItemForm, NoteAction, SprintEditField, SprintField, SprintMode};
-use super::view::{BoardView, Modal};
+use super::view::{BoardView, Modal, RetroWork};
 use crate::config::unsaved_dir;
+use crate::service::retro::RetroNotes;
 use crate::service::{Texts, load_form_draft, remove_form_draft, save_form_draft};
 
 /// A form that was being filled in when the board ended.
@@ -61,6 +62,37 @@ pub(super) enum FormDraft {
         sprint_id: i64,
         text: String,
     },
+    /// The notes of a Retrospective that are in no document yet.
+    Retro {
+        text: String,
+        unedited_draft: bool,
+    },
+}
+
+impl FormDraft {
+    fn of_retro(work: &RetroWork) -> Option<Self> {
+        work.is_unwritten().then(|| Self::Retro {
+            text: work.notes.sections(),
+            unedited_draft: work.unedited_draft,
+        })
+    }
+
+    /// Where the Retrospective goes on from this.
+    pub(super) fn into_retro_work(self) -> Option<RetroWork> {
+        let Self::Retro {
+            text,
+            unedited_draft,
+        } = self
+        else {
+            return None;
+        };
+        Some(RetroWork {
+            notes: RetroNotes::parse(&text),
+            changed: true,
+            unedited_draft,
+            drafting: false,
+        })
+    }
 }
 
 pub(super) fn new_item_key() -> &'static str {
@@ -105,6 +137,10 @@ pub(super) fn planner_key() -> &'static str {
 
 pub(super) fn sprint_review_key(sprint_id: i64) -> String {
     format!("sprint-review-{sprint_id}")
+}
+
+pub(super) fn retro_key(sprint_id: i64) -> String {
+    format!("retro-{sprint_id}")
 }
 
 impl BoardView {
@@ -209,6 +245,15 @@ impl BoardView {
                         });
                     (key, draft)
                 }),
+                Modal::Retro => self.retro.as_ref().map(|view| {
+                    let mut work = view.work.clone();
+                    if let Some(text) = self.written_notes() {
+                        work.notes = RetroNotes::parse(text);
+                        work.changed = true;
+                    }
+                    let key = retro_key(view.retro.sprint.id);
+                    (key, FormDraft::of_retro(&work))
+                }),
                 _ => None,
             };
             if let Some(form) = form {
@@ -246,7 +291,12 @@ impl App {
 
     fn save_drafts_at(&self, root: &Path) {
         let board = self.texts().board;
-        for (key, draft) in self.view.open_form_drafts() {
+        // The notes of a Retrospective stay when that closes.
+        let closed = self.retro_work.iter().filter_map(|(sprint_id, work)| {
+            let draft = FormDraft::of_retro(work)?;
+            Some((retro_key(*sprint_id), Some(draft)))
+        });
+        for (key, draft) in self.view.open_form_drafts().into_iter().chain(closed) {
             match draft {
                 Some(draft) => {
                     let Ok(value) = serde_json::to_value(&draft) else {

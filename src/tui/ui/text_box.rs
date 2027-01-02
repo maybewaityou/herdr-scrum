@@ -65,7 +65,13 @@ fn title(view: &BoardView, target: TextTarget) -> String {
             let key = form.map_or("", |form| form.item_key.as_str());
             format!("{} {key}", tr("Rework"))
         }
-        TextTarget::Retro => tr("Retrospective").to_string(),
+        // Also for who wanted to write the document.
+        TextTarget::Retro if view.has_unedited_draft() => tr("Edit the draft first").to_string(),
+        TextTarget::Retro => {
+            let retro = view.retro.as_ref();
+            let sprint = retro.map_or("", |retro| retro.retro.sprint.name.as_str());
+            format!("{} · {sprint}", tr("Retrospective"))
+        }
     }
 }
 
@@ -80,7 +86,9 @@ mod tests {
     use crate::tui::app::test_support::{app_in_review, test_app, turn_wheel};
     use crate::tui::app::{App, Modal};
     use crate::tui::ui::draw;
-    use crate::tui::ui::forms::tests::{at, place, screen, screen_text, show, tap, type_text};
+    use crate::tui::ui::forms::tests::{
+        at, place, screen, screen_text, scroll_to, show, tap, type_text,
+    };
     use crate::tui::ui::i18n::{Locale, TEST_LOCALE};
     use crate::tui::ui::test_support::terminal_cells;
     use crate::tui::ui::theme::in_every_theme;
@@ -157,6 +165,109 @@ mod tests {
                 let case = format!("{width}x{height}");
                 assert_eq!(reason(&app), "没有测试\n看日志\n!。", "{case}");
                 assert_eq!(app.view.active_modal(), Some(Modal::ReworkForm));
+            }
+        }
+        TEST_LOCALE.set(None);
+    }
+
+    /// From the board to the document, also in the smallest windows.
+    #[test]
+    fn the_notes_of_a_retrospective_can_be_written_and_saved_with_taps_alone() {
+        for (locale, edit, write, yes) in [
+            (Locale::En, "Edit", "Write", "[ Write ]"),
+            (Locale::Zh, "编辑", "写入", "[ 写入 ]"),
+        ] {
+            let done = TEXTS.iter().find(|texts| texts.0 == locale);
+            let [done, ..] = done.expect("its buttons").1;
+            TEST_LOCALE.set(Some(locale));
+            for (width, height) in [(34, 12), (40, 12), (120, 40)] {
+                let case = format!("{width}x{height}");
+                let repo = tempfile::tempdir().expect("tempdir");
+                let mut app = test_app();
+                app.board.repo_root = Some(repo.path().display().to_string());
+                let sprint = app.store.start_sprint(app.board.id, "s1", 7, None);
+                sprint.expect("sprint");
+                let (area, now) = (screen(width, height), &mut Instant::now());
+                press(&mut app, KeyCode::Char('T'));
+                let hint = |app: &App, what: &str| {
+                    let cells = show(app, width, height);
+                    let (x, _) = at(&cells[usize::from(height) - 1..], what);
+                    (x, height - 1)
+                };
+                let there = hint(&app, edit);
+                tap(&mut app, area, there, now);
+                assert_eq!(app.view.active_modal(), Some(Modal::TextBox), "{case}");
+
+                // The first entry is waiting, and a tap behind the bullet of another one is enough.
+                type_text(&mut app, "发布了");
+                press(&mut app, KeyCode::Enter);
+                type_text(&mut app, "- x");
+                press(&mut app, KeyCode::Backspace);
+                type_text(&mut app, "测试快了");
+                for (heading, text) in [
+                    ("## What to improve", "评审慢"),
+                    ("## Action items", "拆小"),
+                ] {
+                    scroll_to(&mut app, width, height, heading, now);
+                    *now += Duration::from_secs(1);
+                    // The entry is two rows below its heading.
+                    turn_wheel(&mut app, MouseEventKind::ScrollDown, (9, 5), *now);
+                    turn_wheel(&mut app, MouseEventKind::ScrollDown, (9, 5), *now);
+                    let cells = show(&app, width, height);
+                    let (x, y) = at(&cells, heading);
+                    tap(&mut app, area, (x + 20, y + 2), now);
+                    type_text(&mut app, text);
+                }
+                let cells = show(&app, width, height);
+                tap(&mut app, area, at(&cells, done), now);
+                assert_eq!(app.view.active_modal(), Some(Modal::Retro), "{case}");
+
+                let there = hint(&app, write);
+                tap(&mut app, area, there, now);
+                let cells = show(&app, width, height);
+                tap(&mut app, area, at(&cells, yes), now);
+                let document = std::fs::read_to_string(repo.path().join("docs/retro/s1.md"));
+                let document = document.expect("the document");
+                for part in [
+                    "## What went well\n\n- 发布了\n- 测试快了\n",
+                    "## What to improve\n\n- 评审慢\n",
+                    "## Action items\n\n- 拆小\n",
+                ] {
+                    assert!(document.contains(part), "{case}:\n{document}");
+                }
+            }
+        }
+        TEST_LOCALE.set(None);
+    }
+
+    #[test]
+    fn the_title_says_that_a_draft_has_to_be_edited_first() {
+        for (locale, titles) in [
+            (
+                Locale::En,
+                [" Retrospective · s1 ", " Edit the draft first "],
+            ),
+            (Locale::Zh, [" 回顾 · s1 ", " 先编辑草稿 "]),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            for (unedited_draft, title) in [false, true].into_iter().zip(titles) {
+                let mut app = test_app();
+                let sprint = app.store.start_sprint(app.board.id, "s1", 7, None);
+                sprint.expect("sprint");
+                press(&mut app, KeyCode::Char('T'));
+                let retro = app.view.retro.as_mut().expect("the retrospective");
+                retro.work.unedited_draft = unedited_draft;
+                let (area, now) = (screen(34, 12), &mut Instant::now());
+                let edit = if locale == Locale::En {
+                    "Edit"
+                } else {
+                    "编辑"
+                };
+                let cells = show(&app, 34, 12);
+                let (x, _) = at(&cells[11..], edit);
+                tap(&mut app, area, (x, 11), now);
+                let cells = show(&app, 34, 12);
+                assert!(place(&cells, title).is_some(), "{}", screen_text(&cells));
             }
         }
         TEST_LOCALE.set(None);

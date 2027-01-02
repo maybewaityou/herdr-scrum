@@ -706,7 +706,7 @@ fn a_new_item_written_in_the_text_box_is_created_on_the_main_machine() {
     desk.type_in("a login");
     desk.write(DESCRIPTION, "what\n和原因", now);
     // The board ends, and is opened again.
-    desk.app.keep_text_box();
+    desk.app.keep_texts();
     desk.app = open_here(&desk.both, Config::default());
     desk.press(KeyCode::Char('n'));
     desk.tap(DESCRIPTION, 0, now);

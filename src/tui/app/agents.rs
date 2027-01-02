@@ -263,7 +263,7 @@ impl App {
     /// Drain results from background starts and fold them into the board. Returns
     /// whether there were any.
     pub fn poll_start_results(&mut self) -> bool {
-        let mut any = false;
+        let mut any = self.finish_late_retro_draft();
         loop {
             let update = self.start_rx.try_recv();
             any |= update.is_ok();

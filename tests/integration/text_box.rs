@@ -1,5 +1,8 @@
 //! Texts of several lines that are written on the board itself, in a real terminal.
 
+use std::thread::sleep;
+use std::time::Duration;
+
 use crate::mouse::click;
 use crate::prompt_on_the_board;
 use crate::screen::Screen;
@@ -79,4 +82,54 @@ fn a_text_that_was_being_written_is_still_there_after_a_crash() {
         shown.contains("and a") && shown.contains("paste"),
         "{shown}"
     );
+}
+
+/// The notes of a Retrospective are in no form, and they stay until they are in the document.
+#[test]
+fn notes_that_were_written_with_taps_survive_a_crash_and_reach_the_document() {
+    let mut board = Screen::open("[ui]\nrefresh_secs = 300\n");
+    board.scrum(&["sprint", "start", "--name", "s1", "--days", "7", "--json"]);
+    board.wait_to_see("▸ S-1");
+    let open = |board: &mut Screen| {
+        board.send("T");
+        board.wait_to_see("Retrospective · s1");
+    };
+    let edit = |board: &mut Screen| {
+        let hint = click(board, "Edit");
+        board.send(&hint);
+        board.wait_to_see("[ Done ]");
+    };
+    open(&mut board);
+    edit(&mut board);
+    board.send("shipped\r- tested\r- x\x7f");
+    board.wait_to_see("- tested");
+    let drafts = board.root().join("state/unsaved");
+    board.wait_until("saved", |_| {
+        let files = std::fs::read_dir(&drafts).into_iter().flatten().flatten();
+        let mut texts = files.filter_map(|file| std::fs::read_to_string(file.path()).ok());
+        texts.any(|text| text.contains("- shipped\\n- tested"))
+    });
+
+    let mut board = board.crash_and_open_again();
+    board.wait_to_see("▸ S-1");
+    open(&mut board);
+    edit(&mut board);
+    board.wait_to_see("- tested");
+    board.send(" early");
+    board.wait_to_see("- shipped early");
+    let done = click(&board, "[ Done ]");
+    board.send(&done);
+    board.wait_to_see("notes updated, not written yet");
+    assert!(!board.edited.exists(), "nothing has opened the editor");
+    // The hint for Done was where this one is now, and right after that a click still belongs to it.
+    sleep(Duration::from_millis(450));
+    let write = click(&board, "Write");
+    board.send(&write);
+    board.wait_to_see("Write the document of the Retrospective?");
+    board.send("y");
+    board.wait_to_see("wrote ");
+    let document = board.root().join("project/docs/retro/s1.md");
+    let document = std::fs::read_to_string(document).expect("the document");
+    let notes = "## What went well\n\n- shipped early\n- tested\n";
+    assert!(document.contains(notes), "{document}");
 }

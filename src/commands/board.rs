@@ -211,7 +211,7 @@ fn run_loop(
         changed |= app.poll_push();
         changed |= app.reload_if_changed();
         changed |= app.view.advance_to(Timestamp::now());
-        app.keep_text_box();
+        app.keep_texts();
         if app.take_loss() {
             give_up_pane(app);
         }
@@ -304,7 +304,7 @@ fn do_what_was_asked_for(
     }
 
     // An editor can have the terminal for a long time.
-    app.keep_text_box();
+    app.keep_texts();
     if let Some(request) = app.take_long_text_request() {
         let result = with_the_terminal(terminal, app, input, mouse, |_| {
             edit_text_interactive(&request.initial)
