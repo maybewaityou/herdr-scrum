@@ -664,18 +664,19 @@ seconds, and stays selected, unless you have gone to another one meanwhile.
 - If you close the board while it waits, the main machine can still do it, but not once the 30
   seconds are over.
 
-**What you write there** is a new item, an edit in the editor of this computer, or the reason of a
-Rework. It is sent once you have finished it, and stays on this computer until the main machine has
+**What you write there** is a new item, an edit, in the editor of this computer or [on the
+board](board.md#edit-an-item-on-the-board), or the reason of a Rework. It is sent once you have finished it, and stays on this computer until the main machine has
 it:
 
 - The form stays open while it waits, and takes no other key than `Esc`. If nothing came of it, the
   form says why, and you can send the same again. If you have closed it, or the board, `n` or `w`
   opens it again with your text. An edit that is not saved is kept [as on the main
   machine](board.md#your-editor), and `e` goes on with it.
+- The form for an edit closes once it is sent, and the card says what came of it.
 - An edit sends only the fields that you have changed. If somebody else has changed one of them
   since you began, nothing is saved, and the board shows both texts, in the words that the cards and
-  the details use. `y` sends yours, which then replaces the other one, `e` goes on in the editor, and
-  `x` discards what you wrote. `Esc` leaves it for later: `e` on the item shows it again. If the item
+  the details use. `y` sends yours, which then replaces the other one, `e` goes on in the editor, or
+  on the board if you click it, and `x` discards what you wrote. `Esc` leaves it for later: `e` on the item shows it again. If the item
   was archived meanwhile, the board says to restore it first; what you wrote stays until then, and
   `e` after restoring goes on with it. That is also so if you have sent yours with `y`.
 - A new item is selected once the next copy has it. Without an answer, the form waits for a copy that

@@ -1067,12 +1067,25 @@ impl BoardView {
     /// answered what was sent from it. Until then, nobody can change what is in there.
     pub fn form_waits(&self, modal: Modal) -> Option<&StatusText> {
         let key = match modal {
+            // An edit is sent off when its form has closed.
+            Modal::NewItem if self.is_editing() => return None,
             Modal::NewItem => NEW_ITEM,
             Modal::ReworkForm => &self.rework_form.as_ref()?.item_key,
             _ => return None,
         };
         let sent = self.pending.get(key)?.sent.as_ref()?;
         Some(&sent.what)
+    }
+
+    /// Whether the form for a new item is open, but for an item that is there already.
+    pub(super) fn is_editing(&self) -> bool {
+        let form = self.new_item.as_ref();
+        form.is_some_and(|form| form.edits.is_some())
+    }
+
+    /// The form for a new item, if it is open and really for one.
+    pub(super) fn form_of_new_item(&mut self) -> Option<&mut NewItemForm> {
+        self.new_item.as_mut().filter(|form| form.edits.is_none())
     }
 
     /// Whether closing the input on top would lose something that the human has

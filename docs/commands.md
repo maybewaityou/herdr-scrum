@@ -560,7 +560,7 @@ keep = 7                   # 1..=100
 
 `boards delete <slug|id>` deletes a board with everything that belongs to it: items,
 history, sprints, Product Goals, reviews, follow-ups and what you wrote in [your
-editor](board.md#your-editor) but could not save. The board has to be named, also in its
+editor](board.md#your-editor) or a form but did not save. The board has to be named, also in its
 own repository. An archived board can be deleted, and so can one whose directory no longer
 exists.
 

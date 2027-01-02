@@ -416,7 +416,7 @@ impl App {
     }
 
     /// The detail overlay is read-only, so it only needs closing and
-    /// scrolling; nothing behind it can be mutated.
+    /// scrolling. The key for editing leaves it and does the same as on the board.
     fn key_item_detail(&mut self, code: KeyCode, modifiers: KeyModifiers) {
         let quit = self.view.keymap.is_quit(code);
         if code == KeyCode::Esc || quit || code == KeyCode::Enter {
@@ -444,6 +444,22 @@ impl App {
                     && self.view.keymap.action_for(character) == Some(KeyAction::Reload) =>
             {
                 self.refresh_item_detail(false);
+            }
+            KeyCode::Char(character)
+                if !modifiers.contains(KeyModifiers::CONTROL)
+                    && !modifiers.contains(KeyModifiers::ALT)
+                    && self.view.keymap.action_for(character) == Some(KeyAction::Edit) =>
+            {
+                let key = detail.item.key.clone();
+                self.view.item_detail = None;
+                // What the board has selected may have moved on meanwhile.
+                self.select_item(&key);
+                if self.view.selected_item().is_some_and(|it| it.key == key) {
+                    self.run_key_action(KeyAction::Edit);
+                } else {
+                    self.view
+                        .error(status_text!("{} is no longer available", key));
+                }
             }
             _ => {}
         }

@@ -511,7 +511,7 @@ TUI item actions mirror the CLI:
 | CLI | TUI |
 |---|---|
 | `item new` | `n` |
-| `item edit` | `e` |
+| `item edit` | `e` (a click can also [edit it on the board](#edit-an-item-on-the-board)) |
 | `item edit --machine` / `--clear-machine` | `M` (also for all marked items; choose a machine, type the name of a new one unless there is a [hub](machines.md#assign-items), or cancel the assignment) |
 | `item take-back` | `M` on an item that is [at another machine](machines.md#take-an-item-back); asks first |
 | `hub away` / `hub back` | `Ctrl-O` in the list of `M`, on the [machine that leaves](machines.md#take-a-machine-with-you) or is back; asks first |
@@ -543,7 +543,7 @@ TUI item actions mirror the CLI:
 | `item link` | `L` |
 | `item unlink` | `U` (confirmation) |
 | `item block` / `item unblock` | `b` / `u` (reason/note prompt) |
-| `item show` | Enter (read-only overlay) |
+| `item show` | Enter (read-only overlay; `e` edits the item) |
 | — | `i` (shows or hides the Details panel under the columns) |
 | `item list` | Board + `/` filter |
 | `item list --status cancelled` | `C` toggles the Cancelled column |
@@ -699,8 +699,9 @@ always did. These clicks ask:
   planner draft the notes, send a message to the planner, have it write the plan, and clear the
   chat with it;
 - **wherever your editor opens**: edit an item, or `[ Open in editor ]` in the [text
-  box](#the-text-box). The question names the editor. Without a keyboard, answer no:
-  you could not save in there or leave it, and the board would not come back.
+  box](#the-text-box). The question names the editor. Without a keyboard, do not go there: you could
+  not save in it or leave it, and the board would not come back. For an item, the question has
+  `[ Edit on the board ]` [instead](#edit-an-item-on-the-board); in the text box, answer no.
 
 All other keys only show something, open a form, or ask by themselves, such as `d` to accept an item
 or `X` to close the sprint. A double click in the list of the columns asks what the hint there asks.
@@ -752,7 +753,8 @@ is hidden, and it always appears from the top. Press Enter on a card to open a r
 popup with the same information as the panel, laid out in sections: every field of the panel
 is there, also when the panel is hidden, with timestamps, the full event history and wrapped
 description/acceptance text; `j`/`k`, PageUp/PageDown and Home/End scroll it, `r` reloads
-the snapshot in place (keeping the scroll position), and Esc, `q` or Enter closes it. Background
+the snapshot in place (keeping the scroll position), `e` closes it and edits the item, and Esc, `q`
+or Enter closes it. Background
 refreshes leave the popup untouched so the text does not shift while it is being read,
 except that an async review or finalize round changing state refreshes it once in place
 (scroll position kept). The panel and the popup keep the line breaks and the indentation
@@ -797,7 +799,8 @@ box](#the-text-box); the form shows a preview. Enter on Create submits and Esc c
 whichever has the focus, and never cancels. New items follow the Sprint
 field: `auto` joins the active sprint, `current` requires one, and `backlog`
 keeps the item unassigned. The [difficulty](commands.md#difficulty) can stay `not set`. To
-change or clear it later, edit the item with `e`, where it is a line of its own.
+change or clear it later, edit the item with `e`, where it is a line of its own, or [on the
+board](#edit-an-item-on-the-board).
 
 On the board of another machine that [lets this computer change
 it](machines.md#which-machines-may-change-a-board), a form stays open until that machine has
@@ -805,7 +808,8 @@ answered.
 
 ### The text box
 
-A click or tap on the description or the acceptance criteria of a new item, or on the [reason of a
+A click or tap on the description or the acceptance criteria of an item that you create or [edit on
+the board](#edit-an-item-on-the-board), or on the [reason of a
 rework](review-and-merge.md#rework), opens a box over the form. In it you can write and change
 several lines on the board itself, also without a keyboard of your own, for example on a tablet. The
 hint `⏎ Edit text` below such a field opens it as well, and the hint `e Edit` in the
@@ -829,6 +833,32 @@ Each of the buttons has a key too:
 While you write, the text is saved about once a second. If the board ends before you are done, even
 without a warning, [it is there again](#what-goes-on-in-the-background) the next time you open the
 form or the Retrospective.
+
+### Edit an item on the board
+
+With a click or tap on `e Edit`, you can change an item without your editor, for example on a tablet.
+The question that it asks has a button for each way: `[ Edit on the board ]` (`b`) opens a form, and
+`[ Open in editor ]` (`y`) your editor. The hint is in the last line of the board for items in Backlog
+and Ready, if the window has room for it, and in the details of every item that can be changed, which
+a [double click on its card](#mouse-undo-and-refresh) opens. The key `e` opens [your
+editor](#your-editor) as ever, without a question.
+
+The form is the one for a new item, with what the item has now: its title, kind, priority, points,
+difficulty, labels, description and acceptance criteria. Its external reference, due date, estimate,
+time spent and machine are only in the editor, and saving leaves them as they are. `P` moves an item
+into the sprint or out of it, and `M` assigns it to a machine.
+
+`[ Save ]` does the same as [saving in the editor](#your-editor): only what you have changed is
+written, and a field that somebody else has changed meanwhile is not replaced unseen. The form then
+stays open and shows what the board has now. Save again to replace that with yours, or write it into
+the field to keep it.
+
+What you have written is kept until it is saved, also if the board ends. It is the same text that the
+editor goes on with, so you can begin in one and finish in the other. `Esc` [asks
+first](#esc-in-a-form) if you have changed something, and then discards all of it.
+
+The form also works on the [board of another
+machine](machines.md#which-machines-may-change-a-board) that lets this computer change it.
 
 ### Esc in a form
 
@@ -866,7 +896,7 @@ What you write in the editor is not lost if it cannot be saved: a field is wrong
 title is empty, the database refuses it or the editor exits with an error. The message
 names the field and the file, which is in `unsaved/` in the state directory. Edit the
 item again, with `item edit KEY` or `e`, and you go on from there, with the reason above
-your text. The full details of the item (`Enter`) show the reason and the file until
+your text. So you do in the [form on the board](#edit-an-item-on-the-board). The full details of the item (`Enter`) show the reason and the file until
 then. To discard the text, empty the file. Once it is saved, the file is removed. In the
 forms of the board, your text stays in the form if the editor fails.
 

@@ -187,37 +187,10 @@ impl App {
         let Some(form) = self.view.new_item.clone() else {
             return;
         };
-        let title = form.title.trim().to_string();
-        if title.is_empty() {
-            self.form_failed(
-                Modal::NewItem,
-                status_text!("new item: title is required"),
-                Some(FormField::NewItem(NewItemField::Title)),
-            );
+        if let Some((text, field)) = form.problem() {
+            self.form_failed(Modal::NewItem, text, Some(FormField::NewItem(field)));
             return;
         }
-
-        let points = match form.points.trim() {
-            "" => None,
-            value => match value.parse::<u32>() {
-                Ok(points) if points <= 100 => Some(points),
-                _ => {
-                    self.form_failed(
-                        Modal::NewItem,
-                        status_text!("new item: points must be 0..=100"),
-                        Some(FormField::NewItem(NewItemField::Points)),
-                    );
-                    return;
-                }
-            },
-        };
-        let labels = form
-            .labels
-            .split(',')
-            .map(str::trim)
-            .filter(|label| !label.is_empty())
-            .map(str::to_string)
-            .collect();
 
         let current_sprint = self.store.current_sprint(self.board.id).ok().flatten();
         let sprint_id = match form.sprint {
@@ -235,15 +208,16 @@ impl App {
             },
             SprintChoice::Backlog => None,
         };
+        let fields = form.fields();
         let new = NewItem {
             kind: form.kind,
-            title: title.clone(),
-            description: clean_option(&form.description),
-            acceptance: clean_option(&form.acceptance),
+            title: fields.title.unwrap_or_default(),
+            description: fields.description.flatten(),
+            acceptance: fields.acceptance.flatten(),
             priority: form.priority,
-            points,
+            points: fields.points.flatten(),
             difficulty: form.difficulty,
-            labels,
+            labels: fields.labels.unwrap_or_default(),
             external_ref: None,
             workspace_id: None,
             pane_id: None,

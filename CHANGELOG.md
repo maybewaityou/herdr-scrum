@@ -49,6 +49,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
   still open your editor. [The text
   box](https://github.com/maybewaityou/herdr-scrum/blob/main/docs/board.md#the-text-box) also works
   on the board of another machine and in windows of 34 by 12 cells.
+- An item can be edited on the board itself: the question after a click or tap on `e Edit` now has
+  `[ Edit on the board ]` too. It opens the form of a new item with the title, kind, priority, points,
+  difficulty, labels, description and acceptance criteria that the item has. Saving does the same as
+  the editor: only what you have changed is written, and a field that somebody else has changed
+  meanwhile is not replaced unseen. What is not saved yet is kept, and the editor and the form go on
+  with the same text. It works on the board of another machine as well. The details of an item
+  (`Enter`, or a double click) now have `e Edit` too, so that a tap gets there in every window and for
+  every item. The key `e` on the board and `item edit` open your editor as before. See [Edit an item
+  on the board](https://github.com/maybewaityou/herdr-scrum/blob/main/docs/board.md#edit-an-item-on-the-board).
 - Every question of the board has buttons for its answers, such as `[ Accept ]` and `[ No ]`. Taking
   an item back from another machine, which only `y` could do, is one of them.
 - `[machines.NAME] may_change = true` in the `config.toml` of a main machine lets that other machine

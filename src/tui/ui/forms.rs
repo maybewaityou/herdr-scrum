@@ -79,12 +79,22 @@ pub(super) fn draw_new_item_modal(
     let width = area.width.saturating_sub(8).min(100);
     let problem = problem_lines(view, Modal::NewItem, width.saturating_sub(2));
     let problem_count = u16::try_from(problem.len()).unwrap_or(u16::MAX);
-    let height = area.height.min(14u16.saturating_add(problem_count));
+    let (title, submit) = match form.edited_key() {
+        Some(key) => (fill("Edit {}", &[key]), "[ Save ]"),
+        None => (tr("New item").to_string(), "[ Create item ]"),
+    };
+    let fields: Vec<NewItemField> = NewItemField::INPUTS
+        .into_iter()
+        .filter(|field| form.has(*field))
+        .collect();
+    // The frame, the header and the button below its line.
+    let rows = u16::try_from(fields.len()).unwrap_or(u16::MAX) + 5;
+    let height = area.height.min(rows.saturating_add(problem_count));
     let popup = centered_rect_fixed(width, height, area);
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .title(format!(" {} ", tr("New item")))
+        .title(format!(" {title} "))
         .title_bottom(discard_question(asks));
     let inner = block.inner(popup);
     clear_popup(frame, popup);
@@ -96,69 +106,29 @@ pub(super) fn draw_new_item_modal(
     } else {
         Style::default().fg(priority_color(form.priority))
     };
-    let rows = vec![
-        form_row(
-            "Title",
-            text_value(form, NewItemField::Title, &form.title),
-            form.field == NewItemField::Title,
-        ),
-        form_row(
-            "Kind",
-            format!("{} ▾", tr(form.kind.label())),
-            form.field == NewItemField::Kind,
-        ),
-        form_row(
-            "Priority",
-            Line::from(vec![
-                Span::styled(form.priority.to_string(), priority_style),
-                Span::raw(" ▾"),
-            ]),
-            form.field == NewItemField::Priority,
-        ),
-        form_row(
-            "Sprint",
-            format!("{} ▾", tr(form.sprint.label())),
-            form.field == NewItemField::Sprint,
-        ),
-        form_row(
-            "Points",
-            text_value(form, NewItemField::Points, &form.points),
-            form.field == NewItemField::Points,
-        ),
-        form_row(
-            "Difficulty",
-            format!("{} ▾", form.difficulty_label()),
-            form.field == NewItemField::Difficulty,
-        ),
-        form_row(
-            "Labels",
-            text_value(form, NewItemField::Labels, &form.labels),
-            form.field == NewItemField::Labels,
-        ),
-        form_row(
-            "Description",
-            long_preview(&form.description),
-            form.field == NewItemField::Description,
-        ),
-        form_row(
-            "Acceptance",
-            long_preview(&form.acceptance),
-            form.field == NewItemField::Acceptance,
-        ),
-    ];
-
-    let fields = [
-        NewItemField::Title,
-        NewItemField::Kind,
-        NewItemField::Priority,
-        NewItemField::Sprint,
-        NewItemField::Points,
-        NewItemField::Difficulty,
-        NewItemField::Labels,
-        NewItemField::Description,
-        NewItemField::Acceptance,
-    ]
-    .map(FormField::NewItem);
+    let row = |field: NewItemField| {
+        let chosen = |choice: &str| Cell::from(format!("{choice} ▾"));
+        let typed = |text: &str| Cell::from(text_value(form, field, text));
+        let (label, value) = match field {
+            NewItemField::Title => ("Title", typed(&form.title)),
+            NewItemField::Kind => ("Kind", chosen(tr(form.kind.label()))),
+            NewItemField::Priority => {
+                let priority = Span::styled(form.priority.to_string(), priority_style);
+                let value = Line::from(vec![priority, Span::raw(" ▾")]);
+                ("Priority", value.into())
+            }
+            NewItemField::Sprint => ("Sprint", chosen(tr(form.sprint.label()))),
+            NewItemField::Points => ("Points", typed(&form.points)),
+            NewItemField::Difficulty => ("Difficulty", chosen(&form.difficulty_label())),
+            NewItemField::Labels => ("Labels", typed(&form.labels)),
+            NewItemField::Description => ("Description", long_preview(&form.description).into()),
+            NewItemField::Acceptance => ("Acceptance", long_preview(&form.acceptance).into()),
+            NewItemField::Create => ("", Cell::default()),
+        };
+        form_row(label, value, form.field == field)
+    };
+    let rows = fields.iter().copied().map(row).collect();
+    let fields: Vec<FormField> = fields.into_iter().map(FormField::NewItem).collect();
     let focused = (form.field != NewItemField::Create).then_some(FormField::NewItem(form.field));
     let waits = view.form_waits(Modal::NewItem).is_some();
     let create_style = if form.field == NewItemField::Create && !waits {
@@ -168,7 +138,7 @@ pub(super) fn draw_new_item_modal(
     };
     let button = Button {
         target: Target::Field(FormField::NewItem(NewItemField::Create)),
-        label: tr("[ Create item ]"),
+        label: tr(submit),
         style: create_style,
     };
     let need = problem_rows(&problem, inner.height, 1 + 2);
@@ -1827,7 +1797,12 @@ pub(super) mod tests {
     }
 
     /// Two taps close enough in time and place to be a double tap.
-    fn double_tap(app: &mut App, screen: Rect, at: (u16, u16), now: &mut Instant) {
+    pub(in crate::tui::ui) fn double_tap(
+        app: &mut App,
+        screen: Rect,
+        at: (u16, u16),
+        now: &mut Instant,
+    ) {
         *now += Duration::from_secs(1);
         click_on(app, screen, at, *now);
         *now += Duration::from_millis(100);
@@ -1863,20 +1838,19 @@ pub(super) mod tests {
         panic!("{needle} never came into sight");
     }
 
-    /// Open the list of a field with a double tap, and choose its entry at `index`
+    /// Open the list of the field called `title` with a double tap, and choose its entry at `index`
     /// with another one.
-    fn choose(
+    pub(in crate::tui::ui) fn choose(
         app: &mut App,
         width: u16,
         height: u16,
-        field: NewItemField,
         title: &str,
         index: u16,
         now: &mut Instant,
     ) {
         let area = screen(width, height);
         let cells = show(app, width, height);
-        double_tap(app, area, at(&cells, new_item_label(field)), now);
+        double_tap(app, area, at(&cells, title), now);
         let cells = show(app, width, height);
         let needle = format!("╭ {title} ");
         let (top, left) = cells
@@ -2101,7 +2075,7 @@ pub(super) mod tests {
                 scroll_to(&mut app, width, height, new_item_label(field), now);
                 let cells = show(&app, width, height);
                 tap(&mut app, area, at(&cells, new_item_label(field)), now);
-                choose(&mut app, width, height, field, title, index, now);
+                choose(&mut app, width, height, title, index, now);
             }
 
             scroll_to(&mut app, width, height, "Points", now);
@@ -2112,15 +2086,7 @@ pub(super) mod tests {
             scroll_to(&mut app, width, height, "Difficulty", now);
             let cells = show(&app, width, height);
             tap(&mut app, area, at(&cells, "Difficulty"), now);
-            choose(
-                &mut app,
-                width,
-                height,
-                NewItemField::Difficulty,
-                "Difficulty",
-                3,
-                now,
-            );
+            choose(&mut app, width, height, "Difficulty", 3, now);
 
             scroll_to(&mut app, width, height, "Labels", now);
             let cells = show(&app, width, height);

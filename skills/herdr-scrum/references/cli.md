@@ -143,8 +143,9 @@ the item out of the sprint.
 A field and its `--clear-*` flag cannot be given in the same edit.
 
 Pass at least one flag. Without flags the command opens `$VISUAL` / `$EDITOR`, or
-else `nvim`, `vim` or `vi`; agents must never do that. What the human wrote there and could not save is kept in
-`unsaved/` in the state directory, and their next edit goes on from it: leave it alone. In the
+else `nvim`, `vim` or `vi`; agents must never do that. What the human wrote there, or in the form
+for it on the board, and has not saved yet is kept in `unsaved/` in the state directory, and their next
+edit goes on from it: leave it alone. In the
 template, a description or acceptance line `# Description` or `# Acceptance` is shown with a
 leading `\`, and a line starting with `\` gets another one; saving restores the text as it was.
 
@@ -865,7 +866,7 @@ that; archiving is the way to merely hide a board.
   and the `restore` command for it. Otherwise the board cannot be restored: tell the user
   before you run it.
 - `--with-backups` writes no backup and deletes the automatic backups of the board too.
-- It also deletes what the user wrote about the board in their editor and could not save.
+- It also deletes what the user wrote about the board in their editor or a form and did not save.
   It lists these texts with their files on stderr, also with `--yes`. No backup has them:
   run it without `--yes` first, and tell the user if there are any.
 - It fails while an item is linked to an agent, is being checked, reviewed or merged, or

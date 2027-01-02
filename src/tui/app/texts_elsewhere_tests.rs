@@ -920,7 +920,10 @@ fn taps_are_enough_to_decide_about_both_texts() {
     );
     desk.press(KeyCode::Char('n'));
     let question = tap(&mut desk, 'e').expect("a question");
-    assert!(question.starts_with("Edit S-4? This opens "), "{question}");
+    assert!(
+        question.starts_with("Edit S-4? The editor is "),
+        "{question}"
+    );
     desk.press(KeyCode::Char('n'));
     assert_eq!(tap(&mut desk, 'y'), None, "it says what it does");
     desk.get_answers();
@@ -1175,4 +1178,147 @@ fn the_reason_of_kept_text_names_fields_in_the_language_of_the_board() {
     desk.app.view.show_details = true;
     let details = in_chinese(|| shown(&desk.app)).replace(' ', "");
     assert!(details.contains("看板上这期间改过：标题"), "{details}");
+}
+
+impl Desk {
+    /// A click on the hint for `e`, and the answer that opens the form on this board.
+    fn open_edit_form(&mut self, key: &str) {
+        self.on(key, "");
+        self.app.click_key(KeyCode::Char('e'), KeyModifiers::NONE);
+        self.in_form_on_board();
+    }
+
+    fn in_form_on_board(&mut self) {
+        let question = self.app.view.click_question.as_ref().expect("a question");
+        assert!(question.has_form);
+        self.type_in("b");
+        assert_eq!(self.app.view.active_modal(), Some(Modal::NewItem));
+        assert_eq!(self.app.take_edit_request(), None);
+    }
+
+    /// Write this title into the form, and save it.
+    fn save_title(&mut self, title: &str) {
+        let form = self.app.view.new_item.as_mut().expect("the form");
+        form.title = title.to_string();
+        form.field = NewItemField::Create;
+        self.press(KeyCode::Enter);
+    }
+}
+
+#[test]
+fn an_item_can_be_edited_in_the_form_on_the_board_of_another_machine() {
+    let mut desk = Desk::new();
+    desk.open_edit_form("S-4");
+    desk.app.view.new_item.as_mut().expect("the form").field = NewItemField::Create;
+    desk.press(KeyCode::Enter);
+    assert_eq!(desk.said(), info("S-4 is as it was, so nothing was sent"));
+    desk.assert_nothing_is_sent();
+
+    let now = &mut Instant::now();
+    desk.change_there("S-4", |edit| edit.priority = Some(1));
+    desk.open_edit_form("S-4");
+    desk.write(DESCRIPTION, "what\n和原因", now);
+    desk.tap(DONE, 0, now);
+    desk.save_title("a better name");
+    assert_eq!(desk.app.view.active_modal(), None);
+    assert_eq!(desk.sent(), ["edit S-4: sent to mac…"]);
+    desk.get_answers();
+    assert_eq!(desk.said(), info("S-4 updated"));
+    let item = desk.there("S-4");
+    assert_eq!((item.title.as_str(), item.priority), ("a better name", 1));
+    assert_eq!(item.description.as_deref(), Some("what\n和原因"));
+    let messages = desk.both.hub.messages().into_iter();
+    let asked = messages.rev().find(|message| message.kind == "change");
+    let asked = asked.expect("the request").contents();
+    let edit = asked["args"]["fields"].as_object().expect("the edit");
+    assert_eq!(edit.keys().collect::<Vec<_>>(), ["description", "title"]);
+    desk.get_copy();
+    assert_eq!(desk.kept("S-4"), None);
+}
+
+#[test]
+fn an_edit_in_the_form_shows_both_texts_if_others_have_changed_the_same() {
+    let mut desk = Desk::new();
+    desk.change_there("S-4", |edit| edit.title = Some("theirs".to_string()));
+    desk.open_edit_form("S-4");
+    desk.save_title("mine");
+    desk.get_answers();
+    assert_eq!(desk.app.view.active_modal(), Some(Modal::EditConflict));
+    assert!(shown(&desk.app).contains("theirs"));
+    assert_eq!(desk.there("S-4").title, "theirs");
+
+    // To go on with it is possible on the board as well.
+    desk.app.click_key(KeyCode::Char('e'), KeyModifiers::NONE);
+    desk.in_form_on_board();
+    assert_eq!(desk.title_in_form(), Some("mine"));
+    let said = desk.in_form(Modal::NewItem);
+    assert!(said.contains("since you started: title. Saving"), "{said}");
+    desk.save_title("both of us");
+    desk.get_answers();
+    assert_eq!(desk.there("S-4").title, "both of us");
+
+    // Or it goes out as it is.
+    desk.get_copy();
+    desk.change_there("S-4", |edit| edit.title = Some("theirs again".to_string()));
+    desk.open_edit_form("S-4");
+    desk.save_title("mine after all");
+    desk.get_answers();
+    desk.type_in("y");
+    desk.get_answers();
+    assert_eq!(desk.there("S-4").title, "mine after all");
+    desk.get_copy();
+    assert_eq!(desk.kept("S-4"), None);
+}
+
+#[test]
+fn an_edit_that_cannot_be_sent_stays_in_the_form() {
+    let mut desk = Desk::new();
+    desk.open_edit_form("S-4");
+    desk.both
+        .hub
+        .last_seen("mac", SignedDuration::from_hours(3));
+    desk.both.mini.check_in().expect("check in");
+    desk.save_title("mine");
+    let offline = "S-4 was not changed: mac has been offline for 3h";
+    assert_eq!(desk.in_form(Modal::NewItem), offline);
+    assert_eq!(desk.title_in_form(), Some("mine"));
+    desk.app.reload();
+    assert_eq!(desk.kept("S-4").as_deref(), Some(offline));
+    desk.assert_nothing_is_sent();
+
+    desk.both.hub.last_seen("mac", SignedDuration::from_secs(1));
+    desk.both.mini.check_in().expect("check in");
+    desk.press(KeyCode::Enter);
+    desk.get_answers();
+    assert_eq!(desk.there("S-4").title, "mine");
+}
+
+/// The form is the same one, but the answer is about another item.
+#[test]
+fn an_answer_about_a_new_item_leaves_the_form_of_an_edit_alone() {
+    let mut desk = Desk::new();
+    desk.fill_new_item("a login");
+    desk.press(KeyCode::Enter);
+    desk.press(KeyCode::Esc);
+    desk.open_edit_form("S-4");
+    desk.app.view.new_item.as_mut().expect("the form").title = "mine".to_string();
+    assert!(desk.app.view.form_waits(Modal::NewItem).is_none());
+    desk.get_answers();
+    assert_eq!(desk.titles_there("a login"), 1);
+    assert_eq!(desk.title_in_form(), Some("mine"));
+    desk.save_title("mine");
+    desk.get_answers();
+    assert_eq!(desk.there("S-4").title, "mine");
+}
+
+/// Where the Main Machine takes no changes, the click says the same as the key.
+#[test]
+fn there_is_no_form_where_the_board_cannot_be_changed() {
+    let mut desk = Desk::with_settings("");
+    desk.on("S-4", "e");
+    let (said, is_error) = desk.said();
+    assert!(is_error && said.contains("read-only here"), "{said}");
+    desk.app.click_key(KeyCode::Char('e'), KeyModifiers::NONE);
+    assert_eq!(desk.app.view.click_question, None);
+    assert_eq!(desk.said(), (said, true));
 }

@@ -1,4 +1,4 @@
-//! Text from the human's editor, which is not lost before it is saved.
+//! Text from the human's editor, or from a form in its place, which is not lost before it is saved.
 //!
 //! Each thing that is edited has a directory of its own for its file. It is removed once
 //! the text is saved. Until then the next edit of the same thing goes on from the file,
@@ -378,8 +378,25 @@ impl UnsavedText {
         &self.about.before
     }
 
+    /// Whether there is a file that nobody can read here, so that nothing may take its place.
+    pub(super) fn is_unreadable(&self) -> bool {
+        self.unreadable
+    }
+
     pub fn path(&self) -> &Path {
         &self.file
+    }
+
+    /// Put a `text` into the file that the human has written elsewhere than in an editor. They
+    /// started from `before`. Returns it as it is there.
+    pub(super) fn write(&mut self, before: &str, text: &str) -> anyhow::Result<String> {
+        self.about = About {
+            before: before.to_string(),
+            problem: None,
+        };
+        self.write_about()?;
+        replace(&self.file, text)?;
+        Ok(self.read()?)
     }
 
     /// Let the human edit `text`. If that is what an earlier edit left, it says so above

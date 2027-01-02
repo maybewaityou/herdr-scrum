@@ -60,7 +60,7 @@ How hard it is to get an item right: easy, medium or hard. The points say how mu
 _Avoid_: Complexity, size, effort, level
 
 **Unsaved Text**:
-What the human wrote in their editor about an item or a Retrospective that could not be saved. It is kept in a file, and the next edit of the same thing goes on from it.
+What the human wrote about an item or a Retrospective, in their editor or for an item also in the form on the board, that is not saved yet. It is kept in a file, and the next edit of the same thing goes on from it, wherever that is.
 _Avoid_: Draft, backup, temporary file
 
 **Text Box**:

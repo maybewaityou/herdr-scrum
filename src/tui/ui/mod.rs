@@ -52,6 +52,8 @@ mod click_tests;
 #[cfg(test)]
 mod discard_tests;
 #[cfg(test)]
+mod edit_form_tests;
+#[cfg(test)]
 mod form_error_tests;
 #[cfg(test)]
 mod frame_tests;
