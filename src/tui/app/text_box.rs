@@ -293,7 +293,7 @@ impl BoardView {
             (Target::Key(KeyCode::Char(key), _), Modal::Retro) => {
                 // Nobody writes a draft into the document before the human has edited it.
                 let edits = key == 'e' || key == 'w' && self.has_unedited_draft();
-                let asks = self.retro.as_ref()?.existing.is_some();
+                let asks = self.retro.as_ref()?.asks();
                 let is_open = edits && !asks && self.joined.is_none();
                 return is_open.then_some(TextTarget::Retro);
             }
@@ -398,9 +398,12 @@ impl App {
     }
 
     /// Save what the human writes in the Text Box, what has become of it once that closes, and the
-    /// notes of a Retrospective. All drafts are saved when the board ends, but a crash leaves no
-    /// time for that.
+    /// notes of a Retrospective, also on the boards that were left: the planner may have sent its
+    /// draft there. All drafts are saved when the board ends, but a crash leaves no time for that.
     pub fn keep_texts(&mut self) {
+        for app in self.left.values_mut() {
+            app.keep_texts();
+        }
         let is_due = std::mem::take(&mut self.has_texts_to_keep);
         let text_box = self.view.text_box.as_mut();
         let changed = text_box.filter(|text_box| !text_box.is_kept);

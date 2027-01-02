@@ -105,6 +105,10 @@ fn questions() -> Vec<(String, Modal, BoardView)> {
         view.retro.iter_mut().for_each(|it| it.existing = path());
         questions.push((format!("{modal:?}, exists"), modal, view));
     }
+    let mut discards = opened(Modal::Retro);
+    let retro = discards.retro.as_mut().expect("the retrospective");
+    retro.asks_to_discard_notes = true;
+    questions.push(("Retro, discards".to_string(), Modal::Retro, discards));
     questions
 }
 

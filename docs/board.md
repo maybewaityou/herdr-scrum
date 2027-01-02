@@ -552,7 +552,7 @@ TUI item actions mirror the CLI:
 | `sprint review` | `I` (`a` add feedback, `w` write the document) |
 | `follow-up list` | `O` (`a` shows all or only the open ones) |
 | `follow-up file` / `follow-up dismiss` | `O`, then `n` / `x` |
-| `retro write` | `T` (`d` draft with the planner, `e` edit the notes, `w` write the document) |
+| `retro write` | `T` (`d` draft with the planner, `e` edit the notes, `w` write the document, `x` discard the notes) |
 | `report burndown` | `B` (chart for the active sprint, or the last closed one) |
 | `report cfd` | `F` (cumulative flow for the active sprint, or the last closed one) |
 | `report flow` | `Q` (stage summary for the active sprint, or the last closed one) |
@@ -615,6 +615,7 @@ a double click on a card, while one on the title, frame or blank part restores a
 | The list of dependencies | selects the item | adds or removes it, like `Space` |
 | The list of follow-ups | selects the follow-up | nothing more |
 | An action in the Retrospective that is not a work item yet | selects the action | marks it for the Product Backlog or takes the mark away, like `Space` |
+| `[ Discard notes ]` on the lower side of the Retrospective | [asks whether to discard them](sprints.md#retrospective) | the same |
 | A field of a form | goes to it; one for several lines also opens the [text box](#the-text-box) | opens its options, or changes a switch; nothing more where you type right into the field |
 | The text in the text box | puts the cursor there; below the text, at its end | the same |
 | `[ Done ]`, `[ Open in editor ]` or `[ Discard ]` below it | [does that](#the-text-box) | the same |
@@ -629,7 +630,7 @@ a double click on a card, while one on the title, frame or blank part restores a
 
 Clicks anywhere else change nothing: outside an overlay, on the text of a question, a chart or a
 text. Nor do those on the actions of the Retrospective while it asks about a document that exists
-already. So a stray click never loses what you have entered. For the
+already or about discarding your notes. So a stray click never loses what you have entered. For the
 second click of a double click you have 0.4 seconds, and it belongs to what the first one
 selected, even if that has moved away from under the pointer. In a column it may be up to three
 cells to the side and two lines up or down, also on the next card, so that two taps with a
@@ -703,9 +704,10 @@ always did. These clicks ask:
   not save in it or leave it, and the board would not come back. For an item, the question has
   `[ Edit on the board ]` [instead](#edit-an-item-on-the-board); in the text box, answer no.
 
-All other keys only show something, open a form, or ask by themselves, such as `d` to accept an item
-or `X` to close the sprint. A double click in the list of the columns asks what the hint there asks.
-In the other lists and on the button of a form it asks nothing, because two clicks are not a slip.
+All other keys only show something, open a form, or ask by themselves, such as `d` to accept an item,
+`X` to close the sprint or `x` to discard the notes of a Retrospective. A double click in the list of
+the columns asks what the hint there asks. In the other lists and on the button of a form it asks
+nothing, because two clicks are not a slip.
 
 #### Undo and refresh
 

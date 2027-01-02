@@ -10,8 +10,8 @@ use crate::service::away::SendAway;
 use crate::service::edit_elsewhere::KeptEdit;
 use crate::tui::app::{
     BoardView, EDIT_ON_BOARD, KeyAction, LinkField, MachineField, MachinePicker, Modal,
-    NewItemField, NewItemForm, NoteAction, PushField, PushShows, ReworkField, SprintEditField,
-    SprintField, SprintMode, StartField, TakeBackDialog, Target,
+    NewItemField, NewItemForm, NoteAction, PushField, PushShows, RetroView, ReworkField,
+    SprintEditField, SprintField, SprintMode, StartField, TakeBackDialog, Target,
 };
 
 /// The keys as the footer shows them, what they do, and which of them a click is.
@@ -446,6 +446,10 @@ fn retro_keys<'a>(view: &BoardView, quit_esc: &'a str, no_esc: &'a str) -> (Vec<
     if retro.is_some_and(|retro| retro.existing.is_some()) {
         return existing_document_keys(no_esc);
     }
+    if retro.is_some_and(|retro| retro.asks_to_discard_notes) {
+        let keys = vec![("y", "Discard notes", letter('y'))];
+        return (keys, (no_esc, "No", ESC));
+    }
     if view.joined.is_some() {
         return (
             vec![SCROLL, ("r", "Refresh", letter('r'))],
@@ -453,13 +457,16 @@ fn retro_keys<'a>(view: &BoardView, quit_esc: &'a str, no_esc: &'a str) -> (Vec<
         );
     }
     // A narrow window only has the first ones, and with these two a finger gets from nothing to the
-    // document.
+    // document. To discard the notes there is a button in the overlay as well.
     let mut keys = vec![("e", "Edit", letter('e')), ("w", "Write", letter('w'))];
     if !retro.is_some_and(|retro| retro.work.drafting) {
         keys.push(("d", "Draft", letter('d')));
     }
     if retro.is_some_and(|retro| !retro.work.notes.actions.is_empty()) {
         keys.push(("Tab/Space", "Actions", None));
+    }
+    if retro.is_some_and(RetroView::can_discard_notes) {
+        keys.push(("x", "Discard", letter('x')));
     }
     keys.extend([SCROLL, ("r", "Refresh", letter('r'))]);
     (keys, (quit_esc, "Close", ESC))
@@ -1178,6 +1185,20 @@ pub(super) mod tests {
         let expected =
             "e Edit  • w Write  • Tab/Space Actions  • ↑/↓ Scroll  • r Refresh  • q/Esc Close";
         check(Modal::Retro, &change, expected);
+        let unwritten = |view: &mut BoardView| {
+            change(view);
+            let work = &mut view.retro.as_mut().unwrap().work;
+            (work.drafting, work.changed) = (false, true);
+        };
+        // The last two have no room in 80 columns.
+        let expected =
+            "e Edit  • w Write  • d Draft  • Tab/Space Actions  • x Discard  • q/Esc Close";
+        check(Modal::Retro, &unwritten, expected);
+        let asks = |view: &mut BoardView| {
+            unwritten(view);
+            view.retro.as_mut().unwrap().asks_to_discard_notes = true;
+        };
+        check(Modal::Retro, &asks, "y Discard notes  • n/q/Esc No");
 
         check(
             Modal::Dependencies,

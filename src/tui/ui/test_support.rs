@@ -529,6 +529,7 @@ pub(super) fn retro_view() -> RetroView {
         scroll: Default::default(),
         show_action: Default::default(),
         existing: None,
+        asks_to_discard_notes: false,
         message: None,
     }
 }

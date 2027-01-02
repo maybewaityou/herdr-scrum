@@ -566,7 +566,8 @@ const OVERLAY_HELP: &[(&str, &[OverlayHelp])] = {
                     &[
                         ("d", &[], "draft"),
                         ("e", &[], "edit in $EDITOR"),
-                        ("w", &[], "write docs/retro"),
+                        ("w", &[], "write"),
+                        ("x", &[], "discard notes"),
                         ("Tab / Shift-Tab", &[], "next / previous action"),
                         ("Space", &[], "select it"),
                         ("r", &[], "refresh"),

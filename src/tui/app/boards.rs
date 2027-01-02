@@ -259,8 +259,11 @@ mod tests {
     use crossterm::event::KeyModifiers;
 
     use super::*;
-    use crate::config::Config;
+    use crate::config::{Config, unsaved_dir};
     use crate::domain::{Board, Status};
+    use crate::service::retro::RetroDraft;
+    use crate::service::{load_form_draft, remove_form_draft};
+    use crate::tui::app::drafts::retro_key;
     use crate::tui::app::test_support::*;
     use crate::tui::app::{
         BoardColumn, Modal, PlannerResult, PlannerTurn, SpawnKind, StartResult, Target,
@@ -413,6 +416,35 @@ mod tests {
         other.move_item(board, &key, Status::Review).unwrap();
         assert!(tick(&mut app));
         assert!(glides(&app));
+    }
+
+    /// The planner takes minutes, and nobody has to wait for it on the board that it drafts for.
+    #[test]
+    fn a_draft_for_a_board_that_was_left_survives_a_crash() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        // A name of its own, because all tests share the directory for what is not submitted.
+        let name = format!("s412-left-{}", std::process::id());
+        let mut app = app_with(dir.path(), &[&name, "two"]);
+        let board = app.board.clone();
+        let sprint = app.store.start_sprint(board.id, "s1", 7, None);
+        let sprint_id = sprint.expect("sprint").id;
+        let drafted = app.start_tx.clone();
+        let key = retro_key(sprint_id);
+        let kept = || load_form_draft(&unsaved_dir(), &board, &key);
+        assert_eq!(kept(), None);
+        go_to(&mut app, "two");
+
+        let draft = RetroDraft {
+            went_well: vec!["S-1 shipped".to_string()],
+            ..RetroDraft::default()
+        };
+        let result = Ok(draft);
+        let update = WorkerUpdate::RetroDrafted { sprint_id, result };
+        drafted.send(update).expect("the board still listens");
+        assert!(tick(&mut app));
+        app.keep_texts();
+        assert!(kept().expect("the draft").to_string().contains("shipped"));
+        remove_form_draft(&unsaved_dir(), &board, &key).expect("tidy up");
     }
 
     #[test]

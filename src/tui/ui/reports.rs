@@ -3,6 +3,7 @@
 use std::cell::Cell;
 use std::ops::Range;
 
+use crossterm::event::KeyCode;
 use jiff::{Timestamp, tz::TimeZone};
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
@@ -97,9 +98,9 @@ fn report_place(area: Rect) -> Rect {
     centered_rect_fixed(width, height, area)
 }
 
-/// The buttons for the question about a document that exists already, if the report `asks` it.
+/// The buttons for what the report `asks`, such as what to do about a document that exists already.
 /// They take their rows from the text, which the line for messages moves up into.
-fn draw_existing_answers(
+fn draw_report_answers(
     frame: &mut Frame,
     view: &BoardView,
     modal: Modal,
@@ -176,7 +177,7 @@ pub(super) fn draw_sprint_review(
     let title = format!(" {} · {name} ", tr("Sprint Review"));
     let rooms = report_popup(frame, title, asks, area);
     let exists = review.existing.is_some();
-    let rooms = draw_existing_answers(frame, view, Modal::SprintReview, exists, rooms, area);
+    let rooms = draw_report_answers(frame, view, Modal::SprintReview, exists, rooms, area);
     let [content, status] = rooms;
 
     let width = usize::from(content.width);
@@ -262,9 +263,13 @@ pub(super) fn draw_retro(
 ) -> bool {
     let title = format!(" {} · {} ", tr("Retrospective"), retro.retro.sprint.name);
     let rooms = report_popup(frame, title, false, area);
-    let exists = retro.existing.is_some();
-    let rooms = draw_existing_answers(frame, view, Modal::Retro, exists, rooms, area);
+    let rooms = draw_report_answers(frame, view, Modal::Retro, retro.asks(), rooms, area);
     let [content, status_area] = rooms;
+    if retro.can_discard_notes() {
+        // In a narrow window the footer has no room for it.
+        let discard = Answers::button("Discard notes", KeyCode::Char('x'));
+        discard.draw(frame, view, report_place(area), area);
+    }
 
     let (lines, entries) = retro_lines(retro, usize::from(content.width));
     let selected = entries.get(retro.selected_action);
@@ -279,13 +284,15 @@ pub(super) fn draw_retro(
     if let Some(selected) = selected {
         highlight_rows(frame, selected, scroll, content);
     }
-    // The question about the document comes first, for clicks as well as for keys.
-    if retro.existing.is_none() {
+    if !retro.asks() {
         add_entries(view, &entries, scroll, content);
     }
 
     let status = if let Some(path) = &retro.existing {
         existing_question(path)
+    } else if retro.asks_to_discard_notes {
+        // Short enough for the smallest windows.
+        Line::styled(tr("Discard these notes?"), Style::default().fg(yellow()))
     } else if retro.work.drafting {
         Line::from(Span::styled(
             tr("the planner is drafting… you can close this meanwhile").to_string(),
