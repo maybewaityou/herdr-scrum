@@ -15,7 +15,7 @@ use super::{Store, now_rfc3339, parse_rfc3339, rfc3339};
 use crate::domain::dispatch::PROGRESS;
 use crate::domain::{
     Failure, FailureKind, Incoming, LARGEST_PAYLOAD, MessageStatus, NewMessage, Outcome, Outgoing,
-    is_about_focus,
+    is_awaited_by_human,
 };
 
 /// For how long it is known which messages were handled, which has to be longer than one can
@@ -111,6 +111,7 @@ pub(super) fn forget_messages(
         ("said_away", ""),
         ("asked_focus", ""),
         ("received_focus", ""),
+        ("received_change", ""),
         ("incoming_message", "state = 'waiting' AND"),
     ] {
         let delete = format!("DELETE FROM {table} WHERE {those} (?1 IS NULL OR hub_board_id = ?1)");
@@ -135,7 +136,7 @@ pub(super) fn failure(row: &Row<'_>, text: &str, at: &str) -> rusqlite::Result<O
 /// Messages of a kind for which this is less go before others.
 fn in_turn(kind: &str) -> u8 {
     match kind {
-        kind if is_about_focus(kind) => 0,
+        kind if is_awaited_by_human(kind) => 0,
         PROGRESS => 2,
         _ => 1,
     }

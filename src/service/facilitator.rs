@@ -1365,7 +1365,7 @@ mod tests {
     fn a_title_that_names_a_machine_keeps_it_while_the_machine_is_shown_by_its_alias() {
         let (mut store, board) = fixture();
         let key = dispatched_to_mini(&mut store, &board).key;
-        let edit = crate::store::ItemEdit {
+        let edit = crate::domain::ItemEdit {
             title: Some("fix mini bug".to_string()),
             kind: None,
             priority: None,

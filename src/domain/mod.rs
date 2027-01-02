@@ -10,6 +10,7 @@ pub mod assignment;
 pub mod auto_review;
 pub mod base_branch;
 pub mod board;
+pub mod change_request;
 pub mod check;
 pub mod completion;
 pub mod difficulty;
@@ -65,13 +66,17 @@ pub use assignment::{Assignment, Waiting};
 pub use auto_review::{AutoReview, AutoReviewStep, StopCause, automatic_acceptance};
 pub use base_branch::{MachineCommits, NotFollowed, ReceivedBase, SentBase, not_followed};
 pub use board::{Board, is_valid_board_slug};
+pub use change_request::{
+    CHANGE, ChangeAction, ChangeAnswer, ChangePayload, ChangeProblem, ChangeRequest, Changed,
+    NextStep, NotChanged, Place, SeenReport, Unfit, edited_meanwhile, is_awaited_by_human,
+};
 pub use check::{CheckRound, CheckState, OpenCheck, short_commit};
 pub use completion::{Completion, REPORT, ReportPayload, ReportedCheck};
 pub use difficulty::Difficulty;
 pub use dod::{
     CheckFailure, DodCheckResult, DodEntryStatus, DodItem, DodStatus, Enforce, parse_dod_verdicts,
 };
-pub use edit::{EditDetail, EditedField, Replaced, replaced_since_start};
+pub use edit::{EditDetail, EditedField, ItemEdit, Replaced, replaced_since_start};
 pub use event::{EventKind, ItemEvent};
 pub use event_payload::{
     AgentLinkPayload, AgentSyncPayload, CompletionPayload, EditPayload, EventPayload,
@@ -83,7 +88,7 @@ pub use failure::{Failure, FailureKind};
 pub use finalize::{ChosenAgent, FinalizeState, ItemFinalize};
 pub use focus_request::{
     ANSWER_MAY_TAKE, AskedFocus, AskedState, FOCUS, FOCUS_VALID_FOR, FOCUSED, FocusAnswerPayload,
-    FocusEnd, FocusPayload, FocusProblem, FocusRequest, NOT_FOCUSED, NotFocused, is_about_focus,
+    FocusEnd, FocusPayload, FocusProblem, FocusRequest, NOT_FOCUSED, NotFocused,
 };
 pub use follow_up::{FollowUp, FollowUpSource, FollowUpState};
 pub use item::{BlockedBy, DomainError, Item, ItemKind, NewItem, ShownItem, is_valid_item_key};

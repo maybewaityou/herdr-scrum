@@ -1048,6 +1048,7 @@ mod tests {
             note: note.map(str::to_string),
             edit: None,
             extra_changes: None,
+            from_machine: None,
             rework: None,
         }
     }

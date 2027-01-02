@@ -12,7 +12,7 @@ use serde::Serialize;
 use crate::config::{AgentLanguage, AgentRole, Config, FinalizeSettings, WorkspaceMode};
 use crate::domain::{
     Assignment, AutoReview, Board, ChosenAgent, DodItem, ExtraChanges, Item, ItemFinalize,
-    MergeAhead, ShownItem, Status, short_commit,
+    MergeAhead, NextStep, ShownItem, Status, short_commit,
 };
 use crate::herdr::{Herdr, WRITE_TIMEOUT, WorktreeEntry};
 use crate::process;
@@ -26,7 +26,7 @@ use crate::service::extra_changes::{self, NewWork};
 use crate::service::herdr_runs::recognize_link;
 use crate::service::leftovers::Leftovers;
 use crate::service::merge_queue;
-use crate::service::moves::tell_its_machine;
+use crate::service::moves::{Begun, tell_its_machine};
 use crate::service::refusal::Refusal;
 use crate::service::release::LeftOpen;
 use crate::service::start::{
@@ -391,13 +391,15 @@ pub(super) fn tip_to_accept(board: &Board, item: &Item) -> Option<String> {
 ///
 /// Returns `Ok(None)` when there is nothing to finalize; the caller should
 /// perform the ordinary Review -> Done move in that case. The item stays in
-/// Review until the finalizer calls `item finalize finish`.
-pub fn request_finalize(
+/// Review until the finalizer calls `item finalize finish`. `begun` hears that the item is accepted
+/// before its Finalizer has started.
+pub(super) fn request_finalize(
     store: &mut Store,
     board: &Board,
     item: &Item,
     settings: &FinalizeSettings,
     options: &FinalizeOptions,
+    begun: Option<Begun<'_, '_>>,
 ) -> anyhow::Result<Option<Merge>> {
     store.guard_decided_here(item)?;
     let herdr = Herdr::new();
@@ -442,6 +444,9 @@ pub fn request_finalize(
         auto_review: options.auto_review,
         chosen_agent: chosen.as_ref(),
     })?;
+    if let Some(begun) = begun {
+        begun(NextStep::Merging);
+    }
     if !round.is_starting() {
         return Ok(Some(Merge::Queued(Box::new(round))));
     }

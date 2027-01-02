@@ -3,12 +3,12 @@
 use rusqlite::params;
 
 use super::error::StoreError;
-use super::items::{ItemEdit, guard_seen, query_item, update_in_tx};
+use super::items::{guard_seen, query_item, update_in_tx};
 use super::machines::guard_new_items;
 use super::relations::set_parent_in_tx;
 use super::sprint_plan::insert_plan_items;
 use super::{Store, now_rfc3339};
-use crate::domain::{EventKind, Item, NewItem};
+use crate::domain::{EventKind, Item, ItemEdit, NewItem};
 
 impl Store {
     /// Write a proposal about an item that was as in `seen`, and return the item and its new

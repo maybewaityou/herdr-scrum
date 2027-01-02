@@ -174,7 +174,8 @@ pub(super) mod tests {
     /// The tables whose rows are not those of a board. Deleting one leaves them alone.
     /// The messages are named after the board as the Hub knows it, and go when that is unshared,
     /// which has to come first.
-    pub(in super::super) const OF_NO_BOARD: [&str; 15] = [
+    pub(in super::super) const OF_NO_BOARD: [&str; 17] = [
+        "allowed_machine",
         "asked_focus",
         "away_machine",
         "herdr_run",
@@ -186,6 +187,7 @@ pub(super) mod tests {
         "machine_commits",
         "outgoing_message",
         "received_base",
+        "received_change",
         "received_focus",
         "said_away",
         "sent_base",

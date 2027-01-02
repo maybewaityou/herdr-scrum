@@ -21,6 +21,7 @@ use crate::domain::facilitator::format_lasted;
 use crate::domain::{Away, HubLink, JoinedBoard, MessageStatus, Presence, SharedBoard};
 use crate::output;
 use crate::service::away::{ItemThere, SendAway, call_back, send_away};
+use crate::service::changes;
 use crate::service::deliver_prompts;
 use crate::service::finished_elsewhere::{self, Cleaned, CleanedUp, Kept};
 use crate::service::focus_requests;
@@ -58,6 +59,7 @@ pub fn run(args: HubArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         HubCommand::Run => stay_connected(),
         HubCommand::Deliver(args) => deliver_prompts(&mut open()?, args.item),
         HubCommand::ShowAgent => focus_requests::show(&mut open()?),
+        HubCommand::MakeChanges => changes::make(&mut open()?, &Config::load),
     }
 }
 
@@ -385,7 +387,7 @@ fn print_machines(link: &HubLink, config: &Config, with_alias: bool) {
             machine.platform.as_deref().unwrap_or("-"),
             machine.program_version.as_deref().unwrap_or("-"),
             presence_text(link.presence(&machine.name, now)),
-            settings_text(&config.machine(&machine.name))
+            settings_text(&config.machine(&machine.name), link.is_this(&machine.name))
                 .map(|settings| format!("  {settings}"))
                 .unwrap_or_default(),
         );
@@ -393,6 +395,9 @@ fn print_machines(link: &HubLink, config: &Config, with_alias: bool) {
             println!("    {blank}  {}", away_text(&machine.name, away));
         }
         let settings = config.machine(&machine.name);
+        if settings.may_change && link.is_this(&machine.name) {
+            println!("    {blank}  {NO_EFFECT_HERE}");
+        }
         if let Some(since) = settling_since(link, &settings, &machine.name, now) {
             let since = as_of(since);
             println!(
@@ -406,8 +411,12 @@ fn print_machines(link: &HubLink, config: &Config, with_alias: bool) {
     }
 }
 
+/// What to say if the settings of the Main Machine let it change its own boards.
+pub(super) const NO_EFFECT_HERE: &str =
+    "may_change has no effect for this computer itself: it can always change its boards";
+
 /// What the human wants of a Machine other than of all, in a few words.
-pub(super) fn settings_text(settings: &MachineConfig) -> Option<String> {
+pub(super) fn settings_text(settings: &MachineConfig, is_here: bool) -> Option<String> {
     let priority = settings.own_priority();
     let priority = priority.map(|priority| format!("priority {priority}"));
     let excluded = (!settings.assign).then(|| "no new items".to_string());
@@ -416,7 +425,9 @@ pub(super) fn settings_text(settings: &MachineConfig) -> Option<String> {
     let hand_over = settings.hand_over_after();
     let hand_over = hand_over.map(|after| format!("hands over after {}", format_lasted(after)));
     let texts = priority.into_iter().chain(limit).chain(excluded);
-    let texts: Vec<String> = texts.chain(hand_over).collect();
+    let may_change = settings.may_change && !is_here;
+    let may_change = may_change.then(|| "may change the boards of this computer".to_string());
+    let texts: Vec<String> = texts.chain(hand_over).chain(may_change).collect();
     (!texts.is_empty()).then(|| texts.join(", "))
 }
 
@@ -481,6 +492,7 @@ fn status_json(status: Option<&HubStatus>, config: &Config) -> serde_json::Value
                 "assign": settings.assign,
                 "max_difficulty": settings.max_difficulty,
                 "hand_over_after_mins": settings.hand_over_after_mins,
+                "may_change": settings.may_change && !link.is_this(&machine.name),
                 "away": machine.away.map(away_json),
                 "back_since": settling_since(link, &settings, &machine.name, now)
                     .map(|at| at.to_string()),

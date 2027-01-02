@@ -59,13 +59,15 @@ fn map_event(row: &Row<'_>) -> rusqlite::Result<ItemEvent> {
         rework,
         edit,
         extra_changes,
+        from_machine: row.get("from_machine")?,
     })
 }
 
 /// Every event of an item, oldest first.
 pub(super) fn events_of(conn: &Connection, item_id: i64) -> Result<Vec<ItemEvent>, StoreError> {
     let mut stmt = conn.prepare(
-        "SELECT id, item_id, at, kind, from_status, to_status, note, payload_json, by_human
+        "SELECT id, item_id, at, kind, from_status, to_status, note, payload_json, by_human,
+                from_machine
          FROM item_event WHERE item_id = ?1 ORDER BY id ASC",
     )?;
     let rows = stmt.query_map([item_id], map_event)?;
@@ -107,6 +109,7 @@ impl Store {
             note: note.map(str::to_string),
             edit: None,
             extra_changes: None,
+            from_machine: None,
             rework: None,
         })
     }
@@ -181,7 +184,7 @@ impl Store {
     ) -> Result<HashMap<i64, Vec<ItemEvent>>, StoreError> {
         let mut stmt = self.conn.prepare(
             "SELECT e.id, e.item_id, e.at, e.kind, e.from_status, e.to_status, e.note,
-                    e.payload_json, e.by_human
+                    e.payload_json, e.by_human, e.from_machine
              FROM item_event e
              JOIN item i ON i.id = e.item_id
              WHERE i.board_id = ?1
@@ -202,7 +205,7 @@ impl Store {
     pub fn blocked_reasons(&self, board_id: i64) -> Result<HashMap<i64, ItemEvent>, StoreError> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT e.id, e.item_id, e.at, e.kind, e.from_status, e.to_status, e.note,
-                    e.payload_json, e.by_human
+                    e.payload_json, e.by_human, e.from_machine
              FROM item i
              JOIN item_event e ON e.id = (
                  SELECT MAX(t.id) FROM item_event t
@@ -237,7 +240,7 @@ impl Store {
     ) -> Result<HashMap<i64, CurrentRework>, StoreError> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT e.id, e.item_id, e.at, e.kind, e.from_status, e.to_status, e.note,
-                    e.payload_json, e.by_human
+                    e.payload_json, e.by_human, e.from_machine
              FROM item i
              JOIN item_event e ON e.item_id = i.id
              WHERE i.board_id = ?1

@@ -999,7 +999,7 @@ fn section_text(text: &str, style: Style, width: usize) -> Vec<Line<'static>> {
 
 /// An entry of the history, with its note.
 fn push_event(lines: &mut Vec<Line<'static>>, view: &BoardView, event: &ItemEvent, width: usize) {
-    lines.push(event_line(event));
+    lines.push(event_line(view, event));
     if let Some(note) = view.history_note(event) {
         let blank = Span::raw("    ");
         let yellow = Style::default().fg(yellow());
@@ -1047,14 +1047,22 @@ fn edited_fields(names: &str) -> String {
     names.collect::<Vec<_>>().join(tr(", "))
 }
 
-fn event_line(event: &ItemEvent) -> Line<'static> {
+fn event_line(view: &BoardView, event: &ItemEvent) -> Line<'static> {
     let status = |status: Option<Status>| status.map(history_status);
-    let transition = match (status(event.from_status), status(event.to_status)) {
+    let mut transition = match (status(event.from_status), status(event.to_status)) {
         (Some(from), Some(to)) => format!("{from} -> {to}"),
         (None, Some(to)) => format!("-> {to}"),
         (Some(from), None) => format!("{from} ->"),
         (None, None) => String::new(),
     };
+
+    if let Some(machine) = &event.from_machine {
+        let machine = view.display_name(machine);
+        transition = match transition.as_str() {
+            "" => fill("from {}", &[machine]),
+            transition => fill("{}, from {}", &[transition, machine]),
+        };
+    }
 
     let kind = padded(event_label(event), 14);
     let at = format_timestamp(&event.at);
@@ -1071,8 +1079,8 @@ mod tests {
     use jiff::{Timestamp, tz::TimeZone};
 
     use super::{
-        auto_review_text, check_text, draw_details, draw_item_detail, format_timestamp, note_text,
-        panel_label, review_text,
+        auto_review_text, check_text, draw_details, draw_item_detail, event_line, format_timestamp,
+        note_text, panel_label, review_text,
     };
     use crate::domain::dispatch::{Dispatch, SavedProgress};
     use crate::domain::machine_choice::Lack;
@@ -1280,6 +1288,7 @@ mod tests {
                 note: Some("need API key".to_string()),
                 edit: None,
                 extra_changes: None,
+                from_machine: None,
                 rework: None,
             }],
             scroll: Default::default(),
@@ -1317,6 +1326,7 @@ mod tests {
             note: None,
             edit: None,
             extra_changes: None,
+            from_machine: None,
             rework: None,
         }];
         view.events.insert(1, events.clone());
@@ -1355,6 +1365,7 @@ mod tests {
             note: Some(note.to_string()),
             edit: None,
             extra_changes: None,
+            from_machine: None,
             rework: None,
         };
         let events = vec![
@@ -1488,6 +1499,7 @@ mod tests {
             note: Some("reviewer codex approved commit 0a1b2c3".to_string()),
             edit: None,
             extra_changes: None,
+            from_machine: None,
             rework: None,
         }];
         let accepted = "automatically · reviewer codex approved commit 0a1b2c3";
@@ -1675,6 +1687,7 @@ mod tests {
             note: Some(note.to_string()),
             edit: None,
             extra_changes: None,
+            from_machine: None,
             rework: None,
         })
         .collect::<Vec<_>>();
@@ -1805,6 +1818,7 @@ mod tests {
                 note: Some(note.to_string()),
                 edit: None,
                 extra_changes: None,
+                from_machine: None,
                 rework: None,
             };
             note_text(&view, &event, note)
@@ -1943,6 +1957,7 @@ mod tests {
             rework: None,
             edit: None,
             extra_changes: Some(extra),
+            from_machine: None,
         });
         for (locale, label, text) in [
             (
@@ -2357,6 +2372,7 @@ mod tests {
             note: Some(note.to_string()),
             edit: None,
             extra_changes: None,
+            from_machine: None,
             rework: None,
         };
         let reason = "The merge into `main` failed:\n2 tests fail";
@@ -2473,6 +2489,7 @@ mod tests {
                     note: Some(text.to_string()),
                     edit: None,
                     extra_changes: None,
+                    from_machine: None,
                     rework: None,
                 }],
             );
@@ -2617,6 +2634,7 @@ mod tests {
             note: Some(note.to_string()),
             edit: None,
             extra_changes: None,
+            from_machine: None,
             rework: None,
         };
         let events = vec![
@@ -2654,6 +2672,7 @@ mod tests {
             note: review.note.clone(),
             edit: None,
             extra_changes: None,
+            from_machine: None,
             rework: None,
         };
         let earlier = ItemEvent {
@@ -2772,6 +2791,7 @@ mod tests {
             note: Some(note.clone()),
             edit: None,
             extra_changes: None,
+            from_machine: None,
             rework: None,
         };
         view.reviews.insert(
@@ -2911,6 +2931,7 @@ mod tests {
                 note: Some(note.to_string()),
                 edit: None,
                 extra_changes: None,
+                from_machine: None,
                 rework: None,
             };
             let view = sample_view();
@@ -2935,6 +2956,7 @@ mod tests {
             note: Some(note.to_string()),
             edit: None,
             extra_changes: None,
+            from_machine: None,
             rework: None,
         };
         for (note, chinese) in [
@@ -3355,6 +3377,7 @@ mod tests {
                 note: Some("need API key".to_string()),
                 edit: None,
                 extra_changes: None,
+                from_machine: None,
                 rework: None,
             }],
         );
@@ -3376,6 +3399,39 @@ mod tests {
             .collect();
         assert!(contents.contains("need API key"));
     }
+
+    #[test]
+    fn the_history_says_which_machine_has_asked_for_a_change() {
+        let event = |kind: EventKind, status: Option<[Status; 2]>| ItemEvent {
+            id: 1,
+            item_id: 1,
+            at: "2026-12-10T00:01:00Z".to_string(),
+            kind: kind.to_string(),
+            from_status: status.map(|[from, _]| from),
+            to_status: status.map(|[_, to]| to),
+            note: None,
+            edit: None,
+            extra_changes: None,
+            from_machine: Some("mini".to_string()),
+            rework: None,
+        };
+        let accepted = event(EventKind::Moved, Some([Status::Review, Status::Done]));
+        let archived = event(EventKind::Archived, None);
+        let mut view = sample_view();
+        let ends_with = |view: &BoardView, event: &ItemEvent, expected: &str| {
+            let line = event_line(view, event).to_string();
+            assert!(line.ends_with(expected), "{line}");
+        };
+        ends_with(&view, &accepted, " review -> done, from mini");
+        view.machine_aliases
+            .insert("mini".to_string(), "M6 主机".to_string());
+        ends_with(&view, &archived, " from M6 主机");
+        in_chinese(|| {
+            ends_with(&view, &accepted, " -> 完成，来自 M6 主机");
+            ends_with(&view, &archived, " 来自 M6 主机");
+        });
+    }
+
     /// An `auto_rework_requested` event, with `kind` when the record has one.
     fn rework_event(
         id: i64,
@@ -3399,6 +3455,7 @@ mod tests {
             note: Some(note.to_string()),
             edit: None,
             extra_changes: None,
+            from_machine: None,
             rework: (kind.is_some() || agent_kind.is_some()).then(|| ReworkDetail {
                 kind,
                 agent_kind: agent_kind.map(str::to_string),

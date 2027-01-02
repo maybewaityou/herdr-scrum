@@ -4,9 +4,9 @@
 use jiff::{SignedDuration, Timestamp};
 use serde_json::Value;
 
+use super::change_request::is_awaited_by_human;
 use super::dispatch::{PROGRESS, START};
 use super::failure::Failure;
-use super::focus_request::is_about_focus;
 
 /// The version of the payloads that are written and understood here.
 pub const MESSAGE_FORMAT: u64 = 1;
@@ -72,8 +72,8 @@ pub struct Incoming {
 /// Messages about the same take effect in the order in which they were written.
 ///
 /// How far the work on an item has come is something of its own. Its file can be large, and
-/// nothing else about the item is to wait for that. So is each message about a Focus Request, for
-/// which a human waits.
+/// nothing else about the item is to wait for that. So is each message that a
+/// [human waits for](is_awaited_by_human).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Topic {
     board: String,
@@ -91,7 +91,7 @@ impl Topic {
             key: key.map(str::to_string),
             machine: key.is_none().then(|| machine.to_string()),
             is_progress: kind == PROGRESS,
-            alone: is_about_focus(kind).then(|| id.to_string()),
+            alone: is_awaited_by_human(kind).then(|| id.to_string()),
         }
     }
 }

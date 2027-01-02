@@ -221,6 +221,7 @@ pub(super) fn hand_over_copies(
                     shown_queue::show(store, exchange.config, id).map_err(anyhow::Error::from)
                 })
                 .and_then(|()| shown_agents::show(store, exchange.config, id))
+                .and_then(|()| show_allowed(store, exchange.config))
         } else {
             Ok(())
         };
@@ -255,6 +256,34 @@ pub(super) fn hand_over_copies(
         });
     }
     Ok((next < Duration::MAX).then_some(next))
+}
+
+/// Have the next copies say which Machines may change the boards here, so that the board there knows
+/// whether it is only to be looked at. Whether one of them really may is up to the settings at the
+/// time when it asks.
+fn show_allowed(store: &mut Store, config: &Config) -> anyhow::Result<()> {
+    let mut allowed = config.allowed_machines();
+    // It needs nobody's permission.
+    if let Some(hub) = store.hub()? {
+        allowed.remove(&hub.name);
+    }
+    Ok(store.show_allowed_machines(&allowed)?)
+}
+
+/// Ask the Hub now which Machines have joined the boards of this computer. Every step takes that
+/// down as well, after it has got the messages: one that has just joined may have written already.
+pub(super) fn look_who_has_joined(store: &mut Store) -> anyhow::Result<()> {
+    let (credentials, link) = connection(store)?;
+    let listed = hub::hub(&credentials).boards()?;
+    for board in store.shared_boards()? {
+        let is_it = |other: &&ListedBoard| {
+            other.id == board.hub_id && other.main_machine_id == link.machine_id
+        };
+        if let Some(on_hub) = listed.iter().find(is_it) {
+            store.keep_machines(&board.hub_id, &on_hub.machine_ids)?;
+        }
+    }
+    Ok(())
 }
 
 fn is_bad_request(error: &anyhow::Error) -> bool {

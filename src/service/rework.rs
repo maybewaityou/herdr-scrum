@@ -13,7 +13,7 @@ use serde::Serialize;
 use crate::config::{AgentLanguage, Config};
 use crate::domain::{
     AgentStatus, Board, CheckState, DodCheckResult, FinalizeState, Item, ItemFinalize, ItemReview,
-    Message, ReviewState, Rework, ReworkBy, ShownItem, Status, hanging,
+    Message, NextStep, ReviewState, Rework, ReworkBy, ShownItem, Status, hanging,
 };
 use crate::herdr::Herdr;
 use crate::store::{NewRework, Store, StoreError};
@@ -24,7 +24,7 @@ use super::dod::work_commit;
 use super::finalize::{own_command, shell_word};
 use super::finish_steps::FinishSteps;
 use super::moves::{
-    MoveOptions, MoveOutcome, guard_blockers, merge_next, push_flow_warnings, settle_move,
+    Begun, MoveOptions, MoveOutcome, guard_blockers, merge_next, push_flow_warnings, settle_move,
 };
 use super::prepare::PreparationStep;
 use super::refusal::Refusal;
@@ -168,6 +168,21 @@ pub fn rework_item(
     options: &StartOptions,
     report: &mut dyn FnMut(PreparationStep),
 ) -> anyhow::Result<ReworkOutcome> {
+    rework_item_telling(store, board, config, key, rework, options, report, None)
+}
+
+/// [`rework_item`] for somebody who does not wait until an agent has the reason.
+#[expect(clippy::too_many_arguments, reason = "one more than `rework_item`")]
+pub(super) fn rework_item_telling(
+    store: &mut Store,
+    board: &Board,
+    config: &Config,
+    key: &str,
+    rework: NewRework<'_>,
+    options: &StartOptions,
+    report: &mut dyn FnMut(PreparationStep),
+    begun: Option<Begun<'_, '_>>,
+) -> anyhow::Result<ReworkOutcome> {
     let reason = rework.reason.trim();
     if reason.is_empty() {
         return Err(anyhow!("a Rework needs a reason"));
@@ -210,6 +225,9 @@ pub fn rework_item(
             return_item(store, board, config, before, &dispatch, rework)
         }
         Recipient::Linked(agent) => {
+            if let Some(begun) = begun {
+                begun(NextStep::Returning);
+            }
             tell_linked_agent(store, board, config, before, agent, rework, options)
         }
         Recipient::New | Recipient::Replaced(_) => {
@@ -217,6 +235,15 @@ pub fn rework_item(
                 Recipient::Replaced(other) => Some(other.clone()),
                 _ => None,
             };
+            if let Some(begun) = begun {
+                // Whatever speaks against it that is known without a new agent.
+                let planned = StartOptions {
+                    dry_run: true,
+                    ..options.clone()
+                };
+                start_rework(store, board, &before, rework, &planned, report)?;
+                begun(NextStep::Returning);
+            }
             let mut started = start_rework(store, board, &before, rework, options, report)?;
             let mut outcome = MoveOutcome::default();
             outcome.warn(started.warning.take());

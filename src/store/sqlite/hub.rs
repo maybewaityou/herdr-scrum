@@ -155,6 +155,19 @@ impl Store {
         can_invite: bool,
         machines: &[Machine],
     ) -> Result<(), StoreError> {
+        self.connect_hub_with(machine_id, name, can_invite, machines, None)
+    }
+
+    /// The same with the name that the Connection Code has for this computer. Without one, that
+    /// stays as it is, or else is the one from the Hub.
+    pub fn connect_hub_with(
+        &mut self,
+        machine_id: &str,
+        name: &str,
+        can_invite: bool,
+        machines: &[Machine],
+        code_name: Option<&str>,
+    ) -> Result<(), StoreError> {
         let now = Timestamp::now();
         let tx = self.write_tx()?;
         let machines = match hub_link(&tx)? {
@@ -165,10 +178,21 @@ impl Store {
             }
             None => machines.to_vec(),
         };
+        let known = "SELECT code_name FROM hub WHERE machine_id = ?1";
+        let known: Option<Option<String>> = tx
+            .query_row(known, [machine_id], |row| row.get(0))
+            .optional()?;
+        let code_name = code_name.map(str::to_string).or(known.flatten());
         tx.execute(
-            "INSERT OR REPLACE INTO hub (id, machine_id, name, can_invite, listed_at)
-             VALUES (1, ?1, ?2, ?3, ?4)",
-            params![machine_id, name, can_invite, rfc3339(now)],
+            "INSERT OR REPLACE INTO hub (id, machine_id, name, can_invite, listed_at, code_name)
+             VALUES (1, ?1, ?2, ?3, ?4, ?5)",
+            params![
+                machine_id,
+                name,
+                can_invite,
+                rfc3339(now),
+                code_name.as_deref().unwrap_or(name)
+            ],
         )?;
         write_machines(&tx, &machines)?;
         forget_old_name(&tx, None)?;

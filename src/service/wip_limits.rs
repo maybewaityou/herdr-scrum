@@ -318,6 +318,7 @@ mod tests {
             undo: false,
             skip_herdr: true,
             accepting: None,
+            unreviewed: false,
             say_ahead: None,
         };
         let config = limits("in_progress = 1\nreview = 0\nmachines.air = 2");
@@ -413,6 +414,7 @@ mod tests {
             undo: false,
             skip_herdr: true,
             accepting: None,
+            unreviewed: false,
             say_ahead: None,
         };
         let config = limits("in_progress = 5\nmachines.air = 2");

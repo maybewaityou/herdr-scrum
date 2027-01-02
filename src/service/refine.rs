@@ -13,8 +13,8 @@ use anyhow::{Context, anyhow};
 use serde::{Deserialize, Serialize};
 
 use crate::config::{DorConfig, SprintPlannerConfig};
-use crate::domain::{Board, Difficulty, Item, ItemKind, NewItem};
-use crate::store::{ItemEdit, Store};
+use crate::domain::{Board, Difficulty, Item, ItemEdit, ItemKind, NewItem};
+use crate::store::Store;
 
 use super::planner::{DIFFICULTY_RULES, PlannerError, extract_json, new_session_id, run_turn};
 

@@ -4,7 +4,7 @@
 use jiff::SignedDuration;
 use serde::de::Error;
 use serde::{Deserialize, Deserializer, Serialize};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use toml::de::{DeTable, DeValue};
@@ -454,6 +454,9 @@ pub struct Config {
     ///
     /// [machines.vps]
     /// assign = false
+    ///
+    /// [machines.macbook-pro]
+    /// may_change = true
     /// ```
     #[serde(deserialize_with = "machine_settings")]
     pub machines: BTreeMap<String, MachineConfig>,
@@ -1129,6 +1132,9 @@ pub struct MachineConfig {
     /// The colour of the Machine on the board, if it is not the one that the board gives it. It is
     /// as [`MachineColor`] writes it.
     pub color: Option<String>,
+    /// Whether the human can change the boards of this computer on that Machine as well. It says
+    /// nothing about this computer itself.
+    pub may_change: bool,
 }
 
 impl Default for MachineConfig {
@@ -1140,6 +1146,7 @@ impl Default for MachineConfig {
             max_difficulty: None,
             alias: None,
             color: None,
+            may_change: false,
         }
     }
 }
@@ -1803,6 +1810,13 @@ impl Config {
             Some((name.clone(), machine.alias.clone()?))
         };
         aliases.filter_map(alias).collect()
+    }
+
+    /// The names of the Machines that may change the boards of this computer.
+    pub fn allowed_machines(&self) -> BTreeSet<String> {
+        let machines = self.machines.iter();
+        let allowed = machines.filter(|(_, machine)| machine.may_change);
+        allowed.map(|(name, _)| name.clone()).collect()
     }
 
     /// The colours that the human has chosen for Machines, by their names.
@@ -3704,7 +3718,7 @@ mod tests {
             (
                 "[machines.vps]\nasign = false\n".to_string(),
                 "unknown field `asign`, expected one of `priority`, `assign`, \
-                 `hand_over_after_mins`, `max_difficulty`, `alias`, `color`"
+                 `hand_over_after_mins`, `max_difficulty`, `alias`, `color`, `may_change`"
                     .to_string(),
             ),
         ] {

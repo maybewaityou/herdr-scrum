@@ -115,7 +115,8 @@ pub fn board_with_every_column(store: &mut Store, slug: &str) -> Board {
                WHERE id = {parent};
              UPDATE item SET labels = '[]' WHERE id = {child};
              UPDATE item_event SET from_status = 'ready', to_status = 'in_progress', note = 'go',
-                                   by_human = 1, announced_at = '2026-12-28'
+                                   by_human = 1, announced_at = '2026-12-28',
+                                   from_machine = 'air'
                WHERE item_id = {parent};
              UPDATE item_dependency SET unmerged_branch = 'scrum/there/s-1', unmerged_base = 'main'
                WHERE blocked_id = {child};

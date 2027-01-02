@@ -21,7 +21,7 @@ use super::{Store, now_rfc3339};
 use crate::domain::dispatch::ReceivedStep;
 use crate::domain::{
     AgentStatus, Completion, CompletionPayload, DodCheckResult, EventKind, EventPayload,
-    FollowUpSource, Item, NewMessage, OpenCheck, Status, event_note,
+    FollowUpSource, Item, NewMessage, OpenCheck, SeenReport, Status, event_note,
 };
 
 /// What a Completion Report says. A summary alone is one as well.
@@ -321,6 +321,25 @@ impl Store {
             )?;
         }
         Ok(())
+    }
+
+    /// What the board shows of an item in Review to whoever decides about it. Another Machine that
+    /// has looked at a copy says what it has seen, and both read it here.
+    pub fn seen_report(&self, item: &Item) -> Result<SeenReport, StoreError> {
+        let since = "SELECT at FROM item_event
+                     WHERE item_id = ?1 AND to_status = 'review' AND from_status IS NOT 'review'
+                     ORDER BY id DESC LIMIT 1";
+        let mut since = self.conn.prepare_cached(since)?;
+        let since = since.query_row([item.id], |row| row.get(0)).optional()?;
+        let reported_at = match latest_report(&self.conn, item.id)? {
+            Some(Completion::Reported { at, .. }) => Some(at),
+            _ => None,
+        };
+        Ok(SeenReport {
+            status: item.status,
+            since,
+            reported_at,
+        })
     }
 
     /// How the item's current work ended: with a Completion Report, or only
