@@ -684,51 +684,80 @@ mod tests {
         (both, next)
     }
 
-    /// The second question is answered when the time is up. A command that waited for that would
-    /// have the next copy, however fast the computer is.
+    /// Ask the fake Hub once for the copy and the Machines, with time enough however busy the
+    /// computer is. Returns the `Sought` after that question, the Machines and who is asking.
+    fn ask_once_with_time<'a>(
+        store: &mut Store,
+        joined: &'a JoinedBoard,
+    ) -> (Sought<'a>, Vec<Machine>, String) {
+        let (credentials, link) = hub::connection(store).expect("connected");
+        let hub = hub::hub(&credentials).within(LONG).without_retries();
+        let files = Files::of(store, joined.board_id).expect("files");
+        let mut sought = Sought {
+            joined,
+            files,
+            answers: Answers::default(),
+            verdict: None,
+        };
+        sought.fetch(&hub, &credentials.key).expect("get the copy");
+        let machines = refresh(store, &link, &hub).expect("machines");
+        (sought, machines, link.machine_id)
+    }
+
+    /// A later question might be answered with another copy, and `mac` has just been heard from.
+    /// The time of the command is up by then, and what was found out before still holds.
     #[test]
     fn what_was_found_out_before_the_time_was_up_still_holds() {
         let (mut both, next) = with_the_next_copy();
-        let (hub, mini, joined) = (&both.hub, &mut both.mini, &both.joined);
-        hub.hold("boards.getCopy");
-        hub.let_through("boards.getCopy");
-        let doubt = thread::scope(|scope| {
-            let joined = std::slice::from_ref(joined);
-            let command = scope.spawn(|| get_newest(&mut mini.store, joined).remove(0));
-            // A slow computer may have no time for another question.
-            while !hub.holds("boards.getCopy") && !command.is_finished() {
-                thread::sleep(Duration::from_millis(5));
-            }
-            hub.offer("demo", next);
-            hub.last_seen("mac", SignedDuration::ZERO);
-            hub.set_slow("boards.getCopy", 2 * LIMIT);
-            hub.stop_holding("boards.getCopy");
-            command.join().expect("no panic")
-        });
+        // `mac` has been quiet for longer than a Main Machine with a Live Connection may be
+        // silent, and has none. The first question finds that out, whatever the timing of its
+        // steps.
+        both.hub.last_seen("mac", SignedDuration::from_secs(20));
+        let (mut sought, machines, me) = ask_once_with_time(&mut both.mini.store, &both.joined);
+        let asked = sought.files.asked().expect("a question");
+        // One second after the question was answered: not enough to stop waiting, also when
+        // the computer was busy between the steps.
+        let at = Timestamp::from_millisecond(asked.since + 1_000).expect("a time");
+        sought.decide(&machines, &me, at, true);
+        assert_eq!(sought.verdict, None, "worth waiting for another one yet");
+
+        both.hub.offer("demo", next);
+        both.hub.last_seen("mac", SignedDuration::ZERO);
+        sought.decide(&machines, &me, at, false);
         assert!(
-            matches!(doubt, Some(CopyDoubt::MainIsSilent { .. })),
-            "{doubt:?}"
+            matches!(sought.verdict, Some(Err(CopyDoubt::MainIsSilent { .. }))),
+            "{:?}",
+            sought.verdict
         );
     }
 
-    /// The Hub has it at the second question, and the time is up before it is here.
+    /// The Hub has it at the next question, and its file is still on its way. The copy that is
+    /// here is not taken for it, and when the time of the command is up that is `NotInTime`.
     #[test]
     fn a_copy_that_is_still_on_its_way_is_not_taken_for_the_one_that_is_here() {
         let (mut both, next) = with_the_next_copy();
-        let (hub, mini, joined) = (&both.hub, &mut both.mini, &both.joined);
-        // The download is what the command waits for in vain. The questions and the list of
-        // the Machines are answered at once, so that only the download holds it up.
-        hub.hold("blobs.get");
-        let rounds = || hub.times("machines.list").len();
-        let before = rounds();
-        let doubt = thread::scope(|scope| {
-            let joined = std::slice::from_ref(joined);
-            let command = scope.spawn(|| get_newest(&mut mini.store, joined).remove(0));
-            wait_until(|| rounds() > before);
-            hub.offer("demo", next);
-            command.join().expect("no panic")
-        });
-        assert_eq!(doubt, Some(CopyDoubt::NotInTime));
+        let (credentials, link) = hub::connection(&mut both.mini.store).expect("connected");
+        let hub = hub::hub(&credentials).within(LONG).without_retries();
+        let files = Files::of(&both.mini.store, both.joined.board_id).expect("files");
+        // The command has asked for the next copy, and the Hub has offered it. Its file has not
+        // arrived yet.
+        both.hub.offer("demo", next);
+        let mut answers = Answers::default();
+        let offered = files
+            .ask(&hub, &both.joined, &mut answers)
+            .expect("ask")
+            .expect("a copy");
+        assert!(!files.has(Some(&offered.file)), "the file is not here");
+        let machines = refresh(&mut both.mini.store, &link, &hub).expect("machines");
+        let mut sought = Sought {
+            joined: &both.joined,
+            files,
+            answers,
+            verdict: None,
+        };
+        sought.decide(&machines, &link.machine_id, Timestamp::now(), false);
+        assert_eq!(sought.verdict, Some(Err(CopyDoubt::NotInTime)));
+        // The old copy is here, but it is not taken for the new one.
         assert_eq!(both.titles().expect("the old copy"), [""; 0]);
     }
 
