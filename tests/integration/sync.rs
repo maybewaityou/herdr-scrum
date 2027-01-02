@@ -1,7 +1,6 @@
 //! `sync`: applying agent status, notifications and automatic backups.
 
 use std::fs::{self, File};
-use std::io;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use std::process::{Output, Stdio};
@@ -10,8 +9,8 @@ use rustix::fs::OFlags;
 use serde_json::{Value, json};
 
 use crate::common::{
-    command_with_fake, fake_herdr, herdr_scrum, keep_settle_grace, list_agent, scrum_json,
-    scrum_json_with_fake, start, wait_until, write_script,
+    command_with_fake, fake_herdr, herdr_scrum, keep_settle_grace, link_script, list_agent,
+    scrum_json, scrum_json_with_fake, wait_until, write_script,
 };
 
 #[test]
@@ -449,23 +448,24 @@ fn watch_while_the_board_is_replaced(more: &[&str]) -> (Output, Value, Value) {
     };
     let old = new_board();
 
-    // The watcher reads its configuration when it starts and at the beginning of every
-    // later poll. This one makes it wait until somebody writes it.
+    // The watcher reads its configuration when it starts and at the beginning of every later
+    // poll. Its first `agent list` puts a pipe there, so the second poll waits at it.
+    //
+    // It is not there from the start, because the first reading would then need an end as well,
+    // and nothing tells when closing the pipe is safe: on macOS 27, a reader that begins to
+    // wait for data just as the last writer closes sometimes waits forever, even if it has
+    // opened the pipe, or read from it, before.
     fs::create_dir(path("its-config")).expect("config dir");
     let config = path("its-config").join("config.toml");
-    let made = start("mkfifo").arg(&config).status();
-    assert!(made.expect("run mkfifo").success());
-    let once_it_reads = || -> File {
-        let mut end = None;
-        wait_until("the watcher reads its configuration", || {
-            let mut fifo = File::options();
-            fifo.write(true);
-            fifo.custom_flags(OFlags::NONBLOCK.bits().cast_signed());
-            end = fifo.open(&config).ok();
-            end.is_some()
-        });
-        end.expect("a reader")
-    };
+    let its_herdr = path("herdr-with-a-pipe");
+    link_script(
+        &its_herdr,
+        r#"#!/bin/sh
+config="$HERDR_PLUGIN_CONFIG_DIR/config.toml"
+if [ "$1 $2" = "agent list" ] && [ ! -p "$config" ]; then mkfifo "$config" || exit 1; fi
+exec "${0%/*}/herdr" "$@"
+"#,
+    );
     let its_log = path("its-herdr.log");
     list_agent(&its_log, "dev", "w1:p7", "working");
     let watcher = herdr_scrum()
@@ -474,7 +474,7 @@ fn watch_while_the_board_is_replaced(more: &[&str]) -> (Output, Value, Value) {
         .current_dir(path("api"))
         .env("HERDR_PLUGIN_STATE_DIR", path("state"))
         .env("HERDR_PLUGIN_CONFIG_DIR", path("its-config"))
-        .env("HERDR_BIN_PATH", &herdr)
+        .env("HERDR_BIN_PATH", &its_herdr)
         .env("FAKE_HERDR_LOG", &its_log)
         .env_remove("HERDR_PANE_ID")
         .env_remove("HERDR_PLUGIN_CONTEXT_JSON")
@@ -482,16 +482,17 @@ fn watch_while_the_board_is_replaced(more: &[&str]) -> (Output, Value, Value) {
         .stderr(Stdio::piped())
         .spawn()
         .expect("watch");
-    drop(once_it_reads());
-    wait_until("the first poll", || {
-        let calls = fs::read_to_string(&its_log).or_else(|error| match error.kind() {
-            io::ErrorKind::NotFound => Ok(String::new()),
-            _ => Err(error),
-        });
-        calls.expect("its calls").contains("agent list")
-    });
 
-    let second_poll = once_it_reads();
+    // This end stays open during all the commands below. So the watcher has long been waiting
+    // for data when it is closed, and then it always notices.
+    let mut second_poll = None;
+    wait_until("the second poll reads the configuration", || {
+        let mut pipe = File::options();
+        pipe.write(true);
+        pipe.custom_flags(OFlags::NONBLOCK.bits().cast_signed());
+        second_poll = pipe.open(&config).ok();
+        second_poll.is_some()
+    });
     run(&["item", "unlink", "S-1"]);
     run(&["boards", "delete", "api", "--yes"]);
     assert_eq!(new_board(), old);
