@@ -476,7 +476,7 @@ impl Change {
     fn carry_out(self, mut store: Store, mut answers: Answers) {
         let item = self.item.as_ref().map(|item| item.id);
         let machine = &self.request.payload.machine;
-        let (kinds, most) = self.recorded();
+        let (kinds, most) = self.action.recorded_as();
         let done = store
             .act_for(machine, item, kinds, most)
             .map_err(anyhow::Error::from)
@@ -499,39 +499,6 @@ impl Change {
             // What comes of that is for the human here, who sees it on the board.
             queue::go_on(&mut store, &self.board, &self.config);
         }
-    }
-
-    /// The entries of the history that say that it was done, and how many there are at most. They
-    /// have the name of the Machine that asks. What follows from it is this computer's doing.
-    fn recorded(&self) -> (&'static [EventKind], u32) {
-        let kinds: &[EventKind] = match self.action {
-            // The first of these. An item that waits to be merged is accepted already.
-            ChangeAction::Accept(_) => {
-                const ACCEPTED: &[EventKind] = &[
-                    EventKind::FinalizeQueued,
-                    EventKind::FinalizeRequested,
-                    EventKind::Moved,
-                ];
-                return (ACCEPTED, 1);
-            }
-            ChangeAction::Rework { .. } => &[EventKind::ReworkRequested],
-            ChangeAction::Move { .. } => &[EventKind::Moved],
-            ChangeAction::Block { .. } => &[EventKind::Blocked],
-            ChangeAction::Unblock { .. } => &[EventKind::Unblocked],
-            // It leaves the one that it is in.
-            ChangeAction::AddToSprint { .. } => {
-                &[EventKind::RemovedFromSprint, EventKind::AddedToSprint]
-            }
-            ChangeAction::RemoveFromSprint { .. } => &[EventKind::RemovedFromSprint],
-            ChangeAction::Rank { .. } => &[EventKind::Ranked],
-            ChangeAction::Archive { .. } => &[EventKind::Archived],
-            ChangeAction::Unarchive { .. } => &[EventKind::Unarchived],
-            ChangeAction::Edit { .. } => &[EventKind::Edited, EventKind::MachineChanged],
-            ChangeAction::Create { .. } => &[EventKind::Created, EventKind::AddedToSprint],
-            ChangeAction::AddDependency { .. } => &[EventKind::DependencyAdded],
-            ChangeAction::RemoveDependency { .. } => &[EventKind::DependencyRemoved],
-        };
-        (kinds, u32::try_from(kinds.len()).unwrap_or(u32::MAX))
     }
 
     /// Whether others in a queue may have waited for this. The other functions see to that

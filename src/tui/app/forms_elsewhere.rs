@@ -133,7 +133,7 @@ impl App {
         if is_open {
             // Whoever has closed the form is busy with something else.
             self.view.clear_filter();
-            self.select_when_created(&key, asking);
+            self.select_when_created(&key);
         }
         // A copy with it may be on the screen already.
         self.reload_requested = true;

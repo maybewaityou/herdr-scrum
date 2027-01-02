@@ -238,7 +238,7 @@ impl App {
         self.view.pending.remove(key);
         let is_unknown = is_unknown(&result);
         if !is_unknown {
-            self.settle_selection(asking, result.is_ok());
+            self.settle_selection(asking, &result);
         }
         if result.is_ok() {
             self.view.marked.remove(key);
@@ -328,7 +328,7 @@ impl App {
             self.finish_new_item(asking, result);
             return;
         }
-        self.settle_selection(asking, result.is_ok());
+        self.settle_selection(asking, &result);
         let Some(before) = self.asked_changes.unknown.remove(asking.id()) else {
             return;
         };
