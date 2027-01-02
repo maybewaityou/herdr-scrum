@@ -9,10 +9,15 @@ use crate::screen::{Screen, Switch};
 pub fn board() -> Screen {
     let board = Screen::open("");
     list_agent(&board.herdr_log(), "dev", "w1:p1", "working");
-    let link = ["item", "link", "S-1", "--pane", "w1:p1", "--agent", "dev"];
-    board.scrum(&[&link[..], &["--json"]].concat());
+    link_agent(&board);
     board.wait_to_see("● working");
     board
+}
+
+/// Give S-1 the agent that Herdr lists.
+pub fn link_agent(board: &Screen) {
+    let link = ["item", "link", "S-1", "--pane", "w1:p1", "--agent", "dev"];
+    board.scrum(&[&link[..], &["--json"]].concat());
 }
 
 /// How often Herdr was asked to send something.

@@ -12,8 +12,8 @@ use serde_json::Value;
 use crate::common::{
     add_pane, can_merge_again, close_surface, command_with_fake, fake_herdr,
     finalize_token_from_log, git, git_init, git_run, herdr_scrum, item_in_review_with_fake,
-    path_with_git, scrum_json, scrum_json_with_fake, scrum_with_fake, with_git, write_config,
-    write_script,
+    keep_settle_grace, path_with_git, scrum_json, scrum_json_with_fake, scrum_with_fake, with_git,
+    write_config, write_script,
 };
 
 #[test]
@@ -191,8 +191,8 @@ impl WorktreeItem {
         database.execute_batch(sql).expect("change it");
     }
 
-    fn run(&self, args: &[&str]) -> Output {
-        command_with_fake(
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = command_with_fake(
             &self.state,
             &self.config,
             &self.project,
@@ -200,16 +200,31 @@ impl WorktreeItem {
             &self.log,
             None,
             args,
-        )
-        .env("HERDR_CONFIG_PATH", self.herdr_config())
-        .output()
-        .expect("run herdr-scrum")
+        );
+        command.env("HERDR_CONFIG_PATH", self.herdr_config());
+        command
+    }
+
+    fn run(&self, args: &[&str]) -> Output {
+        self.command(args).output().expect("run herdr-scrum")
     }
 
     fn json(&self, args: &[&str]) -> Value {
         let output = self.run(args);
         assert!(output.status.success(), "{args:?} failed: {output:?}");
         serde_json::from_slice(&output.stdout).expect("valid json")
+    }
+
+    /// Take the item back and start it with a new agent. The old one has to be gone for that, so
+    /// only the settle grace keeps the item In Progress on the way.
+    fn start_again(&self) -> Value {
+        for status in ["in-progress", "ready"] {
+            let mut command = self.command(&["item", "move", "S-1", status]);
+            keep_settle_grace(&mut command);
+            let output = command.output().expect("run herdr-scrum");
+            assert!(output.status.success(), "{status}: {output:?}");
+        }
+        self.json(&["item", "start", "S-1", "--json"])
     }
 
     /// Accept the item, do the finalizer's part of the merge, and return the
@@ -470,9 +485,7 @@ fn a_reopened_item_starts_from_the_current_base_branch() {
     // The real Herdr asks Git, which does not list a removed worktree.
     fs::remove_file(item.fake.join("worktree_path")).expect("forget it");
 
-    item.json(&["item", "move", "S-1", "in-progress", "--json"]);
-    item.json(&["item", "move", "S-1", "ready", "--json"]);
-    item.json(&["item", "start", "S-1", "--json"]);
+    item.start_again();
 
     assert_eq!(item.tip(WorktreeItem::BRANCH), item.tip("main"));
     assert!(item.checkout.join("later.txt").exists());
@@ -567,9 +580,7 @@ fn a_started_item_keeps_its_base_branch_when_the_config_changes() {
     );
 
     // A restart goes on in the same worktree.
-    item.json(&["item", "move", "S-1", "in-progress", "--json"]);
-    item.json(&["item", "move", "S-1", "ready", "--json"]);
-    let restarted = item.json(&["item", "start", "S-1", "--json"]);
+    let restarted = item.start_again();
     assert_eq!(restarted["base_branch"], "main");
     item.json(&["item", "move", "S-1", "review", "--json"]);
     item.json(&["item", "move", "S-1", "done", "--json"]);
@@ -590,9 +601,7 @@ fn an_item_starts_from_a_remote_branch_or_tag() {
             let main = git(project, &["rev-parse", "main"]);
             git_run(project, &["update-ref", reference, &main]);
         });
-        item.json(&["item", "move", "S-1", "in-progress", "--json"]);
-        item.json(&["item", "move", "S-1", "ready", "--json"]);
-        let restarted = item.json(&["item", "start", "S-1", "--json"]);
+        let restarted = item.start_again();
         assert_eq!(restarted["base_branch"], base);
     }
 }

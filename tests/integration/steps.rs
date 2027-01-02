@@ -15,7 +15,7 @@ use crate::common::{
 const AGENT: &str = "scrum-demo-project-s-1";
 const COMMAND: &str = "--board demo-project item steps S-1 0/N\n";
 
-/// A board with S-1, whose agent has just started, and S-2 in the backlog.
+/// A board with S-1, whose agent has just started and is at work, and S-2 in the backlog.
 struct Demo {
     _temp: TempDir,
     state: PathBuf,
@@ -49,6 +49,8 @@ impl Demo {
         demo.ok(&["item", "move", "S-1", "ready"]);
         let started = demo.json(&["item", "start", "S-1", "--agent", "claude", "--json"]);
         let brief = started["prompt"].as_str().expect("a brief").to_string();
+        let pane = started["pane_id"].as_str().expect("a pane");
+        list_agent(&demo.log, AGENT, pane, "working");
         (demo, brief)
     }
 

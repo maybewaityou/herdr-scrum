@@ -12,7 +12,10 @@ use crate::common::{
     write_config, write_script,
 };
 
-/// A board with one started item, S-1, whose agent waits in a pane.
+const AGENT: &str = "scrum-demo-s-1";
+
+/// A board with one started item, S-1, whose agent waits in a pane. Herdr lists it, so that
+/// an item that goes back to it stays In Progress however long a command takes.
 struct Started {
     _temp: tempfile::TempDir,
     state: PathBuf,
@@ -53,6 +56,7 @@ impl Started {
         let started = item.json(&["item", "start", "S-1", "--json"]);
         item.brief = started["prompt"].as_str().expect("brief").to_string();
         item.pane = started["pane_id"].as_str().expect("pane").to_string();
+        list_agent(&item.log, AGENT, &item.pane, "idle");
         item
     }
 
@@ -89,7 +93,7 @@ impl Started {
 
     /// Herdr reports a new status for the agent, and the board syncs.
     fn agent_is(&self, status: &str) {
-        list_agent(&self.log, "scrum-demo-s-1", &self.pane, status);
+        list_agent(&self.log, AGENT, &self.pane, status);
         self.json(&["sync", "--json"]);
     }
 
