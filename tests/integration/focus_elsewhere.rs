@@ -111,7 +111,7 @@ fn error(output: &Output) -> String {
 /// Ask for an agent in a process that goes on.
 fn begin_to_ask(home: &Home, key: &str, valid_for_ms: u32) -> Child {
     let mut command = home.command(&["item", "focus", key]);
-    command.env("HERDR_SCRUM_TEST_FOCUS_MS", valid_for_ms.to_string());
+    command.env("HERDR_SCRUM_TEST_ASK_MS", valid_for_ms.to_string());
     let command = command.stdout(Stdio::piped()).stderr(Stdio::piped());
     command.spawn().expect("start")
 }

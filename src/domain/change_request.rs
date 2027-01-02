@@ -3,10 +3,10 @@
 
 use jiff::Timestamp;
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
 
-use super::focus_request::{as_text, is_about_focus, is_valid_until};
+use super::focus_request::{AskedState, as_text, is_about_focus, is_valid_until};
 use super::machine_message::{LARGEST_PAYLOAD, MESSAGE_FORMAT};
 use super::{EditedField, Item, ItemEdit, Status};
 
@@ -112,6 +112,29 @@ impl ChangeRequest {
     }
 }
 
+/// A request that this computer has sent.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AskedChange {
+    /// The id of the Machine that was asked.
+    pub to: String,
+    pub expires_at: Timestamp,
+    pub state: AskedState<ChangeEnd>,
+}
+
+/// How a request from here has ended.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ChangeEnd {
+    Answered(ChangeAnswer),
+    /// The Main Machine knows no such requests.
+    NotUnderstood,
+    /// The Hub has not taken it before it was too late.
+    NotSent,
+    /// The Main Machine has not picked it up before it was too late.
+    NotPickedUp,
+    /// The Hub does not take it, for this reason.
+    Refused(String),
+}
+
 /// More bytes than the names of the fields that were left out.
 const LEFT_OUT_TAKES: usize = 64;
 
@@ -173,6 +196,78 @@ pub enum ChangeAction {
 }
 
 impl ChangeAction {
+    /// The [`CHANGE`] message that asks for this, which [`ChangePayload::action`] reads. `machine`
+    /// is this computer, as its Connection Code has it, and `key` is `None` for a new item.
+    pub fn payload(
+        &self,
+        key: Option<&str>,
+        machine: &str,
+        expires_at: Timestamp,
+    ) -> serde_json::Result<Value> {
+        let (action, args, seen) = self.parts()?;
+        let mut payload = json!({
+            "format": MESSAGE_FORMAT,
+            "machine": machine,
+            "expires_at": expires_at.to_string(),
+            "action": action,
+            "args": args,
+            "seen": seen,
+        });
+        if let Some(key) = key {
+            payload["key"] = json!(key);
+        }
+        Ok(payload)
+    }
+
+    /// Its name in the protocol, with its `args` and what the human has `seen`.
+    fn parts(&self) -> serde_json::Result<(&'static str, Value, Value)> {
+        let status = |seen: &Status| json!({ "status": seen });
+        let nothing = || json!({});
+        Ok(match self {
+            Self::Accept(seen) => ("accept", nothing(), serde_json::to_value(seen)?),
+            Self::Rework { reason, seen } => {
+                let args = json!({ "reason": reason });
+                ("rework", args, serde_json::to_value(seen)?)
+            }
+            Self::Move { to, seen } => ("move", json!({ "to": to }), status(seen)),
+            Self::Block { reason, seen } => ("block", json!({ "reason": reason }), status(seen)),
+            Self::Unblock { reason, seen } => {
+                ("unblock", json!({ "reason": reason }), status(seen))
+            }
+            Self::AddToSprint { sprint, seen } => {
+                ("add_to_sprint", json!({ "sprint": sprint }), status(seen))
+            }
+            Self::RemoveFromSprint { sprint, seen } => {
+                let args = json!({ "sprint": sprint });
+                ("remove_from_sprint", args, status(seen))
+            }
+            Self::Rank { place, seen } => {
+                let args = match place {
+                    Place::Before(key) => json!({ "before": key }),
+                    Place::After(key) => json!({ "after": key }),
+                };
+                ("rank", args, status(seen))
+            }
+            Self::Archive { seen } => ("archive", nothing(), status(seen)),
+            Self::Unarchive { seen } => ("unarchive", nothing(), status(seen)),
+            Self::Edit { edit, seen } => (
+                "edit",
+                json!({ "fields": edit }),
+                serde_json::to_value(seen)?,
+            ),
+            Self::Create { sprint, new } => {
+                let args = json!({ "sprint": sprint, "fields": new });
+                ("create", args, nothing())
+            }
+            Self::AddDependency { on, seen } => {
+                ("add_dependency", json!({ "on": on }), status(seen))
+            }
+            Self::RemoveDependency { on, seen } => {
+                ("remove_dependency", json!({ "on": on }), status(seen))
+            }
+        })
+    }
+
     /// The sprint that the human takes for the active one.
     pub fn sprint(&self) -> Option<&str> {
         match self {
@@ -223,7 +318,7 @@ pub enum Place {
 }
 
 /// What the human has looked at before they accept an item or return it.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SeenReport {
     pub status: Status,
@@ -497,25 +592,45 @@ fn guard_title(edit: &ItemEdit) -> Result<(), Unfit> {
 }
 
 /// What the Main Machine says about a request.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ChangeAnswer {
     Changed(Changed),
     NotChanged(NotChanged),
 }
 
+impl ChangeAnswer {
+    /// Read a [`CHANGED`] or [`NOT_CHANGED`] message. `None` if something is missing.
+    pub fn read(kind: &str, payload: &Value) -> Option<Self> {
+        Some(match kind {
+            CHANGED => Self::Changed(Changed::deserialize(payload).ok()?),
+            _ => Self::NotChanged(NotChanged::deserialize(payload).ok()?),
+        })
+    }
+}
+
 /// It was done, or has begun.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Changed {
     pub key: String,
     /// That of the item now.
     pub status: Status,
+    #[serde(default, deserialize_with = "if_known")]
     pub next: Option<NextStep>,
     /// For the human, one sentence each.
+    #[serde(default)]
     pub notes: Vec<String>,
 }
 
+/// What a later version may say and this one does not know counts as nothing.
+fn if_known<'de, T: DeserializeOwned, D: Deserializer<'de>>(
+    from: D,
+) -> Result<Option<T>, D::Error> {
+    Value::deserialize(from).map(|value| T::deserialize(value).ok())
+}
+
 /// What still goes on after an item was accepted or returned.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NextStep {
     /// The checks of the Definition of Done run, or wait until they can.
@@ -527,12 +642,13 @@ pub enum NextStep {
 }
 
 /// Nothing has changed.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NotChanged {
     pub code: ChangeProblem,
     /// For the human, in English.
     pub reason: String,
     /// What the human has seen otherwise, if that is the reason.
+    #[serde(default)]
     pub now: Option<Map<String, Value>>,
 }
 
@@ -555,7 +671,7 @@ impl NotChanged {
 }
 
 /// What the protocol has a code for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChangeProblem {
     /// The settings of the Main Machine do not let that Machine change the board.
@@ -568,6 +684,8 @@ pub enum ChangeProblem {
     NoBoard,
     /// This version does not know what is asked for.
     NotSupported,
+    /// Something else, which the reason says. So it is for what only a later version knows.
+    #[serde(other)]
     Failed,
 }
 
@@ -748,6 +866,13 @@ mod tests {
                 },
             ),
         ] {
+            let written = written(&expected);
+            assert_eq!(written["action"], name);
+            assert_eq!(
+                (&written["args"], &written["seen"]),
+                (&args, &seen),
+                "{name}"
+            );
             assert_eq!(action(name, args, seen), Ok(expected), "{name}");
         }
 
@@ -772,7 +897,9 @@ mod tests {
             ..ItemEdit::default()
         };
         let (edit, seen) = (Box::new(edit), Box::new(seen));
-        assert_eq!(edited, Ok(Action::Edit { edit, seen }));
+        let edits = Action::Edit { edit, seen };
+        assert_eq!(read_again(&edits).as_ref(), Ok(&edits));
+        assert_eq!(edited, Ok(edits));
 
         let created = action(
             "create",
@@ -791,7 +918,79 @@ mod tests {
             ..ItemEdit::default()
         });
         let sprint = Some(text("m3-login"));
-        assert_eq!(created, Ok(Action::Create { sprint, new }));
+        let creates = Action::Create { sprint, new };
+        assert_eq!(read_again(&creates).as_ref(), Ok(&creates));
+        assert_eq!(created, Ok(creates));
+    }
+
+    /// The message with which another Machine asks for it.
+    fn written(action: &ChangeAction) -> Value {
+        let key = (!matches!(action, ChangeAction::Create { .. })).then_some("S-12");
+        let expires_at = EXPIRES_AT.parse().expect("time");
+        let written = action.payload(key, "macbook-pro", expires_at);
+        let written = written.expect("json");
+        assert_eq!(written.get("key"), key.map(Value::from).as_ref());
+        for (field, expected) in [
+            ("format", json!(1)),
+            ("machine", json!("macbook-pro")),
+            ("expires_at", json!(EXPIRES_AT)),
+        ] {
+            assert_eq!(written[field], expected);
+        }
+        written
+    }
+
+    fn read_again(action: &ChangeAction) -> Result<ChangeAction, Unfit> {
+        let payload: ChangePayload = serde_json::from_value(written(action)).expect("understood");
+        payload.action()
+    }
+
+    /// Those of the protocol, and what only a later version says.
+    #[test]
+    fn answers_are_understood_even_if_they_say_something_new() {
+        let changed = |next: Value| {
+            let answer = json!({
+                "format": 1, "key": "S-12", "message": "1", "status": "review", "next": next,
+                "notes": ["one remark"]
+            });
+            ChangeAnswer::read(CHANGED, &answer)
+        };
+        for (next, expected) in [
+            (json!("checking"), Some(NextStep::Checking)),
+            (json!("returning"), Some(NextStep::Returning)),
+            (json!("celebrating"), None),
+            (json!(null), None),
+        ] {
+            let answer = ChangeAnswer::Changed(Changed {
+                key: "S-12".to_string(),
+                status: Status::Review,
+                next: expected,
+                notes: vec!["one remark".to_string()],
+            });
+            assert_eq!(changed(next), Some(answer));
+        }
+        let not_changed = |answer: Value| ChangeAnswer::read(NOT_CHANGED, &answer);
+        for (code, expected) in [
+            ("stale", ChangeProblem::Stale),
+            ("not_allowed", ChangeProblem::NotAllowed),
+            ("failed", ChangeProblem::Failed),
+            ("on_holiday", ChangeProblem::Failed),
+        ] {
+            let answer =
+                json!({ "code": code, "reason": "not today", "now": { "status": "ready" } });
+            let now = answer["now"].as_object().cloned();
+            let reason = "not today".to_string();
+            let expected = NotChanged {
+                code: expected,
+                reason,
+                now,
+            };
+            assert_eq!(
+                not_changed(answer),
+                Some(ChangeAnswer::NotChanged(expected))
+            );
+        }
+        assert_eq!(not_changed(json!({ "code": "stale" })), None);
     }
 
     /// Less would be done or checked than the human expects.

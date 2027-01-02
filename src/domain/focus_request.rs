@@ -16,9 +16,9 @@ pub fn is_about_focus(kind: &str) -> bool {
     [FOCUS, FOCUSED, NOT_FOCUSED].contains(&kind)
 }
 
-/// How long a request has an effect. After that the human does something else, and a focus that
-/// moves would only disturb.
-pub const FOCUS_VALID_FOR: SignedDuration = SignedDuration::from_secs(30);
+/// How long a request has an effect, also one for a change. After that the human does something
+/// else, and a focus that moves would only disturb.
+pub const ASKED_VALID_FOR: SignedDuration = SignedDuration::from_secs(30);
 
 /// How much longer an answer is waited for, which can be on its way.
 pub const ANSWER_MAY_TAKE: SignedDuration = SignedDuration::from_secs(10);
@@ -163,15 +163,15 @@ pub struct AskedFocus {
     pub state: AskedState,
 }
 
-/// What has become of an [`AskedFocus`].
+/// What has become of a request from here for which a human waits, such as an [`AskedFocus`].
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum AskedState {
+pub enum AskedState<End = FocusEnd> {
     /// There is no answer yet.
     Open,
     /// It is too late for it to have an effect. The other Machine has got it before, so an answer
     /// can still be on its way.
     Late,
-    Over(FocusEnd),
+    Over(End),
 }
 
 /// How a request has ended.

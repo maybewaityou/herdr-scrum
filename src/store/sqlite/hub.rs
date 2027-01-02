@@ -135,9 +135,22 @@ fn write_machines(tx: &rusqlite::Transaction<'_>, machines: &[Machine]) -> Resul
     Ok(())
 }
 
+/// See [`Store::code_name`].
+pub(super) fn code_name(conn: &Connection) -> Result<Option<String>, StoreError> {
+    let mut stmt = conn.prepare_cached("SELECT COALESCE(code_name, name) FROM hub")?;
+    Ok(stmt.query_row([], |row| row.get(0)).optional()?)
+}
+
 impl Store {
     pub fn hub(&self) -> Result<Option<HubLink>, StoreError> {
         hub_link(&self.conn)
+    }
+
+    /// The name of this computer as its Connection Code has it, which the Hub cannot change. A
+    /// Change Request has it, and so has a copy that says who may send one. `None` if it is not
+    /// connected.
+    pub fn code_name(&self) -> Result<Option<String>, StoreError> {
+        code_name(&self.conn)
     }
 
     /// Whether `name` is the Machine that this computer is.

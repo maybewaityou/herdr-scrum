@@ -30,6 +30,7 @@ versions! {
     v79,
     v80,
     v81,
+    v82,
 }
 
 /// The last version whose step is in this file.

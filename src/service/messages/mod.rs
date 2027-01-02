@@ -13,11 +13,13 @@
 //! [`Handler`]. Files go in chunks, and between two of them everything else is passed on.
 
 mod agents;
+#[cfg(test)]
+mod asked_change_tests;
 mod away;
 pub(super) mod base;
 mod change;
 #[cfg(test)]
-mod change_tests;
+pub(super) mod change_tests;
 pub(super) mod commits;
 pub(super) mod files;
 mod focus;
@@ -245,7 +247,7 @@ impl<'a> Exchange<'a> {
     /// Everything that needs no file, or whose file is there.
     fn pass_on(&mut self, store: &mut Store) -> anyhow::Result<Left> {
         let mut left = Left::default();
-        self.end_late_focus_requests(store, &mut left)?;
+        self.end_late_requests(store, &mut left)?;
         self.send_all(store, &mut left)?;
         self.take_in(store, &mut left)?;
         self.handle_all(store, &mut left)?;
@@ -254,32 +256,32 @@ impl<'a> Exchange<'a> {
         left.upload = None;
         self.send_all(store, &mut left)?;
         // Some of them may be new requests.
-        self.end_late_focus_requests(store, &mut left)?;
+        self.end_late_requests(store, &mut left)?;
         Ok(left)
     }
 
-    /// Take back the Focus Requests for which it is too late, so that a Machine that has been
+    /// Take back the requests of a human for which it is too late, so that a Machine that has been
     /// Offline does not get a pile of them. For any other, the next step has to come in time.
-    fn end_late_focus_requests(&self, store: &mut Store, left: &mut Left) -> anyhow::Result<()> {
-        for asked in store.open_focus_requests()? {
+    fn end_late_requests(&self, store: &mut Store, left: &mut Left) -> anyhow::Result<()> {
+        for asked in store.open_requests()? {
             let late = store.hub_time()?.duration_since(asked.expires_at);
             if late.is_negative() {
                 left.try_again_in(late.unsigned_abs());
                 continue;
             }
-            if !store.stop_asking_for_focus(&asked.id)? {
+            if !store.stop_asking(&asked.id)? {
                 continue;
             }
             let hub = self.hub.within(LIMIT).without_retries();
             match hub.withdraw_message(&asked.id) {
                 Ok(withdrawn) => {
                     let is_withdrawn = withdrawn != Withdrawn::No;
-                    store.focus_request_is_withdrawn(&asked.id, is_withdrawn)?;
+                    store.request_is_withdrawn(&asked.id, is_withdrawn)?;
                 }
                 Err(error) if error.stop().is_some() => return Err(error.into()),
                 Err(_) if late < ANSWER_MAY_TAKE => left.try_again_in(SOON),
                 // Nobody waits any more, and whoever gets it sees that it is too late.
-                Err(_) => store.focus_request_is_withdrawn(&asked.id, false)?,
+                Err(_) => store.request_is_withdrawn(&asked.id, false)?,
             }
         }
         Ok(())

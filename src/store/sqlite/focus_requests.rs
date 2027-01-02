@@ -89,7 +89,7 @@ fn clock_ahead(conn: &Connection) -> Result<Option<SignedDuration>, StoreError> 
 
 /// What time it is now by the clock of the Hub. Before that was ever measured, the clock of this
 /// computer has to do.
-fn hub_time(conn: &Connection) -> Result<Timestamp, StoreError> {
+pub(super) fn hub_time(conn: &Connection) -> Result<Timestamp, StoreError> {
     let ahead = clock_ahead(conn)?.unwrap_or_default();
     let now = Timestamp::now();
     Ok(now.checked_sub(ahead).unwrap_or(now))
@@ -125,9 +125,13 @@ fn answer(
     Ok(())
 }
 
+pub(super) fn is_open(conn: &Connection, id: &str) -> Result<bool, StoreError> {
+    Ok(asked(conn, id)?.is_some_and(|asked| asked.state == AskedState::Open))
+}
+
 /// Record how a request from here has ended. If the Main Machine has passed it on, the Machine
 /// that has asked for it hears the same, unless there is nothing to say.
-fn end(tx: &Transaction<'_>, id: &str, end: &FocusEnd) -> Result<(), StoreError> {
+pub(super) fn end(tx: &Transaction<'_>, id: &str, end: &FocusEnd) -> Result<(), StoreError> {
     let (state, machine, code, reason) = match end {
         FocusEnd::Focused(machine) => ("focused", Some(machine), None, None),
         FocusEnd::NotFocused(machine, why) => (
@@ -368,63 +372,5 @@ impl Store {
     /// A request from here. `None` if it was never sent, or if its board is not shared any more.
     pub fn asked_focus(&self, id: &str) -> Result<Option<AskedFocus>, StoreError> {
         asked(&self.conn, id)
-    }
-
-    /// Those from here that have no answer yet and could still have an effect, as far as anybody
-    /// has looked, in the order in which they were written.
-    pub fn open_focus_requests(&self) -> Result<Vec<AskedFocus>, StoreError> {
-        let select = "SELECT * FROM asked_focus WHERE state = 'open' ORDER BY seq";
-        let mut stmt = self.conn.prepare_cached(select)?;
-        let asked = stmt.query_map([], map_asked)?;
-        Ok(asked.collect::<rusqlite::Result<_>>()?)
-    }
-
-    /// It is too late for this request, so it is not sent any more. Returns whether the Hub can
-    /// have it all the same: it has taken it, or nobody knows how an attempt to send it has
-    /// ended. If it cannot, the request is over.
-    pub fn stop_asking_for_focus(&mut self, id: &str) -> Result<bool, StoreError> {
-        let tx = self.write_tx()?;
-        let unsent = "DELETE FROM outgoing_message WHERE id = ?1 RETURNING problem IS NOT NULL";
-        let was_tried = tx.query_row(unsent, [id], |row| row.get(0)).optional()?;
-        let can_be_there = was_tried.unwrap_or(true);
-        if !can_be_there {
-            end(&tx, id, &FocusEnd::NotSent)?;
-        }
-        tx.commit()?;
-        Ok(can_be_there)
-    }
-
-    /// The Hub has been asked to withdraw this request, for which it is too late. If it could
-    /// not, the other Machine has it, and may be about to answer.
-    pub fn focus_request_is_withdrawn(
-        &mut self,
-        id: &str,
-        is_withdrawn: bool,
-    ) -> Result<(), StoreError> {
-        let tx = self.write_tx()?;
-        // An answer that has come meanwhile says more.
-        if asked(&tx, id)?.is_some_and(|asked| asked.state == AskedState::Open) {
-            match is_withdrawn {
-                true => end(&tx, id, &FocusEnd::NotPickedUp)?,
-                false => {
-                    let late = "UPDATE asked_focus SET state = 'late' WHERE id = ?1";
-                    tx.execute(late, [id])?;
-                }
-            }
-        }
-        tx.commit()?;
-        Ok(())
-    }
-
-    /// The Hub will never take this message that a human waits for, and nobody tries again. If it
-    /// was a Focus Request, whoever has asked hears of it. An answer is of no use to anybody then.
-    pub fn awaited_message_is_refused(&mut self, id: &str, why: &str) -> Result<(), StoreError> {
-        let tx = self.write_tx()?;
-        tx.execute("DELETE FROM outgoing_message WHERE id = ?1", [id])?;
-        if asked(&tx, id)?.is_some_and(|asked| asked.state == AskedState::Open) {
-            end(&tx, id, &FocusEnd::Refused(why.to_string()))?;
-        }
-        tx.commit()?;
-        Ok(())
     }
 }

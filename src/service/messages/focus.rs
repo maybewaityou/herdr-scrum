@@ -82,6 +82,6 @@ pub(super) fn not_understood(
     }))
 }
 
-fn nobody_waits() -> Outcome {
+pub(super) fn nobody_waits() -> Outcome {
     Outcome::Ignored("nobody waits for this answer any more".to_string())
 }

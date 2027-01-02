@@ -41,17 +41,17 @@ impl Handler for Keeps {
 
 const ALLOWED: &str = "[machines.mini]\nmay_change = true\n";
 
-struct Pair {
-    hub: TestHub,
-    mac: Computer,
-    mini: Computer,
-    demo: Board,
+pub(super) struct Pair {
+    pub(super) hub: TestHub,
+    pub(super) mac: Computer,
+    pub(super) mini: Computer,
+    pub(super) demo: Board,
     /// The settings of `mac`.
-    config: Config,
+    pub(super) config: Config,
 }
 
 impl Pair {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let hub = TestHub::start();
         let (mut mac, demo) = main_machine(&hub);
         fill(&mut mac.store, &demo);
@@ -72,7 +72,7 @@ impl Pair {
     }
 
     /// The step of `mac`, twice: what it does for a request has an answer, which it sends then.
-    fn step(&mut self) {
+    pub(super) fn step(&mut self) {
         let herdr = self.mac.dir.path().join("herdr");
         TEST_HERDR_BIN.set(herdr.to_string_lossy().into_owned());
         for _ in 0..2 {
@@ -133,7 +133,7 @@ impl Pair {
         (text("code"), text("reason"))
     }
 
-    fn state(&self) -> Vec<String> {
+    pub(super) fn state(&self) -> Vec<String> {
         state(&self.mac.store, &self.demo)
     }
 
@@ -156,7 +156,8 @@ impl Pair {
 
 /// S-1 and S-2 are in the Backlog, S-3 is Ready, S-4 In Progress, S-5 Blocked, S-6 in Review with
 /// a report, S-7 Done and S-8 archived. S-3 to S-7 are in the sprint, S-2 waits for S-1.
-fn fill(store: &mut Store, board: &Board) {
+/// Items in every status, some of them in the sprint `m3`.
+pub(in crate::service) fn fill(store: &mut Store, board: &Board) {
     let sprint = store
         .start_sprint(board.id, "m3", 14, None)
         .expect("sprint");
@@ -616,7 +617,9 @@ fn what_the_rules_do_not_allow_is_refused_as_on_this_computer() {
         };
         let error = here.act(key, action, &args).expect_err(action);
         let (code, reason) = pair.refused(key, action, args, seen);
-        assert_eq!((&*code, reason), ("refused", format!("{error:#}")));
+        // The kind of error in front of it says nothing to a human.
+        assert!(code == "refused" && !reason.is_empty());
+        assert!(format!("{error:#}").ends_with(&reason), "{reason}");
         assert!(
             format!("{error:#}").contains(expected),
             "{action}: {error:#}"

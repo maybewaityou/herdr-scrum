@@ -4,34 +4,23 @@
 //! through the Hub, and tells the human which Machine to select in Herdr. On a Joined Board it asks
 //! the Main Machine, which knows where the agent is and passes that on.
 //!
-//! A human waits for this, so it has an effect for [`FOCUS_VALID_FOR`] only. What happens on the
-//! other Machine is in [`super::focus_requests`].
-
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread;
-use std::time::Duration;
+//! A human waits for this, so it has an effect for half a minute only, see [`super::awaited`]. What
+//! happens on the other Machine is in [`super::focus_requests`].
 
 use anyhow::Context;
 use jiff::{SignedDuration, Timestamp};
 use serde::Serialize;
 
+use super::awaited::{self, Look, WithoutHub, can_be_answered, is_slow, valid_for};
 use super::focus::Nowhere;
-use super::{hub, live_connection};
+use super::live_connection;
 use crate::config::Config;
 use crate::domain::facilitator::format_lasted;
 use crate::domain::{
-    ANSWER_MAY_TAKE, AskedFocus, AskedState, Board, FOCUS_VALID_FOR, FocusEnd, FocusProblem,
-    JoinedBoard, Message, NotFocused, Presence,
+    AskedFocus, AskedState, Board, FocusEnd, FocusProblem, JoinedBoard, Message, NotFocused,
+    Presence,
 };
 use crate::store::{Store, StoreError};
-
-/// How often to look for the answer.
-const LOOK_EVERY: Duration = Duration::from_millis(100);
-
-/// How often to ask the Hub when there is no Live Connection that does it.
-const ASK_EVERY: Duration = Duration::from_secs(1);
 
 /// The board on which the human has selected the item.
 #[derive(Debug, Clone, Copy)]
@@ -229,14 +218,6 @@ fn is_too_old(key: String, machine: String, agent: Option<String>) -> Message {
     }
 }
 
-/// How long a request is valid. Integration tests can make that short with
-/// `HERDR_SCRUM_TEST_FOCUS_MS`; only a debug build reads the setting.
-fn valid_for() -> SignedDuration {
-    let setting =
-        crate::domain::test_setting("HERDR_SCRUM_TEST_FOCUS_MS", FOCUS_VALID_FOR.unsigned_abs());
-    SignedDuration::try_from(setting).unwrap_or(FOCUS_VALID_FOR)
-}
-
 /// Ask for the agent that is on another Machine, as `nowhere` says. `store` is the database of this
 /// computer, not a copy. The error is a [`NotShown`] if there is nobody to ask.
 ///
@@ -328,28 +309,19 @@ fn whom_to_ask(
 }
 
 /// Wait until the other Machine shows the agent, or until it is certain that it does not. The error
-/// is a [`NotShown`] then. This takes no longer than the request is valid, and
-/// [`ANSWER_MAY_TAKE`].
+/// is a [`NotShown`] then.
 pub fn wait(store: &mut Store, config: &Config, asking: &Asking) -> anyhow::Result<ShownElsewhere> {
-    let _steps = Steps::instead_of_live_connection(store, config);
-    let mut is_stopped = false;
-    loop {
+    let look = |store: &Store| {
         let asked = store.asked_focus(&asking.id)?;
         // Somebody has ended the connection, or the board is not shared any more.
         let asked = asked.with_context(|| asking.fails(Why::CannotAsk))?;
-        if let Some(end) = end_of(store, asking, &asked)? {
-            return Ok(end?);
-        }
-        let late = store.hub_time()?.duration_since(asked.expires_at);
-        if !is_stopped && !late.is_negative() {
-            // The step does the same and withdraws what the Hub has, but may be busy.
-            store.stop_asking_for_focus(&asking.id)?;
-            live_connection::wake(store);
-            is_stopped = true;
-            continue;
-        }
-        thread::sleep(LOOK_EVERY);
-    }
+        Ok(match end_of(store, asking, &asked)? {
+            Some(end) => Look::Over(end),
+            None => Look::Open(asked.expires_at),
+        })
+    };
+    let end = awaited::wait(store, config, &asking.id, WithoutHub::KeepTrying, look)?;
+    Ok(end?)
 }
 
 /// How the request has ended. `None` if there can still be an answer.
@@ -358,7 +330,9 @@ fn end_of(
     asking: &Asking,
     asked: &AskedFocus,
 ) -> Result<Option<Result<ShownElsewhere, NotShown>>, StoreError> {
-    let late = store.hub_time()?.duration_since(asked.expires_at);
+    if can_be_answered(store, &asked.state, asked.expires_at)? {
+        return Ok(None);
+    }
     let why = match &asked.state {
         AskedState::Over(FocusEnd::Focused(machine)) => {
             return Ok(Some(Ok(ShownElsewhere {
@@ -366,20 +340,13 @@ fn end_of(
                 machine: machine.clone(),
             })));
         }
-        AskedState::Open | AskedState::Late if late < ANSWER_MAY_TAKE => return Ok(None),
         AskedState::Open | AskedState::Late => Why::NoAnswer,
         AskedState::Over(FocusEnd::NotFocused(at, why)) => Why::Answered(at.clone(), why.clone()),
         AskedState::Over(FocusEnd::NotUnderstood) => Why::TooOld,
         AskedState::Over(FocusEnd::NotSent) => Why::NotSent,
-        AskedState::Over(FocusEnd::NotPickedUp) => {
-            let hub = store.hub()?;
-            let machine = hub
-                .as_ref()
-                .and_then(|hub| hub.machine(&asking.about.asked));
-            Why::NotPickedUp {
-                is_late: machine.is_some_and(|machine| machine.without_live_since.is_some()),
-            }
-        }
+        AskedState::Over(FocusEnd::NotPickedUp) => Why::NotPickedUp {
+            is_late: is_slow(store.hub()?.as_ref(), &asking.about.asked),
+        },
         AskedState::Over(FocusEnd::Refused(why)) => Why::Refused(why.clone()),
     };
     Ok(Some(Err(asking.fails(why))))
@@ -393,40 +360,6 @@ pub fn state_of(
     match store.asked_focus(&asking.id)? {
         Some(asked) => end_of(store, asking, &asked),
         None => Ok(Some(Err(asking.fails(Why::CannotAsk)))),
-    }
-}
-
-/// The steps that this process does while somebody waits, because no Live Connection does them.
-struct Steps {
-    is_over: Arc<AtomicBool>,
-}
-
-impl Steps {
-    fn instead_of_live_connection(store: &Store, config: &Config) -> Self {
-        let is_over = Arc::new(AtomicBool::new(false));
-        if let Some(database) = store.path().map(PathBuf::from) {
-            let (is_over, config) = (Arc::clone(&is_over), config.clone());
-            // One step can take longer than anybody wants to wait. It goes on until its end, or
-            // until that of this process, which harms nothing.
-            thread::spawn(move || {
-                while !is_over.load(Ordering::Relaxed) {
-                    if !live_connection::runs(&database)
-                        && let Ok(mut store) = Store::open(&database)
-                    {
-                        // Whoever waits hears that there was no answer.
-                        let _ = hub::check_in(&mut store, &config);
-                    }
-                    thread::sleep(ASK_EVERY);
-                }
-            });
-        }
-        Self { is_over }
-    }
-}
-
-impl Drop for Steps {
-    fn drop(&mut self) {
-        self.is_over.store(true, Ordering::Relaxed);
     }
 }
 

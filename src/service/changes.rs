@@ -769,7 +769,11 @@ fn in_short(error: &anyhow::Error) -> String {
             let failures = failures.join("; ");
             format!("{key} does not meet the Definition of Done: {failures}")
         }
-        _ => format!("{error:#}"),
+        _ => match error.downcast_ref::<StoreError>() {
+            // It already says all that its cause does.
+            Some(StoreError::Transition(error)) => error.to_string(),
+            _ => format!("{error:#}"),
+        },
     }
 }
 

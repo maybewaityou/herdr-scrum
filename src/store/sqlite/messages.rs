@@ -110,6 +110,7 @@ pub(super) fn forget_messages(
         ("received_base", ""),
         ("said_away", ""),
         ("asked_focus", ""),
+        ("asked_change", ""),
         ("received_focus", ""),
         ("received_change", ""),
         ("incoming_message", "state = 'waiting' AND"),

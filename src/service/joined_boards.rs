@@ -154,7 +154,21 @@ pub struct OpenedCopy {
     pub board: Board,
     /// The board does not change without a new copy, so this is when it last changed.
     pub made_at: Timestamp,
+    pub may_change: MayChange,
 }
+
+/// Whether the Main Machine of a Joined Board changes it if this computer asks for that, see
+/// [`super::change_elsewhere`]. What its settings say when it gets a request is what counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MayChange {
+    Yes,
+    No,
+    /// The herdr-scrum of the Main Machine knows nothing of that.
+    MainIsTooOld,
+}
+
+/// The first version of the database whose copies say who may change the board.
+const SAYS_WHO_MAY_CHANGE: i64 = 81;
 
 /// The same for somebody who keeps its parts elsewhere.
 #[derive(Clone, Copy)]
@@ -886,6 +900,19 @@ pub fn open_copy(store: &Store, joined: &JoinedBoard) -> anyhow::Result<Option<O
         return Ok(None);
     };
     let (mut copy, mut board) = received.open()?;
+    let facts: Facts = serde_json::from_str(&received.head.payload)?;
+    let may_change = if facts.schema_version < SAYS_WHO_MAY_CHANGE {
+        MayChange::MainIsTooOld
+    } else {
+        let me = store.code_name()?;
+        match me.is_some_and(|me| {
+            copy.shown_allowed_machines()
+                .is_ok_and(|it| it.contains(&me))
+        }) {
+            true => MayChange::Yes,
+            false => MayChange::No,
+        }
+    };
     if let Some(link) = main_machine_link(store, joined)? {
         copy.show_machines(&link)?;
     }
@@ -896,6 +923,7 @@ pub fn open_copy(store: &Store, joined: &JoinedBoard) -> anyhow::Result<Option<O
         store: copy,
         board,
         made_at: received.made_at,
+        may_change,
     }))
 }
 
@@ -991,6 +1019,7 @@ pub(crate) mod tests {
         add_item, board, git, let_a_minute_pass, main_machine,
     };
     use crate::domain::NewMessage;
+    use crate::service::messages::change_tests::fill;
     use crate::store::{ItemFilter, SprintFilter};
     use crate::test_hub::{Fault, TestHub};
 
@@ -1043,6 +1072,15 @@ pub(crate) mod tests {
             }
         }
 
+        /// The same with items in every status, see [`fill`], and these settings on the Main
+        /// Machine.
+        pub fn with_work(settings: &Config) -> Self {
+            let mut both = Self::new();
+            fill(&mut both.mac.store, &both.demo);
+            both.check_in_with(settings);
+            both
+        }
+
         /// What each Machine does at least once a minute.
         pub fn check_in(&mut self) {
             self.check_in_with(&Config::default());
@@ -1052,6 +1090,12 @@ pub(crate) mod tests {
         pub fn check_in_with(&mut self, config: &Config) {
             let_a_minute_pass(&self.mac);
             self.mini.check_in().expect("check in");
+            hub::check_in(&mut self.mac.store, config).expect("check in");
+            self.mini.check_in().expect("check in");
+        }
+
+        /// Both only exchange messages, which makes no new copy.
+        pub fn exchange_with(&mut self, config: &Config) {
             hub::check_in(&mut self.mac.store, config).expect("check in");
             self.mini.check_in().expect("check in");
         }
